@@ -43,7 +43,8 @@ use volt_span::Span;
 
 /// Const generic argümanın değeri: işaret ve büyüklük. Büyüklük 2^128 -
 /// 1'e kadar çıkar (#207), değer negatif olabilir (#471: `M<-1>`). Sıfırın
-/// işareti yoktur: `-0` ile `0` aynı değerdir, aynı monomorfu adlandırır.
+/// işareti yoktur: `-0` ile `0` aynı değerdir, aynı monomorfu adlandırır
+/// ([`ArgValue::of_i128`] sıfırı pozitif yazar).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct ArgValue {
     pub neg: bool,
@@ -52,10 +53,7 @@ pub(crate) struct ArgValue {
 
 impl ArgValue {
     pub(crate) fn new(neg: bool, mag: u128) -> ArgValue {
-        ArgValue {
-            neg: neg && mag != 0,
-            mag,
-        }
+        ArgValue { neg, mag }
     }
 
     pub(crate) fn of_i128(v: i128) -> ArgValue {
