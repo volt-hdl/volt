@@ -619,7 +619,8 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #463 (ADR-0145): 167 Trit'in tanındığı yerler, gölgenin girdisi.
     // #208, #79 (ADR-0150): 168 PLL'in bildirilmiş alanlı saat çıkışı,
     // 169 aynı alanda iki saat portu.
-    assert_eq!(checked, 154);
+    // #209 (ADR-0151): 170 reset değerinin sabit biçimleri, 171 `as` ve `~`.
+    assert_eq!(checked, 156);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

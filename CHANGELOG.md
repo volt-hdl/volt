@@ -48,6 +48,55 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   ayrı alanın paylaştığı reset aynen `W3010` ya da `E3003` alır; aynı
   alandaki iki saat portunun modülü çok saatli yapması ve açıklamasız
   sinyalin `E3010` alması değişmez.
+- **Davranış değişikliği.** Her register'ın reset değeri derleme zamanı
+  sabitidir; değilse `E2021` (#209; sessiz yanlış düzeltmesi, ADR-0100;
+  ADR-0151). 0.1.7 bu kuralı yalnız struct register'ında uyguluyordu;
+  öteki tiplerde reset değeri bir port, `let`, register, ifade, `wire`
+  ya da örnek çıkışı olabiliyordu (`reg r : u8 = a`). Bu değer reset
+  etkinken yükleniyor ve saat alanı (`E3001`) ile güven (`E3009`)
+  denetimlerinin dışında kalıyordu: başka bir saat alanından bir sinyal
+  senkronizörsüz, gizli bir sinyal açık bir register'a tanısız
+  giriyordu; asenkron reset'te sentez standart bir flip-flop değil, mandal
+  ve set/reset flop'larıyla bir öykünme üretiyordu. Şimdi sabit olmayan
+  her reset değeri `E2021` alır: "the reset value of register 'r' is not a
+  compile-time constant" (struct register'ının iletisi de bu biçimi
+  alır; struct'ta kural değişmedi). Bir sabitten bit ya da aralık seçimi de
+  (`reg b : bool = K[0]`, `reg r : u4 = K[3:0] as u4`) `E2021` alır,
+  çünkü derleyici bu seçimi derleme zamanında henüz değerlendirmiyor; bu
+  biçim önce doğru çalışıyordu. Sabit biçimler değişmez: literal, sabit
+  ifade (`K + 1`), `const` adı, enum varyantı, örneklenen generic
+  modülün parametresi (`N`), sabitlerden dizi ve struct literali, `as` ve
+  `~` ile yazılan sabitler. Hiç örneklenmemiş generic şablon denetlenmez
+  (SV'si üretilmez, `W1006`). Kimi etkiler: reset değerinde bir sinyal ya
+  da bir sabitten seçim okuyan tasarımlar; `examples/`, şablonlar, testler
+  ve kitabın blokları böyle bir reset değeri kullanmıyor. Ne yapmalı:
+  register'ı bir sabite resetleyin ve sinyali bir `on` bloğunda yükleyin.
+  Bir pin değerini reset'te yüklemek isteyen tasarım (strap pinleri) onu
+  reset bırakıldıktan bir çevrim sonra yükler: `reg started : bool =
+  false` ve `on clk { started <= true; if !started { mode <= mode_pins }
+  }`. Bir sabitten seçimin yerine değeri yazın (`K[3:0]` için `= 0x5`).
+  Help bu iki yolu gösterir.
+
+### Geliştirici notu — reset değeri sabittir (#209, ADR-0151, 2026-11-30)
+
+- Kural tek fonksiyonda: `crates/volt-hir/src/typeck/reset_value.rs`
+  `check_reset_value` (struct'a özel `check_struct_reset` kaldırıldı);
+  sabitlik tip denetiminin sabit değerlendiricisinden. Sabit bir değer
+  hiçbir alana ve güven seviyesine ait olmadığı için `domain/walk.rs` ve
+  `trust.rs`'e kural eklenmedi. Generic şablon: `TypeChecker::in_template`.
+  Help, reset değerinde bir sabitten seçim varsa değeri yazmayı söyler
+  (`selects_from_constant`).
+- Testler: `crates/volt-driver/tests/reset_value_tests.rs`,
+  `tests/ui/fail/372`–`384`, `tests/ui/pass/170`–`171`,
+  `tests/real_bugs/209_reset_value_signal.volt`, tohumlanmış hata türü
+  `reset.signal-value`. Gevşeyen mevcut test yok; üç testin
+  `tests/ui/pass` sayımı iki yeni dosya için 154'ten 156'ya çıktı.
+  `typeck_tests.rs` `reg_without_type_infers_from_non_literal_init` tipi
+  bir porttan (`reg r = a`) çıkarıyordu; o biçim artık E2021 olduğu için
+  çıkarım bir `const` adından sınanır, port biçiminin E2021 aldığı ve
+  tipinin yine u8 çıkarıldığı ayrıca denetlenir. Fark
+  testinin üreteci register üretmediği için ret tablosuna satır
+  eklenmedi.
 
 ### Geliştirici notu — saat kimliği (#208, #79, ADR-0150, 2026-11-29)
 

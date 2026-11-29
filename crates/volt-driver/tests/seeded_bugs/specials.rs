@@ -28,6 +28,8 @@ const UI62: &str = "tests/ui/pass/62_extern_domains.volt";
 const UI107: &str = "tests/ui/pass/107_struct_sync_contracts.volt";
 const UI130: &str = "tests/ui/pass/130_domain_annotations.volt";
 const UI168: &str = "tests/ui/pass/168_extern_pll_clock_domains.volt";
+const LAST130: &str = "    reg last : bool @Fast = false";
+const RESET_VALUE: &str = "ADR-0151 (ADR-0077 Decision 4 for every register): the reset value of a register is a compile-time constant; a signal there is E2021";
 const PLL_C0: &str = "    out c0     : clock @Fast";
 const DERIVED: &str = "ADR-0150 rule 1 + domain-inference.md K8/K6: an instance's clock output without an annotation, or with a symbolic domain nothing binds, is a new domain per instance (p.c0); s.q follows Sink's dst_clk, bound to p.c0, and y is @Fast: E3001";
 const SLOW13: &str = "    slow_flag = sync(fast_flag, slow_clk)";
@@ -65,6 +67,26 @@ const SH_E4007: &str = "grammar-full.ebnf FieldInit (`x` is `x: x`, #204) + ADR-
 const SH_E5010: &str = "grammar-full.ebnf FieldInit (`x` is `x: x`, #204) + ADR-0037 (a literal of a 1-cycle and a 2-cycle value under @strict_timing): E5010";
 
 pub const SPECIALS: &[Special] = &[
+    // ── a signal as a register's reset value (#209): loaded while reset
+    //    is asserted, outside the clock-domain and trust checks ──────────
+    Special {
+        kind: "reset.signal-value",
+        design: UI130,
+        site: "Annotated.last @Fast = synced (@Slow)",
+        edits: &[(LAST130, "    reg last : bool @Fast = synced")],
+        codes: &["E2021"],
+        near_miss: false,
+        spec: RESET_VALUE,
+    },
+    Special {
+        kind: "reset.signal-value",
+        design: UI71,
+        site: "KeyPresence: reg leak_r : bool = key_r != 0, status = leak_r",
+        edits: &[(STATUS, "    reg leak_r : bool = key_r != 0\n    on clk { leak_r <= leak_r }\n    status = leak_r")],
+        codes: &["E2021"],
+        near_miss: false,
+        spec: RESET_VALUE,
+    },
     // ── clock domains ────────────────────────────────────────────────
     // A PLL's clock output loses its declared domain (#208): the value
     // synchronized onto the PLL clock leaks into a @Fast output.

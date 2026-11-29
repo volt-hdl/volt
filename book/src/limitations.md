@@ -41,7 +41,6 @@ workaround of each.
 - [#490](https://github.com/volt-hdl/volt/issues/490): an unsigned constant expression whose value goes below zero (`K - 4` with `const K : u8 = 3`) is written as the 32-bit -1 in a shift amount, which SystemVerilog reads as 2^32 - 1, while the type checker reads 511; on a value wider than 511 bits the shift then gives another result (measured with `volt test`).
 - [#372](https://github.com/volt-hdl/volt/issues/372): when the source of a `sync()` is an instance output or is reached through more than 8 `let`s, the constraint files leave the path into the synchronizer untimed (`set_false_path`).
 - [#421](https://github.com/volt-hdl/volt/issues/421): a signal annotated with a clock port name (`@a_clk`) loses its source clock in the constraint files, and a `sync()` of such a port gets no capture register.
-- [#209](https://github.com/volt-hdl/volt/issues/209): a register's reset value can be a signal, and it skips the clock-domain and trust checks.
 - [#217](https://github.com/volt-hdl/volt/issues/217): `E5010` is missed when values of different delays meet in a `comb` block.
 - [#219](https://github.com/volt-hdl/volt/issues/219): a timing constraint on a register `slow` also applies to a register named `slow_reg…`.
 - [#231](https://github.com/volt-hdl/volt/issues/231): `@false_path` and `@multicycle` are written to the SDC file without a check, and the timing tool then leaves the path untimed; `volt explain E6003` and `E6004` say that Volt proves them ([#345](https://github.com/volt-hdl/volt/issues/345)).
@@ -179,12 +178,6 @@ or write a constant that does not go below zero. Tracked in
 `bits<B>` port is 256 bits wide) and the hardware sees 0. Make sure every
 constant computed from other constants fits its declared type. Tracked
 in [issue #214](https://github.com/volt-hdl/volt/issues/214).
-
-**A register's reset value can be a signal, and it is not checked.**
-`reg r : u8 = a` loads `a` at reset without the clock-domain check
-(`E3001`) and the trust check (`E3009`). Use a constant reset value and
-load the signal in the `on` block. Tracked in
-[issue #209](https://github.com/volt-hdl/volt/issues/209).
 
 **`E5010` is missed in a `comb` block.** In an `@strict_timing` module,
 choosing between values of different delays inside a `comb` block

@@ -43,6 +43,7 @@ mod literal_fold;
 mod matching;
 mod output_register;
 mod reset_binding;
+mod reset_value;
 mod select;
 mod stmt;
 mod structs;
@@ -130,6 +131,7 @@ pub fn typecheck<'a>(
         in_fn: false,
         out_ports: Default::default(),
         in_const_item: false,
+        in_template: false,
         arith_demand: None,
         arith_chain: None,
         arith_cuts: Vec::new(),
@@ -182,6 +184,10 @@ struct TypeChecker<'a, 'ev> {
     /// bildirir; literal aritmetiği yalnız
     /// sığmayı (E2010) denetler (#144, `literal_fold`).
     in_const_item: bool,
+    /// Hiç örneklenmemiş generic şablonun gövdesi denetleniyor: generic
+    /// parametrelerin değeri yok; reset değeri kuralı (ADR-0151) her
+    /// örnekte, yerine koymadan sonra denetlenir.
+    in_template: bool,
     /// W2016 (ADR-0116, #266): sentezlenen ifadenin değeri yalnız alt `k`
     /// bitiyle okunuyor (`Some(k)`: modüler bağlam, ör. `k` bitlik hedefe
     /// atanan aritmetik zincir) ya da tam değeriyle (`None`). Kesilen

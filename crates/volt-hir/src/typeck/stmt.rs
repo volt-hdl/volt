@@ -28,6 +28,10 @@ impl TypeChecker<'_, '_> {
             }
         }
         self.collect_out_ports(m);
+        // Monomorfizasyondan (ADR-0041) sonra generic parametreli kalan
+        // modül hiç örneklenmemiş şablondur (ADR-0111). Register yalnız
+        // modül gövdesinde bildirilir; bayrak her modülde yeniden kurulur.
+        self.in_template = !m.generics.is_empty();
         for &stmt in &m.body {
             self.check_stmt(stmt);
         }
@@ -107,7 +111,7 @@ impl TypeChecker<'_, '_> {
                 }
             }
         };
-        self.check_struct_reset(r, ty);
+        self.check_reset_value(r, ty);
         self.record_def_type(&r.name, ty);
     }
 

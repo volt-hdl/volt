@@ -365,8 +365,15 @@ fn reg_without_type_and_literal_init_e2012() {
 
 #[test]
 fn reg_without_type_infers_from_non_literal_init() {
-    let result = check("module M {\n    in  clk : clock\n    in  a : u8\n    out y : u8\n\n    reg r = a\n\n    on clk { r <= a }\n    y = r\n}\n");
+    // Tip literal olmayan reset değerinden çıkarılır (§6). ADR-0151 (#209):
+    // reset değeri derleme zamanı sabitidir; çıkarım literal olmayan bir
+    // sabitten (`const` adı) sınanır. Test önce bir port okuyordu
+    // (`reg r = a`): o biçim artık E2021, tipi yine u8 çıkarılır.
+    let result = check("const K : u8 = 3\nmodule M {\n    in  clk : clock\n    in  a : u8\n    out y : u8\n\n    reg r = K\n\n    on clk { r <= a }\n    y = r\n}\n");
     assert!(!result.has_errors(), "{:?}", result.error_codes());
+    assert_eq!(def_ty(&result, "r"), "u8");
+    let result = check("module M {\n    in  clk : clock\n    in  a : u8\n    out y : u8\n\n    reg r = a\n\n    on clk { r <= a }\n    y = r\n}\n");
+    assert_eq!(result.error_codes(), ["E2021"]);
     assert_eq!(def_ty(&result, "r"), "u8");
 }
 
