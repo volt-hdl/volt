@@ -77,6 +77,9 @@ pub enum Op {
     /// Parça seçiminin başlangıcı `x[a +: W]` (`true`) ya da `x[a -: W]`:
     /// işlenen başlangıçtır (#465, #475).
     PartBy(bool),
+    /// Kaydırma miktarı `x << a` ya da `x >> a`: işlenen miktardır, kaydırılan
+    /// `uN`, `iN` ya da `bits<N>` (#480).
+    ShiftBy(BinOp),
     Cast(Target),
     /// Tipli `let`: literal `K` Trit bağlamında (`let r : Trit = K`).
     LetTrit,
@@ -91,6 +94,7 @@ impl Op {
             Op::IndexBy => "x[a]".into(),
             Op::PartBy(true) => "x[a +: W]".into(),
             Op::PartBy(false) => "x[a -: W]".into(),
+            Op::ShiftBy(op) => format!("x {} a", op.sym()),
             Op::Cast(Target::Trit) => "a as Trit".into(),
             Op::Cast(Target::UInt) => "a as uN".into(),
             Op::Cast(Target::SInt1) => "a as i1".into(),
@@ -129,6 +133,7 @@ const A142_1: &str = "ADR-0142 §1, type-inference.md §3.4";
 const A142_4: &str = "ADR-0142 §4";
 const A146: &str = "ADR-0146, type-inference.md §3.5";
 const A147: &str = "ADR-0147, type-inference.md §3.5";
+const A149: &str = "ADR-0149, type-inference.md §3.3";
 const CAST: &str = "type-inference.md §3.6";
 
 /// Her tipin tanımsız işlemleri.
@@ -146,6 +151,8 @@ pub const UNDEFINED: &[Undefined] = &[
     row(Operand::SInt, Op::IndexBy, "E2003", A147),
     row(Operand::SInt, Op::PartBy(true), "E2003", A147),
     row(Operand::SInt, Op::PartBy(false), "E2003", A147),
+    row(Operand::SInt, Op::ShiftBy(BinOp::Shl), "E2003", A149),
+    row(Operand::SInt, Op::ShiftBy(BinOp::Shr), "E2003", A149),
     row(Operand::Trit, Op::Cast(Target::UInt), "E2009", CAST),
     row(Operand::Trit, Op::Cast(Target::SInt1), "E2009", CAST),
     row(Operand::Trit, Op::Cast(Target::Bool), "E2009", CAST),
@@ -265,6 +272,16 @@ fn selectable(g: &mut Gen, w: u32) -> Expr {
     g.pool.leaf(g.rng, t)
 }
 
+/// Kaydırılan değer: `w` bitlik `uN`, `iN` ya da `bits<w>` portu (#480).
+fn shiftable(g: &mut Gen, w: u32) -> Expr {
+    let t = match g.rng.range(0, 2) {
+        0 => PortTy::UInt(w),
+        1 => PortTy::SInt(w),
+        _ => PortTy::Bits(w),
+    };
+    g.pool.leaf(g.rng, t)
+}
+
 /// Satırın bir örneği; işlenenler üretecten, iç içelik 0–2.
 fn instance(g: &mut Gen, u: &Undefined) -> (Expr, Option<PortTy>) {
     let d = g.rng.range(0, 2);
@@ -302,6 +319,10 @@ fn instance(g: &mut Gen, u: &Undefined) -> (Expr, Option<PortTy>) {
             let x = selectable(g, w);
             let pw = g.rng.range(1, w);
             (Expr::Part(Box::new(x), Box::new(a), pw, up), None)
+        }
+        Op::ShiftBy(op) => {
+            let x = shiftable(g, w);
+            (Expr::bin(op, x, a), None)
         }
         Op::Cast(t) => {
             let n = if g.rng.chance(50) { 2 } else { w };

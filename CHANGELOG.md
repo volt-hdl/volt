@@ -72,6 +72,60 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `volt check` ile çalıştırıldı: 833 dosyanın 819'unda çıkış kodları,
   üretilen dosyalar ve tanı kodları aynıdır, 14 fark yeni dosyaların yeni
   E2003'leridir; kitabın 31 `volt` bloğu iki ikiliyle aynı sonucu verir.
+- **Davranış değişikliği.** Bir kaydırma miktarı işaretsiz olmalı: tipi
+  işaretli tamsayı (`iN`) olan bir miktar artık `error[E2003]: a shift
+  amount must be unsigned, found 'i3'` verir; yardımı miktarı aynı
+  genişlikte işaretsize açıkça çevirmeyi gösterir (#480; sessiz yanlış
+  düzeltmesi, ADR-0100; ADR-0149). 0.1.6 `x >> i` ve `x << i`'yi (i : `i3`)
+  tanısız derliyordu ve SystemVerilog kaydırma miktarını işaretsiz okuduğu
+  için i = -1 iken `x >> i` `x >> 7`, `x << i` `x << 7`, işaretli `s >> i`
+  `s >>> 7` oluyordu; i : `i4` = -1 için miktar 15'ti, `u8` sonuç 0 ve
+  işaretli sonuç işaret bitleri (#475'in düzeltmesinde `volt test` ile
+  Verilator'da ölçüldü). Aynı ret her kaydırmada geçerlidir: `<<` ve `>>`,
+  sol işlenen `uN`, `iN` ya da `bits<N>`; miktar port, `let`, register,
+  `const` (`const K : i8`), sonekli literal (`3i8`) ya da işaretli bir
+  ifade (`a + b`, `a - b`, `-a`, `t as i3`); kaydırma atamanın sağ
+  tarafında (`on`, `comb`), sol tarafın indeksinde, `const` bildiriminde,
+  fn gövdesinde ve kontratta. Kural değere değil tipe bakar: değeri hiç
+  negatif olmayan bir `iN` miktar da (`const K : i8 = 3` ile `x >> K`)
+  reddedilir. Kimi etkiler: kaydırma miktarı `iN` ya da işaretli bir ifade
+  olan tasarımlar; `examples/`, `tests/ui/pass` ve kitabın blokları böyle
+  bir miktar kullanmıyor. Ne yapmalı: miktarı açıkça aynı genişlikte
+  işaretsize çevirin: i : `i3` için `x >> (i as u3)`; i = -1 için bu yine
+  `x >> 7`'dir, ama kaynak bunu söyler (-1 as u3 = 7; genişlik kadar ya da
+  daha fazla kaydırma 0, işaretli `>>`'de işaret bitleri verir). 64 bitten
+  geniş bir miktar `u64`'e çevrilir. Ya da miktarı baştan `uN` tanımlayın.
+  Öteki miktar tipleri (`uN`, soneksiz literal) değişmez; Trit, `bits<N>`
+  ve `bool` miktar bugünkü tanısını (`shift amount must be numeric`) alır.
+  Ölçüm: main (8996ba9d) ile bu dalın ikilileri depodaki bütün `volt`
+  dosyalarında (gölgenin girdisi, `examples/` dahil 504 dosya;
+  `tests/ui/fail`'in 348'i; `tests/suggestions`, `tests/fuzz_regressions`,
+  `tests/quickfix`'in 109'u) ve kitabın 31 `volt` bloğunda `volt build
+  --single-file --emit=sva,sdc` ve `volt check` ile çalıştırıldı: 992
+  girdinin 976'sında çıkış kodları, üretilen dosyalar ve tanı kodları
+  aynıdır, 16 fark yeni dosyaların (on beş `tests/ui/fail`, bir
+  `tests/real_bugs`) yeni E2003'leridir.
+
+### Geliştirici notu — kaydırma miktarının kuralı tek fonksiyonda (#480, ADR-0149, 2026-11-29)
+
+- `crates/volt-hir/src/typeck/binop.rs` `synth_shift` miktarı yeni
+  `reject_shift_amount`'a sorar: sayısal olma kuralı (bugünkü tanı ve
+  iletisi) ve işaretli tamsayı kuralı (tip arenasının `is_signed`'ı,
+  ADR-0147'nin yüklemi) orada, bu sırayla; Trit sayısal olmadığı için
+  bugünkü tanısını alır. Yardımın genişliği miktarın doğal genişliğidir,
+  en çok 64. Reddedilen miktara W2013 ayrıca çıkmaz; kaydırmanın tipi sol
+  işlenenin tipi kalır.
+- Fark testi: ret tablosu (`reject::UNDEFINED`) yeni `Op::ShiftBy` ile
+  `iN: x << a` ve `iN: x >> a` satırlarını alır (E2003; kaydırılan `uN`,
+  `iN` ya da `bits<N>` portu); modelin `Unspecified("signed shift
+  amount")` okuması E2003 olur. Ret kipi (tohum 458, satır başına 8)
+  main'in ikilisiyle 16 işaretli miktar örneğini kabul eder (`diffs=16`),
+  bu dalınkiyle `diffs=0`.
+- Testler: `crates/volt-hir/tests/signed_shift_amount_tests.rs`,
+  `tests/ui/fail/345`–`360`, `tests/real_bugs/480_signed_shift_amount.volt`,
+  `crates/volt-driver/tests/signed_shift_amount_sim_tests.rs` (yardımın kodu
+  Verilator'da). Mevcut testlerin hiçbiri işaretli miktarı kabul edilen
+  girdi olarak kullanmıyordu; değişen mevcut test yok.
 
 ### Geliştirici notu — generic Trit sabitinin tipi tip denetiminden (#468, #471, ADR-0148, 2026-11-28)
 

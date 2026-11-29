@@ -64,6 +64,53 @@ fn the_table_has_the_signed_index_rows_of_adr_0147_with_e2003() {
     }
 }
 
+/// İşaretli kaydırma miktarı, E2003 (ADR-0149, #480): SV miktarı işaretsiz
+/// okur.
+#[test]
+fn the_table_has_the_signed_shift_amount_rows_of_adr_0149_with_e2003() {
+    for op in [Op::ShiftBy(BinOp::Shl), Op::ShiftBy(BinOp::Shr)] {
+        let row = UNDEFINED
+            .iter()
+            .find(|u| u.on == Operand::SInt && u.op == op)
+            .unwrap_or_else(|| panic!("iN {} yok", op.text()));
+        assert_eq!(row.code, "E2003", "{}", row.text());
+        assert!(row.source.starts_with("ADR-0149"), "{}", row.source);
+    }
+}
+
+/// Kaydırma miktarı satırlarının örneği `x << a` / `x >> a`'dır: işlenen
+/// miktardır, kaydırılan `uN`, `iN` ya da `bits<N>` portu; üçü de üretilir.
+#[test]
+fn the_shift_amount_rows_shift_a_port_by_the_operand() {
+    use volt_difftest::ast::Expr;
+    use volt_difftest::model::{Model, Ty};
+    let (cases, ports) = generate(458, 8);
+    let m = Model { ports: &ports };
+    let mut kinds = std::collections::BTreeSet::new();
+    for c in &cases {
+        let u = &UNDEFINED[c.row];
+        let Op::ShiftBy(op) = u.op else { continue };
+        let Expr::Bin(got, x, a) = &c.expr else {
+            panic!("{}: {}", u.text(), c.line(0))
+        };
+        assert_eq!(*got, op, "{}", c.line(0));
+        assert!(matches!(**x, Expr::Port(_)), "{}", c.line(0));
+        let tx = m.synth(x).map(|t| t.ty);
+        match tx {
+            Ok(Ty::Int { signed, .. }) => kinds.insert(if signed { "iN" } else { "uN" }),
+            Ok(Ty::Bits(_)) => kinds.insert("bits"),
+            other => panic!("{}: {other:?}", c.line(0)),
+        };
+        let ta = m.synth(a).map(|t| t.ty);
+        assert!(
+            matches!(ta, Ok(Ty::Int { signed: true, .. })),
+            "{}: {ta:?}",
+            c.line(0)
+        );
+    }
+    assert_eq!(kinds.len(), 3, "{kinds:?}");
+}
+
 /// Satırların metni: tip ve işlem; her satır ayrı.
 #[test]
 fn every_row_has_its_own_text() {
@@ -79,6 +126,8 @@ fn every_row_has_its_own_text() {
         "iN: x[a]",
         "iN: x[a +: W]",
         "iN: x[a -: W]",
+        "iN: x << a",
+        "iN: x >> a",
         "Trit: a as i1",
         "Trit: a as bits<N>",
         "uN: a as Trit",

@@ -577,9 +577,8 @@ impl Model<'_> {
                 Ty::Int {
                     signed: false, hi, ..
                 } => mask(hi),
-                Ty::Int { signed: true, .. } => {
-                    return Err(Reject::Unspecified("signed shift amount"))
-                }
+                // ADR-0149: miktar işaretsiz olmalı, E2003 (#480).
+                Ty::Int { signed: true, .. } => return Err(Reject::Invalid("E2003")),
                 Ty::Bits(_) => return Err(Reject::Unspecified("bits<N> shift amount")),
                 // §3.3 "miktar sayısal olmalı": Trit'in sayısal olup olmadığını
                 // söylemez.
