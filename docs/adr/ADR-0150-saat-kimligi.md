@@ -1,6 +1,6 @@
 # ADR-0150: Saat Kimliği — CDC'de ve Reset Paylaşımında Saat Alandır, Örneğin Saat Çıkışı Kendi Alanını Açar, R6'da Saat Ağdır
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-11-29
 > İlgili: ADR-0047 (§4 madde 4'ün "bağlanmamış sembolik alan `Error`" kuralı giriş tarafında değişmez; bir örneğin saat çıkışında bu ADR'nin Karar 2'si geçer: onayda ADR-0047'nin statüsü bu bölüm için ADR-0150'yi adlandırır), ADR-0065 (R5/R5' karar metnindeki "alan" uygulanır; Aşama 2 uygulama notlarının "İki saat alanı" satırı R5/R5' için Karar 3'le değişir: onayda ADR-0065'in statüsü bu satır için ADR-0150'yi adlandırır; R1 ve R6 değişmez), ADR-0137 (örnek saatinin alanı K8'in sonucundan okunur, "bir reset'i hangi saatler örnekliyor" tek fonksiyonda), ADR-0100 (sessiz yanlış düzeltmesi önce kabul edileni reddedebilir; yeni kod yok, v0.1.8), ADR-0125 (help metni son hanede değişebilir), ADR-0099 (her öneri gidiş-dönüş yapar: örnek saatli paylaşımda makine önerisi yok; kullanıcı metninde ADR ve spec yolu yok), ADR-0113 (tohumlanmış hata türü `cdc.leak-derived-clock`), ADR-0117 (gerçek hata derlemi: `208_…`, `79_…`), ADR-0002 (alan saati ve reset'i birlikte tanımlar)
 > Issue: #208, #79
 > Tarih: 2026-11-29

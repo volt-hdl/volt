@@ -1,6 +1,6 @@
 # ADR-0047: Extern Modül Sınırında Domain Anotasyonu — Sembolik Saat Alanları
 
-> Statü: Kısmen yerini aldı: ADR-0114 — §3 tablosundaki "Clock portu yok | Timeless" satırı: gövdesi görünmeyen saatsiz extern'in anotasyonsuz çıkışı örnek sitesinde saat dışı bütün girişlerinin alanını taşır (en kötü durum); sembolik alanlar ve saatli extern değişmedi
+> Statü: Kısmen yerini aldı: ADR-0114 — §3 tablosundaki "Clock portu yok | Timeless" satırı: gövdesi görünmeyen saatsiz extern'in anotasyonsuz çıkışı örnek sitesinde saat dışı bütün girişlerinin alanını taşır (en kötü durum); sembolik alanlar ve saatli extern değişmedi; Kısmen yerini aldı: ADR-0150 — §4 madde 4 bir örneğin saat çıkışı için: açıklamasız ya da bağlanmamış sembolik alanlı saat çıkışı örnek başına yeni bir alan açar; giriş tarafı değişmez
 > İlgili: ADR-0071 (extern SV eşlemesi), ADR-0076 (extern kaynakları), ADR-0150 (saat kimliği: bir örneğin açıklamasız ya da bağlanmamış sembolik alanlı saat çıkışı §4 madde 4'teki `Error` yerine örnek başına yeni bir alan açar; giriş tarafı değişmez).
 > Tarih: 2026-09-14
 > Etkilenen: domain-inference.md K8a/§5/§8, name-resolution.md §2

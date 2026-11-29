@@ -3,7 +3,7 @@
 > STATÜ: BAĞLAYICI — Volt'un temel değer önerisi
 > İlgili: `type-inference.md`, UX Anayasası
 > Aşama: F2c
-> Karar kayıtları: ADR-0002 (`@Domain` anotasyonu ve birleşik domain §1), ADR-0020 (`trust_level` dördüncü boyut, K11), ADR-0114 (modül özeti, K8b)
+> Karar kayıtları: ADR-0002 (`@Domain` anotasyonu ve birleşik domain §1), ADR-0020 (`trust_level` dördüncü boyut, K11), ADR-0114 (modül özeti, K8b), ADR-0150 (saat kimliği, K8c)
 
 ---
 
@@ -396,6 +396,14 @@ fn check_instance_domains(&mut self, inst: &InstanceDecl) {
             mapping.insert(port.domain_id, actual);
         }
     }
+    // 1a. Bağlamadan alan almayan saat çıkışı (K8c): açıklamasız ya da
+    //     bağlanmamış sembolik alanlı çıkış (örnek, anahtar) başına yeni
+    //     bir alan açar (`p.c0`).
+    for out in module.clock_outputs() {
+        if !mapping.contains_key(&out.domain_id) && !out.is_declared_domain() {
+            mapping.insert(out.domain_id, self.new_domain(inst, out));
+        }
+    }
 
     // 2. Diğer portları bu haritaya göre kontrol et
     for binding in &inst.bindings {
@@ -487,7 +495,9 @@ pix_q = f.rd_data         // f.rd_data @Dst = PixDomain (K8 haritası)
   denetimleri kaskad E3001 üretmez. Bu kural sıradan modüller için de
   geçerlidir (iki clock portu aynı `@Alan`ı taşıyorsa).
 - Bağlanmamış sembolik alan (`wr_clk` bağlanmadı) `Error`'dur:
-  denetlenemez, yanlış pozitif de üretmez.
+  denetlenemez, yanlış pozitif de üretmez. Bu giriş tarafı içindir: bir
+  saat ÇIKIŞININ sembolik alanını hiçbir bağlama vermez; o çıkış K8c'ye
+  göre yeni bir alan açar.
 
 #### K8b — Modül Özeti: Örnek Sınırında Kombinasyonel Bağımlılık (ADR-0114)
 
@@ -585,6 +595,57 @@ module CdcBridge {
 
 Güven seviyesi (K11) özeti kullanmaz: örnekleme kuralı (sınıflandırılmış
 girişlerin en yükseği) tutucu olarak kalır.
+
+#### K8c — Örneğin Saat Çıkışı ve Saat Kimliği (ADR-0150)
+
+Bir örneğin saat çıkışı (PLL, saat tamponu; `extern` ya da Volt modülü)
+alanını hiçbir saat bağlamasından almaz. Açıklaması yoksa
+(`out c0 : clock`) ya da hiçbir giriş saatinin bağlamadığı sembolik bir
+alansa (`out c1 : clock @Out1`), K8 adım 1'de (örnek, anahtar) başına
+**yeni bir saat alanı** açılır: görünen adı `örnek.port` (`p.c0`), kenarı
+K2'deki gibi posedge. Aynı sembolik adı taşıyan çıkışlar ve veri portları
+o alanı paylaşır (bir anotasyon örnekte tek saattir, E3014'ün kuralı).
+Giriş saatinin adıyla (`out o : clock @refclk`, saat tamponu) ya da
+bildirilmiş bir alanla (`out c0 : clock @Fast`) açıklanmış çıkış bugünkü
+gibi o alandadır.
+
+```volt
+extern module Pll2 {
+    in  refclk : clock
+    out c0     : clock          // her örnekte yeni alan: p.c0
+    out c1     : clock @Out1    // bağlanmamış sembolik: yeni alan p.c1
+}
+let p  = Pll2 { refclk: osc }
+let a0 = A { clk: p.c0, d: x }  // ← E3001: x @Osc, a0.d @p.c0 (K6)
+let q  = Pll2 { refclk: osc }   // q.c0 p.c0'dan ayrı bir saattir
+```
+
+Aynı PLL'in iki çıkışı ilişkisiz saat sayılır; aralarındaki yol da bir
+senkronizör ister. `sync()` bir örnek çıkışı saatini adlandıramaz
+(`sync(x, p.c0)` desteklenmez): kesişme, saat portu o çıkışa bağlı bir
+alt modülde yazılır. PLL saatini üst modülden saat çıkışı olarak vermek
+(`cout = p.c0`) çıkışa bildirilmiş bir alan ister (`out c0 : clock @Fast`
+ve `out cout : clock @Fast`); bildirilmiş alan kullanıcının "aynı saat"
+beyanıdır.
+
+**Saat kimliği.** "Bir saat" denetime göre şudur:
+
+| Denetim | Saat kimliği |
+|---|---|
+| CDC (K5-K9, E3001) | alan |
+| Reset paylaşımı (ADR-0065 R5/R5': E3003, W3010) | alan |
+| Reset yakınsaması (ADR-0065 R6: E3003) | ağ (saat portu ya da örnek çıkışı) |
+| Çok saat kipi (K2/K3: E3010) | port |
+
+Reset paylaşımında bir otomatik reset portunu örnekleyen saatler: ham
+reset portuyla beslenmeyen, reset'li ve flop sürebilen saat portları
+(yalnız atanan, `cout = p.c0`, saat çıkış portu sayılmaz) ve otomatik
+reset'li bir çocuk saat portuna bağlanan örnek çıkışı saatleri (reset'i
+çocuğun o saatinin reset'idir). Aynı alandaki ikinci saat ayrı sayılmaz:
+`in c1 : clock @c0` ile c0 ve c1 tek saattir. Modül bir örnek çıkışı
+saatine reset senkronize edemez; o saatle çalışan çocuk ham reset portunu
+alır ve senkronizörü kendi saatinde ekler. Yakınsamada (R6) iki ağ, aynı
+alanda olsalar da iki ayrı senkronizör zinciridir.
 
 ### K9 — `sync()` Köprüsü
 
