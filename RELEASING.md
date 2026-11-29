@@ -86,7 +86,24 @@ no longer comes from `main` ([Which branch a patch release comes
 from](#which-branch-a-patch-release-comes-from)).
 
 A fix of a silent wrong result does not wait for other fixes: it calls
-for a patch release of its own (ADR-0100 §4).
+for a patch release of its own (ADR-0100 §4), within the limit of
+[Scope](#scope).
+
+## Scope
+
+The milestone of a release is its scope (maintainer's decision,
+2026-11-28):
+
+- The release leaves when the work in its milestone is done.
+- Other open work is not put into the milestone. It is tracked with the
+  `silent-wrong` label and the triage document.
+- A milestone stays small: one family of related issues, two to four of
+  them.
+- A fix of a silent wrong result that is ready waits at most three days
+  for the rest of its milestone. Then the rest moves to the next
+  milestone, and the release leaves.
+- A new silent wrong result of high impact calls for a release in the
+  middle of a milestone (ADR-0100 §4).
 
 ## Before release day
 
@@ -261,6 +278,13 @@ These pages show the version and output of `volt`:
 | `book/src/tour/new-check-build.md` | "recorded with Volt 0.1.3", the `// Version:` line of the generated SV |
 | `book/src/limitations.md` | "Known bugs": the entries of the bugs 0.1.3 fixes leave; every open bug a user of 0.1.3 can hit has an entry, with its issue and a workaround; the two list headings say "These open bugs of Volt 0.1.3" |
 
+The open bugs for "Known bugs" come from the open issues with the
+`silent-wrong` label, the open bugs of the later milestones and of no
+milestone, and the triage document ([Scope](#scope)). Silent wrong
+results and suspected ones go in the list "Wrong results without a
+diagnostic", the others in "Errors, false warnings and failures"; the
+"Known issues" section of the release notes says the same.
+
 Output in the book comes from a real run on the system the page names,
 never typed by hand (AGENTS.md, "Book writing rules"). Build `volt` from
 the commit of step 1a and record each output block again with it:
@@ -327,6 +351,10 @@ git push -u origin chore/release-0.1.3
 gh pr create --title "chore(release): Volt 0.1.3" --body-file (Join-Path $env:TEMP 'release-0.1.3-pr.md')
 gh pr checks --watch
 ```
+
+An agent waits at most 60 minutes in each wait command, here and in 1f,
+and reports what did not arrive when the time runs out (AGENTS.md,
+"Waiting for CI").
 
 The maintainer merges the pull request when CI is green.
 
