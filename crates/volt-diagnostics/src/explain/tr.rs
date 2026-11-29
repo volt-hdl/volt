@@ -1340,6 +1340,7 @@ p = d == -1048576",
             "domain Sys { clock = posedge, reset = sync active_high }\ndomain Pix { clock = posedge, reset = sync active_high }\nmodule Video {\n    in sys_clk : clock @Sys    // ⚠ W3010: 'rst' hem 'sys_clk' hem 'pix_clk' tarafından örnekleniyor\n    in pix_clk : clock @Pix\n}",
             "module Video {\n    in sys_clk : clock @Sys\n    in pix_clk : clock @Pix\n    in rst : reset(sync, active_high)   // ✓ saat başına bir bırakma senkronizörü\n}",
         )
+        .with_note("Saatler alana göre sayılır: aynı alandaki iki saat portu ('in c1 : clock @c0' ya da ikisi de '@Core') tek saattir; yalnız atanan bir saat çıkış portu hiçbir şeyi sıfırlamaz. Bir örnek çıkışının saati (bir PLL'in 'p.c0'ı) da sayılır; bu modül ona reset senkronize edemez: reset'i burada ham port olarak bildirin ve 'p.c0' saatiyle çalışan çocuğun ham reset portuna bağlayın; çocuk onu kendi saatinde senkronlar.")
         .with_docs(&["https://volthdl.org/tour/cdc-error.html"]),
         W3011 => Explanation::new(
             "Modülün register'ları senkronize kopyayı kullanırken ham reset bir extern modüle gidiyor",

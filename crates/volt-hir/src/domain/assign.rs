@@ -269,6 +269,14 @@ impl Inferencer<'_> {
         })
     }
 
+    /// İfade bir saat mi (ADR-0150: saatten saate atamanın help'i).
+    fn is_clock_value(&self, e: Idx<Expr>) -> bool {
+        self.tyck
+            .expr_types
+            .get(&e)
+            .is_some_and(|&t| matches!(self.tyck.types.ty(t), Ty::Clock))
+    }
+
     /// Kaynakta okunan, saatsiz hedefli bir örnek çıkışı alanını nereden
     /// alıyor (K8b): E3001 notu. Kaynağın alanını taşıyan ilk okuma.
     fn clockless_origin_note(&self, src: DomainId) -> Option<String> {
@@ -425,20 +433,34 @@ impl Inferencer<'_> {
         };
         let fix = self.sync_fix(src_span, d);
         let dst_label = dst_name.clone().unwrap_or_else(|| "dest".to_string());
-        let help = match (&fix, self.stmt_anchor) {
-            (Some((call, _)), None) => lstr!(
+        // ADR-0150: bir saat bir saate atanıyor ve biri örnek saati → alan
+        // bildirimi; hedef örnek saati → alt modülde sync() ya da alan.
+        // Saatin hedefi bir ad (`cout = p.c0`): adı hedefin span'inden.
+        let dst_port = self
+            .use_def(dst_span)
+            .map(|def| self.res.defs[def.0 as usize].name.clone());
+        let clock_help = match (self.fix_src, dst_port) {
+            (Some(e), Some(dst)) if self.is_clock_value(e) => self.clock_output_help(d, s, &dst),
+            _ => None,
+        };
+        let clock_to_clock = clock_help.is_some();
+        // Örnek saatinin bu modülde saat portu yoktur: `sync_fix` orada yok.
+        let special = clock_help.or_else(|| self.instance_clock_help(d));
+        let help = match (special, &fix, self.stmt_anchor) {
+            (Some(h), _, _) => h,
+            (None, Some((call, _)), None) => lstr!(
                 en: "synchronize into the {dst_label} domain: {call}";
                 tr: "{dst_label} alanına senkronize edin: {call}"
             ),
-            (Some((line, _)), Some(_)) => lstr!(
+            (None, Some((line, _)), Some(_)) => lstr!(
                 en: "sync() is written at module level: add '{line}' above this block and read the synchronized name here";
                 tr: "sync() modül düzeyinde yazılır: bu bloğun üstüne '{line}' ekleyin ve burada senkronize adı okuyun"
             ),
-            (None, None) => lstr!(
+            (None, None, None) => lstr!(
                 en: "synchronize into the target domain with sync(): dest = sync(src, <clock of {dst_label}>)";
                 tr: "sync() ile hedef alana senkronize edin: hedef = sync(kaynak, <{dst_label} saati>)"
             ),
-            (None, Some(_)) => lstr!(
+            (None, None, Some(_)) => lstr!(
                 en: "synchronize at module level, outside this block: let s = sync(<signal>, <clock of {dst_label}>), then read s here";
                 tr: "bu bloğun dışında, modül düzeyinde senkronize edin: let s = sync(<sinyal>, <{dst_label} saati>), sonra burada s'yi okuyun"
             ),
@@ -452,23 +474,38 @@ impl Inferencer<'_> {
             LabeledSpan::primary(dst_span, self.display(d)),
             help,
         )
-        .with_secondary(src_span, self.display(s))
-        .with_note(
-            NoteKind::Reason,
-            lstr!(
-                en: "the destination register may sample the source signal \
-                     during an unstable window (metastability)";
-                tr: "hedef register kaynak sinyali kararsız anda \
-                     yakalayabilir (metastabilite)"
-            ),
-        )
-        .with_note(
-            NoteKind::Note,
-            lstr!(
-                en: "for multi-bit data, AsyncFifo may be safer";
-                tr: "çok bitli veri için AsyncFifo daha güvenli olabilir"
-            ),
-        );
+        .with_secondary(src_span, self.display(s));
+        diag = if clock_to_clock {
+            // Saat veri değildir: metastabilite ve AsyncFifo notları yerine
+            // iki adın iki alan sayıldığı söylenir (ADR-0150).
+            diag.with_note(
+                NoteKind::Reason,
+                lstr!(
+                    en: "the clock port and the clock assigned to it are in different domains, so \
+                         the two names would be checked as two unrelated clocks; a clock carries no \
+                         data to synchronize";
+                    tr: "saat portu ile ona atanan saat farklı alanlarda; iki ad iki ilişkisiz \
+                         saat olarak denetlenirdi; saat, senkronize edilecek bir veri taşımaz"
+                ),
+            )
+        } else {
+            diag.with_note(
+                NoteKind::Reason,
+                lstr!(
+                    en: "the destination register may sample the source signal \
+                         during an unstable window (metastability)";
+                    tr: "hedef register kaynak sinyali kararsız anda \
+                         yakalayabilir (metastabilite)"
+                ),
+            )
+            .with_note(
+                NoteKind::Note,
+                lstr!(
+                    en: "for multi-bit data, AsyncFifo may be safer";
+                    tr: "çok bitli veri için AsyncFifo daha güvenli olabilir"
+                ),
+            )
+        };
         if let Some(note) = self.clockless_origin_note(s) {
             diag = diag.with_note(NoteKind::Note, note);
         }

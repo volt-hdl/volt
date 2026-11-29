@@ -1,29 +1,28 @@
 //! Tek otomatik reset portunun birden çok saatte paylaşımı (ADR-0065):
 //! R5 (async, E3003), R5' (sync, W3010) ve birim kökünde senkron
-//! bırakma varsayımı (R1, W3009).
+//! bırakma varsayımı (R1, W3009). Saat kimliği alandır; örnek çıkışı
+//! saatleri sayılır, yalnız atanan saat çıkış portu sayılmaz (ADR-0150,
+//! `facts::reset_samplers`).
 
 use volt_ast::{ModuleDecl, ResetSpec, ResetSync};
 use volt_diagnostics::{
     lstr, Applicability, Diagnostic, ErrorCode, LabeledSpan, NoteKind, Suggestion,
 };
 
-use super::facts::{auto_port_name, spec_text, ClockFact, ModuleFacts};
+use super::facts::{auto_port_name, reset_samplers, spec_text, ClockFact, ModuleFacts, Sampler};
 use super::Rdc;
 
 impl Rdc<'_> {
-    /// Otomatik port adına göre gruplanan, kullanılan ve ham portla
-    /// beslenmeyen saatler; iki ya da daha çok saatli grup paylaşımdır.
-    /// E3003 üretildiyse `true` (kök uyarısı gereksizleşir).
+    /// Otomatik port adına göre gruplanan, reset örnekleyen saatler
+    /// (`reset_samplers`: alan başına bir üye); iki ya da daha çok saatli
+    /// grup paylaşımdır. E3003 üretildiyse `true` (kök uyarısı
+    /// gereksizleşir).
     pub(super) fn check_shared_ports(&mut self, m: usize, feeds: &[Option<usize>]) -> bool {
         let facts = self.facts;
         let module = &facts.modules[m];
-        let mut groups: Vec<(&'static str, Vec<&ClockFact>)> = Vec::new();
-        for (clock, fed) in module.clocks.iter().zip(feeds) {
-            let Some(spec) = clock.reset else { continue };
-            if fed.is_some() || !clock.used {
-                continue;
-            }
-            let name = auto_port_name(spec);
+        let mut groups: Vec<(&'static str, Vec<Sampler>)> = Vec::new();
+        for clock in reset_samplers(facts, m, feeds) {
+            let name = auto_port_name(clock.reset);
             match groups.iter_mut().find(|(n, _)| *n == name) {
                 Some((_, members)) => members.push(clock),
                 None => groups.push((name, vec![clock])),
@@ -31,14 +30,11 @@ impl Rdc<'_> {
         }
         let mut error = false;
         for (port, members) in groups.iter().filter(|(_, g)| g.len() > 1) {
-            let async_member = members
-                .iter()
-                .find(|c| c.reset.is_some_and(|s| s.sync == ResetSync::Async));
+            let async_member = members.iter().find(|c| c.reset.sync == ResetSync::Async);
             match async_member {
                 Some(first) => {
                     error = true;
-                    let spec = first.reset.unwrap_or(super::facts::DEFAULT_RESET);
-                    self.err_shared_async(module.decl, port, spec, members);
+                    self.err_shared_async(module.decl, port, first.reset, members);
                 }
                 None => self.warn_shared_sync(module.decl, port, members),
             }
@@ -68,24 +64,26 @@ impl Rdc<'_> {
         decl: &ModuleDecl,
         port: &str,
         spec: ResetSpec,
-        members: &[&ClockFact],
+        members: &[Sampler],
     ) {
         let names = quoted(members);
         let n = members.len();
-        let first = members[0];
+        let first = &members[0];
+        let (help, fix) = shared_fix(decl, port, spec, members);
         let mut diag = Diagnostic::error(
             ErrorCode::E3003,
             lstr!(en: "asynchronous reset '{port}' is shared by {n} clock domains without synchronization";
                   tr: "'{port}' asenkron reset'i {n} saat alanınca senkronizasyonsuz paylaşılıyor"),
             LabeledSpan::primary(
-                first.port.name.span,
+                first.span,
                 lstr!(en: "'{port}' can be released synchronously to at most one of {names}";
                       tr: "'{port}' en fazla birine senkron bırakılabilir: {names}"),
             ),
-            raw_port_help(port, spec),
+            help,
         );
-        // suggestion: e3003_shared_async_reset
-        diag = diag.with_suggestion(raw_port_fix(decl, port, spec));
+        if let Some(fix) = fix {
+            diag = diag.with_suggestion(fix);
+        }
         diag = with_reset_labels(diag, port, members);
         diag = diag.with_note(
             NoteKind::Reason,
@@ -100,23 +98,25 @@ impl Rdc<'_> {
     }
 
     /// W3010 (R5') — senkron reset paylaşımı; modül başına port başına bir kez.
-    fn warn_shared_sync(&mut self, decl: &ModuleDecl, port: &str, members: &[&ClockFact]) {
+    fn warn_shared_sync(&mut self, decl: &ModuleDecl, port: &str, members: &[Sampler]) {
         let names = quoted(members);
-        let first = members[0];
-        let spec = first.reset.unwrap_or(super::facts::DEFAULT_RESET);
+        let first = &members[0];
+        let spec = first.reset;
+        let (help, fix) = shared_fix(decl, port, spec, members);
         let mut diag = Diagnostic::warning(
             ErrorCode::W3010,
             lstr!(en: "reset '{port}' is shared by {} clocks ({names}), so it cannot be released in step with all of them", members.len();
                   tr: "'{port}' reset'i {} saat tarafından paylaşılıyor ({names}); bırakması hepsiyle aynı adımda olamaz", members.len()),
             LabeledSpan::primary(
-                first.port.name.span,
+                first.span,
                 lstr!(en: "'{port}' is released synchronously to at most one of {names}";
                       tr: "'{port}' en fazla birine senkron bırakılır: {names}"),
             ),
-            raw_port_help(port, spec),
+            help,
         );
-        // suggestion: w3010_shared_sync_reset
-        diag = diag.with_suggestion(raw_port_fix(decl, port, spec));
+        if let Some(fix) = fix {
+            diag = diag.with_suggestion(fix);
+        }
         diag = with_reset_labels(diag, port, members);
         diag = diag.with_note(
             NoteKind::Reason,
@@ -173,6 +173,39 @@ fn raw_port_help(port: &str, spec: ResetSpec) -> String {
                senkronizörü ekler:\n    in {port} : {decl}")
 }
 
+/// E3003/W3010 help'i ve önerisi. Paylaşan saatlerden biri bir örneğin
+/// saat çıkışıysa (`p.c0`, ADR-0150) bu modül o saate reset senkronizörü
+/// koyamaz: ham port önerisi uygulanınca o saatle çalışan çocuğun otomatik
+/// reset'i bağlanamaz (E4011). O zaman öneri yoktur; help ham reset'i o
+/// saatle çalışan çocuğa da verir, senkronizörü çocuk kendi saatinde
+/// ekler.
+fn shared_fix(
+    decl: &ModuleDecl,
+    port: &str,
+    spec: ResetSpec,
+    members: &[Sampler],
+) -> (String, Option<Suggestion>) {
+    let Some((clk, inst)) = members.iter().find_map(|m| m.child.map(|c| (m.name, c))) else {
+        // suggestion: e3003_shared_async_reset, w3010_shared_sync_reset
+        let fix = raw_port_fix(decl, port, spec);
+        return (raw_port_help(port, spec), Some(fix));
+    };
+    let kind = spec_text(spec);
+    let help = lstr!(
+        en: "'{clk}' is the clock of an instance output, so this module cannot add a reset \
+             synchronizer for it: declare the reset as a raw input port here (in {port} : {kind}), \
+             give the child clocked by '{clk}' (instance '{inst}') a raw reset port of the same \
+             kind and bind it ({port}: {port}); that child adds the synchronizer on its own clock \
+             (one such child per clock)";
+        tr: "'{clk}' bir örnek çıkışının saatidir, bu modül ona reset senkronizörü ekleyemez: \
+             reset'i burada ham giriş portu olarak bildirin (in {port} : {kind}), '{clk}' saatiyle \
+             çalışan çocuğa ('{inst}' örneği) aynı türde bir ham reset portu verip bağlayın \
+             ({port}: {port}); senkronizörü o çocuk kendi saatinde ekler (her saat için bir \
+             böyle çocuk)"
+    );
+    (help, None)
+}
+
 /// Ham reset portunu modülün ilk portunun üstüne ekleyen öneri
 /// (E3003/W3010/W3009). Port adı otomatik portun adıdır: modülün
 /// örnekleri bağlantıyı aynı adla yapar.
@@ -187,26 +220,25 @@ fn raw_port_fix(module: &ModuleDecl, port: &str, spec: ResetSpec) -> Suggestion 
 }
 
 /// Reset alanı etiketleri (aynı alan iki saatte ise tek etiket) ve
-/// ikinci saatlerin port etiketleri.
-fn with_reset_labels(mut diag: Diagnostic, port: &str, members: &[&ClockFact]) -> Diagnostic {
+/// ikinci saatlerin etiketleri (saat portu ya da örnek çıkışı bağlaması).
+fn with_reset_labels(mut diag: Diagnostic, port: &str, members: &[Sampler]) -> Diagnostic {
     let mut seen = Vec::new();
     for (i, clock) in members.iter().enumerate() {
-        // Örtük alanın (K2) reset'i yazılmamıştır: etiket port adına düşer.
-        let implicit = clock.reset_span == clock.port.name.span;
-        if !implicit && !seen.contains(&clock.reset_span) {
-            seen.push(clock.reset_span);
-            let label = match (i, clock.reset.map(|s| s.sync)) {
-                (0, Some(ResetSync::Async)) => {
+        // Örtük alanın (K2) reset'i yazılmamıştır: etiket saate düşer.
+        if let Some(span) = clock.reset_label.filter(|s| !seen.contains(s)) {
+            seen.push(span);
+            let label = match (i, clock.reset.sync) {
+                (0, ResetSync::Async) => {
                     lstr!(en: "asynchronous reset → port '{port}'"; tr: "asenkron reset → '{port}' portu")
                 }
                 (0, _) => lstr!(en: "reset → port '{port}'"; tr: "reset → '{port}' portu"),
                 _ => lstr!(en: "same port '{port}'"; tr: "aynı '{port}' portu"),
             };
-            diag = diag.with_secondary(clock.reset_span, label);
+            diag = diag.with_secondary(span, label);
         }
         if i > 0 {
             diag = diag.with_secondary(
-                clock.port.name.span,
+                clock.span,
                 lstr!(en: "also reset by '{port}'"; tr: "bu saat de '{port}' ile sıfırlanıyor"),
             );
         }
@@ -214,10 +246,10 @@ fn with_reset_labels(mut diag: Diagnostic, port: &str, members: &[&ClockFact]) -
     diag
 }
 
-fn quoted(members: &[&ClockFact]) -> String {
+fn quoted(members: &[Sampler]) -> String {
     members
         .iter()
-        .map(|c| format!("'{}'", c.port.name.text))
+        .map(|c| format!("'{}'", c.name))
         .collect::<Vec<_>>()
         .join(", ")
 }

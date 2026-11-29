@@ -41,7 +41,6 @@ workaround of each.
 - [#490](https://github.com/volt-hdl/volt/issues/490): an unsigned constant expression whose value goes below zero (`K - 4` with `const K : u8 = 3`) is written as the 32-bit -1 in a shift amount, which SystemVerilog reads as 2^32 - 1, while the type checker reads 511; on a value wider than 511 bits the shift then gives another result (measured with `volt test`).
 - [#372](https://github.com/volt-hdl/volt/issues/372): when the source of a `sync()` is an instance output or is reached through more than 8 `let`s, the constraint files leave the path into the synchronizer untimed (`set_false_path`).
 - [#421](https://github.com/volt-hdl/volt/issues/421): a signal annotated with a clock port name (`@a_clk`) loses its source clock in the constraint files, and a `sync()` of such a port gets no capture register.
-- [#208](https://github.com/volt-hdl/volt/issues/208): nothing clocked by a clock output of an `extern module` (a PLL, a clock buffer) is checked for clock-domain crossings.
 - [#209](https://github.com/volt-hdl/volt/issues/209): a register's reset value can be a signal, and it skips the clock-domain and trust checks.
 - [#217](https://github.com/volt-hdl/volt/issues/217): `E5010` is missed when values of different delays meet in a `comb` block.
 - [#219](https://github.com/volt-hdl/volt/issues/219): a timing constraint on a register `slow` also applies to a register named `slow_reg…`.
@@ -72,7 +71,6 @@ bugs of this kind, each with its workaround.
 - [#422](https://github.com/volt-hdl/volt/issues/422): a constant written with `as` is checked with its uncut value (a false `W2013` for `x << (9 as u3)`, a false `E2006` for an index `const K : u32 = 5 as u2`, and for `x[K as u3]` with `const K : i8 = -1`, the code that the help of `E2003` gives for a signed index), and a width constant that uses `clog2` or `~` stops `volt build` with an `E2005` that calls it not constant; write the value itself (`1`, `4`).
 - [#442](https://github.com/volt-hdl/volt/issues/442): `prev()` of a named constant (`invariant: prev(M) == 9`) passes `volt check`, but `volt test` and `volt verify` stop with a Verilator syntax error, because the helper register is named after the constant's value (`past_8'd9_1`); write the constant without `prev()` (`invariant: M == 9`): the earlier value of a constant is the constant.
 - [#443](https://github.com/volt-hdl/volt/issues/443): when an array register is assigned from a packed port or wire, or assigned to one, as a whole (`r <= arr`, `all = r`), `volt check` and `volt build` pass, but Verilator rejects the generated SystemVerilog (`SEL is not an unpacked array`, `CASTSIZE`); assign the elements one by one (`r[0] <= arr[0]`, …; `all[0] = r[0]`, …), for example `on clk { for i in 0..4 { r[i] <= arr[i] } }` and `for i in 0..4 { all[i] = r[i] }`.
-- [#79](https://github.com/volt-hdl/volt/issues/79): two clock ports of one domain (`in c1 : clock @c0`) get a false `W3010` ("reset 'rst' is shared by 2 clocks"); the warning can be ignored there, and its suggestion, a raw reset port, adds synchronizers the design does not need.
 - [#124](https://github.com/volt-hdl/volt/issues/124): a variable part-select whose start always folds to a constant out of range (`s[(p | 31) +: 20]` on a 20-bit `s`) compiles, and `volt test` stops with Verilator's `SELRANGE` warning; such a select reads nothing inside the value, so remove it or write the start you mean.
 - [#251](https://github.com/volt-hdl/volt/issues/251): two generic modules with the same name in two packages get a misleading `E1001` ("undefined name: 'M_8'") instead of `E1003`; give one of them another name.
 - [#390](https://github.com/volt-hdl/volt/issues/390): a chain of constants in which each one names the one before twice (`const A2 : u64 = A1 + A1`) takes time that doubles with each link, so `volt check`, `volt build` and the editor stop responding on a short file; name the earlier constant once (`const A2 : u64 = 2 * A1`).
@@ -181,13 +179,6 @@ or write a constant that does not go below zero. Tracked in
 `bits<B>` port is 256 bits wide) and the hardware sees 0. Make sure every
 constant computed from other constants fits its declared type. Tracked
 in [issue #214](https://github.com/volt-hdl/volt/issues/214).
-
-**The clock outputs of an `extern` module have no clock domain.** With a
-PLL or a clock buffer declared as an `extern module` with
-`out c0 : clock`, nothing clocked by `c0` is checked: a crossing between
-the input clock and an output clock gets no `E3001`. Synchronize every
-value between these clocks yourself with `sync()` or an `AsyncFifo`.
-Tracked in [issue #208](https://github.com/volt-hdl/volt/issues/208).
 
 **A register's reset value can be a signal, and it is not checked.**
 `reg r : u8 = a` loads `a` at reset without the clock-domain check

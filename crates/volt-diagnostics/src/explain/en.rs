@@ -1340,6 +1340,7 @@ p = d == -1048576",
             "domain Sys { clock = posedge, reset = sync active_high }\ndomain Pix { clock = posedge, reset = sync active_high }\nmodule Video {\n    in sys_clk : clock @Sys    // ⚠ W3010: 'rst' sampled by 'sys_clk' and 'pix_clk'\n    in pix_clk : clock @Pix\n}",
             "module Video {\n    in sys_clk : clock @Sys\n    in pix_clk : clock @Pix\n    in rst : reset(sync, active_high)   // ✓ one release synchronizer per clock\n}",
         )
+        .with_note("Clocks are counted by domain: two clock ports of one domain ('in c1 : clock @c0', or both '@Core') are one clock, and a clock output port that is only assigned resets nothing. The clock of an instance output (a PLL's 'p.c0') counts too; this module cannot synchronize a reset to it, so declare the reset as a raw port here and bind it to a raw reset port of the child clocked by 'p.c0', which synchronizes it on its own clock.")
         .with_docs(&["https://volthdl.org/tour/cdc-error.html"]),
         W3011 => Explanation::new(
             "Raw reset goes to an extern module while the module's registers use its synchronized copy",

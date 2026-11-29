@@ -320,7 +320,9 @@ fn domain_line(analysis: &Analysis, def: DefId) -> Option<String> {
                     let clk = &res.defs[port.0 as usize].name;
                     Some(format!("@{} ({edge} {clk})", info.name))
                 }
-                DomainSource::Decl(_) => Some(format!("@{} ({edge})", info.name)),
+                DomainSource::Decl(_) | DomainSource::InstanceClock(_) => {
+                    Some(format!("@{} ({edge})", info.name))
+                }
             }
         }
         DomainId::Timeless => Some("timeless (constant / combinational)".to_string()),

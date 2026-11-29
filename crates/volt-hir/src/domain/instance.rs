@@ -41,7 +41,9 @@ impl<'a> Inferencer<'a> {
             .collect();
 
         // 1. Saat bağlantılarından modülün domain haritasını çıkar.
-        let mapping = self.build_domain_mapping(inst, target_ports, &target_clocks);
+        let mut mapping = self.build_domain_mapping(inst, target_ports, &target_clocks);
+        // 1a. Bağlanmamış saat çıkışının kendi alanı (ADR-0150, #208).
+        self.open_instance_clocks(inst, inst_def, &target_clocks, &mut mapping);
         // 1b. Kenarsız saat, kenarlı alandaki çocuk saat portunu sürmez
         //     (ADR-0098 eki 2; extern'in içi Volt'un üretimi değildir).
         self.check_child_clock_edges(inst, target, target_ports);
@@ -59,7 +61,43 @@ impl<'a> Inferencer<'a> {
         }
         self.check_port_bindings(inst, target_ports, &port_domains);
 
+        for port in target_clocks.iter().filter(|p| p.direction == PortDir::Out) {
+            if let Some(&d) = port_domains.get(&port.name.text) {
+                let d = self.resolve_dom(d);
+                self.instance_clocks
+                    .insert((inst_def, port.name.text.clone()), d);
+            }
+        }
         self.instance_ports.insert(inst_def, port_domains);
+    }
+
+    /// K8, ADR-0150 kural 1 (#208): örneğin saat çıkışı hiçbir bağlamadan
+    /// alan almaz. Açıklaması yoksa ya da bağlanmamış sembolik alansa
+    /// (örnek, anahtar) başına yeni bir alan açılır (`p.c0`); aynı sembolik
+    /// adı taşıyan çıkışlar ve veri portları o alanı paylaşır (bir anotasyon
+    /// örnekte tek saattir, ADR-0047). Giriş saatiyle (`@refclk`, haritada)
+    /// ya da bildirilmiş alanla (`@Fast`) açıklanmış çıkış değişmez.
+    fn open_instance_clocks(
+        &mut self,
+        inst: &InstanceDecl,
+        inst_def: DefId,
+        target_clocks: &[&Port],
+        mapping: &mut HashMap<DefId, DomainId>,
+    ) {
+        for port in target_clocks.iter().filter(|p| p.direction == PortDir::Out) {
+            let Some(key) = self.port_domain_key(port, target_clocks) else {
+                continue;
+            };
+            if mapping.contains_key(&key) || self.by_decl.contains_key(&key) {
+                continue;
+            }
+            let own = self.decl_def(&port.name) == Some(key);
+            if !own && self.res.def_kind(key) != DefKind::DomainParam {
+                continue;
+            }
+            let id = self.instance_clock_domain(&inst.name, inst_def, &port.name.text);
+            mapping.insert(key, DomainId::Explicit(id));
+        }
     }
 
     /// Örnekleme hedefinin (modül ya da extern, ADR-0047) port listesi.
@@ -407,10 +445,16 @@ impl<'a> Inferencer<'a> {
                     tr: "'{fin}' girişini örnekten önce {fdom} alanına senkronize edin: üstüne '{line}' ekleyin ve '{fin}: {synced}' bağlayın"
                 )
             }
-            None => lstr!(
-                en: "synchronize one input into the other's domain before the instance: let s = sync(<signal>, <clock of {dx}>), then bind s";
-                tr: "örnekten önce bir girişi ötekinin alanına senkronize edin: let s = sync(<sinyal>, <{dx} saati>), sonra s'yi bağlayın"
-            ),
+            None => match self.sync_target(x, y) {
+                Ok(to) => {
+                    let dt = self.domain_name(to).to_string();
+                    lstr!(
+                        en: "synchronize one input into the other's domain before the instance: let s = sync(<signal>, <clock of {dt}>), then bind s";
+                        tr: "örnekten önce bir girişi ötekinin alanına senkronize edin: let s = sync(<sinyal>, <{dt} saati>), sonra s'yi bağlayın"
+                    )
+                }
+                Err(help) => help,
+            },
         };
         let mut diag = Diagnostic::error(
             ErrorCode::E3001,

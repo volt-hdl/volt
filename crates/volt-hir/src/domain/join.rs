@@ -72,6 +72,17 @@ impl Inferencer<'_> {
     /// E3001 (kombinasyonel biçim, §4) — iki operand span'i + domain
     /// tanım satırlarına ikincil etiketler.
     fn err_cdc_combinational(&mut self, x: u32, y: u32, sa: Span, sb: Span) {
+        let help = match self.sync_target(y, x) {
+            Ok(to) => lstr!(
+                en: "synchronize first: let s = sync(<signal>, <clock of {}>); \
+                     then combine",
+                    self.domain_name(to);
+                tr: "önce senkronize edin: let s = sync(<sinyal>, <{} saati>); \
+                     sonra birleştirin",
+                    self.domain_name(to)
+            ),
+            Err(help) => help,
+        };
         let diag = Diagnostic::error(
             ErrorCode::E3001,
             lstr!(
@@ -79,14 +90,7 @@ impl Inferencer<'_> {
                 tr: "farklı saat alanları kombinasyonel olarak birleşemez"
             ),
             LabeledSpan::primary(sa, format!("@{}", self.domain_name(x))),
-            lstr!(
-                en: "synchronize first: let s = sync(<signal>, <clock of {}>); \
-                     then combine",
-                    self.domain_name(y);
-                tr: "önce senkronize edin: let s = sync(<sinyal>, <{} saati>); \
-                     sonra birleştirin",
-                    self.domain_name(y)
-            ),
+            help,
         )
         .with_secondary(sb, format!("@{}", self.domain_name(y)))
         .with_secondary(self.domain_span(x), self.defined_here(x))

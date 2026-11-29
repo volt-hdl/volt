@@ -119,8 +119,9 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // #413: 165 prev() yardımcı register'ı x'in tipinde. #434 (ADR-0142):
     // 166 Trit'in tersi `-t`. #463 (ADR-0145): 167 Trit'in tanındığı
     // yerler (struct alanı, dizi elemanı, fn parametresi, generic const,
-    // comb/on yereli), gölgenin girdisi.
-    assert_eq!((built, check_only), (152, 0));
+    // comb/on yereli), gölgenin girdisi. #208, #79 (ADR-0150): 168 PLL'in
+    // bildirilmiş alanlı saat çıkışı, 169 aynı alanda iki saat portu.
+    assert_eq!((built, check_only), (154, 0));
 }
 
 #[test]

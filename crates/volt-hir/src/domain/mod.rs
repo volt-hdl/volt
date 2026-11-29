@@ -101,12 +101,15 @@ pub struct DomainInfo {
     pub trust_span: Option<Span>,
 }
 
-/// Domain nereden geliyor: açık `domain` bildirimi veya anotasyonsuz
-/// clock portunun ürettiği örtük alan (K2).
+/// Domain nereden geliyor: açık `domain` bildirimi, anotasyonsuz
+/// clock portunun ürettiği örtük alan (K2) ya da bir örneğin açıklamasız
+/// (ya da bağlanmamış sembolik alanlı) saat çıkışı (ADR-0150, #208).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DomainSource {
     Decl(DefId),
     ClockPort(DefId),
+    /// Örneğin tanımı; alanın adı `örnek.port` (`p.c0`).
+    InstanceClock(DefId),
 }
 
 /// Domain çıkarımı çıktısı.
@@ -118,6 +121,10 @@ pub struct DomainResult {
     /// `domain Ad { ... }` bildirimi → `domains` indeksi (güven geçidi
     /// anotasyonun bildirimine buradan ulaşır, ADR-0052).
     pub decl_domains: HashMap<DefId, u32>,
+    /// (örnek tanımı, hedefin saat çıkış portu) → o saatin alanı (K8,
+    /// ADR-0150): reset paylaşımı (R5/R5') örnek çıkışı saatinin alanını
+    /// buradan okur, ikinci bir hesap yapmaz (ADR-0137).
+    pub instance_clocks: HashMap<(DefId, String), DomainId>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -149,6 +156,7 @@ pub fn infer_domains(
         domains: inf.domains,
         signal_domains: inf.signal_domains,
         decl_domains: inf.by_decl,
+        instance_clocks: inf.instance_clocks,
         diagnostics: inf.diagnostics,
     }
 }
@@ -168,6 +176,8 @@ struct Inferencer<'a> {
     vars: Vec<Option<DomainId>>,
     /// Instance tanımı → hedef port adı → beklenen domain (K8).
     instance_ports: HashMap<DefId, HashMap<String, DomainId>>,
+    /// (örnek, saat çıkış portu) → alan; `DomainResult::instance_clocks`.
+    instance_clocks: HashMap<(DefId, String), DomainId>,
     /// Modül özetleri (ADR-0114, birim başına bir kez hesaplanır).
     summaries: &'a Summaries,
     /// Saatsiz hedefli örnek → (hedef adı, çıkış → bağlı girişler):
@@ -237,6 +247,7 @@ impl<'a> Inferencer<'a> {
             expr_domains: HashMap::new(),
             vars: Vec::new(),
             instance_ports: HashMap::new(),
+            instance_clocks: HashMap::new(),
             summaries,
             clockless_deps: HashMap::new(),
             cur_stmt: None,
