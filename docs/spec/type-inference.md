@@ -152,6 +152,24 @@ ExprKind::Path(path) => {
 }
 ```
 
+**Generic const parametresi (ADR-0041, ADR-0148).** Monomorfizasyon bir
+const generic parametreyi örnekte argümanının değerine çevirir (negatif
+değerde `-literal`); literal parametrenin bildirilen tipini taşır.
+Bildirilen tipi `Trit` olan parametre (`const S : Trit`) Trit tiplidir: S'nin
+geçtiği her ifade, aynı yerde bir `Trit` sinyali olsaydı alacağı tipi ve
+değeri alır. `S * x` (x : iN) iN'dir (§3.3), `-S` ve `S * S` Trit, `S + 1`
+i3; `x[S]` E2003 (§3.5); `w = S` (w : i8) E2003 (§5). S bağlamın tipini
+almaz ve literal ifadesi sayılmaz (§4). Değeri {-1, 0, +1} olmalıdır:
+kümenin dışındaki argüman (`M<2>`) Trit bağlamındaki literal gibi E2011
+alır. Trit dışındaki tiplerin parametresi (`const W : u32`, `const K : i8`)
+soneksiz literal gibi tiplenir (§3.1, §4).
+
+```
+module M<const S : Trit> { in x : i8  out y : i12  y = (S * x) as i12 }
+// M<-1>, x = -128: S * x = -x = +128 i8'e sığmaz, sarar: y = -128
+// M<1>:  let p = S * x   // p : i8 (literal kuralıyla i16 olurdu)
+```
+
 ### 3.3 İkili Operatörler — Kritik Bölüm
 
 ```rust
@@ -266,6 +284,10 @@ let s : i14 = t * v + v        // -8192: + itilir, işleneni t * v i13'te sarar
 Matematiksel sonucu isteyen tasarım iN yanını önce genişletir:
 `t * (x as i(N+1))`. `(t * x) as i(N+1)` sarmış değeri verir.
 
+Kural generic `const S : Trit` parametresine de uygulanır (§3.2, ADR-0148):
+`S * x`, `x * S` ve `-S * x` Trit × iN'dir. `M<1>` ve `M<-1>` içinde x : i2 =
+-2 için `(-S * x) as i12` ve `(S * x) as i12` -2'dir (+2 i2'ye sığmaz).
+
 ```
 // x : i8 = -128, t = -1
 let m : i9 = t * (x as i9)     // +128: çarpım i9'dadır
@@ -370,8 +392,8 @@ kümenin dışında bir desen olur), bu yüzden `~` `Trit`'te ve `Trit` tutan
 dizide (`holds_trit`: `Trit` ya da elemanı `holds_trit` olan dizi)
 E2003'tür. Kural değere değil tipe bakar: `~0` da reddedilir. Bağlamdan
 `Trit` tipini alan literal ifadesindeki `~` (`y : Trit` için `y = ~1`,
-`y = -(~1)`, `y = t * ~1`; generic `const S : Trit` parametresinin `~S`'i)
-`Trit` üzerindedir ve aynı hatayı alır. `Trit`'in tersi `-t`'dir: -(+1) =
+`y = -(~1)`, `y = t * ~1`) `Trit` üzerindedir ve aynı hatayı alır; generic
+`const S : Trit` parametresi Trit tipli olduğundan (§3.2) `~S` de. `Trit`'in tersi `-t`'dir: -(+1) =
 -1, -0 = 0, -(-1) = +1.
 
 ### 3.5 Bit ve Aralık Seçimi

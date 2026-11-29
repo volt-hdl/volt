@@ -367,9 +367,22 @@ assign busy = u_busy;
   üst modülün aynı adlı reset portuna bağlanır; bağlanmamış giriş portu
   E4011 (ADR-0072); generic argümanlı örnekleme monomorfizasyonla somut modül adına
   (`FirFilter<8, 16>` → `FirFilter_8_16`) çevrilmiş olarak gelir
+- Generic argüman bir derleme zamanı sabitidir (ADR-0148, #471): literal,
+  negatif literal (`Scaled<-1>`), parantezli ya da aritmetik sabit ifade
+  (`Scaled<(-1)>`, `Scaled<0 - 1>`) ya da örneğin bulunduğu dosyadan
+  görünen ve modül kapsamında gölgelenmeyen bir kök const'un adı
+  (`Scaled<NEG>`). Değer parametrenin tipine sığmalıdır (`const K : i8`
+  için `P<-129>`, işaretsiz parametreye negatif değer: E2010); sabit
+  olmayan argüman E2008. `Ad<…> { … }` bir örneklemedir: `<` ile `>`
+  arasındaki sabit ifade bir karşılaştırma zinciri sayılmaz; `>`'dan sonra
+  `{` gelmeyen `a < -1 > b` ifadedir ve E0010 alır (operator-precedence.md
+  §2.1)
 - Generic örneğin modül adı: modül adı, ardından her argüman değeri için
   `_` ve değerin ondalık yazılışı (`FirFilter<8, 16>` → `FirFilter_8_16`,
-  `FirFilter<0x10, 2>` → `FirFilter_16_2`). Aynı modülün aynı argüman
+  `FirFilter<0x10, 2>` → `FirFilter_16_2`); negatif değer `n` ve
+  büyüklüğünün ondalık yazılışıdır, `-` bir SV adında olamaz
+  (`Scaled<-1>`, `Scaled<(-1)>`, `Scaled<0 - 1>` ve `Scaled<NEG>` →
+  `Scaled_n1`). Aynı modülün aynı argüman
   değerleriyle her örneği aynı modülü kullanır. Üretilen modül adı derleme
   biriminin modül ad alanındadır: iki FARKLI generic modül aynı adı
   kurarsa (`M<1, 8>` ve `M_1<8>` ikisi de `M_1_8`) ya da üretilen ad
