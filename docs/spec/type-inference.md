@@ -318,9 +318,14 @@ fn bitwise_result(&mut self, lt: TypeId, rt: TypeId,
 
 ```rust
 BinOp::Shl | BinOp::Shr => {
-    // Sağ operand herhangi bir sayısal tip olabilir
+    // Sağ operand sayısal ve işaretsiz olmalı; değeri derleme zamanında
+    // biliniyorsa negatif olamaz (ADR-0149; paragrafların sonu)
     if !self.is_numeric(rt) {
         self.error(E2003, rhs_span, "kaydırma miktarı sayısal olmalı", "");
+    } else if self.is_signed(rt) {
+        self.error(E2003, rhs_span, "kaydırma miktarı işaretsiz olmalı", "");
+    } else if self.is_int_lit(rt) && self.const_value(rhs).is_some_and(|v| v < 0) {
+        self.error(E2024, rhs_span, "geçersiz kaydırma miktarı", "");
     }
     lt   // sonuç: sol operandın tipi (genişlemez)
 }
@@ -330,6 +335,46 @@ BinOp::Shl | BinOp::Shr => {
 sol operandın genişliğine (N) eşit ya da büyükse: işaretli `>>` her biti
 işaret biti yapar (sonuç 0 ya da -1); işaretsiz `>>` ve `<<` 0 verir.
 Miktar sabitse W2013 uyarısı bu sonucu söyler.
+
+**Kaydırma miktarı işaretsiz olmalı (ADR-0149, #480, #488).** `<<` ve
+`>>`'in miktarına, kaydırma nerede yazılırsa yazılsın, iki kural bakar;
+ikisi de SystemVerilog'un miktarı işaretsiz bir sayı olarak okumasından
+gelir: işaretli bir miktarın ya da negatif bir sabitin değeri büyük bir
+miktar kadar kaydırırdı. Kurallar sayısal olma kuralından sonra, bu
+sırayla uygulanır ve bir miktar en çok bir tanı alır.
+
+1. *Tip kuralı, E2003.* Tipi işaretli tamsayı (`iN` ya da esnek `iN`) olan
+   miktar E2003'tür (`a shift amount must be unsigned, found 'i3'`):
+   `i : i3` = -1 için `x >> i` `x >> 7` olurdu; `j : i4` = -1 için `x >>
+   j` (x : u8) 0. Kural değere değil tipe bakar, çünkü bir sinyalin değeri
+   derleme zamanında bilinmez: işaretli ifadeler (`a + b`, `-a`, `t as
+   i3`; §3.3, §3.4, §3.6), sonekli literal (`3i8`, `-1i8`) ve işaretli bir
+   `const` miktar (`const K : i8 = 3`, `const K : i8 = -1`) da
+   reddedilir. Yardımın yolu miktarı aynı genişlikte işaretsize açıkça
+   çevirmektir: `x >> (i as u3)`; negatif bir değer o zaman büyük bir
+   miktar olur (`-1 as u3` = 7, §3.6) ve genişlik kadar ya da daha fazla
+   kaydırmanın sonucu yukarıdaki kuraldır. 64 bitten geniş bir miktar
+   `u64`'e çevrilir (yazılı tamsayı tipi en çok 64 bittir).
+2. *Değer kuralı, E2024.* Tipi literal olan miktarın değeri derleme
+   zamanında biliniyorsa (const-eval.md) negatif olamaz: E2024'tür
+   (`invalid shift amount: -1`), sabit değerlendirmenin negatif miktar
+   tanısıyla aynı kod ve biçim. Küme soneksiz literal (`x >> -1`, `x <<
+   -1`), literal aritmetiği olan sabit ifade (`x >> (0 - 1)`, `x >> (2 -
+   3)`), Trit dışı generic const ve onunla kurulan ifade (`G<-1>` ile `x
+   >> K`, `G<3>` ile `x >> (K - 4)`; §3.2, ADR-0148) ve açılan bir `for`
+   döngüsünün değişkeniyle kurulan ifadedir (i = 0 için `x >> (i - 1)`).
+   SV `x >> -1`'in 32 bitlik -1'ini 2^32 − 1 okur: sonuç 0 ya da işaretli
+   `>>`'de işaret bitleri olurdu. Yardımın yolu negatif olmayan bir
+   miktar ya da öteki yönün işlecidir: `x >> -1` için `x << 1`. Üst düzey
+   bir `const` bildiriminde negatif miktarı sabit değerlendirme bildirir
+   (E2024, const-eval.md); tanı bir kez çıkar.
+
+`uN`, esnek `uN` ve değeri negatif olmayan ya da derleme zamanında
+bilinmeyen soneksiz literal miktar kabul edilir. `uN` tipli bir miktarın
+değeri tipi gereği negatif değildir; değer kuralı ona bakmaz (`x >> (K as
+u8)`, `const K : i8 = -1`, 255 kaydırır). Trit, `bits<N>` ve `bool` miktar
+sayısal değildir ve yukarıdaki tanıyı alır. Sol işlenenin işaretliliği bu
+kurallara girmez.
 
 #### Karşılaştırma: Her Zaman Bool
 
