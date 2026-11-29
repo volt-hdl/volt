@@ -7,7 +7,7 @@
 //! genişliğine de uyarlanabilir.
 
 use volt_ast::{BinOp, Expr, Idx};
-use volt_diagnostics::{lstr, ErrorCode};
+use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::Span;
 
 use super::reset_binding::ResetRead;
@@ -313,16 +313,7 @@ impl TypeChecker<'_, '_> {
             );
             return self.types.error();
         }
-        let rhs_ok = self.types.is_error(rt)
-            || self.types.is_int_lit(rt)
-            || self.types.int_range(rt).is_some();
-        if !rhs_ok {
-            let shown = self.show(rt);
-            self.err_type_mismatch_msg(
-                span,
-                &lstr!(en: "shift amount must be numeric, found '{shown}'"; tr: "kaydırma miktarı sayısal olmalı, '{shown}' bulundu"),
-                &lstr!(en: "provide the amount as uN/iN or as a constant"; tr: "miktarı uN/iN tipinde ya da sabit olarak verin"),
-            );
+        if self.reject_shift_amount(op, lt, rhs, rt, span) {
             // Spec: sonuç yine sol operandın tipidir.
             return lt;
         }
@@ -345,6 +336,81 @@ impl TypeChecker<'_, '_> {
             }
         }
         lt
+    }
+
+    /// Kaydırma miktarının kuralı, tek yerde (ADR-0137, ADR-0149): miktar
+    /// sayısal olmalı (§3.3; Trit, `bits<N>`, `bool` E2003) ve işaretsiz
+    /// olmalı (#480): tipi işaretli tamsayı (`iN`, esnek `iN`) olan miktar
+    /// E2003. SV miktarı işaretsiz okur; negatif bir değer büyük bir miktar
+    /// kadar kaydırırdı. Kural tipe bakar, değere değil. Reddederse `true`.
+    fn reject_shift_amount(
+        &mut self,
+        op: BinOp,
+        lt: TypeId,
+        rhs: Idx<Expr>,
+        rt: TypeId,
+        span: Span,
+    ) -> bool {
+        if self.types.is_error(rt) || self.types.is_int_lit(rt) {
+            return false;
+        }
+        let Some((_, _, width)) = self.types.int_range(rt) else {
+            let shown = self.show(rt);
+            self.err_type_mismatch_msg(
+                span,
+                &lstr!(en: "shift amount must be numeric, found '{shown}'"; tr: "kaydırma miktarı sayısal olmalı, '{shown}' bulundu"),
+                &lstr!(en: "provide the amount as uN/iN or as a constant"; tr: "miktarı uN/iN tipinde ya da sabit olarak verin"),
+            );
+            return true;
+        };
+        if !self.types.is_signed(rt) {
+            return false;
+        }
+        self.signed_shift_amount_error(op, lt, rhs, rt, u32::from(width));
+        true
+    }
+
+    /// İşaretli miktarın E2003'ü (#480, ADR-0149). Yardım miktarı aynı
+    /// genişlikte (`natural`, esnek tipte doğal genişlik) işaretsize
+    /// çevirir: bitler aynı kalır, bugünkü SV okuması kaynakta yazılı olur.
+    /// Yazılı tamsayı tipi en çok 64 bittir; daha geniş miktar `u64`'e
+    /// çevrilir. Genişlik kadar ya da daha fazla kaydırmanın sonucu
+    /// ADR-0120'dendir.
+    fn signed_shift_amount_error(
+        &mut self,
+        op: BinOp,
+        lt: TypeId,
+        rhs: Idx<Expr>,
+        rt: TypeId,
+        natural: u32,
+    ) {
+        let shown = self.show(rt);
+        let width = natural.min(64);
+        let max = u64::MAX >> (64 - width);
+        let sym = op.symbol();
+        let sign_fill = op == BinOp::Shr && self.types.is_signed(lt);
+        let result = if sign_fill {
+            lstr!(en: "fills every bit with the sign bit"; tr: "her biti işaret biti yapar")
+        } else {
+            lstr!(en: "gives 0"; tr: "0 verir")
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                ErrorCode::E2003,
+                lstr!(en: "a shift amount must be unsigned, found '{shown}'"; tr: "kaydırma miktarı işaretsiz olmalı, bulunan '{shown}'"),
+                LabeledSpan::primary(
+                    self.ast.exprs[rhs].span,
+                    lstr!(en: "a negative value of this amount would shift by a large amount"; tr: "bu miktarın negatif bir değeri büyük bir miktar kadar kaydırırdı"),
+                ),
+                lstr!(en: "convert the amount explicitly to an unsigned number of the same width: x {sym} (i as u{width}) for i : {shown}; -1 as u{width} is {max}, and a shift by the width of x or more {result}";
+                      tr: "miktarı açıkça aynı genişlikte işaretsiz bir sayıya çevirin: i : {shown} için x {sym} (i as u{width}); -1 as u{width} = {max}, ve x'in genişliği kadar ya da daha fazla kaydırma {result}"),
+            )
+            .with_note(
+                NoteKind::Reason,
+                lstr!(en: "SystemVerilog reads a shift amount as an unsigned number, so a negative value shifts by a large amount without a diagnostic";
+                      tr: "SystemVerilog kaydırma miktarını işaretsiz bir sayı olarak okur; bu yüzden negatif bir değer tanısız olarak büyük bir miktar kadar kaydırır"),
+            ),
+        );
     }
 
     /// Karşılaştırma (§3.3): sonuç her zaman Bool; operandlar aynı tipe

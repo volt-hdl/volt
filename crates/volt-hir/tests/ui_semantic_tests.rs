@@ -370,6 +370,41 @@ fn ui_fail_332_344_signed_index_e2003() {
 }
 
 #[test]
+fn ui_fail_345_359_signed_shift_amount_e2003() {
+    // #480 (ADR-0149): bir kaydırma miktarı işaretsiz olmalı; önceden SV
+    // miktarı işaretsiz okuyordu ve i : i3 = -1 için x >> i x >> 7 oluyordu.
+    // Her biçim: >> ve <<, işaretli sol işlenen, let, register, const,
+    // sonekli literal, işaretli ifade, -a, comb ve on ataması, sol tarafın
+    // indeksi, fn gövdesi, kontrat ve const bildirimi.
+    for f in [
+        "fail/345_signed_shift_amount_shr.volt",
+        "fail/346_signed_shift_amount_shl.volt",
+        "fail/347_signed_shift_amount_signed_value.volt",
+        "fail/348_signed_shift_amount_let.volt",
+        "fail/349_signed_shift_amount_register.volt",
+        "fail/350_signed_shift_amount_const.volt",
+        "fail/351_signed_shift_amount_suffixed_literal.volt",
+        "fail/352_signed_shift_amount_signed_expression.volt",
+        "fail/353_signed_shift_amount_negation.volt",
+        "fail/354_signed_shift_amount_comb.volt",
+        "fail/355_signed_shift_amount_on_block.volt",
+        "fail/356_signed_shift_amount_lvalue_index.volt",
+        "fail/357_signed_shift_amount_function_body.volt",
+        "fail/358_signed_shift_amount_contract.volt",
+        "fail/359_signed_shift_amount_const_declaration.volt",
+    ] {
+        assert_ui_fail(f);
+    }
+}
+
+#[test]
+fn ui_fail_360_generic_trit_shift_amount_e2003() {
+    // #480 (ADR-0149, ADR-0148): generic `const S : Trit` Trit kalır; Trit
+    // sayısal değildir ve miktar olarak bugünkü tanısını alır.
+    assert_ui_fail("fail/360_generic_trit_shift_amount.volt");
+}
+
+#[test]
 fn ui_fail_205_edgeless_domain_register_e3016() {
     // ADR-0098 eki: `clock = none` alanında `on` bloğu posedge flop oluyordu.
     assert_ui_fail("fail/205_edgeless_domain_register.volt");

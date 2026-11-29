@@ -194,7 +194,7 @@ kuvveti olması kodlama ekseninde (b.F) sayılır.
 | `volt-syntax/src/parser/expr.rs:21` `infix_binding_power`; `:52` `token_binop`; `:82` `w0010_pair`; `:271` `parse_prefix`; `:664` `parse_postfix` | SYN | `[i]`, `[h:l]`, `+:`, `-:`. | dil | tek |
 | `volt-syntax/src/parser/test_expr.rs:23` `binary_op` | SYN | Test dilinde `& \| ^ << >>` u64 üzerinde; `~` yok. | arka uç | tek |
 | `volt-hir/src/typeck/binop.rs:19` `synth_binary`; `:242` `synth_bitwise`; `:280` `bitwise_with_literal` | TD | Genişleme yok; `bits<a>` ile `bits<b>` eşit (E2001); Bool & Bool → Bool. | dil | tek |
-| `volt-hir/src/typeck/binop.rs:299` `synth_shift` | TD | W2013; işaretli `>>` işaret bitiyle dolar. | dil | tek |
+| `volt-hir/src/typeck/binop.rs:299` `synth_shift`; `:346` `reject_shift_amount` | TD | W2013; işaretli `>>` işaret bitiyle dolar; miktar sayısal ve işaretsiz olmalı (`is_signed`, ADR-0149). | dil | tek |
 | `volt-hir/src/typeck/binop.rs:53` `arith_of`; `:150` `arith_result` | TD | `bits<N>` aritmetiği E2004; `+ -` +1 bit, `*` ×2 (ADR-0025). | dil | dağınık |
 | `volt-hir/src/typeck/binop.rs:187` `trit_arith_result` | TD | Trit ± Trit → i3, Trit × iN → iN. | dil | dağınık |
 | `volt-hir/src/typeck/synth.rs:260` `synth_unary`; `:358` `bit_not_result`; `:394` `negate_each_trit`; `:411` `holds_trit`; `:423` `check_literal_bit_not`, `:435` `literal_bit_not` (çağıran `check.rs:104`) | TD | `~` işlenenin tipini korur; Trit'te ve Trit dizisinde tanımlı değil, E2003 (#434, ADR-0142; spec type-inference.md §3.4 `UnOp::BitNot => ot` yaması bakımcıda). Bağlamdan Trit tipini alan literal ağacındaki `~` (`~1`, `-(~1)`) aynı kurala gider; generic `~S` #468'den (ADR-0148) beri işlenenin Trit tipinden. Kural değer kümesine bakar, kodlamayı yazmaz; `-iN` → i(N+1). | dil | tek |
