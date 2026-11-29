@@ -1,6 +1,6 @@
 # ADR-0148: Generic Trit Sabiti Tip Denetiminde Trit Kalır — Generic Argüman Bir Sabit İfadedir
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-11-29
 > İlgili: ADR-0041 (monomorfizasyon: parametre literale çevrilir; literal artık parametrenin bildirilen tipini taşır, argüman bir sabit ifadedir, negatif değer adda `n`), ADR-0142 (`~S` aynı mekanizmaya bağlanır: işlenenin tipi Trit), ADR-0145 (Karar 8'in Trit × iN kuralı generic Trit sabitine uygulanır; Doğrulama'daki generic notu kapanır), ADR-0146 (Sınırlar: `x[S]` artık E2003), ADR-0147 (Sınırlar: `P<-1>` yazılabilir; `const S : i8` literal kalır), ADR-0100 (sessiz yanlış düzeltmesi önce kabul edileni reddedebilir; yamada yeni kod yok), ADR-0137 (Trit'i tanıyan yer tip denetiminin tablosu), ADR-0139 (değer kümesi tip denetiminde; üretici Trit'in genişliğini tablodan okur), ADR-0136 (gölgenin girdisi), ADR-0108 (fark testinin t biçimi), ADR-0117 (gerçek hata derlemi), ADR-0003 (Trit'in değer kümesi {-1, 0, +1})
 > Issue: #468, #471
 > Tarih: 2026-11-28
