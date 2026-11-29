@@ -36,6 +36,8 @@ pub enum Operand {
     Bool,
     /// Soneksiz tam sayı literali.
     Lit,
+    /// Değeri negatif olan literal tipli sabit: `-k`, `(a - b)` (#488).
+    NegLit,
 }
 
 impl Operand {
@@ -47,6 +49,7 @@ impl Operand {
             Operand::Bits => "bits<N>",
             Operand::Bool => "bool",
             Operand::Lit => "integer literal",
+            Operand::NegLit => "negative integer constant",
         }
     }
 }
@@ -134,6 +137,7 @@ const A142_4: &str = "ADR-0142 §4";
 const A146: &str = "ADR-0146, type-inference.md §3.5";
 const A147: &str = "ADR-0147, type-inference.md §3.5";
 const A149: &str = "ADR-0149, type-inference.md §3.3";
+const A149_6: &str = "ADR-0149 §6, type-inference.md §3.3";
 const CAST: &str = "type-inference.md §3.6";
 
 /// Her tipin tanımsız işlemleri.
@@ -153,6 +157,8 @@ pub const UNDEFINED: &[Undefined] = &[
     row(Operand::SInt, Op::PartBy(false), "E2003", A147),
     row(Operand::SInt, Op::ShiftBy(BinOp::Shl), "E2003", A149),
     row(Operand::SInt, Op::ShiftBy(BinOp::Shr), "E2003", A149),
+    row(Operand::NegLit, Op::ShiftBy(BinOp::Shl), "E2024", A149_6),
+    row(Operand::NegLit, Op::ShiftBy(BinOp::Shr), "E2024", A149_6),
     row(Operand::Trit, Op::Cast(Target::UInt), "E2009", CAST),
     row(Operand::Trit, Op::Cast(Target::SInt1), "E2009", CAST),
     row(Operand::Trit, Op::Cast(Target::Bool), "E2009", CAST),
@@ -259,6 +265,31 @@ fn operand(g: &mut Gen, on: Operand, w: u32, d: u32) -> Expr {
         Operand::Bits => g.bits(w, d),
         Operand::Bool => g.boolean(d),
         Operand::Lit => Expr::Lit(i128::from(g.rng.range(0, 1)), LitFmt::Dec),
+        Operand::NegLit => negative_constant(g),
+    }
+}
+
+/// Değeri negatif olan literal tipli sabit (#488): negatif literal `-k`,
+/// `-` ile `-(k)` ya da `(a - b)`, a < b. Değeri derleme zamanında bilinir;
+/// tipi literaldir, işaretli tamsayı değil. Üç biçim de üretilir.
+fn negative_constant(g: &mut Gen) -> Expr {
+    let k = i128::from(g.rng.range(1, 9));
+    match g.rng.range(0, 2) {
+        0 => Expr::Lit(-k, LitFmt::Dec),
+        1 => {
+            let fmt = g.rng.pick(&[LitFmt::Dec, LitFmt::Hex, LitFmt::Bin]);
+            Expr::un(UnOp::Neg, Expr::Lit(k, fmt))
+        }
+        _ => {
+            // a ∈ 0..=4, b ∈ 5..=9: a < b, değer a - b negatif.
+            let a = i128::from(g.rng.range(0, 4));
+            let b = i128::from(g.rng.range(5, 9));
+            Expr::bin(
+                BinOp::Sub,
+                Expr::Lit(a, LitFmt::Dec),
+                Expr::Lit(b, LitFmt::Dec),
+            )
+        }
     }
 }
 

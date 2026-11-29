@@ -105,6 +105,66 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   girdinin 976'sında çıkış kodları, üretilen dosyalar ve tanı kodları
   aynıdır, 16 fark yeni dosyaların (on beş `tests/ui/fail`, bir
   `tests/real_bugs`) yeni E2003'leridir.
+- **Davranış değişikliği.** Değeri derleme zamanında bilinen negatif bir
+  kaydırma miktarı artık `error[E2024]: invalid shift amount: -1` verir;
+  yardımı negatif olmayan bir miktarı ya da öteki yönün işlecini gösterir
+  (`x >> -1` için `x << 1`) (#488; sessiz yanlış düzeltmesi, ADR-0100;
+  ADR-0149 Karar 6). Bir önceki maddenin kuralı tipe bakar; soneksiz
+  literalin tipi literaldir ve generic `const K : i8` de literal kalır
+  (ADR-0148), bu yüzden 0.1.6 `x >> -1`, `x << -1`, `x >> (0 - 1)`, `x >>
+  (2 - 3)` ve `G<-1>` ile `x >> K`'yi tanısız derliyordu. Üretilen SV `x
+  >> -1`'di; SystemVerilog kaydırma miktarını işaretsiz okur ve 32 bitlik
+  -1'i 2^32 − 1 sayar: x : `u8` = 151 için `x >> -1` = 0, `x << -1` = 0,
+  işaretli `s >> -1` = -1, `G<-1>` ile `x >> K` = 0 (`volt test` ile
+  Verilator 5.054'te ölçüldü). Sabit değerlendirmede aynı miktar zaten
+  E2024'tü (`const C : u8 = 1 << -1`; o tanı değişmez ve tek kalır). Aynı
+  ret her kaydırmada geçerlidir: `<<` ve `>>`, sol işlenen `uN`, `iN` ya
+  da `bits<N>`; miktar soneksiz literal (`-1`, `-0x1`, `(-1)`), literal
+  aritmetiği olan sabit ifade, Trit dışı generic const ve onunla kurulan
+  ifade (`G<3>` ile `x >> (K - 4)`) ya da açılan bir `for` döngüsünde
+  döngü değişkeniyle kurulan ifade (i = 0 için `x >> (i - 1)`); kaydırma
+  atamanın sağ tarafında, fn gövdesinde ya da generic modülün gövdesinde
+  (her argümanla ayrı: `G<3>` kabul, `G<-1>` E2024). Kimi etkiler: negatif
+  sabit miktar yazan tasarımlar; `examples/`, `tests/ui/pass` ve kitabın
+  blokları böyle bir miktar kullanmıyor. Ne yapmalı: negatif olmayan bir
+  miktar yazın ya da öteki yönün işlecini kullanın (`x >> -1` yerine `x <<
+  1`); generic bir modülde argümanı negatif olmayan bir değer yapın.
+  Değişmeyenler: pozitif ve sıfır sabit miktar (`x >> 3`, `G<3>` ile `x
+  >> K`), sinyal miktar, `uN` tipli miktar (`x >> (K as u8)`); işaretli
+  tipli negatif sabit (`const K : i8 = -1`, `-1i8`) bugünkü gibi E2003
+  alır, ikinci tanı çıkmaz. Ölçüm: main (7545c463) ile bu dalın ikilileri
+  depodaki bütün `volt` dosyalarında (971 dosya: `examples/`,
+  `templates/`, `demo/` ve `tests/` altındaki her şey) ve kitabın 31 `volt`
+  bloğunda `volt build --single-file --emit=sva,sdc` ve `volt check` ile
+  çalıştırıldı: 1002 girdinin 992'sinde çıkış kodları, üretilen dosyalar
+  ve tanı kodları aynıdır, 10 fark yeni dosyaların (dokuz `tests/ui/fail`,
+  bir `tests/real_bugs`) yeni E2024'leridir.
+
+### Geliştirici notu — negatif sabit kaydırma miktarı (#488, ADR-0149 Karar 6, 2026-11-29)
+
+- `crates/volt-hir/src/typeck/binop.rs` `reject_shift_amount` üçüncü bir
+  kural alır: sayısal olma ve işaretli tip kuralından sonra, tipi literal
+  olan miktarın değeri tip denetiminin sabit değerlendirmesinden
+  (`try_const_eval`) okunur, negatifse E2024 (`negative_shift_amount_error`).
+  `uN` tipli miktara bakılmaz: sabit değerlendirme dönüşümü uygulamaz
+  (#422) ve `x >> (K as u8)` (K : i8 = -1) yanlış bir E2024 alırdı. Üst
+  düzey `const` bildiriminde tanıyı sabit değerlendirme verir
+  (`in_const_item`, E2022 ve E2023 gibi).
+- Fark testi: ret tablosu yeni `Operand::NegLit` (`-k`, `-(k)`, `a - b`)
+  ile `negative integer constant: x << a` ve `... x >> a` satırlarını alır
+  (E2024); modelin `Unspecified("negative shift amount")` okuması E2024
+  olur. Ret kipi (tohum 458, satır başına 8) main'in ikilisiyle 16 negatif
+  sabit örneğini kabul eder (`diffs=16`), bu dalınkiyle `diffs=0`.
+- Testler: `crates/volt-hir/tests/negative_shift_amount_tests.rs`,
+  `tests/ui/fail/361`–`369`, `tests/real_bugs/488_negative_shift_amount.volt`,
+  `crates/volt-driver/tests/negative_shift_amount_sim_tests.rs` (yardımın
+  kodu Verilator'da). Değişen mevcut test:
+  `signed_shift_amount_tests.rs`'in `a_negative_unsuffixed_literal_amount_is_unchanged`'i
+  #488'in bugünkü davranışını sabitliyordu; adı
+  `a_negative_unsuffixed_literal_amount_is_e2024_not_e2003`, beklentisi
+  E2024 oldu. `reject_tests.rs`'in kaydırma satırları testi miktarı
+  satırın işlenenine göre denetler (`iN` satırında işaretli tamsayı,
+  negatif sabit satırında negatif literal).
 
 ### Geliştirici notu — kaydırma miktarının kuralı tek fonksiyonda (#480, ADR-0149, 2026-11-29)
 

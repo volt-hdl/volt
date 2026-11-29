@@ -405,6 +405,28 @@ fn ui_fail_360_generic_trit_shift_amount_e2003() {
 }
 
 #[test]
+fn ui_fail_361_369_negative_shift_amount_e2024() {
+    // #488 (ADR-0149 Karar 6): değeri derleme zamanında bilinen negatif
+    // kaydırma miktarı E2024; önceden SV `x >> -1`'i 2^32 - 1 kadar
+    // kaydırıyordu. Her biçim: >> ve <<, parantezli ve aritmetik sabit,
+    // generic const (G<-1> ile x >> K, G<3> ile x << (K - 4)), işaretli sol
+    // işlenen, fn gövdesi ve açılan döngü.
+    for f in [
+        "fail/361_negative_shift_amount_shr.volt",
+        "fail/362_negative_shift_amount_shl.volt",
+        "fail/363_negative_shift_amount_parenthesized.volt",
+        "fail/364_negative_shift_amount_arithmetic.volt",
+        "fail/365_negative_shift_amount_generic.volt",
+        "fail/366_negative_shift_amount_signed_value.volt",
+        "fail/367_negative_shift_amount_function_body.volt",
+        "fail/368_negative_shift_amount_generic_expression.volt",
+        "fail/369_negative_shift_amount_loop.volt",
+    ] {
+        assert_ui_fail(f);
+    }
+}
+
+#[test]
 fn ui_fail_205_edgeless_domain_register_e3016() {
     // ADR-0098 eki: `clock = none` alanında `on` bloğu posedge flop oluyordu.
     assert_ui_fail("fail/205_edgeless_domain_register.volt");
