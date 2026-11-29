@@ -69,6 +69,105 @@ impl Inferencer<'_> {
         id
     }
 
+    /// Örneğin saat çıkışına yeni alan açar (ADR-0150 kural 1, #208): adı
+    /// `örnek.port` (`p.c0`), tanım satırı örneğin adı. Kenar K2'deki gibi
+    /// posedge; reset'i ve güven seviyesi yok (örtük saat alanı gibi).
+    pub(super) fn instance_clock_domain(
+        &mut self,
+        inst: &Name,
+        inst_def: DefId,
+        port: &str,
+    ) -> u32 {
+        let id = self.domains.len() as u32;
+        self.domains.push(DomainInfo {
+            name: format!("{}.{port}", inst.text),
+            clock: ClockSpec {
+                edge: ClockEdge::Posedge,
+            },
+            reset: ResetSpec {
+                sync: ResetSync::None,
+                polarity: ResetPolarity::ActiveHigh,
+            },
+            span: inst.span,
+            source: DomainSource::InstanceClock(inst_def),
+            trust: None,
+            trust_span: None,
+        });
+        id
+    }
+
+    /// Örnek saati alanının hedef modülü ve portu: `p.c0` → (`Pll2`, `c0`).
+    fn instance_clock_origin(&self, d: DomainId) -> Option<(String, String)> {
+        let DomainId::Explicit(id) = self.resolve_dom(d) else {
+            return None;
+        };
+        let info = &self.domains[id as usize];
+        let DomainSource::InstanceClock(inst) = info.source else {
+            return None;
+        };
+        let target = self.res.instance_module.get(&inst)?;
+        let module = self.res.defs[target.0 as usize].name.clone();
+        let (_, port) = info.name.rsplit_once('.')?;
+        Some((module, port.to_string()))
+    }
+
+    /// E3001 help'i, hedef alan bir örneğin saat çıkışıyken (ADR-0150):
+    /// bu modülde o saate `sync()` yazılamaz (`sync(x, p.c0)` E0003).
+    /// Ya kesişme saat portu o çıkışa bağlı bir alt modülde senkronize
+    /// edilir ya da çıkışa bildirilmiş bir alan verilir. `d` bir örneğin
+    /// saat çıkışı değilse `None` (olağan `sync()` help'i geçerli).
+    pub(super) fn instance_clock_help(&self, d: DomainId) -> Option<String> {
+        let (module, port) = self.instance_clock_origin(d)?;
+        let shown = self.display(d);
+        Some(lstr!(
+            en: "sync() cannot name {shown} in this module: if the two clocks are unrelated, \
+                 write the crossing in a child module whose clock port is bound to {shown} \
+                 (in dst_clk : clock, then sync(<signal>, dst_clk) inside it); if the output is \
+                 a known clock, declare its domain in '{module}' (out {port} : clock @<Domain>) \
+                 and use that domain";
+            tr: "sync() bu modülde {shown} saatini adlandıramaz: iki saat ilişkisizse kesişmeyi \
+                 saat portu {shown} saatine bağlı bir alt modülde yazın (in dst_clk : clock, \
+                 sonra onun içinde sync(<sinyal>, dst_clk)); çıkış bilinen bir saatse alanını \
+                 '{module}' içinde bildirin (out {port} : clock @<Alan>) ve o alanı kullanın"
+        ))
+    }
+
+    /// `sync()` help'inin hedef alanı: `prefer`, o bir örneğin saat
+    /// çıkışıysa öteki alan (bu modülde örnek saatine senkronize edilemez,
+    /// ADR-0150); ikisi de örnek saatiyse `Err(help)` (alt modül ya da alan
+    /// bildirimi).
+    pub(super) fn sync_target(&self, prefer: u32, other: u32) -> Result<u32, String> {
+        match self.instance_clock_help(DomainId::Explicit(prefer)) {
+            None => Ok(prefer),
+            Some(_)
+                if self
+                    .instance_clock_origin(DomainId::Explicit(other))
+                    .is_none() =>
+            {
+                Ok(other)
+            }
+            Some(help) => Err(help),
+        }
+    }
+
+    /// E3001 help'i, bir saat başka bir saate atanırken ve biri bir örneğin
+    /// saat çıkışıyken (ADR-0150, PLL saatini üstten dışarı vermek): saat
+    /// veri değildir, `sync()` değil alan bildirimi önerilir. `dst` atanan
+    /// portun adı.
+    pub(super) fn clock_output_help(&self, d: DomainId, s: DomainId, dst: &str) -> Option<String> {
+        let (module, port) = [s, d]
+            .into_iter()
+            .find_map(|x| self.instance_clock_origin(x))?;
+        Some(lstr!(
+            en: "a clock output carries the domain of its clock: declare the clock output of \
+                 '{module}' with a domain (out {port} : clock @<Domain>, and a 'domain <Domain>' \
+                 item) and give '{dst}' the same domain (out {dst} : clock @<Domain>)";
+            tr: "saat çıkışı taşıdığı saatin alanındadır: '{module}' modülünün saat çıkışını bir \
+                 alanla bildirin (out {port} : clock @<Alan> ve bir 'domain <Alan>' bildirimi) \
+                 ve '{dst}' portuna aynı alanı verin (out {dst} : clock @<Alan>)"
+        ))
+    }
+
     pub(super) fn domain_name(&self, id: u32) -> &str {
         &self.domains[id as usize].name
     }

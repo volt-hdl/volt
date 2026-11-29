@@ -27,6 +27,9 @@ const HYBRID: &str = "examples/hybrid_accel/hybrid_top.volt";
 const UI62: &str = "tests/ui/pass/62_extern_domains.volt";
 const UI107: &str = "tests/ui/pass/107_struct_sync_contracts.volt";
 const UI130: &str = "tests/ui/pass/130_domain_annotations.volt";
+const UI168: &str = "tests/ui/pass/168_extern_pll_clock_domains.volt";
+const PLL_C0: &str = "    out c0     : clock @Fast";
+const DERIVED: &str = "ADR-0150 rule 1 + domain-inference.md K8/K6: an instance's clock output without an annotation, or with a symbolic domain nothing binds, is a new domain per instance (p.c0); s.q follows Sink's dst_clk, bound to p.c0, and y is @Fast: E3001";
 const SLOW13: &str = "    slow_flag = sync(fast_flag, slow_clk)";
 const UI44: &str = "tests/ui/pass/44_delayed_aligned.volt";
 const UI57: &str = "tests/ui/pass/57_mmio_basic.volt";
@@ -63,6 +66,26 @@ const SH_E5010: &str = "grammar-full.ebnf FieldInit (`x` is `x: x`, #204) + ADR-
 
 pub const SPECIALS: &[Special] = &[
     // ── clock domains ────────────────────────────────────────────────
+    // A PLL's clock output loses its declared domain (#208): the value
+    // synchronized onto the PLL clock leaks into a @Fast output.
+    Special {
+        kind: "cdc.leak-derived-clock",
+        design: UI168,
+        site: "Pll.c0: @Fast dropped",
+        edits: &[(PLL_C0, "    out c0     : clock")],
+        codes: &["E3001"],
+        near_miss: false,
+        spec: DERIVED,
+    },
+    Special {
+        kind: "cdc.leak-derived-clock",
+        design: UI168,
+        site: "Pll.c0: @Fast -> symbolic @PllOut",
+        edits: &[(PLL_C0, "    out c0     : clock @PllOut")],
+        codes: &["E3001"],
+        near_miss: false,
+        spec: DERIVED,
+    },
     Special {
         kind: "cdc.sync-multibit",
         design: UI13,

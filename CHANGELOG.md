@@ -5,6 +5,77 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+- **Davranış değişikliği.** Bir örneğin saat çıkışı kendi saat alanını
+  açar: bir `extern module`'ün (PLL, saat tamponu) açıklamasız saat çıkışı
+  (`out c0 : clock`) ya da hiçbir giriş saatinin bağlamadığı sembolik
+  alanlı saat çıkışı (`out c1 : clock @Out1`) örnek ve port başına yeni
+  bir alandır, tanılarda `@p.c0` (#208; sessiz yanlış düzeltmesi,
+  ADR-0100; ADR-0150). 0.1.7 böyle bir çıkışa alan vermiyordu: onunla
+  çalışan her şey hiçbir alana ait değilmiş gibi denetlenmiyordu; giriş
+  saatinden PLL saatine, PLL'in bir çıkışından ötekine ve geri giden
+  senkronizörsüz yollar tanısız derleniyordu, ve üst modülün otomatik
+  reset'i PLL saatleriyle çalışan register'lara uyarısız gidiyordu
+  (bildirilmiş alanlı çıkışta da). Şimdi bu kesişmeler `E3001`, PLL
+  saatiyle paylaşılan otomatik reset `W3010` (async reset'te `E3003`)
+  alır. PLL saatini üst modülden saat çıkışı olarak vermek
+  (`out cout : clock`, `cout = p.c0`) de `E3001` alır. Kimi etkiler:
+  açıklamasız ya da sembolik saat çıkışlı bir `extern module` örnekleyen
+  tasarımlar; `examples/`, şablonlar ve kitabın blokları böyle bir çıkış
+  kullanmıyor. Ne yapmalı: iki saat gerçekten ilişkisizse kesişmeyi, saat
+  portu PLL çıkışına bağlı bir alt modülde `sync()` ile yazın (bu modülde
+  `sync(x, p.c0)` yazılamaz); PLL çıkışı bilinen bir saatse ona alan
+  bildirin (`out c0 : clock @Fast`, `domain Fast { … }`) ve o alanı
+  kullanın; PLL saatini dışarı veren portu da aynı alanla bildirin
+  (`out cout : clock @Fast`). Paylaşılan reset için reset'i üst modülde
+  ham port olarak bildirip PLL saatiyle çalışan çocuğun ham reset portuna
+  bağlayın; çocuk onu kendi saatinde senkronlar. Help'ler bu yolları
+  gösterir; bu durumda ham port önerisi makine önerisi olarak verilmez.
+  Aynı PLL'in iki çıkışı ilişkisiz iki saat sayılır.
+- **Davranış değişikliği.** Reset paylaşımı saatleri alan olarak sayar:
+  aynı alandaki iki saat portu (`in c1 : clock @c0` ya da ikisi `@Core`)
+  tek saattir (#79; ADR-0150). 0.1.7 bunlara yanlış bir `W3010` ("reset
+  'rst' is shared by 2 clocks ('c0', 'c1')") veriyordu, async reset'te
+  yanlış bir `E3003` ile derlemeyi durduruyordu; yalnız atanan bir saat
+  çıkış portu da (`co = ci`, `cout = p.c0`) reset'i örnekleyen bir saat
+  sayılıyordu. Şimdi uyarı yok ve async biçim derlenir (birim kökündeyse
+  `W3009` ile). Kimi etkiler: aynı alanda birden çok saat portu olan
+  modüller ve saat çıkış portu olan modüller. Ne yapmalı: bu tasarımlar
+  için eklenmiş ham reset portu artık gerekmez; kaldırılabilir. İki
+  ayrı alanın paylaştığı reset aynen `W3010` ya da `E3003` alır; aynı
+  alandaki iki saat portunun modülü çok saatli yapması ve açıklamasız
+  sinyalin `E3010` alması değişmez.
+
+### Geliştirici notu — saat kimliği (#208, #79, ADR-0150, 2026-11-29)
+
+- K8 (`crates/volt-hir/src/domain/instance.rs` `open_instance_clocks`):
+  haritada anahtarı olmayan açıklamasız ya da sembolik saat çıkışına
+  `DomainSource::InstanceClock` kaynaklı yeni alan (`tables.rs`
+  `instance_clock_domain`); bütün örnek saat çıkışlarının alanı
+  `DomainResult::instance_clocks`'a yazılır.
+- RDC: "bir reset'i hangi saatler örnekliyor" tek fonksiyonda
+  (`rdc/facts.rs` `reset_samplers`): ham portla beslenmeyen ve flop
+  sürebilen saat portları (`ClockFact::drives`: yalnız atanan çıkış saati
+  sayılmaz) ve otomatik reset'li çocuk saat portuna bağlanan örnek
+  çıkışları (alan `instance_clocks`'tan), alan başına bir üye. `share.rs`
+  onu gruplar; R6 (`converge.rs`) değişmedi.
+- Help'ler: örnek saatine `sync()` yazılamadığı için hedefi örnek saati
+  olan E3001'in help'i alt modül ya da alan bildirimidir; saatten saate
+  atamada alan bildirimi; bileşik ve saatsiz örnek E3001'inin `sync()`
+  hedefi `sync_target`'tan; örnek saatli paylaşımda W3010/E3003'ün ham
+  port önerisi (uygulanınca E4011) yerine help.
+- Testler: `crates/volt-hir/tests/clock_identity_tests.rs`,
+  `tests/ui/pass/168`–`169`, `tests/ui/fail/370`–`371`,
+  `tests/real_bugs/{208_extern_clock_output_domain,79_same_domain_two_clock_ports}.volt`,
+  tohumlanmış hata türü `cdc.leak-derived-clock`. Gevşeyen mevcut test
+  yok; üç testin `tests/ui/pass` sayımı iki yeni dosya için 152'den 154'e
+  çıktı (`ui_pass_build_tests.rs`, `ui_semantic_tests.rs`,
+  `parser_tests.rs`); `seeded_bug_tests.rs`'e yeni pass dosyalarının
+  mutantları için elle sınıflandırma satırları eklendi.
+
 ## [0.1.7] - 2026-11-29
 
 ### Behavior changes

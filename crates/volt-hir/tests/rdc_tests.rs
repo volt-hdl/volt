@@ -58,6 +58,26 @@ fn async_reset_shared_by_two_used_clocks_is_e3003() {
     assert_eq!(e[0].spans.len(), 4);
 }
 
+/// Paylaşılan reset'in etiketleri (ADR-0065 R5/R5', ADR-0150): ilk
+/// üyenin `reset =` alanı reset'in türünü söyler (async ya da değil),
+/// ikinci üyeninki "aynı port", ikinci saat "also reset by".
+#[test]
+fn the_reset_labels_of_a_shared_reset_name_its_kind() {
+    volt_diagnostics::set_lang(volt_diagnostics::Lang::En);
+    for (domains, code, first) in [
+        (ASYNC_TWO, "E3003", "asynchronous reset → port 'rst_n'"),
+        (SYNC_TWO, "W3010", "reset → port 'rst'"),
+    ] {
+        let d = diags(&two_clock(domains, ""));
+        let e: Vec<_> = d.iter().filter(|d| d.code.as_str() == code).collect();
+        assert_eq!(e.len(), 1, "{code}");
+        let labels: Vec<&str> = e[0].spans.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(labels[1], first, "{labels:?}");
+        assert!(labels[2].starts_with("same port '"), "{labels:?}");
+        assert!(labels[3].starts_with("also reset by '"), "{labels:?}");
+    }
+}
+
 #[test]
 fn e3003_suppresses_the_root_warning_of_the_same_module() {
     assert_eq!(rdc_codes(&two_clock(ASYNC_TWO, "")), ["E3003"]);

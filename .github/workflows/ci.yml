@@ -370,16 +370,17 @@ jobs:
       # ADR-0079 output net: every .sdc the corpus produces (both styles)
       # read by OpenSTA -- no Error/Warning, every get_cells pattern names a cell.
       # ADR-0107: the fixtures marked NET-SKIP / SYNTH-SKIP are left out, each
-      # printed with the reason its marker carries (and as a notice). Five today:
+      # printed with the reason its marker carries (and as a notice). Six today:
       # tests/ui/pass/62_extern_domains.volt, 144_clockless_extern_annotated,
-      # 146_handshake_fifo_drain and 149_handshake_clock_alias (extern modules
-      # without an @source body; ADR-0114 for the last three) and
-      # 69_opendrain_basic.volt (Yosys cannot parse the 'tri1' pull-up net).
+      # 146_handshake_fifo_drain, 149_handshake_clock_alias and
+      # 168_extern_pll_clock_domains (extern modules without an @source body;
+      # ADR-0114 for 144-149, ADR-0150 for 168) and 69_opendrain_basic.volt
+      # (Yosys cannot parse the 'tri1' pull-up net).
       # A new marker changes this count in the same PR.
       - name: Output net - every .sdc through OpenSTA read_sdc (ADR-0079)
         env:
           VOLT_STA_STA: docker run --rm -v {work}:/work -w /work --entrypoint /OpenSTA/build/sta opensta:pinned
-        run: python3 scripts/sta/sweep.py --expect-excluded 5
+        run: python3 scripts/sta/sweep.py --expect-excluded 6
       - name: Upload OpenSTA reports
         if: always()
         uses: actions/upload-artifact@v7
