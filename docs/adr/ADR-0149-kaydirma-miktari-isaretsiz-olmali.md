@@ -1,6 +1,6 @@
 # ADR-0149: Kaydırma Miktarı İşaretsiz Olmalı — İşaretli Tamsayı Tipli Miktar E2003, Yardım Aynı Genişlikte
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-11-29
 > İlgili: ADR-0147 (aynı kural indekste; Sınırlar'ın "Kaydırma miktarı" maddesini bu ADR kapatır), ADR-0120 (genişlik kadar ya da daha fazla kaydırmanın değeri; değişmez, yardım onu söyler), ADR-0148 (Karar 3: Trit dışındaki generic const literal kalır; generic Trit sabiti miktar olarak E2003 kalır), ADR-0100 (sessiz yanlış düzeltmesi önce kabul edileni reddedebilir; yamada yeni kod yok), ADR-0125 (tanının üç parçası, help'teki kod sınanır), ADR-0137 (kural tek yerde), ADR-0144 (ret tablosuna iki satır), ADR-0108 (modelin "signed shift amount" okuması), ADR-0117 (gerçek hata derlemi), ADR-0099 (kullanıcı metninde ADR ve spec yolu yok)
 > Issue: #480, #488 (Karar 6)
 > Tarih: 2026-11-29
