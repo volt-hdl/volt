@@ -78,8 +78,24 @@ fn the_table_has_the_signed_shift_amount_rows_of_adr_0149_with_e2003() {
     }
 }
 
+/// Negatif sabit kaydırma miktarı, E2024 (ADR-0149 §6, #488): değeri
+/// derleme zamanında bilinir ve negatiftir; SV miktarı işaretsiz okur.
+#[test]
+fn the_table_has_the_negative_constant_shift_amount_rows_with_e2024() {
+    for op in [Op::ShiftBy(BinOp::Shl), Op::ShiftBy(BinOp::Shr)] {
+        let row = UNDEFINED
+            .iter()
+            .find(|u| u.on == Operand::NegLit && u.op == op)
+            .unwrap_or_else(|| panic!("negatif sabit {} yok", op.text()));
+        assert_eq!(row.code, "E2024", "{}", row.text());
+        assert!(row.source.starts_with("ADR-0149 §6"), "{}", row.source);
+    }
+}
+
 /// Kaydırma miktarı satırlarının örneği `x << a` / `x >> a`'dır: işlenen
 /// miktardır, kaydırılan `uN`, `iN` ya da `bits<N>` portu; üçü de üretilir.
+/// Miktar, satırın işleneni: `iN` satırında işaretli tamsayı, negatif sabit
+/// satırında değeri negatif literal; negatif sabitin üç biçimi de üretilir.
 #[test]
 fn the_shift_amount_rows_shift_a_port_by_the_operand() {
     use volt_difftest::ast::Expr;
@@ -87,6 +103,7 @@ fn the_shift_amount_rows_shift_a_port_by_the_operand() {
     let (cases, ports) = generate(458, 8);
     let m = Model { ports: &ports };
     let mut kinds = std::collections::BTreeSet::new();
+    let mut forms = std::collections::BTreeSet::new();
     for c in &cases {
         let u = &UNDEFINED[c.row];
         let Op::ShiftBy(op) = u.op else { continue };
@@ -102,13 +119,30 @@ fn the_shift_amount_rows_shift_a_port_by_the_operand() {
             other => panic!("{}: {other:?}", c.line(0)),
         };
         let ta = m.synth(a).map(|t| t.ty);
-        assert!(
-            matches!(ta, Ok(Ty::Int { signed: true, .. })),
-            "{}: {ta:?}",
-            c.line(0)
-        );
+        match u.on {
+            Operand::SInt => assert!(
+                matches!(ta, Ok(Ty::Int { signed: true, .. })),
+                "{}: {ta:?}",
+                c.line(0)
+            ),
+            Operand::NegLit => {
+                assert!(
+                    matches!(ta, Ok(Ty::Lit(v)) if v < 0),
+                    "{}: {ta:?}",
+                    c.line(0)
+                );
+                forms.insert(match &**a {
+                    Expr::Lit(..) => "-k",
+                    Expr::Un(UnOp::Neg, _) => "-(k)",
+                    Expr::Bin(BinOp::Sub, ..) => "a - b",
+                    other => panic!("{}: {other:?}", c.line(0)),
+                });
+            }
+            other => panic!("{}: {other:?}", u.text()),
+        }
     }
     assert_eq!(kinds.len(), 3, "{kinds:?}");
+    assert_eq!(forms.len(), 3, "{forms:?}");
 }
 
 /// Satırların metni: tip ve işlem; her satır ayrı.
@@ -128,6 +162,8 @@ fn every_row_has_its_own_text() {
         "iN: x[a -: W]",
         "iN: x << a",
         "iN: x >> a",
+        "negative integer constant: x << a",
+        "negative integer constant: x >> a",
         "Trit: a as i1",
         "Trit: a as bits<N>",
         "uN: a as Trit",

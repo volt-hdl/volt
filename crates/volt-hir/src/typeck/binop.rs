@@ -338,11 +338,16 @@ impl TypeChecker<'_, '_> {
         lt
     }
 
-    /// Kaydırma miktarının kuralı, tek yerde (ADR-0137, ADR-0149): miktar
-    /// sayısal olmalı (§3.3; Trit, `bits<N>`, `bool` E2003) ve işaretsiz
-    /// olmalı (#480): tipi işaretli tamsayı (`iN`, esnek `iN`) olan miktar
-    /// E2003. SV miktarı işaretsiz okur; negatif bir değer büyük bir miktar
-    /// kadar kaydırırdı. Kural tipe bakar, değere değil. Reddederse `true`.
+    /// Kaydırma miktarının kuralı, tek yerde (ADR-0137, ADR-0149), bu
+    /// sırayla: miktar sayısal olmalı (§3.3; Trit, `bits<N>`, `bool` E2003);
+    /// işaretsiz olmalı (#480): tipi işaretli tamsayı (`iN`, esnek `iN`) olan
+    /// miktar E2003, kural tipe bakar; değeri derleme zamanında bilinen
+    /// miktar negatif olamaz (#488, ADR-0149 Karar 6): E2024. SV miktarı
+    /// işaretsiz okur; negatif bir değer büyük bir miktar kadar kaydırırdı.
+    /// Değer kuralı literal tipli miktara bakar (soneksiz literal, literal
+    /// aritmetiği, Trit dışı generic const): `uN` bir miktarın değeri tipi
+    /// gereği negatif değildir. Üst düzey `const`'ta negatif miktarı
+    /// const-eval bildirir (E2024, `in_const_item`). Reddederse `true`.
     fn reject_shift_amount(
         &mut self,
         op: BinOp,
@@ -351,23 +356,62 @@ impl TypeChecker<'_, '_> {
         rt: TypeId,
         span: Span,
     ) -> bool {
-        if self.types.is_error(rt) || self.types.is_int_lit(rt) {
+        if self.types.is_error(rt) {
             return false;
         }
-        let Some((_, _, width)) = self.types.int_range(rt) else {
-            let shown = self.show(rt);
-            self.err_type_mismatch_msg(
-                span,
-                &lstr!(en: "shift amount must be numeric, found '{shown}'"; tr: "kaydırma miktarı sayısal olmalı, '{shown}' bulundu"),
-                &lstr!(en: "provide the amount as uN/iN or as a constant"; tr: "miktarı uN/iN tipinde ya da sabit olarak verin"),
-            );
-            return true;
-        };
-        if !self.types.is_signed(rt) {
+        if !self.types.is_int_lit(rt) {
+            let Some((_, _, width)) = self.types.int_range(rt) else {
+                let shown = self.show(rt);
+                self.err_type_mismatch_msg(
+                    span,
+                    &lstr!(en: "shift amount must be numeric, found '{shown}'"; tr: "kaydırma miktarı sayısal olmalı, '{shown}' bulundu"),
+                    &lstr!(en: "provide the amount as uN/iN or as a constant"; tr: "miktarı uN/iN tipinde ya da sabit olarak verin"),
+                );
+                return true;
+            };
+            if self.types.is_signed(rt) {
+                self.signed_shift_amount_error(op, lt, rhs, rt, u32::from(width));
+                return true;
+            }
             return false;
         }
-        self.signed_shift_amount_error(op, lt, rhs, rt, u32::from(width));
-        true
+        if self.in_const_item {
+            return false;
+        }
+        match self.try_const_eval(rhs) {
+            Some(value) if value < 0 => {
+                self.negative_shift_amount_error(op, rhs, value);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Negatif sabit miktarın E2024'ü (#488, ADR-0149 Karar 6). İleti sabit
+    /// değerlendirmedeki negatif miktar tanısının biçimidir; yardım negatif
+    /// olmayan bir miktarı ya da öteki yönün işlecini gösterir (`x >> -1`
+    /// için `x << 1`).
+    fn negative_shift_amount_error(&mut self, op: BinOp, rhs: Idx<Expr>, value: i128) {
+        let sym = op.symbol();
+        let other = if op == BinOp::Shl { ">>" } else { "<<" };
+        let abs = value.unsigned_abs();
+        self.diagnostics.push(
+            Diagnostic::error(
+                ErrorCode::E2024,
+                lstr!(en: "invalid shift amount: {value}"; tr: "geçersiz kaydırma miktarı: {value}"),
+                LabeledSpan::primary(
+                    self.ast.exprs[rhs].span,
+                    lstr!(en: "this amount is {value} at compile time"; tr: "bu miktar derleme zamanında {value}"),
+                ),
+                lstr!(en: "write a non-negative amount, or the other shift operator for the other direction (x {other} {abs} for x {sym} {value})";
+                      tr: "negatif olmayan bir miktar yazın ya da öteki yön için öteki kaydırma işlecini kullanın (x {sym} {value} için x {other} {abs})"),
+            )
+            .with_note(
+                NoteKind::Reason,
+                lstr!(en: "SystemVerilog reads a shift amount as an unsigned number, so a negative amount shifts by a large amount";
+                      tr: "SystemVerilog kaydırma miktarını işaretsiz bir sayı olarak okur; bu yüzden negatif bir miktar büyük bir miktar kadar kaydırır"),
+            ),
+        );
     }
 
     /// İşaretli miktarın E2003'ü (#480, ADR-0149). Yardım miktarı aynı

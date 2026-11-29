@@ -484,6 +484,9 @@ let y : u3 = 5 + 2      // ✓",
             "Shifting a u8 by 8 or more always yields 0 (and negative shifts are undefined), so a constant shift outside 0..width is certainly a mistake — typically a wrong width constant or an off-by-one.",
             "const Y : u8 = X << 9;  // ✗ E2024: u8 allows shifts 0..7",
             "const Y : u8 = X << 3;  // ✓",
+        )
+        .with_note(
+            "A shift amount in a design whose value is known at compile time and negative is E2024 too: 'x >> -1', 'x << (0 - 1)', 'x >> K' in 'G<-1>' with a generic 'const K : i8', and 'x >> (i - 1)' in a for loop at i = 0. SystemVerilog reads a shift amount as an unsigned number, so 'x >> -1' would shift by 2^32 - 1 and give 0. Write a non-negative amount, or the other shift operator for the other direction: 'x << 1' for 'x >> -1'. A signed constant amount ('const K : i8 = -1') is E2003, since a shift amount must be unsigned.",
         ),
         E2025 => Explanation::new(
             "Invalid width",

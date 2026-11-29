@@ -178,7 +178,8 @@ struct TypeChecker<'a, 'ev> {
     /// Denetlenen modülün çıkış portları (E0020, ADR-0098 eki 2).
     out_ports: output_register::OutPorts,
     /// Üst düzey `const` değeri denetleniyor: değerlendirme hatalarını
-    /// (E2022, E2023) const-eval bildirir; literal aritmetiği yalnız
+    /// (E2022, E2023, negatif kaydırma miktarının E2024'ü, #488) const-eval
+    /// bildirir; literal aritmetiği yalnız
     /// sığmayı (E2010) denetler (#144, `literal_fold`).
     in_const_item: bool,
     /// W2016 (ADR-0116, #266): sentezlenen ifadenin değeri yalnız alt `k`

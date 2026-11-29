@@ -401,12 +401,13 @@ module M {
 }
 
 #[test]
-fn a_negative_unsuffixed_literal_amount_is_unchanged() {
-    // Soneksiz literalin tipi literaldir, işaretli tamsayı değil: kural ona
-    // bakmaz (ADR-0149 Sınırlar; bugünkü davranış). `x >> -1` SV'de
-    // `x >> -1`, 32 bitlik -1 işaretsiz okunur, sonuç 0.
+fn a_negative_unsuffixed_literal_amount_is_e2024_not_e2003() {
+    // Soneksiz literalin tipi literaldir, işaretli tamsayı değil: işaretli
+    // tip kuralı (E2003) ona bakmaz. Değeri derleme zamanında bilinen
+    // negatif miktar E2024'tür (#488, ADR-0149 Karar 6); önceden kabul
+    // ediliyordu ve SV `x >> -1` 32 bitlik -1'i işaretsiz okuyup 0 veriyordu.
     let src = module("    in  x : u8\n    out y : u8", "    y = x >> -1");
-    assert!(codes(&src).is_empty(), "{src}\n{:?}", codes(&src));
+    assert_eq!(codes(&src), ["E2024"], "{src}");
 }
 
 #[test]

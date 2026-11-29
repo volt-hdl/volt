@@ -573,7 +573,9 @@ impl Model<'_> {
             };
             let max_amount: u128 = match b {
                 Ty::Lit(v) if v >= 0 => v as u128,
-                Ty::Lit(_) => return Err(Reject::Unspecified("negative shift amount")),
+                // ADR-0149 Karar 6: değeri derleme zamanında bilinen negatif
+                // miktar E2024 (#488).
+                Ty::Lit(_) => return Err(Reject::Invalid("E2024")),
                 Ty::Int {
                     signed: false, hi, ..
                 } => mask(hi),

@@ -484,6 +484,9 @@ let y : u3 = 5 + 2      // ✓",
             "Bir u8'i 8 veya daha fazla kaydırmak her zaman 0 üretir (negatif kaydırma tanımsızdır); 0..genişlik dışındaki sabit kaydırma kesinlikle hatadır — genellikle yanlış bir genişlik sabiti ya da bir eksik/fazla (off-by-one).",
             "const Y : u8 = X << 9;  // ✗ E2024: u8 için 0..7 kaydırılabilir",
             "const Y : u8 = X << 3;  // ✓",
+        )
+        .with_note(
+            "Bir tasarımda değeri derleme zamanında bilinen negatif bir kaydırma miktarı da E2024'tür: 'x >> -1', 'x << (0 - 1)', generic 'const K : i8' ile 'G<-1>' içinde 'x >> K' ve bir for döngüsünde i = 0 için 'x >> (i - 1)'. SystemVerilog kaydırma miktarını işaretsiz bir sayı olarak okur; bu yüzden 'x >> -1' 2^32 - 1 kadar kaydırır ve 0 verirdi. Negatif olmayan bir miktar yazın ya da öteki yön için öteki kaydırma işlecini kullanın: 'x >> -1' için 'x << 1'. İşaretli bir sabit miktar ('const K : i8 = -1') E2003'tür, çünkü kaydırma miktarı işaretsiz olmalıdır.",
         ),
         E2025 => Explanation::new(
             "Geçersiz genişlik",

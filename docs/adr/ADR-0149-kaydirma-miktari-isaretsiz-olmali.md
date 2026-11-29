@@ -2,9 +2,9 @@
 
 > Statü: Önerildi
 > İlgili: ADR-0147 (aynı kural indekste; Sınırlar'ın "Kaydırma miktarı" maddesini bu ADR kapatır), ADR-0120 (genişlik kadar ya da daha fazla kaydırmanın değeri; değişmez, yardım onu söyler), ADR-0148 (Karar 3: Trit dışındaki generic const literal kalır; generic Trit sabiti miktar olarak E2003 kalır), ADR-0100 (sessiz yanlış düzeltmesi önce kabul edileni reddedebilir; yamada yeni kod yok), ADR-0125 (tanının üç parçası, help'teki kod sınanır), ADR-0137 (kural tek yerde), ADR-0144 (ret tablosuna iki satır), ADR-0108 (modelin "signed shift amount" okuması), ADR-0117 (gerçek hata derlemi), ADR-0099 (kullanıcı metninde ADR ve spec yolu yok)
-> Issue: #480
+> Issue: #480, #488 (Karar 6)
 > Tarih: 2026-11-29
-> Etkilenen: `crates/volt-hir/src/typeck/binop.rs` (`synth_shift`; YENİ: `reject_shift_amount`, `signed_shift_amount_error`), `crates/volt-diagnostics/src/explain/{en,tr}.rs` (E2003 notu), `crates/volt-difftest/src/{reject,model}.rs` (`Op::ShiftBy`, iki satır), `crates/volt-difftest/tests/reject_tests.rs`, `crates/volt-hir/tests/{signed_shift_amount_tests,ui_semantic_tests}.rs`, `crates/volt-driver/tests/signed_shift_amount_sim_tests.rs` (YENİ), `tests/ui/fail/345`–`360` (YENİ), `tests/real_bugs/480_signed_shift_amount.volt` (YENİ), `CHANGELOG.md`; spec type-inference.md §3.3 için yama bakımcıda
+> Etkilenen: `crates/volt-hir/src/typeck/binop.rs` (`synth_shift`; YENİ: `reject_shift_amount`, `signed_shift_amount_error`, `negative_shift_amount_error`), `crates/volt-hir/src/typeck/mod.rs` (`in_const_item` belgesi), `crates/volt-diagnostics/src/explain/{en,tr}.rs` (E2003 ve E2024 notu), `crates/volt-difftest/src/{reject,model}.rs` (`Op::ShiftBy`, `Operand::NegLit`, dört satır), `crates/volt-difftest/tests/reject_tests.rs`, `crates/volt-hir/tests/{signed_shift_amount_tests,negative_shift_amount_tests,ui_semantic_tests}.rs`, `crates/volt-driver/tests/{signed_shift_amount_sim_tests,negative_shift_amount_sim_tests}.rs` (YENİ), `tests/ui/fail/345`–`369` (YENİ), `tests/real_bugs/{480_signed_shift_amount,488_negative_shift_amount}.volt` (YENİ), `CHANGELOG.md`; spec type-inference.md §3.3 için yama bakımcıda
 
 ## Sorun
 
@@ -93,8 +93,9 @@ işaretsiz; aradaki fark tanısız kalıyordu. Kuralın tipe bakması gerekir,
 
 ### 2. Öteki miktar tipleri ve kurallar değişmez
 
-`uN`, esnek `uN` ve soneksiz literal miktar bugünkü gibi kabul edilir;
-Trit, `bits<N>` ve `bool` miktar bugünkü tanısını alır. Sol işlenenin
+`uN`, esnek `uN` ve soneksiz literal miktar bugünkü gibi kabul edilir
+(değeri derleme zamanında bilinen negatif literal tipli miktar dışında,
+Karar 6); Trit, `bits<N>` ve `bool` miktar bugünkü tanısını alır. Sol işlenenin
 işaretliliği bu kural değildir (işaretli `s >> 3` değişmez, ADR-0036).
 Miktarın N ve üstü olduğu durum değişmez (ADR-0120): sabit miktarda W2013,
 değeri işaretli `>>`'de işaret bitleri, gerisinde 0. Reddedilen bir
@@ -159,6 +160,72 @@ ifade); yeni satırlar beklenen rettir. ADR-0108'in varsayım tablosundaki
 "Kaydırma miktarı herhangi bir sayısal tip: işaretli ... miktarın anlamı"
 satırının işaretli yarısı böylece kural olur.
 
+### 6. Negatif sabit miktar E2024'tür
+
+Bakımcının kararı (#488, 2026-11-29): değeri derleme zamanında bilinen ve
+negatif olan bir kaydırma miktarı E2024'tür, indekste `x[-1]`'in E2006
+alması gibi. Karar 1'in kuralı tipe bakar ve soneksiz literalin tipi
+literaldir; Trit dışı generic const da literal kalır (ADR-0148 Karar 3).
+Bu yüzden `x >> -1`, `x << -1`, `x >> (0 - 1)` ve `G<-1>` ile `x >> K`
+(`const K : i8`) Karar 1'e takılmıyordu; üretilen SV `x >> -1`'dir ve SV
+32 bitlik -1'i işaretsiz okur (2^32 − 1): x : u8 = 151 için `x >> -1` =
+0, `x << -1` = 0, işaretli `s >> -1` = -1, `G<-1>` ile `x >> K` = 0, tanı
+yok (Doğrulama). Sabit değerlendirmede aynı negatif miktar zaten E2024'tür
+(`const C : u8 = 1 << -1`, `consteval.rs` `shift_overflow`).
+
+**Küme.** Tipi literal olan miktar (soneksiz literal, `-1`, `-0x1`,
+parantezli ya da literal aritmetiği olan sabit ifade `(0 - 1)`, `(2 -
+3)`; Trit dışı generic const ve onunla kurulan ifade, `G<3>` ile `K - 4`;
+açılan bir `for` döngüsünün değişkeniyle kurulan ifade, i = 0 için `i -
+1`), değeri tip denetiminin zaten kullandığı sabit değerlendirmede
+(`try_const_eval`, W2013'ün ve indeksin E2006'sının okuduğu değer;
+ADR-0137: yeni bir değerlendirici yok) negatifse E2024'tür. Kaydırma
+nerede yazılırsa yazılsın (Sorun'daki yollar), `<<` ve `>>`, sol işlenen
+`uN`, `iN` ya da `bits<N>`. Generic modülün gövdesi her argümanla ayrı
+denetlenir: aynı `x >> K` `G<3>` ile kabul edilir, `G<-1>` ile E2024'tür.
+
+**Sıra.** `reject_shift_amount`'ta üçüncü kural: sayısal olma kuralı
+(§3.3), işaretli tip kuralı (Karar 1), sonra negatif sabit değer kuralı.
+İşaretli tipli ve negatif değerli sabit (`const K : i8 = -1`, `-1i8`)
+bugünkü gibi E2003 alır, ikinci tanı çıkmaz. `uN` ya da esnek `uN` tipli
+miktarın değeri tipi gereği negatif değildir ve bu kurala girmez: sabit
+değerlendirme dönüşümü uygulamaz (`K as u8`'i, K = -1 iken, -1 okur;
+#422'nin kökü, ADR-0147 Sınırlar) ve kural ona bakarsa Karar 3'ün
+yardımının kodu (`x >> (K as u8)`, donanımda 255) yanlış bir E2024 alırdı.
+Üst düzey bir `const` bildiriminde negatif miktarı sabit değerlendirme
+bildirir (E2024, bugünkü tanısı); tip denetimi orada ikinci tanı vermez
+(`in_const_item`, E2022 ve E2023 gibi). Negatif miktar genişlikten büyük
+olamaz: reddedilen miktara W2013 çıkmaz.
+
+**Tanı** (ADR-0125, ADR-0099; yeni kod yok, ADR-0100):
+
+- ileti: `invalid shift amount: -1`; sabit değerlendirmedeki negatif
+  miktar tanısının biçimi;
+- etiket, miktar ifadesinin üstünde: `this amount is -1 at compile time`;
+- `reason`: `SystemVerilog reads a shift amount as an unsigned number, so
+  a negative amount shifts by a large amount`;
+- `help` (ADR-0125 §2 (a), kodla): `write a non-negative amount, or the
+  other shift operator for the other direction (x << 1 for x >> -1)`;
+  kodda işleç kaydırmanın öteki işleci, miktar değerin mutlak değeridir
+  (`x << -3` için `x >> 3`).
+
+Yardım yer tutucu ad kullanır (`x`, Karar 3 gibi). Makine önerisi yoktur:
+negatif miktarın niyeti, öteki yön mü, başka bir sabit mi, tasarımcınındır
+(İ4). `volt explain E2024`'ün notu iki dilde bir paragraf alır.
+
+**Fark testi.** Ret tablosu iki satır alır: `negative integer constant: x
+<< a` ve `... x >> a`, beklenen E2024 (yeni işlenen `Operand::NegLit`:
+`-k`, `-(k)` ve `a - b`, a < b); modelin `Unspecified("negative shift
+amount")` okuması E2024 olur.
+
+Gerekçe: miktarın değeri derleme zamanında bilinir ve negatiftir; kaydırma
+miktarı bir uzaklıktır, SV onu işaretsiz okur ve kaynakta yazılı -1
+donanımda 2^32 − 1 olur. Değer bilindiği için tasarımcının niyeti tahmin
+edilmeden reddedilebilir (Reddedilenler'deki "değere bakan kural" bir
+sinyal miktar içindir; sabit miktarın değeri bellidir). Sabit
+değerlendirme aynı miktarı zaten reddediyordu; kural iki yolu aynı koda
+getirir.
+
 ## İlke denetimi
 
 1. **Beyan (İ1):** uygulanmaz; yeni yazım istenmez. `i as uN` zaten
@@ -175,6 +242,16 @@ satırının işaretli yarısı böylece kural olur.
    kaydırandan ayıracak bir kural yoktur. CHANGELOG'da "Davranış
    değişikliği" maddesi: kimi etkiler, ne yapmalı (yardımın yolu). Kabul
    edilen başka hiçbir girdinin çıktısı değişmez (Doğrulama).
+   Karar 6 ile önce kabul edilen bir girdi daha reddedilir: değeri
+   derleme zamanında bilinen negatif miktar (`x >> -1`, `x >> (0 - 1)`,
+   `G<-1>` ile `x >> K`, açılan döngüde `x >> (i - 1)`). Gerekçe yine
+   ADR-0100'ün sessiz yanlış istisnasıdır: önceki çıktı kaynakta yazılı
+   -1 yerine 2^32 − 1 kadar tanısız kaydırıyordu (sonuç 0 ya da işaret
+   bitleri); değer bilindiği için ret doğru bir programı yakalamaz, çünkü
+   negatif uzaklığın dilde anlamı yoktur (Reddedilenler, ilk madde).
+   CHANGELOG'da ayrı bir "Davranış değişikliği" maddesi. `uN` tipli
+   miktarlar, pozitif sabit miktarlar ve sinyal miktarlar değişmez
+   (Doğrulama).
 4. **Niyet tahmini (İ4):** derleyici miktarı kendisi işaretsize çevirmez;
    negatif değerin ne olacağı tasarımcınındır, yardım bir yolu gösterir.
 5. **Metamorfik yeniden yazım:** uygulanmaz; reddedilen girdinin eşdeğer
@@ -224,16 +301,91 @@ satırının işaretli yarısı böylece kural olur.
 - Gerçek hata derlemi: `tests/real_bugs/480_signed_shift_amount.volt`
   (`//~ E2003`).
 
+Karar 6 (#488), main = 7545c463:
+
+- Bugünkü davranış (kaynak değişmeden, `volt check` ve `volt build
+  --single-file`): `x >> -1`, `x << -1`, `x >> (-1)`, `x >> -0x1`, `x >>
+  (0 - 1)`, `x >> (2 - 3)`, `s >> -1` (s : i8), fn gövdesinde `x >> -1`,
+  `G<-1>` ile `x >> K` (`const K : i8`), `G<3>` ile `x >> (K - 4)` ve
+  açılan döngüde `x >> (i - 2)` tanısız; SV `x >> -1`, `x << -1`, `x >>
+  (-1)`, `s >>> -1`, döngüde `x >> (-2)`. Soneksiz `const` yoktur (`const K
+  = -1` E0001: tip zorunlu). `G<3>` ile `x >> K` `x >> 3`; `G<9>` W2013.
+  Generic `const K : u8` ile `G<-1>` E2010 (ayrıştırmada); `const K : i8
+  = -1` ile `x >> K` E2003; `const C : u8 = 1 << -1` E2024 (sabit
+  değerlendirme). Döngüde `x[i - 2]` E2006 (indeksin karşılığı). Verilator
+  5.054 (Docker, `volt test`), x = s = 151: `x >> -1` = 0, `x << -1` = 0,
+  `s >> -1` = -1, `G<-1>` ile `x >> K` = 0.
+- Depoda kullanım: 971 `volt` dosyası ve kitabın 31 bloğu iki ikiliyle
+  karşılaştırıldı (aşağıda); negatif sabit miktar kullanan girdi yok
+  (`examples/`, kitap ve `tests/ui/pass` dahil; fark yalnız yeni
+  dosyalarda).
+- Önce kırmızı (main'in kaynağı, yeni testler eklendi):
+  `negative_shift_amount_tests`'in 16 testinin 10'u düşer (negatif sabit
+  miktar tanısız kabul edildiği için); geçen 6'sı bugünkü davranışı
+  sabitler (const bildiriminde tek E2024, işaretli negatif sabitin tek
+  E2003'ü, `u8` generic'in tek E2010'u, negatif olmayan ve sabit olmayan
+  miktar, `uN` miktarın yanlış E2024 almaması).
+  `a_negative_unsuffixed_literal_amount_is_e2024_not_e2003`,
+  `ui_fail_361_369_negative_shift_amount_e2024`, `real_bugs` (#488:
+  beklenen E2024, `volt check` PASS),
+  `negative_shift_amount_sim_tests` ve `difftest-reject`'in
+  `every_row_generates_cases_the_model_rejects_with_the_rows_code`'u
+  düşer; dokuz `tests/ui/fail` dosyası (361–369) ve
+  `tests/real_bugs/488_negative_shift_amount.volt` main'in `volt
+  check`'inde tek tek `0 error(s), 0 warning(s)` verir. Ret kipi (tohum
+  458, satır başına 8) main'in ikilisiyle 16 negatif sabit örneğini kabul
+  eder (`diffs=16`). Sonra hepsi geçer (döngü testi kuralla birlikte
+  eklendi, `negative_shift_amount_tests` 17 test), ret kipi `diffs=0`.
+- Yardımın kodu (ADR-0125 §4): `negative_shift_amount_tests` öteki işleci
+  ve mutlak değeri miktarın yerine koyar, tanı çıkmaz.
+  `negative_shift_amount_sim_tests` yardımı `volt check`'in kendi
+  çıktısından alır (`x >> -1` için `x << 1`, `x << -3` için `x >> 3`),
+  tasarım tanısız geçer ve Verilator'da elle hesaplanan sonuçları verir
+  (x = s = 151: 46, 18, 46; x = s = 1: 2, 0, 2). Docker'da Verilator 5.054
+  ile `2 passed`.
+- Çıktı karşılaştırması (aynı yöntem): main ile dalın ikilileri depodaki
+  971 `volt` dosyasında ve kitabın 31 bloğunda `volt build --single-file
+  --emit=sva,sdc` ve `volt check`: 1002 girdinin 992'sinde çıkış kodu,
+  üretilen dosyalar (sürüm satırı dışında) ve tanı kodları aynı; 10 fark
+  yeni dosyaların (dokuz `tests/ui/fail`, bir `tests/real_bugs`) yeni
+  E2024'leridir.
+- Değişen mevcut test: `a_negative_unsuffixed_literal_amount_is_unchanged`
+  (Karar 1'in Sınırlar'ını, #488'in davranışını sabitliyordu) E2024 bekler;
+  `reject_tests`'in kaydırma satırları testi miktarı satırın işlenenine
+  göre denetler. Başka bir mevcut test negatif sabit miktarı kabul edilen
+  girdi olarak kullanmıyordu (dalın tam test koşusu).
+- Gerçek hata derlemi: `tests/real_bugs/488_negative_shift_amount.volt`
+  (`//~ E2024`).
+
 ## Sınırlar
 
 - **Soneksiz negatif literal miktar** (`x >> -1`) ve negatif argümanlı
   Trit dışı generic const (`module G<const K : i8>`, `G<-1>`, `x >> K`):
-  kabul edilir, değişmez. Literalin tipi literaldir, işaretli tamsayı
-  değil; generic const literal kalır (ADR-0148 Karar 3). Üretilen SV `x >>
-  -1`'dir: SV 32 bitlik -1'i işaretsiz okur (2^32 − 1), sonuç 0 (işaretli
-  `>>`'de işaret bitleri) ve tanı çıkmaz. Sabit değerlendirmede negatif
-  miktar ise E2024'tür (`consteval.rs` `shift_overflow`). Kapsam dışı (bu
-  ADR'nin kuralı tipe bakar); bakımcıya issue metni önerildi.
+  Karar 1'in kuralı tipe bakar ve ikisine de uygulanmaz (literalin tipi
+  literaldir, generic const literal kalır, ADR-0148 Karar 3). Üretilen SV
+  `x >> -1`'dir: SV 32 bitlik -1'i işaretsiz okur (2^32 − 1), sonuç 0
+  (işaretli `>>`'de işaret bitleri) ve tanı çıkmıyordu (#488). **Karar 6
+  ile kapandı:** değeri derleme zamanında bilinen negatif miktar E2024'tür.
+- **Değeri sabit değerlendirmede negatif çıkan `uN` tipli miktar**
+  (Karar 6'nın kümesi dışında): `x >> (K as u8)` (K : i8 = -1, Karar 3'ün
+  yardımı; donanımda 255), `x >> ((-1) as u8)` (W2010), `x >> (K - 4)`
+  (K : u8 = 3) ve `const D : u8 = K - 4` ile `x >> D` kabul edilir,
+  değişmez. Tip gereği değerleri negatif değildir; sabit değerlendirme
+  dönüşümü uygulamaz ve işaretsiz çıkarmayı sarmaz (#422; `const D : u8 =
+  K - 4`'ün kabulü #214). W2013 bunlarda çıkmaz (miktar 255 ya da 511'dir,
+  x : u8 için sonuç yine 0). `x >> (K - 4)`'ün SV'si `x >> (-1)`'dir (miktar 2^32 −
+  1), aynı ifade atamada `9'd3 - 9'd4` (511): sol işlenen 511 bitten
+  genişse iki okuma ayrılabilir; ölçülmedi, bakımcıya issue metni
+  önerildi.
+- **Yardımın kodu ve genişlik:** negatif miktarın mutlak değeri sol
+  işlenenin genişliğine (N) eşit ya da büyükse yardımın kodu (`x >> -9`
+  için `x << 9`, x : u8) W2013 alır (ADR-0120): miktar o zaman bütün
+  bitleri dışarı kaydırır ve uyarı bunu söyler.
+- **Sabit değerlendirmenin E2024'ü** (`const C : u8 = 1 << -1`) bugünkü
+  metnini korur: etiketi `shift must be in the range 0..128`, `reason`'ı
+  `the result exceeds the i128 range`; negatif miktar için bu neden doğru
+  değildir. Karar 6 o tanıya dokunmaz (tek tanı, tip denetimi orada
+  susar); bakımcıya issue metni önerildi.
 - **Negatif değerli işaretli sabit:** E2003 alır (Karar 1). Yardımın kodu
   uygulanınca (`x >> (K as u8)`, `const K : i8 = -1`) sabit değerlendirme
   dönüşümü uygulamaz ve değeri -1 sayar (#422'nin kökü, ADR-0147
@@ -246,7 +398,7 @@ satırının işaretli yarısı böylece kural olur.
   `G<3>` ile `x >> K` örnekte `x >> 3`'tür, kural uygulanmaz.
   `a_generic_signed_const_amount_is_a_literal_and_is_unchanged` bugünkü
   davranışı sabitler. Parametrenin tipi tip denetimine ulaştığında kural
-  kendiliğinden uygulanır.
+  kendiliğinden uygulanır. Negatif argüman (`G<-1>`) Karar 6 ile E2024'tür.
 - **Test dilinde kaydırma** (`test` bloklarında `a << b`): kapsam dışı;
   test dili tipsizdir ve değerleri 64 bitlik bit deseni olarak okur.
 - **Üreticinin kendi kaydırmaları** (adres genişliğine uymayan vektör
