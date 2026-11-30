@@ -11,12 +11,15 @@ use std::collections::HashMap;
 
 use volt_ast::builtin::BuiltinPrim;
 use volt_ast::{
-    Expr, ExternDecl, Idx, InstanceDecl, ItemKind, ModuleDecl, Port, PortDir, StmtKind, TypeRefKind,
+    Expr, ExprKind, ExternDecl, Idx, InstanceDecl, ItemKind, ModuleDecl, Port, PortDir, StmtKind,
+    TypeRefKind,
 };
 use volt_diagnostics::{lstr, ErrorCode};
 use volt_span::Span;
 
 use crate::alias;
+use crate::child_reset::{Chain, ChildReset, ClockConn, ResetConn};
+use crate::reset_sync::{self, ClockId};
 use crate::{reset_port_set, ClockPort, Emitter, Sig};
 
 /// Doğrulanmış kullanıcı modülü örneği.
@@ -182,15 +185,28 @@ impl<'a> Emitter<'a> {
         };
 
         let mut conns: Vec<(String, String)> = Vec::new();
+        let mut record = ChildReset {
+            parent: parent.name.text.clone(),
+            span,
+            shown: shown.clone(),
+            child: info.module.clone(),
+            resets: Vec::new(),
+            clocks: Vec::new(),
+        };
         for p in target.ports.iter().filter(|p| is_clock(p)) {
             let one = Sig {
                 width: 1,
                 signed: false,
             };
-            conns.push((
-                p.name.text.clone(),
-                self.input_binding(&shown, p, &bindings, one, span),
-            ));
+            let value = self.input_binding(&shown, p, &bindings, one, span);
+            let bound = bindings.get(p.name.text.as_str()).copied();
+            record.clocks.push(ClockConn {
+                port: p.name.text.clone(),
+                value: value.clone(),
+                source: bound.map_or_else(String::new, |e| self.clock_source_text(e)),
+                id: bound.and_then(|e| self.parent_clock_id(parent, parent_clocks, e, 0)),
+            });
+            conns.push((p.name.text.clone(), value));
         }
         let parent_resets = reset_port_set(parent_clocks);
         let target_clocks = self.collect_clock_ports(target);
@@ -198,12 +214,38 @@ impl<'a> Emitter<'a> {
             let rst = cfg.port_name();
             // ADR-0065 §1: çocuğun saatine bağlanan ebeveyn saatinin alanı
             // ham portla besleniyorsa zincir çıkışı bağlanır.
-            if let Some(synced) =
-                parent_synced_reset(target, &target_clocks, &cfg, &bindings, parent_clocks, ast)
-            {
+            if let Some(clock) = parent_synced_reset(
+                target,
+                &target_clocks,
+                &cfg,
+                &bindings,
+                parent_clocks,
+                ast,
+                &self.domains,
+            ) {
+                let synced = clock.info.reset.synced.clone().unwrap_or_default();
+                record.resets.push(ResetConn {
+                    port: rst.to_string(),
+                    value: synced.clone(),
+                    chain: Some(Chain {
+                        clock: clock.name.clone(),
+                        id: reset_sync::clock_identity(&self.domains, parent_clocks, &clock.name),
+                        raw: clock
+                            .raw_reset
+                            .as_ref()
+                            .map_or_else(String::new, |r| r.name.clone()),
+                        sync: cfg.sync,
+                        polarity: cfg.polarity,
+                    }),
+                });
                 conns.push((rst.to_string(), synced));
                 continue;
             }
+            record.resets.push(ResetConn {
+                port: rst.to_string(),
+                value: rst.to_string(),
+                chain: None,
+            });
             if !parent_resets.iter().any(|c| c.port_name() == rst) {
                 self.error(
                     ErrorCode::E4011,
@@ -239,7 +281,71 @@ impl<'a> Emitter<'a> {
             };
             conns.push((p.name.text.clone(), value));
         }
+        self.child_resets.push(record);
         Some(format_instance(&info.module, &name, &conns))
+    }
+
+    /// Saat bağlamasının kaynak biçimi (`b_clk`, `p.c0`) — tanı metni.
+    fn clock_source_text(&self, e: Idx<Expr>) -> String {
+        if let ExprKind::Field { base, field } = &self.ast.exprs[e].kind {
+            return match crate::path_single(self.ast, *base) {
+                Some(inst) => format!("{inst}.{}", field.text),
+                None => field.text.clone(),
+            };
+        }
+        crate::path_single(self.ast, e).unwrap_or("?").to_string()
+    }
+
+    /// Çocuğun saatine bağlanan ebeveyn ifadesinin saat kimliği (ADR-0150
+    /// Karar 1-2): ebeveynin saat portu ya da bir örneğin saat çıkışı
+    /// (`p.c0`). Çıkışın anotasyonu bildirilmiş bir alansa o alan, örneğin
+    /// bir giriş saatini anıyorsa (`@refclk`, saat tamponu) o girişe
+    /// bağlanan saatin kimliği. Anotasyonsuz ya da bağlanmamış sembolik
+    /// alanlı çıkış örnek başına kendi alanıdır, hiçbir ebeveyn saat
+    /// portunun alanı değildir: `None` (çözülemeyen ifade gibi).
+    fn parent_clock_id(
+        &self,
+        parent: &ModuleDecl,
+        parent_clocks: &[ClockPort],
+        e: Idx<Expr>,
+        depth: usize,
+    ) -> Option<ClockId> {
+        let ast = self.ast;
+        if let Some(name) = crate::path_single(ast, e) {
+            return parent_clocks
+                .iter()
+                .any(|c| c.name == name)
+                .then(|| reset_sync::clock_identity(&self.domains, parent_clocks, name));
+        }
+        let ExprKind::Field { base, field } = &ast.exprs[e].kind else {
+            return None;
+        };
+        let inst_name = crate::path_single(ast, *base)?;
+        let inst = parent.body.iter().find_map(|&s| {
+            if let StmtKind::Instance(i) = &ast.stmts[s].kind {
+                (i.name.text == inst_name).then_some(i)
+            } else {
+                None
+            }
+        })?;
+        let target = self.inst_target_named(user_instance_target(inst)?)?;
+        let port = target
+            .ports()
+            .iter()
+            .find(|p| p.name.text == field.text && p.direction == PortDir::Out)?;
+        let ann = port.domain.as_ref()?;
+        if self.domains.contains_key(&ann.text) {
+            return Some(ClockId::Domain(ann.text.clone()));
+        }
+        if depth == 8 {
+            return None;
+        }
+        // `@refclk`: hedefin giriş saatine bağlanan ebeveyn ifadesi.
+        let bound = inst
+            .bindings
+            .iter()
+            .find(|b| b.port_name.text == ann.text)?;
+        self.parent_clock_id(parent, parent_clocks, bound.value, depth + 1)
     }
 
     /// `extern module` bağlantıları (ADR-0071): bildirim sırasıyla, her
@@ -395,41 +501,42 @@ fn format_instance(module: &str, name: &str, conns: &[(String, String)]) -> Stri
     format!("    {module} {name} (\n{}\n    );", lines.join(",\n"))
 }
 
-/// Çocuğun otomatik reset portuna bağlanacak ebeveyn zincir çıkışı
-/// (ADR-0065 §1): o porta bağlı çocuk saatlerinden biri, reset'i ham
-/// portla beslenen ve aynı polariteli bir ebeveyn saatine bağlıysa.
-/// Çocukta reset örneklemeyen saat (`AsyncDualPortRam.wr_clk`'e
-/// giden) önce elenir: port, reset'li flop'ların saatinin zincirini
-/// almalı. Hiçbiri kalmazsa bütün saatlere bakılır.
-fn parent_synced_reset(
+/// Çocuğun otomatik reset portuna bağlanacak ebeveyn zinciri (ADR-0065
+/// §1, §5.2; ADR-0152 C1): o porta bağlı çocuk saatlerinden biri, reset'i
+/// ham portla beslenen ve aynı polariteli bir ebeveyn saatine bağlıysa,
+/// o ebeveyn saati (zincir çıkışı `info.reset.synced`'dedir). Aday,
+/// reset'li flop'larının saatidir: alanında reset örnekleyen bir saat
+/// (`reset_sync::samples_reset`) olan saatler kalır, saat kimliği alandır
+/// (ADR-0150 Karar 1). Extern'e ya da reset'siz yerleşik porta giden ya da
+/// hiç kullanılmayan saatin alanı elenir. Hiçbiri kalmazsa (flop'suz
+/// çocuk) bütün adaylara bakılır.
+fn parent_synced_reset<'p>(
     target: &ModuleDecl,
     target_clocks: &[ClockPort],
     cfg: &crate::ResetCfg,
     bindings: &HashMap<&str, Idx<Expr>>,
-    parent_clocks: &[ClockPort],
+    parent_clocks: &'p [ClockPort],
     ast: &volt_ast::SourceFile,
-) -> Option<String> {
+    domains: &HashMap<String, crate::DomainInfo>,
+) -> Option<&'p ClockPort> {
     let candidates: Vec<&ClockPort> = target_clocks
         .iter()
         .filter(|c| !c.info.reset.is_none() && c.info.reset.synced.is_none())
         .filter(|c| c.info.reset.port_name() == cfg.port_name())
         .collect();
-    let sampling: Vec<&ClockPort> = candidates
+    let identity = |c: &ClockPort| reset_sync::clock_identity(domains, target_clocks, &c.name);
+    let sampling: Vec<ClockId> = candidates
         .iter()
-        .copied()
-        .filter(|c| !crate::reset_sync::reset_free_clock(ast, target, &c.name))
+        .filter(|c| reset_sync::samples_reset(ast, target, &c.name))
+        .map(|c| identity(c))
         .collect();
-    let chosen = if sampling.is_empty() {
-        candidates
-    } else {
-        sampling
-    };
-    chosen.into_iter().find_map(|c| {
-        let parent_name = crate::path_single(ast, *bindings.get(c.name.as_str())?)?;
-        let parent = parent_clocks.iter().find(|p| p.name == parent_name)?;
-        let reset = &parent.info.reset;
-        (reset.polarity == cfg.polarity)
-            .then(|| reset.synced.clone())
-            .flatten()
-    })
+    candidates
+        .into_iter()
+        .filter(|c| sampling.is_empty() || sampling.contains(&identity(c)))
+        .find_map(|c| {
+            let parent_name = crate::path_single(ast, *bindings.get(c.name.as_str())?)?;
+            let parent = parent_clocks.iter().find(|p| p.name == parent_name)?;
+            let reset = &parent.info.reset;
+            (reset.polarity == cfg.polarity && reset.synced.is_some()).then_some(parent)
+        })
 }

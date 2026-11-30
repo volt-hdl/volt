@@ -214,6 +214,30 @@ fn lsp_folds_unrolled_duplicate_diagnostics_like_cli() {
     }
 }
 
+/// Üreticinin son güvencesi (ADR-0152 C2, #507) editörde de görünür: dil
+/// sunucusu üreticiyi çıktısız koşar (ADR-0070, `validate_unit`), E3003
+/// `volt check`'teki gibi gelir.
+#[test]
+fn lsp_reports_the_emitter_child_reset_chain_check() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/ui/fail/385_child_reset_chain_without_flop.volt");
+    let src = std::fs::read_to_string(path).expect("fikstür");
+    let mut lsp = Lsp::start();
+    let items = lsp.diagnostics(&uri("lsp_child_reset_chain.volt"), &src);
+    let mut got = codes(&items);
+    got.sort();
+    assert_eq!(got, ["E3003", "W1004", "W3006", "W3010"], "{items:#?}");
+    let e3003 = items
+        .iter()
+        .find(|d| d["code"] == "E3003")
+        .and_then(|d| d["message"].as_str())
+        .unwrap_or_default();
+    assert!(
+        e3003.contains("released on clock 'sys_clk'") && e3003.contains("'pix_clk'"),
+        "{e3003}"
+    );
+}
+
 /// ADR-0068 fuzz regresyon girdisi editörde de açılım notunu taşır. §6'dan
 /// beri kurtarma düğümlü gövde bir kez açılır: kopya kalmaz, not tekil
 /// yineleme notudur ("in the unrolled 'for' iteration i = 0, …"); katlama

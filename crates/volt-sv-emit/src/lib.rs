@@ -10,6 +10,7 @@
 mod alias;
 mod builtin_data;
 mod builtin_prim;
+mod child_reset;
 mod const_array;
 mod enums;
 mod expr;
@@ -597,6 +598,15 @@ pub fn emit_unit(
         }
     }
 
+    // ADR-0152 C2: çocuğun otomatik reset portuna bağlanan zincir, çocuğun
+    // o portu okuyan flop'larından birinin saatine ait mi — üretilen SV'den.
+    let bodies: HashMap<&str, &str> = per_module
+        .iter()
+        .map(|m| (m.name.as_str(), m.body.as_str()))
+        .collect();
+    let chain_errors = child_reset::check(&emitter.child_resets, &bodies);
+    emitter.diagnostics.extend(chain_errors);
+
     let waves = emitter.wave_info();
     EmitOutput {
         sv: unit_sv(source_name, &per_module),
@@ -662,6 +672,7 @@ fn new_emitter<'a>(
         module_name: String::new(),
         sv_name_reported: HashSet::new(),
         sync_bridges: Vec::new(),
+        child_resets: Vec::new(),
         helper_taken: HashSet::new(),
         proc: match_expr::ProcScope::default(),
         ternary_depth: 0,
@@ -976,6 +987,10 @@ pub(crate) struct Emitter<'a> {
     /// Modülün `sync()` köprülerinin ürettiği adlar (ADR-0090 çakışma
     /// iletisinde köken).
     pub(crate) sync_bridges: Vec<sv_collisions::SyncBridgeNames>,
+    /// Birimdeki her kullanıcı modülü örneğinin reset ve saat bağlantıları;
+    /// bütün modüller üretildikten sonra `child_reset::check` okur
+    /// (ADR-0152 C2).
+    pub(crate) child_resets: Vec<child_reset::ChildReset>,
     /// Yardımcı adların (`past_*`, `volt_hits_*`) kaçındığı modül adları
     /// (ADR-0090 §2).
     pub(crate) helper_taken: HashSet<String>,

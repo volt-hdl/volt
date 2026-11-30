@@ -9,6 +9,12 @@
 //! bir çağıran ya da artık çağırmayan bir girdi testi düşürür (ADR-0125
 //! biçiminde). Satır numarası değil, dosya ve fonksiyon eşlenir: kod
 //! taşınınca liste değişmez (ADR-0133'teki gerekçe).
+//!
+//! Aynı tarama, reset örnekleyen saat kuralının sv-emit'teki kopyasını
+//! (`reset_sync::samples_reset`, ADR-0152 C1) da izler: kural volt-hir'de
+//! (`rdc::facts::reset_samplers`) ikinci kez yaşar ve sv-emit o sonucu
+//! okuyamaz; kopyanın çağıranı [`ALLOWED_RESET`]'te, onu kaldıracak
+//! adımla (C3, RTL IR) durur.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -71,10 +77,60 @@ const ALLOWED: [Allowed; 7] = [
     },
 ];
 
-/// Tanımın kendisi taranmaz.
-const DEFINITION: &str = "crates/volt-ast/src/alias.rs";
+/// Reset örnekleyen saat kuralının sv-emit kopyasını çağıranlar (#507).
+const ALLOWED_RESET: [Allowed; 1] = [Allowed {
+    file: "crates/volt-sv-emit/src/instance.rs",
+    function: "parent_synced_reset",
+    reason: "çocuğun otomatik reset portuna bağlanacak zincirin saati: sv-emit volt-hir'e \
+             bağlı değil (ADR-0136), `rdc::facts::reset_samplers`'ın sonucunu okuyamaz; \
+             ayrışmayı üretimden sonra `child_reset::check` yakalar (ADR-0152 C2)",
+    until: "C3: sv-emit reset örnekleyen saatleri RTL IR'den okur (v0.2.0)",
+}];
 
-const NAME: &str = "signal_class";
+/// İzlenen bir sözdizimsel kural: adı, tanımının dosyası (taranmaz), izin
+/// listesi, çağrıyı gizleyen joker içe aktarma ve hata metninin parçaları.
+struct Tracked {
+    name: &'static str,
+    definition: &'static str,
+    allowed: &'static [Allowed],
+    glob: &'static str,
+    what: &'static str,
+    why: &'static str,
+    how: &'static str,
+}
+
+const SIGNAL_CLASS: Tracked = Tracked {
+    name: "signal_class",
+    definition: "crates/volt-ast/src/alias.rs",
+    allowed: &ALLOWED,
+    glob: "alias::*",
+    what: "sözdizimsel sınıflamanın (`volt_ast::alias::signal_class`) çağıranları izin \
+           listesiyle uyuşmuyor",
+    why: "derleyici çıktısını (üretilen dosyalar, tanılar, test sonuçları) etkileyen \
+          saat/reset kararı tip denetiminden ya da ad çözümlemeden gelir; takma ad zinciri \
+          aynı bilginin ikinci hesabıdır ve ondan ayrışabilir (#415). Zincir yalnız tip \
+          denetimine ulaşamayan yerlerde, nedeni yazılı olarak kalır (ADR-0137).",
+    how: "yeni kod portun sınıfını `volt_hir::port_class::DefTypes`'tan okusun \
+          (`class`, `port`, `is_clock_port`, `is_raw_reset`). Yer tip denetiminden gerçekten önce \
+          koşuyorsa (ayrıştırıcı, editör yardımcısı) nedenini ve onu kaldıracak adımı yazarak \
+          `ALLOWED`'a ekle; ADR-0137'nin geçiş sırasına uymuyorsa önce bir ADR. Artık çağırmayan \
+          girdiyi listeden sil; içe aktarmayı adıyla (`use volt_ast::alias::signal_class`) yaz.",
+};
+
+const RESET_SAMPLERS: Tracked = Tracked {
+    name: "samples_reset",
+    definition: "crates/volt-sv-emit/src/reset_sync.rs",
+    allowed: &ALLOWED_RESET,
+    glob: "reset_sync::*",
+    what: "reset örnekleyen saat kuralının sv-emit kopyasının (`reset_sync::samples_reset`) \
+           çağıranları izin listesiyle uyuşmuyor",
+    why: "bir reset'i hangi saatlerin örneklediği volt-hir'de tek fonksiyondadır \
+          (`rdc::facts::reset_samplers`, ADR-0137); sv-emit'teki kopya ondan ayrışabilir ve \
+          ayrışma çocuğun reset'ini yanlış saatin zinciriyle bırakır (#507).",
+    how: "yeni kod kopyayı çağırmasın; çağırması gerekiyorsa nedenini ve onu kaldıracak \
+          adımı (C3, RTL IR) yazarak `ALLOWED_RESET`'e ekle. Artık çağırmayan girdiyi sil; \
+          içe aktarmayı adıyla yaz.",
+};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -127,7 +183,7 @@ fn fn_name(line: &str) -> Option<&str> {
 /// Bir kaynak metindeki başvurular: içe aktarma satırları ayrı, gerisi
 /// içinde bulunduğu fonksiyonla. Dönüş: (fonksiyon başvuruları, kural dışı
 /// içe aktarmalar).
-fn references(text: &str) -> (Vec<String>, Vec<String>) {
+fn references(text: &str, t: &Tracked) -> (Vec<String>, Vec<String>) {
     let mut calls = Vec::new();
     let mut bad_imports = Vec::new();
     let mut current: Option<String> = None;
@@ -140,14 +196,14 @@ fn references(text: &str) -> (Vec<String>, Vec<String>) {
         let import = trimmed.starts_with("use ") || trimmed.starts_with("pub use ");
         // `alias::*` içe aktarması çağrıları adsız bırakır; başka adla içe
         // aktarma da öyle.
-        if import && code.contains("alias::*") {
+        if import && code.contains(t.glob) {
             bad_imports.push(line.trim().to_string());
         }
-        if !mentions(code, NAME) {
+        if !mentions(code, t.name) {
             continue;
         }
         if import {
-            if code.contains(&format!("{NAME} as ")) {
+            if code.contains(&format!("{} as ", t.name)) {
                 bad_imports.push(line.trim().to_string());
             }
             continue;
@@ -163,7 +219,7 @@ fn references(text: &str) -> (Vec<String>, Vec<String>) {
 
 /// Bütün `src/` dosyalarındaki (dosya, fonksiyon) başvuruları ve kural dışı
 /// içe aktarmalar.
-fn scan() -> (BTreeSet<(String, String)>, Vec<String>) {
+fn scan(t: &Tracked) -> (BTreeSet<(String, String)>, Vec<String>) {
     let root = repo_root();
     let mut files = Vec::new();
     let crates = std::fs::read_dir(root.join("crates")).expect("crates/ okunmalı");
@@ -181,11 +237,11 @@ fn scan() -> (BTreeSet<(String, String)>, Vec<String>) {
             .display()
             .to_string()
             .replace('\\', "/");
-        if rel == DEFINITION {
+        if rel == t.definition {
             continue;
         }
         let text = std::fs::read_to_string(&path).expect("kaynak okunmalı");
-        let (calls, imports) = references(&text);
+        let (calls, imports) = references(&text, t);
         for f in calls {
             found.insert((rel.clone(), f));
         }
@@ -196,8 +252,13 @@ fn scan() -> (BTreeSet<(String, String)>, Vec<String>) {
 
 /// Taramanın sonucunu izin listesiyle karşılaştırır; ADR-0125 biçiminde
 /// hata metni.
-fn verdict(found: &BTreeSet<(String, String)>, bad_imports: &[String]) -> Result<(), String> {
-    let allowed: BTreeSet<(String, String)> = ALLOWED
+fn verdict(
+    t: &Tracked,
+    found: &BTreeSet<(String, String)>,
+    bad_imports: &[String],
+) -> Result<(), String> {
+    let allowed: BTreeSet<(String, String)> = t
+        .allowed
         .iter()
         .map(|a| (a.file.to_string(), a.function.to_string()))
         .collect();
@@ -207,7 +268,7 @@ fn verdict(found: &BTreeSet<(String, String)>, bad_imports: &[String]) -> Result
         return Ok(());
     }
     let mut m = String::new();
-    let _ = writeln!(m, "sözdizimsel sınıflamanın (`volt_ast::alias::{NAME}`) çağıranları izin listesiyle uyuşmuyor");
+    let _ = writeln!(m, "{}", t.what);
     let _ = writeln!(m, "ne oldu:");
     for (file, function) in &new {
         let _ = writeln!(m, "  listede olmayan çağıran: {file} `{function}`");
@@ -218,41 +279,37 @@ fn verdict(found: &BTreeSet<(String, String)>, bad_imports: &[String]) -> Result
     for line in bad_imports {
         let _ = writeln!(m, "  çağrıyı gizleyen içe aktarma: {line}");
     }
-    let _ = writeln!(
-        m,
-        "neden: derleyici çıktısını (üretilen dosyalar, tanılar, test sonuçları) etkileyen \
-         saat/reset kararı tip denetiminden ya da ad çözümlemeden gelir; takma ad zinciri \
-         aynı bilginin ikinci hesabıdır ve ondan ayrışabilir (#415). Zincir yalnız tip \
-         denetimine ulaşamayan yerlerde, nedeni yazılı olarak kalır (ADR-0137)."
-    );
-    let _ = writeln!(
-        m,
-        "ne yapabilirsin: yeni kod portun sınıfını `volt_hir::port_class::DefTypes`'tan okusun \
-         (`class`, `port`, `is_clock_port`, `is_raw_reset`). Yer tip denetiminden gerçekten önce \
-         koşuyorsa (ayrıştırıcı, editör yardımcısı) nedenini ve onu kaldıracak adımı yazarak \
-         `ALLOWED`'a ekle; ADR-0137'nin geçiş sırasına uymuyorsa önce bir ADR. Artık çağırmayan \
-         girdiyi listeden sil; içe aktarmayı adıyla (`use volt_ast::alias::{NAME}`) yaz."
-    );
+    let _ = writeln!(m, "neden: {}", t.why);
+    let _ = writeln!(m, "ne yapabilirsin: {}", t.how);
     Err(m)
 }
 
 #[test]
 fn every_caller_of_the_syntactic_class_is_on_the_allowlist() {
-    let (found, bad) = scan();
+    check_tracked(&SIGNAL_CLASS);
+}
+
+#[test]
+fn every_caller_of_the_emitter_reset_sampler_rule_is_on_the_allowlist() {
+    check_tracked(&RESET_SAMPLERS);
+}
+
+fn check_tracked(t: &Tracked) {
+    let (found, bad) = scan(t);
     let mut report = String::new();
-    for a in &ALLOWED {
+    for a in t.allowed {
         let _ = writeln!(
             report,
             "  {} `{}`: {} | {}",
             a.file, a.function, a.reason, a.until
         );
     }
-    println!("izin listesi ({} çağıran):\n{report}", ALLOWED.len());
+    println!("izin listesi ({} çağıran):\n{report}", t.allowed.len());
     assert!(
         !found.is_empty(),
         "tarama hiç çağıran bulmadı: yol yanlış mı?"
     );
-    if let Err(m) = verdict(&found, &bad) {
+    if let Err(m) = verdict(t, &found, &bad) {
         panic!("{m}");
     }
 }
@@ -265,15 +322,19 @@ fn a_new_caller_or_a_stale_entry_fails_with_what_why_and_how() {
         .iter()
         .map(|a| (a.file.to_string(), a.function.to_string()))
         .collect();
-    assert!(verdict(&found, &[]).is_ok());
+    assert!(verdict(&SIGNAL_CLASS, &found, &[]).is_ok());
     found.insert((
         "crates/volt-sv-emit/src/lib.rs".to_string(),
         "clock_ports_of".to_string(),
     ));
     let first = found.iter().next().cloned().expect("girdi");
     found.remove(&first);
-    let message = verdict(&found, &["x.rs: use volt_ast::alias::*;".to_string()])
-        .expect_err("yeni çağıran testi düşürmeli");
+    let message = verdict(
+        &SIGNAL_CLASS,
+        &found,
+        &["x.rs: use volt_ast::alias::*;".to_string()],
+    )
+    .expect_err("yeni çağıran testi düşürmeli");
     for part in [
         "ne oldu:",
         "neden:",
@@ -302,7 +363,7 @@ fn the_scanner_finds_calls_by_function_and_ignores_comments() {
                     ports.iter().map(|p| volt_ast::alias::signal_class(a, p.ty))\n\
                 }\n\
                 use volt_ast::alias::signal_class as sc;\n";
-    let (calls, bad) = references(text);
+    let (calls, bad) = references(text, &SIGNAL_CLASS);
     assert_eq!(calls, vec!["first".to_string(), "second".to_string()]);
     assert_eq!(
         bad,
