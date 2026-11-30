@@ -455,7 +455,7 @@ okumaz, yalnız kopyalar.
 | `volt-hir/src/domain/assign.rs:17` `check_foreign_read`; `:88` `check_assign` | TD | E3001, E3012. | dil | tek |
 | `volt-sv-emit/src/lib.rs:224` `domain_of_trigger` | SV | `on` tetiğinden alan. | arka uç | dağınık |
 | `volt-sv-emit/src/lib.rs:1944` `emit_on_block` | SV | `always_ff @(edge clk [or edge rst])`; `on clk.reset` E0003. | arka uç | dağınık |
-| `volt-sv-emit/src/lib.rs:2011` `reset_assignments`; `:2633` `collect_written` | SV | Reset dalı = yazılan reg'lerin `init` değeri; bu dil anlamı yalnız burada. | dil | tek |
+| `volt-sv-emit/src/lib.rs:2039` `reset_assignments`; `:2661` `collect_written` | SV | Reset dalı = yazılan reg'lerin `init` değeri; bu dil anlamı yalnız burada. `init` bir derleme zamanı sabitidir (#209, ADR-0151, PR #499): bir port, register, `wire`, `let`, örnek çıkışı, `sync()` ya da `prev()` okuyan reset değeri TD'de E2021 (`typeck/reset_value.rs:27` `check_reset_value`); önce struct dışındaki register'da reset dalı bir sinyal yüklüyor, CDC ve güven denetimlerinin dışında kalıyordu. | dil | tek |
 | `volt-sv-emit/src/lib.rs:206` `reset_port_set`; `:1335` `emit_ports` | SV | Kaynakta yazılmayan `rst`/`rst_n` portu eklenir; arayüzü değiştiren bir kural, yalnız SV'de. | belirsiz | tek |
 | `volt-sv-emit/src/lib.rs:141` `async_sensitivity`; `:173` `flop_edge` | SV | `None` kenar `unreachable!`. | arka uç | tek |
 | `volt-sv-emit/src/flop_audit.rs:98` `audit_module`; `:232` `audit_edge`; `:253` `audit_reset_targets` | SV | TD kurallarının üretimden önceki aynası (E3016, E0020, E3002). | arka uç | dağınık |
@@ -470,7 +470,7 @@ okumaz, yalnız kopyalar.
 | `volt-sv-emit/src/flop_audit.rs:48` `port_domain`; `:74` `is_clock_type` | SV | `scan_clock_ports`'un ada göre kopyası. | arka uç | dağınık |
 | `volt-sv-emit/src/lib.rs:789` `clock_ports_of` | SV | Kendi saat testi. | arka uç | dağınık |
 | `volt-hir/src/domain/join.rs:48` `join` | TD | `Timeless` birim eleman; iki alan E3001. | dil | tek |
-| `volt-hir/src/domain/instance.rs:150` `build_domain_mapping`; `:304` `clockless_outputs` | TD | E3014; saatsiz hedefin çıkışı. | dil | tek |
+| `volt-hir/src/domain/instance.rs:188` `build_domain_mapping`; `:342` `clockless_outputs`; `:80` `open_instance_clocks` | TD | E3014; saatsiz hedefin çıkışı. Örneğin açıklamasız ya da bağlanmamış sembolik alanlı saat çıkışı (örnek, port) başına yeni bir alan açar, tanılarda `@p.c0` (#208, ADR-0150, PR #496; `tables.rs` `instance_clock_domain`); önce `Timeless` ya da `Error`'dı ve o saatle çalışan hiçbir şey denetlenmiyordu. | dil | tek |
 | `volt-hir/src/domain/extern_decl.rs:16` `check_extern_decl` | TD | Çok saatli extern açıklama ister. | dil | tek |
 | `volt-hir/src/domain/bundle.rs:12` `check_bundle_domains`; `bidir.rs:15` `bidir_read` | TD | E3013; W3007. | dil | tek |
 | `volt-hir/src/summary.rs:235` `extern_summary`; `:272` `Clocks::is_clock_port` | TD | Saatli extern opak, saatsiz extern en kötü durum. | dil | tek |
@@ -497,8 +497,8 @@ okumaz, yalnız kopyalar.
 | Yer | Kullanan | Not | Sınıf | Bilgi |
 |---|---|---|---|---|
 | `volt-hir/src/domain/rdc/mod.rs:39` `check_rdc`; `:125` `is_raw_reset_port` | TD | | dil | tek |
-| `volt-hir/src/domain/rdc/facts.rs:195` `reset_free_bindings`; `:271` `feeds_of` | TD | Reset örneklemeyen saat kullanımı; ham reset → saat. | dil | dağınık |
-| `volt-hir/src/domain/rdc/converge.rs:43` `release_clocks`; `rdc/share.rs:17`, `:51` | TD | E3003, W3009, W3010. | dil | tek |
+| `volt-hir/src/domain/rdc/facts.rs:368` `reset_free_bindings`; `:444` `feeds_of`; `:273` `reset_samplers` | TD | Reset örneklemeyen saat kullanımı; ham reset → saat. Bir reset'i hangi saatlerin örneklediği tek fonksiyonda (#79, #208, ADR-0150, PR #496, `reset_samplers`): alan başına bir üye, örnek çıkışı saatleri dahil; yalnız atanan saat çıkış portu sayılmaz (`ClockFact::drives`). | dil | dağınık |
+| `volt-hir/src/domain/rdc/converge.rs:43` `release_clocks`; `rdc/share.rs:20` `check_shared_ports`, `:47` `check_root_contract` | TD | E3003, W3009, W3010. `check_shared_ports` `reset_samplers`'ın listesini otomatik port adına göre gruplar: aynı alandaki iki saat portu tek saattir (#79, ADR-0150, PR #496; önce yanlış W3010, async reset'te yanlış E3003); R6 (`converge.rs`) ağ saymaya devam eder. | dil | tek |
 | `volt-sv-emit/src/reset_sync.rs:21` `RESET_SYNC_STAGES` (sabit, 2); `:32` `stage_name` | SV, SIM | ADR-0065'te; dil yüzeyinde yazılamaz. | belirsiz | dağınık |
 | `volt-sv-emit/src/reset_sync.rs:37` `is_raw_reset`; `:47` `feeding_raw`; `:87` `reset_free_clock`; `:166` `synchronizer_block` | SV | `port_class` ve RDC kurallarının kopyaları. | arka uç | dağınık |
 | `volt-sv-emit/src/lib.rs:1041` `chain_consumed`; `instance.rs:404` `parent_synced_reset` | SV | ORTAK `reset_chain`. | arka uç | tek |
