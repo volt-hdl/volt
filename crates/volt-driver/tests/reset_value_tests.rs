@@ -1,14 +1,20 @@
-//! Register'ın reset değeri derleme zamanı sabitidir (ADR-0151, #209),
-//! `volt` ikilisi üzerinden.
+//! Register'ın reset değeri bir çalışma zamanı değeri okumaz (ADR-0151,
+//! #209), `volt` ikilisi üzerinden. Kural yapısaldır: reset değerindeki her
+//! adın türü ad çözümlemesinden okunur.
 //!
 //! - `tests/ui/fail/*_reset_value_*`: her biri yalnız E2021'i, işaretli
 //!   satırda verir (port, let, register, ifade, wire, örnek çıkışı, başka
-//!   alandan sinyal, gizli sinyal, async reset, dizi, sabitten seçim).
+//!   alandan sinyal, gizli sinyal, async reset, dizi).
 //! - Tanının metni: ileti, etiket, reason, help (struct'ta sabit struct
-//!   değerinin iki yazımı; sabitten bit ya da aralık seçiminde değeri
-//!   doğrudan yazmak); makine önerisi yok; ADR numarası ve spec yolu yok.
+//!   değerinin iki yazımı); makine önerisi yok; ADR numarası ve spec yolu
+//!   yok.
+//! - Sabitten bit, aralık ve parça seçimi (struct literalinin içinde de),
+//!   sabit argümanlı fonksiyon ve i128'e sığmayan geniş literal kabul;
+//!   seçimin değeri Verilator'da doğru. Sinyal argümanlı fonksiyon,
+//!   `sync()`, `match`'in sorgulanan ifadesi, koşulu ya da kolu sinyal
+//!   okursa E2021; saf yerleşiğin (`clog2`) tanısı main'deki gibi kalır.
 //! - Generic: örneklenen modülde `= N` ve `= N * 2 + 1` kabul, sinyal
-//!   E2021; hiç örneklenmemiş şablonda kural uygulanmaz (W1006).
+//!   E2021; hiç örneklenmemiş şablonda da `= N` kabul, `= a` E2021.
 //! - Help'in deseni uygulanınca tanı gider ve yeni tanı çıkmaz; Verilator'da
 //!   değer reset bırakıldıktan bir çevrim sonra yüklenir (araç yoksa
 //!   atlanır, `VOLT_REQUIRE_TOOLS` ile zorunluysa düşer, ADR-0079).
@@ -91,11 +97,44 @@ fn check_src(tag: &str, src: &str) -> Vec<Value> {
     diags
 }
 
+/// `src`'nin tanı kodları (sıralı).
+fn codes_of(tag: &str, src: &str) -> Vec<String> {
+    codes(&check_src(tag, src))
+}
+
 /// Tek E2021'in help'i.
 fn e2021_help(diags: &[Value]) -> String {
     let e: Vec<&Value> = diags.iter().filter(|d| d["code"] == "E2021").collect();
     assert_eq!(e.len(), 1, "{diags:#?}");
     e[0]["help"].as_str().unwrap_or_default().to_string()
+}
+
+/// Tek register'lı modül: `reg r : {ty} = {init}`; `a` bir giriş portu,
+/// `y` register'ı (`{out}` ifadesiyle) okur.
+fn one_reg(ty: &str, init: &str, out_ty: &str, out: &str) -> String {
+    format!(
+        "const K : u8 = 0xA5
+struct P {{
+    a : u4
+    b : u8
+}}
+fn f(x : u8) -> u8 {{ x + 1 }}
+module M {{
+    in  clk : clock
+    in  a   : u8
+    out y   : {out_ty}
+    out z   : u8
+    reg r : {ty} = {init}
+    on clk {{ r <= r }}
+    y = {out}
+    z = a
+}}
+"
+    )
+}
+
+fn u8_reg(init: &str) -> String {
+    one_reg("u8", init, "u8", "r")
 }
 
 #[test]
@@ -109,7 +148,7 @@ fn every_reset_value_fail_fixture_reports_e2021_on_its_line() {
         })
         .collect();
     files.sort();
-    assert_eq!(files.len(), 13, "ADR-0151 ui/fail fixture sayısı");
+    assert_eq!(files.len(), 12, "ADR-0151 ui/fail fixture sayısı");
     for file in &files {
         let src = std::fs::read_to_string(file).expect("okunmalı");
         assert!(src.starts_with("//~ E2021"), "{}", file.display());
@@ -188,7 +227,7 @@ fn the_turkish_text_names_the_register() {
     );
 }
 
-/// Struct register'ının kuralı değişmedi (ADR-0077 Karar 4): help sabit
+/// Struct register'ı sinyal okursa E2021 (ADR-0077 Karar 4): help sabit
 /// struct değerinin iki yazımını söyler.
 #[test]
 fn a_struct_register_is_told_the_two_forms_of_a_constant_struct() {
@@ -211,59 +250,161 @@ fn a_struct_register_is_told_the_two_forms_of_a_constant_struct() {
     );
 }
 
-const WRITE_THE_VALUE: &str = "a bit or range selection of a constant is not evaluated at \
-                               compile time yet: write its value directly (for example = 0x5)";
-
-/// Sabitten bit, aralık ve parça seçimi E2021 alır (ADR-0151 Sınırlar);
-/// help değeri doğrudan yazmayı söyler. Değerin kendisi kabul edilir.
+/// Sabitten bit, aralık ve parça seçimi bir sinyal okumaz: her tipte ve
+/// struct literalinin içinde kabul (önce struct'ta E2021 alıyordu).
 #[test]
-fn a_selection_of_a_constant_is_e2021_and_the_help_says_write_the_value() {
-    for init in [
-        "K[0]",
-        "K[3:0] as u4",
-        "K[2 +: 4] as u4",
-        "(K[3:0] as u4) + 1",
+fn a_selection_of_a_constant_is_accepted_in_every_type() {
+    for (ty, init, out_ty, out) in [
+        ("bool", "K[0]", "bool", "r"),
+        ("u4", "K[3:0] as u4", "u4", "r"),
+        ("u4", "K[2 +: 4] as u4", "u4", "r"),
+        ("u4", "(K[3:0] as u4) + 1", "u4", "r"),
+        (
+            "P",
+            "P { a: K[3:0] as u4, b: 0 }",
+            "u8",
+            "(r.a as u8) ^ r.b",
+        ),
     ] {
-        let ty = if init == "K[0]" { "bool" } else { "u4" };
+        let diags = check_src("select", &one_reg(ty, init, out_ty, out));
+        assert!(diags.is_empty(), "{init}: {diags:#?}");
+    }
+}
+
+/// Fonksiyon modül sinyallerini göremez: sabit argümanla kabul, sinyal
+/// argümanıyla E2021. Saf yerleşik reset değerini sinyal yapmaz: `clog2`
+/// main'deki tanıyı (E0003) alır, E2021 almaz.
+#[test]
+fn a_function_reads_a_signal_only_through_its_arguments() {
+    assert!(codes_of("fn-const", &u8_reg("f(3)")).is_empty());
+    assert_eq!(codes_of("fn-signal", &u8_reg("f(a)")), ["E2021"]);
+    assert_eq!(codes_of("clog2", &u8_reg("clog2(16)")), ["E0003"]);
+}
+
+/// `sync()` bir sinyalin senkronlanmış değerini okur: argümanı sabit olsa
+/// da E2021.
+#[test]
+fn sync_in_a_reset_value_is_e2021() {
+    let c = codes_of("sync", &u8_reg("sync(K, clk)"));
+    assert!(c.iter().any(|x| x == "E2021"), "{c:?}");
+}
+
+/// `match`'in sorgulanan ifadesi, koşulu ya da kolu sinyal okursa E2021;
+/// hepsi sabitse kabul.
+#[test]
+fn a_match_is_checked_in_its_scrutinee_guard_and_arms() {
+    assert!(codes_of("match-ok", &u8_reg("match K { 7 => 1, _ => K }")).is_empty());
+    for init in [
+        "match a { 7 => 1, _ => 2 }",
+        "match K { 7 => a, _ => 2 }",
+        "match K { 7 => 1, _ => a }",
+        "match K { 7 if a > 1 => 1, _ => 2 }",
+    ] {
+        let c = codes_of("match-signal", &u8_reg(init));
+        assert!(c.iter().any(|x| x == "E2021"), "{init}: {c:?}");
+    }
+}
+
+/// i128'e sığmayan literal (#207) bir sinyal okumaz: kabul. Değerini
+/// `wide_literal_sim_tests.rs`'in #207 testleri Verilator'da sınar.
+#[test]
+fn a_literal_wider_than_i128_is_accepted() {
+    for lit in [
+        "0x8000_0000_0000_0000_0000_0000_0000_0000",
+        "0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF",
+    ] {
         let src = format!(
-            "const K : u8 = 0xA5
-module M {{
+            "module M {{
     in  clk : clock
-    out y   : {ty}
-    reg r : {ty} = {init}
+    out y   : bits<128>
+    reg r : bits<128> = {lit} as bits<128>
     on clk {{ r <= r }}
     y = r
 }}
 "
         );
-        let diags = check_src("select", &src);
-        assert_eq!(codes(&diags), ["E2021"], "{init}: {diags:#?}");
-        let help = e2021_help(&diags);
-        assert!(help.starts_with(WRITE_THE_VALUE), "{init}: {help}");
-        assert!(
-            help.contains("to load a signal instead, reset 'r' to a constant and load the signal in an 'on' block"),
-            "{init}: {help}"
-        );
+        let diags = check_src("wide", &src);
+        assert!(diags.is_empty(), "{lit}: {diags:#?}");
     }
-    let written = "const K : u8 = 0xA5
-module M {
-    in  clk : clock
-    out y   : u4
-    out z   : bool
-    reg r : u4 = 0x5
-    reg b : bool = true
-    on clk { r <= r; b <= b }
-    y = r
-    z = b
-}
-";
-    assert!(check_src("written", written).is_empty());
 }
 
-/// Seçim bir sinyalden ya da reset değerinin dışındaysa help sinyal
-/// desenini söyler.
+/// Sabitten seçimin reset değeri Verilator'da doğru: K = 0xA5 için K[0]
+/// = 1, K[3:0] = 5, K[2 +: 4] = 9, struct alanı 5; f(3) = 4.
 #[test]
-fn a_selection_of_a_signal_or_outside_the_reset_value_gets_the_signal_help() {
+fn a_selection_of_a_constant_resets_to_its_value_in_simulation() {
+    if tools::require(Tool::Verilator).is_none() {
+        return;
+    }
+    let dir = temp_dir("select-sim");
+    std::fs::write(
+        dir.join("top.volt"),
+        "const K : u8 = 0xA5
+struct P {
+    a : u4
+    b : u8
+}
+fn f(x : u8) -> u8 { x + 1 }
+module Sel {
+    in  clk : clock
+    out o_bit : bool
+    out o_rng : u4
+    out o_ps  : u4
+    out o_pa  : u8
+    out o_fn  : u8
+    reg r_bit : bool = K[0]
+    reg r_rng : u4 = K[3:0] as u4
+    reg r_ps  : u4 = K[2 +: 4] as u4
+    reg r_p   : P = P { a: K[3:0] as u4, b: 0 }
+    reg r_fn  : u8 = f(3)
+    on clk {
+        r_bit <= !r_bit
+        r_rng <= r_rng + 1
+        r_ps <= r_ps + 1
+        r_p.a <= r_p.a + 1
+        r_fn <= r_fn + 1
+    }
+    o_bit = r_bit
+    o_rng = r_rng
+    o_ps = r_ps
+    o_pa = (r_p.a as u8) ^ r_p.b
+    o_fn = r_fn
+}
+",
+    )
+    .expect("yazılmalı");
+    std::fs::write(
+        dir.join("top_test.volt"),
+        "test \"a selection of a constant is its value after reset\" {
+    let dut = Sel { };
+    reset();
+    assert_eq(dut.o_bit, true);
+    assert_eq(dut.o_rng, 5);
+    assert_eq(dut.o_ps, 9);
+    assert_eq(dut.o_pa, 5);
+    assert_eq(dut.o_fn, 4);
+    step(1);
+    assert_eq(dut.o_bit, false);
+    assert_eq(dut.o_rng, 6);
+    assert_eq(dut.o_pa, 6);
+}
+",
+    )
+    .expect("yazılmalı");
+    let out = volt()
+        .current_dir(&dir)
+        .args(["test", "top_test.volt"])
+        .output()
+        .expect("volt test çalışmalı");
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{log}");
+    assert!(log.contains("1 passed; 0 failed"), "{log}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Bir sinyalden seçim E2021 alır; sabitten seçim reset değerinin dışında
+/// da (`z = K[3:0]`) tanı almaz.
+#[test]
+fn a_selection_of_a_signal_is_e2021() {
     let src = "const K : u8 = 0xA5
 module M {
     in  clk : clock
@@ -279,11 +420,6 @@ module M {
 ";
     let diags = check_src("signal-select", src);
     assert_eq!(codes(&diags), ["E2021", "E2021"], "{diags:#?}");
-    for d in &diags {
-        let help = d["help"].as_str().unwrap_or_default();
-        assert!(!help.contains("write its value directly"), "{help}");
-        assert!(help.contains("if !started"), "{help}");
-    }
 }
 
 const GENERIC: &str = "module G<const N: u8> {
@@ -323,14 +459,15 @@ fn an_instantiated_generic_module_is_checked_after_substitution() {
     );
 }
 
-/// Hiç örneklenmemiş şablonda kural uygulanmaz: parametrelerin değeri yok,
-/// SV üretilmez (W1006, ADR-0151 Sınırlar).
+/// Hiç örneklenmemiş şablonda da kural aynı: generic const parametresi bir
+/// derleme zamanı adıdır (`= N` kabul), port okuyan reset değeri E2021.
+/// Şablondan SV üretilmez (W1006; hata varken bu uyarı çıkmaz).
 #[test]
-fn an_uninstantiated_generic_template_is_not_checked() {
-    for init in ["N", "a"] {
-        let diags = check_src("template", &GENERIC.replace("INIT", init));
-        assert_eq!(codes(&diags), ["W1006"], "{init}: {diags:#?}");
-    }
+fn an_uninstantiated_generic_template_is_checked_by_name_kind() {
+    let diags = check_src("template-n", &GENERIC.replace("INIT", "N"));
+    assert_eq!(codes(&diags), ["W1006"], "{diags:#?}");
+    let diags = check_src("template-a", &GENERIC.replace("INIT", "a"));
+    assert_eq!(codes(&diags), ["E2021"], "{diags:#?}");
 }
 
 /// Help'in deseni: reset'te pin değerini yüklemek yerine bir "başladı"

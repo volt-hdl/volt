@@ -1,6 +1,6 @@
 //~ E2021
 // #209 (ADR-0151): a register annotated @Slow (ADR-0088) whose reset value
-// is a @Fast input. 0.1.7 checked the annotation against the on block only.
+// is a @Fast input. 0.1.7 checked the annotation against the on block alone.
 domain Fast { clock = posedge, reset = sync active_high }
 domain Slow { clock = posedge, reset = sync active_high }
 

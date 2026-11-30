@@ -1,10 +1,10 @@
-# ADR-0151: Register'ın Reset Değeri Derleme Zamanı Sabitidir — ADR-0077 Karar 4 Bütün Register'lara Genişler (E2021)
+# ADR-0151: Register'ın Reset Değeri Bir Çalışma Zamanı Değeri Okumaz — ADR-0077 Karar 4 Bütün Register'lara Genişler (E2021)
 
 > Statü: Önerildi
-> İlgili: ADR-0077 (Karar 4'ün struct register'ı için koyduğu "reset değeri sabit bir değerdir, aksi hâlde E2021" kuralı bütün tiplere genişler; struct'taki kural ve davranış değişmez), ADR-0088 (açıklamalı register'ın alanı; reset değeri artık bir alana ait değildir), ADR-0052 (güven seviyesi; reset değeri hiçbir seviyeye ait değildir), ADR-0137 (kural tek fonksiyonda: `check_reset_value`), ADR-0041 (monomorfizasyon: örneklenen generic modül yerine koymadan sonra denetlenir), ADR-0111 (hiç örneklenmemiş şablonun SV'si yazılmaz, W1006), ADR-0136 (iki sabit değerlendirici; sabitten seçim ikisinde de yok), ADR-0100 (sessiz yanlış düzeltmesi önce kabul edileni reddedebilir; yeni kod yok, v0.1.8), ADR-0125 (help metni son hanede değişebilir), ADR-0099 (help'in deseni gidiş-dönüş yapar; kullanıcı metninde ADR ve spec yolu yok), ADR-0113 (tohumlanmış hata türü `reset.signal-value`), ADR-0117 (gerçek hata derlemi: `209_reset_value_signal.volt`), ADR-0144 (fark testinin üreteci register üretmez; ret tablosuna satır gerekmez)
+> İlgili: ADR-0077 (Karar 4'ün struct register'ı için koyduğu "reset değeri sabit bir değerdir, aksi hâlde E2021" kuralı bütün tiplere genişler ve yapısal tanımı alır; struct'ta sinyal okuyan reset değeri yine E2021), ADR-0088 (açıklamalı register'ın alanı; reset değeri artık bir alana ait değildir), ADR-0052 (güven seviyesi; reset değeri hiçbir seviyeye ait değildir), ADR-0137 (kural tek fonksiyonda: ad türü `names_a_compile_time_value`'dan okunur), ADR-0041 (monomorfizasyon: generic const parametresi örneklemede literale döner), ADR-0111 (hiç örneklenmemiş şablonun SV'si yazılmaz, W1006), ADR-0136 (iki sabit değerlendirici; kural onlara dayanmaz), ADR-0100 (sessiz yanlış düzeltmesi önce kabul edileni reddedebilir; yeni kod yok, v0.1.8), ADR-0125 (help metni son hanede değişebilir), ADR-0099 (help'in deseni gidiş-dönüş yapar; kullanıcı metninde ADR ve spec yolu yok), ADR-0113 (tohumlanmış hata türü `reset.signal-value`), ADR-0117 (gerçek hata derlemi: `209_reset_value_signal.volt`), ADR-0144 (fark testinin üreteci register üretmez; ret tablosuna satır gerekmez)
 > Issue: #209
 > Tarih: 2026-11-30
-> Etkilenen: `crates/volt-hir/src/typeck/reset_value.rs` (YENİ: `check_reset_value`, `selects_from_constant`), `crates/volt-hir/src/typeck/structs.rs` (`check_struct_reset` kaldırıldı), `crates/volt-hir/src/typeck/stmt.rs` (`handle_reg`, `check_module`: `in_template`), `crates/volt-hir/src/typeck/mod.rs`, `crates/volt-diagnostics/src/explain/{en,tr}.rs` (E2021), `crates/volt-driver/tests/reset_value_tests.rs` (YENİ), `crates/volt-driver/tests/seeded_bugs/specials.rs`, `tests/ui/fail/372`–`384` (YENİ), `tests/ui/pass/170`–`171` (YENİ), `tests/real_bugs/209_reset_value_signal.volt` (YENİ), `book/src/limitations.md`, `CHANGELOG.md`; spec `sv-mapping.md` §3-4 ve `const-eval.md` §0/§2 için yama bakımcıda
+> Etkilenen: `crates/volt-hir/src/typeck/reset_value.rs` (YENİ: `check_reset_value`, `reads_runtime_value`, `names_a_compile_time_value`, `builtin_is_pure`), `crates/volt-hir/src/typeck/structs.rs` (`check_struct_reset` kaldırıldı), `crates/volt-hir/src/typeck/stmt.rs` (`handle_reg`), `crates/volt-hir/src/typeck/mod.rs`, `crates/volt-diagnostics/src/explain/{en,tr}.rs` (E2021), `crates/volt-driver/tests/reset_value_tests.rs` (YENİ), `crates/volt-driver/tests/seeded_bugs/specials.rs`, `tests/ui/fail/372`–`383` (YENİ), `tests/ui/pass/170`–`171` (YENİ), `tests/real_bugs/209_reset_value_signal.volt` (YENİ), `book/src/limitations.md`, `CHANGELOG.md`; spec `sv-mapping.md` §3-4 ve `const-eval.md` §0 için yama bakımcıda
 
 ## Sorun
 
@@ -34,42 +34,68 @@ register, ifade, `wire`, örnek çıkışı, başka alandan sinyal, gizli sinyal
 async reset ve dizi literalinin hepsi 0 hatayla derleniyordu; reset dalında
 sinyal yazılıyordu (`if (rst) r <= a;`).
 
+Struct kuralı ise sabitliği tip denetiminin sabit değerlendiricisine
+soruyordu ve onun boşluklarını taşıyordu: sabitten bit ya da aralık seçimi
+(`P { a: K[3:0] as u4, b: 0 }`) ve hiç örneklenmemiş şablonda generic
+parametre (`= N`) sinyal okumadıkları hâlde E2021 alıyordu.
+
 ## Karar
 
 ### 1. Kural
 
-Her register'ın reset değeri derleme zamanı sabitidir; tip denetiminin
-sabit değerlendiricisi bir değer vermiyorsa E2021. ADR-0077 Karar 4'ün
-struct kuralı böylece bütün tiplere genişler; struct'ta kural ve davranış
-değişmez (sabit alanlı literal ya da `const` struct, yine E2021).
+Register'ın reset değeri bir çalışma zamanı değeri okursa E2021. Kural
+yapısaldır: reset değerinin ifade ağacındaki her ad, ad çözümlemesindeki
+türüne göre denetlenir; değeri hesaplanmaz. ADR-0077 Karar 4'ün struct
+kuralı böylece bütün tiplere genişler ve aynı tanımı alır.
 
-Sabit kalan biçimler: literal, sabit ifade (`K + 1`), `const` adı, enum
-varyantı (`release::force`), örneklenen generic modülün const
-parametresi (`N`, `N * 2 + 1`), sabitlerden dizi literali ve `[0; 4]`,
-`const` struct ve sabit alanlı struct literali, sabit dizinin elemanı
-(`C[1]`), sabit `if` ve `match`, `!F`, negatif literal, Trit literali,
-`as` ile dönüşüm (`3 as u8`, `9 as u3`) ve `~K`. Sabit olmayan biçimler:
-port, `let`, register, `wire`, örnek çıkışı ve bunları içeren her ifade.
+İzin verilen adlar pozitif bir listedir (`names_a_compile_time_value`):
 
-Sabit bir değer hiçbir saat alanına ve güven seviyesine ait değildir
-(Timeless). Böylece `walk.rs`'in "init sabittir" varsayımı doğru olur ve
-`trust.rs`'in reg bildirimini atlaması doğru olur; güven geçidine ve alan
-çıkarımına ikinci bir kural eklenmez.
+- `const`, generic const parametresi, enum varyantı, tip ve struct adları
+  (bakımcı kararı, 2026-11-30);
+- fonksiyon adı: fonksiyon bir öğedir, modül sinyallerini göremez; değeri
+  argümanlarından gelir ve argümanlar ayrıca denetlenir. `f(3)` main'de
+  kabul ve SV'si doğru (`8'(8'd3 + 8'd1)`); `f(a)` E2021;
+- yalnız argümanlarının fonksiyonu olan yerleşikler (`zext`, `sext`,
+  `trunc`, `concat`, `replicate`, `popcount`, `clog2`): bunlar reset
+  değerinde bugün E0003 alır ve aynı tanıyı almaya devam eder; ek E2021
+  yok;
+- `match` örüntüsünün bağladığı ad: değerini denetlenen sorgulanan
+  ifadeden alır;
+- hata kurtarma tanımı: ad zaten tanılandı (E1001).
+
+Listede olmayan her tür E2021 alır: port, register, `wire`, örnek (ve
+örnek çıkışı), `let`, döngü değişkeni, `extern` alan parametresi, `use`
+ile getirilen ad, modül ve alan adları; yerleşiklerden `prev()` ve
+`sync()`. Çözümlemesi olmayan bir ad da reddedilir. Yeni bir ad türü
+eklenirse eşleme `_` kolu içermediği için derleme onu bu listeye
+koymayı ister.
+
+Literaller ad değildir: tamsayı (i128'e sığmayanlar dahil, #207), bool,
+Trit literali kabul. Operatörler, `as`, `if`, `match` (sorgulanan ifade,
+koşul ve kollar), dizin ve seçim (`K[0]`, `K[3:0]`, `K[2 +: 4]`), alan
+erişimi, struct, dizi ve demet literalleri alt ifadeleriyle denetlenir.
+`as`'ın hedef tipi denetlenmez: genişlik derleme zamanıdır (E2005).
+
+Derleme zamanı adlarından kurulan değer hiçbir saat alanına ve güven
+seviyesine ait değildir (Timeless). Böylece `walk.rs`'in "init sabittir"
+varsayımı ve `trust.rs`'in reg bildirimini atlaması doğru olur; güven
+geçidine ve alan çıkarımına ikinci bir kural eklenmez.
 
 ### 2. Tek kaynak (ADR-0137)
 
-Kural tek fonksiyondadır: `typeck/reset_value.rs` `check_reset_value`.
-`handle_reg` her register için onu çağırır; struct'a özel
-`check_struct_reset` kaldırıldı. Sabitlik, struct kuralının kullandığı
-değerlendirmedir (`ConstEvaluator::const_eval`, tanıları geri alınarak).
+Kural tek yerdedir: `typeck/reset_value.rs`. `handle_reg` her register
+için `check_reset_value`'yu çağırır; struct'a özel `check_struct_reset`
+kaldırıldı. Ad türü tek fonksiyondan okunur
+(`names_a_compile_time_value`, yerleşikler için `builtin_is_pure`);
+`reads_runtime_value` ağacı yürür. Sabit değerlendirici kullanılmaz.
 
 ### 3. Generic şablon
 
-Monomorfizasyondan (ADR-0041) sonra generic parametreli kalan modül hiç
-örneklenmemiş şablondur (ADR-0111); parametrelerinin değeri yoktur ve
-SV'si yazılmaz (W1006). Kural orada uygulanmaz (`TypeChecker::in_template`,
-`check_module`'de kurulur). Örneklenen her modül yerine koymadan sonra
-denetlenir: `= N` ve `= N * 2 + 1` kabul, `= a` E2021.
+Generic const parametresi bir derleme zamanı adıdır. Örneklenen modülde
+parser onu literale çevirir (ADR-0041); hiç örneklenmemiş şablonda
+(ADR-0111, W1006) `GenericParam` olarak çözülür ve listededir. Kural iki
+yerde de aynıdır: `= N` ve `= N * 2 + 1` kabul, `= a` E2021. İlk
+sürümdeki şablon muafiyeti (`in_template`) gereksiz olduğu için kaldırıldı.
 
 ### 4. Tanı (ADR-0125, ADR-0099)
 
@@ -86,35 +112,35 @@ Yeni tanı kodu yok: E2021.
   false; on clk { started <= true; if !started { r <= <signal> } }`.
   Struct'ta "a constant" yerine "a constant (P { ... } with constant
   fields, or a const P)".
-- Reset değerinde tabanı bir tamsayı sabiti olan bit, aralık ya da parça
-  seçimi varsa (`K[0]`, `K[3:0]`, `K[2 +: 4]`; `selects_from_constant`)
-  help önce değeri doğrudan yazmayı söyler: `a bit or range selection of
-  a constant is not evaluated at compile time yet: write its value
-  directly (for example = 0x5); to load a signal instead, reset 'r' to a
-  constant and load the signal in an 'on' block`.
 - Makine önerisi yok: sabitin ve sinyalin yeri kullanıcının
   tasarımındadır. Help'in deseni sınandı: uygulanınca tanı gider ve yeni
   tanı çıkmaz (`the_help_applied_removes_the_diagnostic_and_adds_none`);
   Verilator'da değer reset bırakıldıktan bir çevrim sonra yüklenir, ikinci
   reset'ten sonra yeni pin değeri yüklenir
   (`the_help_loads_the_value_one_cycle_after_reset_in_simulation`).
-- `volt explain E2021` reset değerini, gerekçesini, deseni ve sabitten
-  seçimin bugünkü sınırını anlatır.
+- `volt explain E2021` reset değerinin hangi adlardan kurulabildiğini,
+  gerekçesini ve deseni anlatır.
 
 ### 5. Testler
 
-- `tests/ui/fail/372`–`384` (E2021, yalnız o kod, işaretli satırda):
+- `tests/ui/fail/372`–`383` (E2021, yalnız o kod, işaretli satırda):
   port, `let`, register, ifade, `wire`, örnek çıkışı, başka alandan
   sinyal, açıklamalı register'a başka alandan sinyal, gizli sinyal açık
   register'a, gizli sinyal sınıflandırılmamış register'a, async reset,
-  dizi, sabitten aralık seçimi.
-- `tests/ui/pass/170` (sabit biçimler, örneklenen generic dahil), `171`
-  (`9 as u3`, `~K`).
-- `crates/volt-driver/tests/reset_value_tests.rs` (YENİ, 10 test): fail
+  dizi.
+- `tests/ui/pass/170` (sabit biçimler: örneklenen generic, sabitten bit,
+  aralık ve parça seçimi, struct literalinin içinde seçim, sabit
+  argümanlı fonksiyon dahil), `171` (`9 as u3`, `~K`).
+- `crates/volt-driver/tests/reset_value_tests.rs` (YENİ, 15 test): fail
   dosyalarının taraması, metin (en, tr), struct help'i, sabitten seçim
-  (bit, aralık, parça, ifade içinde) ve değeri yazılmış biçimi, sinyalden
-  ve reset değeri dışındaki seçim, generic (örneklenen ve şablon), help'in
+  (her tipte ve struct'ta kabul; Verilator'da değeri), fonksiyon ve
+  yerleşik (`f(3)` kabul, `f(a)` E2021, `clog2` yalnız E0003), `sync()`,
+  `match`'in sorgulanan ifadesi, koşulu ve kolları, i128'e sığmayan
+  literal, sinyalden seçim, generic (örneklenen ve şablon), help'in
   gidiş-dönüşü ve Verilator'da sınaması.
+- `crates/volt-driver/tests/wide_literal_sim_tests.rs`'in dört #207
+  testi (`issue_207_two_pow_127_*`, `issue_207_two_pow_128_minus_one_*`,
+  `issue_207_wide_literal_in_a_256_bit_context`) değişmeden yeşil.
 - `tests/real_bugs/209_reset_value_signal.volt` (`E2021`, ADR-0117).
 - Değişen mevcut test: `crates/volt-hir/tests/typeck_tests.rs`
   `reg_without_type_infers_from_non_literal_init` tipsiz register'ın
@@ -129,20 +155,25 @@ Yeni tanı kodu yok: E2021.
 
 1. **Beyan (İ1):** uygulanmaz; yeni yazım yok.
 2. **Çıkarım (İ2):** reset değerinin alanı ve güven seviyesi çıkarılmaz;
-   sabit olduğu için hiçbirine ait değildir.
-3. **Anlam değişikliği (İ3):** önce kabul edilen girdi reddedilir.
-   Sabit olmayan her reset değeri E2021 alır. Buna tek saatli ve aynı
-   güven seviyeli doğru programlar da girer (port, `let`, register,
-   ifade, `wire`, örnek çıkışı; karar belgesinin 209a ölçümü): bunlarda
-   CDC ya da güven deliği yoktur ama kural onları da reddeder. Gerekçe
-   ADR-0100'ün sessiz yanlış istisnasıdır: önceki çıktı başka alandan ve
-   gizli sinyali denetimsiz yüklüyordu, async reset'te standart olmayan
-   donanım üretiyordu. CHANGELOG'da "Davranış değişikliği". Depoda
-   değişen dosya yok: karar belgesinin ölçüm kopyası 620 struct dışı reset
-   değerinin 620'sini sabit buldu; bu PR'ın çıktı karşılaştırmasında
-   mevcut dosyalarda fark yalnız iki struct E2021'inin ileti metnindedir.
+   derleme zamanı adlarından kurulduğu için hiçbirine ait değildir.
+3. **Anlam değişikliği (İ3):** iki yönde.
+   - Önce kabul edilen girdi reddedilir: sinyal okuyan her reset değeri
+     E2021 alır. Buna tek saatli ve aynı güven seviyeli doğru programlar
+     da girer (port, `let`, register, ifade, `wire`, örnek çıkışı; karar
+     belgesinin 209a ölçümü): bunlarda CDC ya da güven deliği yoktur ama
+     kural onları da reddeder. Gerekçe ADR-0100'ün sessiz yanlış
+     istisnasıdır: önceki çıktı başka alandan ve gizli sinyali denetimsiz
+     yüklüyordu, async reset'te standart olmayan donanım üretiyordu.
+   - Önce yanlışlıkla reddedilen girdi kabul edilir: struct reset
+     değerinde sabitten seçim (`P { a: K[3:0] as u4, b: 0 }`) ve hiç
+     örneklenmemiş şablonda generic parametre (`= N`).
+
+   CHANGELOG'da "Davranış değişikliği". Depoda değişen dosya yok: karar
+   belgesinin ölçüm kopyası 620 struct dışı reset değerinin 620'sini sabit
+   buldu; bu PR'ın çıktı karşılaştırmasında mevcut dosyalarda fark yalnız
+   iki struct E2021'inin ileti metnindedir.
 4. **Niyet tahmini (İ4):** derleyici bir sinyal reset değerinin "aynı
-   alanda olduğu için güvenli" olduğunu tahmin etmez; kural biçime
+   alanda olduğu için güvenli" olduğunu tahmin etmez; kural adın türüne
    bakar.
 
 ## Doğrulama
@@ -152,34 +183,35 @@ Bkz. pull request (#209): komutlar, çıkış kodları ve CI logları orada.
 
 - **Ölçüm (main `ee91a160`):** karar belgesinin `209*.volt` dosyaları
   belgenin §6'sıyla aynı sonucu verdi. Sabit biçimler bugün kabul; #422'nin
-  biçimleri (`as` ile kesilen değer, `clog2` ya da `~` içeren genişlik)
-  tip denetiminin değerlendiricisinde değer verir; bugün reddedilenler
-  (`const K : u8 = 5 as u2` E0003, `bits<W>` E2005, satır içi `clog2(16)`
-  E0003) dalda birebir aynı tanıyı alır, ek E2021 yok.
-- **Önce kırmızı:** main kaynağıyla `reset_value_tests`'in 8 testi düştü
-  (şablon testi ve araçsız atlanan Verilator testi yeşil); `real_bugs`
-  "#209 expect E2021 got PASS"; ui/fail 372–384 main'de tanısız.
+  bugün reddedilen biçimleri (`const K : u8 = 5 as u2` E0003, `bits<W>`
+  E2005, satır içi `clog2(16)` E0003) dalda birebir aynı tanıyı alır, ek
+  E2021 yok.
+- **İlk sürüm değerlendirici tabanlıydı** ve CI'ın Verilator işinde dört
+  #207 testini düşürdü: 2^127 ile 2^128 − 1 arasındaki literal reset
+  değeri E2021 aldı (değerlendirici i128 aralığında). Aynı sürüm `f(3)`'ü
+  de reddediyordu. Yapısal kural ikisini de kabul eder.
+- **Önce kırmızı:** main kaynağıyla `reset_value_tests`'in sinyal okuyan
+  biçimleri bekleyen testleri düşer; `real_bugs` "#209 expect E2021 got
+  PASS"; ui/fail 372–383 main'de tanısız.
 - **Çıktı karşılaştırması (ADR-0147 yöntemi):** bkz. PR.
 
 ## Sınırlar
 
-- **Sabitten bit ya da aralık seçimi reddedilir.** `reg b : bool = K[0]`
-  ve `reg r : u4 = K[3:0] as u4` (`const K : u8 = 0xA5`) önce kabul edilen
-  doğru biçimlerdi; tip denetiminin sabit değerlendiricisi tamsayı
-  sabitinde seçimi değerlendirmediği için şimdi E2021 alırlar. Depoda
-  böyle bir reset değeri yok. Çözümü değeri yazmaktır (`= 0x5`, `= true`);
-  help bunu söyler. Struct'ta aynı biçim önce de E2021 alıyordu
-  (`P { a: K[3:0] as u4, b: 0 }`) ve değişmez.
-- **Örneklenmemiş şablondaki sinyal reset değeri tanı almaz.** Şablondan
-  SV üretilmez (W1006); şablon örneklendiğinde her örnek denetlenir.
-- **Reset değeri olarak ayrışmayan ya da üretilemeyen biçimler bugünkü
-  tanılarını alır:** birleştirme `{K1, K2}` E0001 ("expected initial
-  value"), `zext(…)` gibi ifade içi çağrılar E0003. Bu ADR onlara
-  dokunmaz.
-- **#422'nin biçimleri:** `9 as u3` ve `~K` reset değeri olarak kabul
-  edilir (tip denetimi değerlendirir); SV üreticisinin değerlendiricisinin
+- **Hiç örneklenmemiş şablonun SV'si yazılmaz** (W1006): şablonda kabul
+  edilen reset değeri ancak örneklendiğinde donanıma dönüşür.
+- **Kabul edilen bir reset değerinin SV'ye çevrilmesi bu ADR'nin konusu
+  değildir.** Yapısal kural yalnız E2021'i belirler; reset değeri olarak
+  ayrışmayan ya da üretilemeyen biçimler bugünkü tanılarını alır:
+  birleştirme `{K1, K2}` E0001 ("expected initial value"), `zext(…)` gibi
+  ifade içi yerleşik çağrıları E0003, `todo!()` E0003. #422'nin biçimleri
+  (`9 as u3`, `~K`) kabul; SV üreticisinin değerlendiricisinin
   katlayamadığı sabitler (`const K : u8 = 5 as u2`, `clog2` ya da `~`
   içeren genişlik) bugünkü E0003 ve E2005'lerini alır.
+- **Sabitten sınır dışı seçim** (`K[2:0]`'ı dizin olarak kullanmak gibi)
+  reset değerinde de bugünkü davranışını korur; sınır denetimi ayrı bir
+  iştir (bakımcı açtıracak).
+- **`use` ile getirilen ad reddedilir:** F1b tek dosya derler, adın türü
+  bilinmez.
 - **"Reset'te pin değerini yükle" deseni bir çevrim gecikmeli yazılır**
   (strap pinleri): `reg started : bool = false; on clk { started <= true;
   if !started { mode <= mode_pins } }`. Değer reset bırakıldıktan sonraki
@@ -196,16 +228,24 @@ Bkz. pull request (#209): komutlar, çıkış kodları ve CI logları orada.
 - **#209-C: reset sırasında bir sinyali yükleyen açık bir yazım** (ör.
   `on clk.reset { … }`). Yeni yazım: son haneye girmez (ADR-0100);
   ihtiyaç ölçülürse v0.2.0'da.
-- **İki sabit değerlendiriciyi birden sabitten seçimle genişletmek.**
-  Ölçüldü: yalnız tip denetiminin değerlendiricisi genişleyince SV
-  üreticisininki (`volt_ast::const_eval`) aynı değeri hesaplayamıyor;
-  `enum E : u8 { A = K[3:0], B = 9 }` denetimden geçip geçersiz SV
-  üretiyor (`E_A` tanımsız, port 1 bit), genişlik ve `const` bağlamları
-  E2021 yerine E2005 ya da E0003 alıyor, bugün kabul edilen sınır dışı
-  sabit indeks (`x[K[2:0]]`, `x : [u8; 4]`) E2006 alıyor. İki
-  değerlendiriciyi birlikte genişletmek sabitler ailesinin ayrı bir
-  işidir ve ADR-0136'nın ikinci değerlendiriciyi kaldırma planıyla
-  birlikte düşünülmelidir.
-- **Seçimi yalnız reset değeri bağlamında değerlendirmek.** Bağlama göre
-  değişen bir değerlendirme tek kaynağı (ADR-0137) zayıflatır: aynı ifade
-  reset değerinde sabit, genişlikte sabit değil olurdu.
+- **Değerlendirici tabanlı kural** (reset değeri, tip denetiminin sabit
+  değerlendiricisi bir değer verirse sabittir). Bu PR'ın ilk sürümüydü.
+  Değerlendiricinin boşluklarını kurala taşır: i128 aralığı (2^127 ve
+  üstü literal reset değeri E2021 alıyordu, dört #207 testi düştü),
+  sabitten seçim (`K[3:0]` E2021) ve sabit argümanlı fonksiyon (`f(3)`
+  E2021). Değerlendiriciyi sabitten seçimle genişletmek de ölçüldü: iki
+  değerlendirici uyuşmaz (#498): `enum E : u8 { A = K[3:0], B = 9 }`
+  denetimden geçip geçersiz SV üretiyor, genişlik ve `const` bağlamları
+  E2021 yerine E2005 ya da E0003 alıyor. Değerlendiricilerin aralığı ve
+  kapsamı sabitler ailesinin ayrı işidir; ADR-0136'nın ikinci
+  değerlendiriciyi kaldırma planıyla birlikte düşünülmelidir.
+- **Yalnız reset bağlamında istisna** (değerlendiricinin değer veremediği
+  geniş literali ya da sabitten seçimi reset değerinde ayrıca kabul
+  etmek). Bağlama göre değişen bir değerlendirme tek kaynağı (ADR-0137)
+  zayıflatır: aynı ifade reset değerinde sabit, genişlikte sabit değil
+  olurdu. "Değer yok" ile "sabit değil" ayrımı değerlendiricinin tanı
+  izinden de güvenle okunamaz: önbellekteki sonuç tanıyı yeniden üretmez.
+- **#207 testlerini gevşetmek** (2^127 ve üstü literal reset değerini
+  Sınırlar'a yazıp dört testin beklentisini değiştirmek). Doğru ve
+  sınanmış bir biçimi reddederdi; geniş bir değeri sabit olarak yazmanın
+  başka yolu da yok (`const` E2022 alıyor).
