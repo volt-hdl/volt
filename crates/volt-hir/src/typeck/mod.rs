@@ -43,6 +43,7 @@ mod literal_fold;
 mod matching;
 mod output_register;
 mod reset_binding;
+mod reset_value;
 mod select;
 mod stmt;
 mod structs;

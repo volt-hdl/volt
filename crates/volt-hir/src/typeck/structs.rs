@@ -146,28 +146,6 @@ impl<'a> TypeChecker<'a, '_> {
         );
     }
 
-    /// E2021 — struct register'ının reset değeri sabit bir struct değeri
-    /// olmalı: sabit alanlı literal ya da `const` struct (Karar 4).
-    pub(super) fn check_struct_reset(&mut self, r: &volt_ast::RegDecl, ty: TypeId) {
-        let Ty::Struct(_) = self.types.ty(ty) else {
-            return;
-        };
-        let before = self.ev.diagnostics.len();
-        let value = self.ev.const_eval(r.init);
-        self.ev.diagnostics.truncate(before);
-        if !matches!(value, crate::ConstValue::Error) {
-            return;
-        }
-        let (name, shown) = (r.name.text.clone(), self.show(ty));
-        self.error(
-            ErrorCode::E2021,
-            self.ast.exprs[r.init].span,
-            lstr!(en: "the reset value of struct register '{name}' is not a compile-time constant"; tr: "'{name}' struct register'ının reset değeri derleme zamanı sabiti değil"),
-            lstr!(en: "not a constant"; tr: "sabit değil"),
-            lstr!(en: "write a literal with constant fields ({shown} {{ ... }}) or name a const {shown}; load run-time values in an 'on' block"; tr: "sabit alanlı bir literal ({shown} {{ ... }}) yazın ya da bir const {shown} kullanın; çalışma zamanı değerlerini 'on' bloğunda yükleyin"),
-        );
-    }
-
     /// `StructId`'nin bildirimi.
     pub(super) fn struct_decl(&self, s: StructId) -> Option<&'a StructDecl> {
         let ast = self.ast;

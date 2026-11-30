@@ -460,7 +460,7 @@ let y : u3 = 5 + 2      // ✓",
         E2021 => Explanation::new(
             "Constant expression expected",
             "This position needs a compile-time value, but the expression depends on a runtime signal.",
-            "Type widths, array sizes and range bounds shape the hardware itself, so they must be fixed before the design is built. Replace the signal with a 'const', or restructure so the varying part happens at runtime on fixed-size hardware.",
+            "Type widths, array sizes and range bounds shape the hardware itself, so they must be fixed before the design is built. Replace the signal with a 'const', or restructure so the varying part happens at runtime on fixed-size hardware. The reset value of a register ('reg r : u8 = 0') reads no runtime signal either: it is built from literals, constants, enum variants, generic parameters and functions of them, and names no port, register, wire, 'let' or instance output. It is loaded while reset is asserted, where a signal would skip the clock domain and trust checks, and with an asynchronous reset synthesis would not produce a standard flip-flop. Reset to a constant and load the signal in an 'on' block; to load it once, one cycle after reset is released, use a flag: 'reg started : bool = false' and 'on clk { started <= true; if !started { r <= a } }'.",
             "in  n : u8\nwire buf : bits<n>      // ✗ E2021: 'n' is runtime data",
             "const N : u32 = 8;\nwire buf : bits<N>      // ✓",
         ),

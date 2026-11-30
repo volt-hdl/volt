@@ -121,7 +121,9 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // yerler (struct alanı, dizi elemanı, fn parametresi, generic const,
     // comb/on yereli), gölgenin girdisi. #208, #79 (ADR-0150): 168 PLL'in
     // bildirilmiş alanlı saat çıkışı, 169 aynı alanda iki saat portu.
-    assert_eq!((built, check_only), (154, 0));
+    // #209 (ADR-0151): 170 reset değerinin sabit biçimleri, 171 `as` ve
+    // `~` ile yazılan reset değeri.
+    assert_eq!((built, check_only), (156, 0));
 }
 
 #[test]

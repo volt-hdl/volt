@@ -107,7 +107,7 @@ impl TypeChecker<'_, '_> {
                 }
             }
         };
-        self.check_struct_reset(r, ty);
+        self.check_reset_value(r, ty);
         self.record_def_type(&r.name, ty);
     }
 

@@ -460,7 +460,7 @@ let y : u3 = 5 + 2      // ✓",
         E2021 => Explanation::new(
             "Sabit ifade bekleniyor",
             "Bu konum derleme zamanı değeri istiyor, ama ifade bir çalışma zamanı sinyaline bağlı.",
-            "Tip genişlikleri, dizi boyutları ve aralık sınırları donanımın kendisini biçimlendirir; tasarım kurulmadan önce sabitlenmelidir. Sinyali bir 'const' ile değiştirin ya da değişen kısım sabit boyutlu donanım üzerinde çalışma zamanında olacak şekilde yeniden yapılandırın.",
+            "Tip genişlikleri, dizi boyutları ve aralık sınırları donanımın kendisini biçimlendirir; tasarım kurulmadan önce sabitlenmelidir. Sinyali bir 'const' ile değiştirin ya da değişen kısım sabit boyutlu donanım üzerinde çalışma zamanında olacak şekilde yeniden yapılandırın. Bir register'ın reset değeri ('reg r : u8 = 0') de çalışma zamanı sinyali okumaz: literal, sabit, enum varyantı, generic parametre ve bunların fonksiyonlarından kurulur; port, register, wire, 'let' ya da örnek çıkışı adlandırmaz. Reset etkinken yüklenir; orada bir sinyal saat alanı ve güven denetimlerini atlar, asenkron reset'te de sentez standart bir flip-flop üretmez. Bir sabite resetleyin ve sinyali bir 'on' bloğunda yükleyin; reset bırakıldıktan bir çevrim sonra bir kez yüklemek için bir bayrak kullanın: 'reg started : bool = false' ve 'on clk { started <= true; if !started { r <= a } }'.",
             "in  n : u8\nwire buf : bits<n>      // ✗ E2021: 'n' çalışma zamanı verisi",
             "const N : u32 = 8;\nwire buf : bits<N>      // ✓",
         ),
