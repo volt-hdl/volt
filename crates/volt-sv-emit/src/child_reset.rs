@@ -165,20 +165,15 @@ fn always_ff_block<'t>(
     let mut i = start;
     let mut clock = None;
     let mut reads = false;
-    // Duyarlılık listesi: `@` `(` … `)`.
-    let mut parens = 0usize;
+    // Duyarlılık listesi: `@` `(` … `)`. Liste ilk `)`'de biter: iç içe
+    // bir grubun (`iff (en)`) kalan adları gövde döngüsünde aynı biçimde
+    // okunur; listede `begin`, `end` ya da `;` geçmez.
     while i < tokens.len() {
         let t = tokens[i];
         i += 1;
         match t {
-            "(" => parens += 1,
-            ")" => {
-                parens = parens.saturating_sub(1);
-                if parens == 0 {
-                    break;
-                }
-            }
-            "@" | "posedge" | "negedge" | "or" | "," => {}
+            ")" => break,
+            "@" | "(" | "posedge" | "negedge" | "or" | "," => {}
             _ => {
                 reads |= t == rst;
                 if clock.is_none() {
@@ -517,5 +512,64 @@ module Mid { in ca : clock @A in cb : clock @B in d : bool @B out q : bool @B le
         let got: Vec<String> = flop_clocks_reading(body, "rst_n").into_iter().collect();
         assert_eq!(got, ["b"]);
         assert!(flop_clocks_reading(body, "rst").is_empty());
+    }
+
+    #[test]
+    fn tokens_keep_underscore_and_dollar_names_whole() {
+        // SV adı `_` ya da `$` ile başlayabilir, içinde ikisi de geçebilir.
+        assert_eq!(tokens("_q a$1 $b x_y"), ["_q", "a$1", "$b", "x_y"]);
+    }
+
+    #[test]
+    fn tokens_end_on_strings_and_at_a_cut_text() {
+        // Dizgede ilerlemeyen bir tarama dönüp durur: tarama ayrı bir
+        // iş parçacığında, süre sınırıyla.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            tx.send(tokens("x \"a\\\"b\" y")).ok();
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(got, Ok(vec!["x", "y"]));
+        // Kapanmayan dizge ve yorum metnin sonunda biter.
+        assert_eq!(tokens("a \"open"), ["a"]);
+        assert_eq!(tokens("a /* open"), ["a"]);
+    }
+
+    #[test]
+    fn a_cut_block_ends_at_the_end_of_the_text() {
+        // Kapanmayan duyarlılık listesi ve sonlandırıcısız gövde.
+        let t = tokens("always_ff @(posedge clk or posedge rst");
+        assert_eq!(always_ff_block(&t, 1, "rst"), (t.len(), Some("clk"), true));
+        let t = tokens("always_ff @(posedge clk) q <= rst");
+        assert_eq!(always_ff_block(&t, 1, "rst"), (t.len(), Some("clk"), true));
+    }
+
+    #[test]
+    fn reset_in_the_sensitivity_list_alone_is_read() {
+        // Asenkron reset yalnız duyarlılık listesinde, gövde onu anmıyor:
+        // blok yine onu okur. Blok `;`'den sonra biter (indeks 14, `x`).
+        let t = tokens("always_ff @(posedge clk or posedge rst) q <= d; x");
+        assert_eq!(always_ff_block(&t, 1, "rst"), (14, Some("clk"), true));
+        assert_eq!(always_ff_block(&t, 1, "rst_n"), (14, Some("clk"), false));
+        // İç içe grup (`iff (en)`): saat, okuma ve bloğun sonu değişmez.
+        let t = tokens("always_ff @(posedge clk iff (en) or posedge rst) q <= d; x");
+        assert_eq!(always_ff_block(&t, 1, "rst"), (18, Some("clk"), true));
+    }
+
+    #[test]
+    fn a_statement_ends_at_its_semicolon_and_a_begin_block_at_its_end() {
+        let read =
+            |body: &str| -> Vec<String> { flop_clocks_reading(body, "rst").into_iter().collect() };
+        // Tek deyimli blok `;`'de biter: sonraki bloğun `rst`'si ona katılmaz.
+        assert_eq!(
+            read("always_ff @(posedge a) q <= d;\nalways_ff @(posedge b) r <= rst;"),
+            ["b"]
+        );
+        // `begin … end` bloğu içindeki ilk `;`'de bitmez: ikinci deyimin
+        // `rst`'si okunur.
+        assert_eq!(
+            read("always_ff @(posedge a) begin q <= d; if (rst) q <= 0; end"),
+            ["a"]
+        );
     }
 }

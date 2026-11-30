@@ -243,6 +243,10 @@ fn instance_clock_in_the_chain_domain_is_the_chain_clock() {
     // bağlanan osc'unkidir.
     let buffered = pll_child("out c0 : clock @refclk").replace("@CA", "@Osc");
     assert_eq!(child_reset(&buffered, "c"), "rst_sync_osc_stage1");
+    // Kimlik bağlanan çıkışın kendi anotasyonundan okunur, önündeki başka
+    // bir çıkıştan (`c1 @Fast`) değil.
+    let behind = pll_child("out c1 : clock @Fast out c0 : clock @refclk").replace("@CA", "@Osc");
+    assert_eq!(child_reset(&behind, "c"), "rst_sync_osc_stage1");
 }
 
 #[test]
