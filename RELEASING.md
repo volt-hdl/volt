@@ -96,8 +96,8 @@ The milestone of a release is its scope (maintainer's decision,
 
 - The release leaves when the work in its milestone is done.
 - Other open work is not put into the milestone. It is tracked with the
-  `silent-wrong` label and the triage document.
-- A milestone stays small: one family of related issues, two to four of
+  `silent-wrong` label and the maintainer's triage notes.
+- A milestone stays small: one family of related issues, two to five of
   them.
 - A fix of a silent wrong result that is ready waits at most three days
   for the rest of its milestone. Then the rest moves to the next
@@ -280,7 +280,7 @@ These pages show the version and output of `volt`:
 
 The open bugs for "Known bugs" come from the open issues with the
 `silent-wrong` label, the open bugs of the later milestones and of no
-milestone, and the triage document ([Scope](#scope)). Silent wrong
+milestone, and the maintainer's triage notes ([Scope](#scope)). Silent wrong
 results and suspected ones go in the list "Wrong results without a
 diagnostic", the others in "Errors, false warnings and failures"; the
 "Known issues" section of the release notes says the same.
