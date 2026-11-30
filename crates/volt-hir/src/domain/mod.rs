@@ -126,6 +126,28 @@ pub struct DomainResult {
     /// buradan okur, ikinci bir hesap yapmaz (ADR-0137).
     pub instance_clocks: HashMap<(DefId, String), DomainId>,
     pub diagnostics: Vec<Diagnostic>,
+    /// Kısıt değişkenlerinin bağları (`DomainId::Unresolved` → alan):
+    /// çoklu saatli modülde açıklamasız `wire`'ın alanı sürücüsünden
+    /// bağlanır (K6). [`DomainResult::resolved_signal`] bunları izler.
+    var_bindings: Vec<Option<DomainId>>,
+}
+
+impl DomainResult {
+    /// Sinyalin çıkarılan alanı, kısıt değişkenleri izlenerek
+    /// (`Unresolved` yalnız bağlanmamış değişkende kalır). Kısıt modeli
+    /// `sync()` kaynağının saatini buradan okur (ADR-0153, ADR-0137).
+    pub fn resolved_signal(&self, def: DefId) -> Option<DomainId> {
+        let mut cur = *self.signal_domains.get(&def)?;
+        // Bağ zinciri döngüsüzdür: `bind_if_var` yalnız bağsız bir
+        // değişkeni, çözülmüş ve kendisi olmayan bir değere bağlar.
+        while let DomainId::Unresolved(v) = cur {
+            match self.var_bindings.get(v.0 as usize) {
+                Some(Some(next)) => cur = *next,
+                _ => break,
+            }
+        }
+        Some(cur)
+    }
 }
 
 /// Dosyadaki tüm modüllerin saat alanlarını çıkarır ve CDC denetler.
@@ -158,6 +180,7 @@ pub fn infer_domains(
         decl_domains: inf.by_decl,
         instance_clocks: inf.instance_clocks,
         diagnostics: inf.diagnostics,
+        var_bindings: inf.vars,
     }
 }
 
@@ -206,9 +229,9 @@ struct Inferencer<'a> {
     /// Modülün saat portları, port sırasıyla (E3016: kontratlar ilk saatte,
     /// `sync()` kaynağı alanının saatinde yakalanır — sv-emit ile aynı kural).
     module_clocks: Vec<ModuleClock>,
-    /// `@Alan` açıklamalı portlar → açıklama metni (`sync()` yakalama
-    /// kuralı, sv-emit `try_emit_sync_bridge` ile aynı metin eşlemesi).
-    annotated_ports: HashMap<DefId, String>,
+    /// Açıklamalı portlar (`sync()` yakalama kuralı: yalnız açıklamalı
+    /// port kaynağı yakalanır, sv-emit `sync_capture_clock` ile aynı).
+    annotated_ports: HashSet<DefId>,
     /// Yürünen bloğu taşıyan modül deyimi (`on`/`comb`/`for`); modül
     /// düzeyinde `None`. `sync()` yalnız modül düzeyinde yazılır: blok
     /// içi E3001/E3012 önerisi bu deyimin üstüne bir `let` ekler.
@@ -224,8 +247,6 @@ struct Inferencer<'a> {
 #[derive(Debug, Clone)]
 struct ModuleClock {
     name: String,
-    /// `@Alan` açıklamasının metni; örtük alanda `None`.
-    annotation: Option<String>,
     dom: DomainId,
 }
 
@@ -260,7 +281,7 @@ impl<'a> Inferencer<'a> {
             in_contract: false,
             anchored: HashSet::new(),
             module_clocks: Vec::new(),
-            annotated_ports: HashMap::new(),
+            annotated_ports: HashSet::new(),
             stmt_anchor: None,
             module_name: String::new(),
             fix_src: None,

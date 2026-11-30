@@ -181,6 +181,11 @@ const HAND: &[(&str, Hand, &str)] = &[
     //    block moves to the other port of the same domain ──
     ("cdc.on-clock-swap | tests/ui/pass/169_same_domain_clock_ports_async_reset.volt | TwoPorts: on c0 -> c1", Hand::Safe(&[]), SAME_DOMAIN),
     ("cdc.on-clock-swap | tests/ui/pass/169_same_domain_clock_ports_async_reset.volt | TwoPorts: on c1 -> c0", Hand::Safe(&[]), SAME_DOMAIN),
+    // ── a clock port and a port annotated with a clock port's name
+    //    (`c1 : clock @a_clk`, `d : bool @a_clk`, #421 fixture): the swap
+    //    names the same domain A by another name ──
+    ("cdc.on-clock-swap | tests/ui/pass/172_sync_source_clock_forms.volt | SyncSourceForms: on c1 -> a_clk", Hand::Safe(&[]), CLOCK_PORT_NAME),
+    ("cdc.port-domain-swap | tests/ui/pass/172_sync_source_clock_forms.volt | SyncSourceForms.d: @a_clk -> @A", Hand::Safe(&[]), CLOCK_PORT_NAME),
     // ── an input used only as a sync() source: moved to the destination
     //    domain, the module holds no crossing; the spec's answer is the
     //    redundant-sync warning (K9) ──
@@ -202,6 +207,8 @@ const HAND: &[(&str, Hand, &str)] = &[
 ];
 
 const SAME_DOMAIN: &str = "domain-inference.md K1/K4: c0 and c1 are both @Core, one clock domain (ADR-0047 §5: an annotation stands for one clock); the swapped block writes and reads in the same domain, no crossing";
+
+const CLOCK_PORT_NAME: &str = "domain-inference.md K1 + ADR-0150: an annotation naming a clock port (`@a_clk`) puts the signal, or the clock port (`c1 : clock @a_clk`), in that clock's domain; a_clk is @A, so @a_clk, @A, c1 and a_clk are one domain and the mutant moves nothing across domains";
 
 const SYNC_CHILD: &str = "K9 + K8b (ADR-0114): the port reaches only a clockless child whose output goes into sync(); with the port in the destination domain the child's output is there too, the sync is redundant (W3002)";
 

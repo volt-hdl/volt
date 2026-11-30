@@ -48,10 +48,10 @@ impl Inferencer<'_> {
         dst
     }
 
-    /// Kaynağın yakalama flop'u (sv-emit `try_emit_sync_bridge`): kaynak
-    /// `@Alan` açıklamalı bir portsa ve modülün aynı açıklamalı ilk saat
-    /// portu hedef saat değilse, kaynak önce o saatle yakalanır. O saatin
-    /// alanı kenarsızsa E3016.
+    /// Kaynağın yakalama flop'u (sv-emit `sync_capture_clock`, ADR-0153):
+    /// kaynak açıklamalı bir portsa ve alanının (`@Alan` ya da
+    /// `@saat_portu`) modüldeki ilk saat portu hedef saat değilse, kaynak
+    /// önce o saatle yakalanır. O saatin alanı kenarsızsa E3016.
     fn check_sync_capture(&mut self, data: Idx<Expr>, clk: Option<Idx<Expr>>) {
         let ExprKind::Path(p) = &self.ast.exprs[data].kind else {
             return;
@@ -59,18 +59,23 @@ impl Inferencer<'_> {
         let [seg] = p.segments.as_slice() else {
             return;
         };
-        let Some(ann) = self
-            .res
-            .resolutions
-            .get(&data)
-            .and_then(|def| self.annotated_ports.get(def))
-        else {
+        let Some(&def) = self.res.resolutions.get(&data) else {
             return;
         };
+        if !self.annotated_ports.contains(&def) {
+            return;
+        }
+        let src = match self.signal_domains.get(&def) {
+            Some(&d) => self.resolve_dom(d),
+            None => return,
+        };
+        if !matches!(src, DomainId::Explicit(_)) {
+            return;
+        }
         let Some(clock) = self
             .module_clocks
             .iter()
-            .find(|c| c.annotation.as_deref() == Some(ann.as_str()))
+            .find(|c| self.resolve_dom(c.dom) == src)
         else {
             return;
         };

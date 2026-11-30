@@ -194,6 +194,13 @@ fn ui_fail_207_edgeless_sync_source_e3016() {
 }
 
 #[test]
+fn ui_fail_386_edgeless_sync_source_clock_port_annotation_e3016() {
+    // ADR-0153: `@aclk` (saat portunun adı) 207'deki `@Async` ile aynı
+    // alandır; kaynak aclk'te yakalanır, kenarsız alanda E3016.
+    assert_ui_fail("fail/386_edgeless_sync_source_clock_port_annotation.volt");
+}
+
+#[test]
 fn ui_fail_208_edgeless_builtin_clock_e3016() {
     // ADR-0098 eki 2: yerleşik primitif kenarsız saatle posedge flop oluyordu.
     assert_ui_fail("fail/208_edgeless_builtin_clock.volt");
@@ -620,7 +627,9 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #208, #79 (ADR-0150): 168 PLL'in bildirilmiş alanlı saat çıkışı,
     // 169 aynı alanda iki saat portu.
     // #209 (ADR-0151): 170 reset değerinin sabit biçimleri, 171 `as` ve `~`.
-    assert_eq!(checked, 156);
+    // #372, #421 (ADR-0153): 172 alan çıkarımının bildiği her sync()
+    // kaynağı biçimi (9 let, örnek çıkışı, wire + comb, `@saat_portu`).
+    assert_eq!(checked, 157);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

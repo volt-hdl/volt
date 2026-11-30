@@ -34,6 +34,7 @@ mod structs;
 mod sv_collisions;
 mod sv_names;
 mod sva;
+mod sync_capture;
 mod template;
 mod trit;
 mod waves;
@@ -1927,15 +1928,11 @@ impl<'a> Emitter<'a> {
             return Some(String::new());
         };
 
-        // Kaynağın alanı → o alanın saat portu (yakalama aşaması için)
-        let src_clock = module
-            .ports
-            .iter()
-            .find(|p| p.name.text == src)
-            .and_then(|p| p.domain.as_ref())
-            .and_then(|d| clocks.iter().find(|c| c.domain.as_deref() == Some(&d.text)))
-            .filter(|c| c.name != dst.name)
-            .cloned();
+        // Kaynağın alanı → o alanın saat portu (yakalama aşaması için;
+        // `@saat_portu` zinciri dahil, ADR-0153)
+        let src_clock =
+            sync_capture::sync_capture_clock(ast, &self.domains, module, clocks, &src, &dst.name)
+                .cloned();
 
         let base = format!("sync_{src}");
         self.sync_bridges.push(sv_collisions::SyncBridgeNames {

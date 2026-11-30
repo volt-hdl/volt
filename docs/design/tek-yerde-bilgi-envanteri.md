@@ -196,13 +196,13 @@ her portunda iki yolun aynı sınıfı verdiğini sınar; bilinen tek fark
 | `volt-sv-emit/src/lib.rs:828` `collect_domains` | SV | ORTAK `domain_fields` (#420) | `domain` bildirimi → kenar ve reset; yazılmamış alan spec varsayılanı. Önce kendi döngüsü, "son alan kazanır". |
 | `volt-sv-emit/src/flop_audit.rs:48` `port_domain` | SV | **kendi** | TD `scan_clock_ports`'un ada göre kopyası. |
 | `volt-sv-emit/src/lib.rs:789` `clock_ports_of`; `:224` `domain_of_trigger` | SV | `port_domain`, `reset_sync` | |
-| `volt-sv-emit/src/lib.rs:1790` `try_emit_sync_bridge`; `flop_audit.rs:176` `audit_sync`; `:98` `audit_module` | SV | **kendi** (iki kopya) | Yakalama saati iki yerde ayrı yazılmış. |
+| `volt-sv-emit/src/lib.rs:1790` `try_emit_sync_bridge`; `flop_audit.rs:176` `audit_sync`; `:98` `audit_module` | SV | **kendi** (`sync_capture::sync_capture_clock`, #421) | Yakalama saati ADR-0153'ten beri tek fonksiyonda, `@saat_portu` zinciri dahil; TD'nin kuralının sözdizimsel kopyası, çağıranları ADR-0137 izin listesinde (`ALLOWED_CAPTURE`, A2b'ye kadar). |
 | `volt-sv-emit/src/reset_sync.rs:47` `feeding_raw`; `:87` `reset_free_clock`; `instance.rs:404` `parent_synced_reset` | SV, SIM | kendi + `clock_resets_flops` | Yorumlar TD `rdc` ve SDC `feeding_raw` ile "aynı kural" der; ortak kod yok. |
 | `volt-sv-emit/src/builtin_prim.rs:83` `builtin_inst_info` | SV | `DomainRole` | |
 | `volt-sv-emit/src/sva.rs:148`, `:225`, `:358`; `sim_contract.rs:112` | SV, SIM | kendi | Kontrat saati = ilk saat (TD `module.rs:43` ile aynı kural, ayrı kod). |
 | `volt-sv-emit/src/lib.rs:1041` `chain_consumed`; `sim.rs:63` `collect_sim_ports` | SV, SIM | ORTAK `reset_chain`; `clock_ports_of` | |
 | `volt-ast/src/reset_chain.rs:22` `chain_consumed`; `:86` `syncs_to`; `builtin.rs:294` `clock_resets_flops` | ORTAK | — | SV, SDC ve RDC kullanır. |
-| `volt-hir/src/constraints/walk.rs:78` `Scope::new`; `:146` `clock_of_domain`; `:159` `driver_clock_depth` | SDC | **kendi** | Ayrı sürücü saati izleyicisi (derinlik 8); `@clockport` zincirini izlemez. |
+| `volt-hir/src/constraints/walk.rs` `Scope::clock_of`; `Collector::clock_domain` | SDC | TD `DomainResult` (#372, #421) | ADR-0153'ten beri `sync()` kaynağının saati ve saat portunun alanı alan çıkarımından okunur; önceki ayrı sürücü saati izleyicisi (`driver_clock_depth`, derinlik 8, `clock_of_domain`) kaldırıldı. |
 | `volt-hir/src/constraints/walk.rs:335` `collect_domains`; `:379` `collect_module`; `apply_edges` | SDC | ORTAK `domain_fields` (#420) | `has_reset`, `frequency` ve kenar ortak okuyucudan. Önce `domain` bildiriminin üçüncü ayrıştırıcısıydı: `has_reset` "son alan kazanır" yerine `any`, `apply_edges` kenarda ilk alan (SV son alanı okuyordu). |
 | `volt-hir/src/constraints/walk.rs:945` `sync_bridge`; `:1017` `builtin_bridge`; `:1113` `user_instance` | SDC | kendi | `builtin_bridge` `DomainRole` yerine port adlarını (`wr_clk`, `rd_clk`, `src_clk`, `dst_clk`) sabit yazar. |
 | `volt-hir/src/constraints/walk.rs:1167` `reset_chains`; `:1201` `has_reset`; `:1212` `feeding_raw`; `:1248` `is_raw_reset` | SDC | `reset_chain`; gerisi kendi | `feeding_raw` SV `reset_sync::feeding_raw`'ın kopyası. |
@@ -240,8 +240,8 @@ veriyor, kullanıcı ayrışmaya ulaşamıyor), **gizli** (bugün kullanıcını
 görebileceği bir fark yok). Reddedilen ve gizli satırların bugünkü
 davranışı `crates/volt-driver/tests/divergence_triage_tests.rs`'te
 `rowN_` önekli testlerle sabittir. Açık sessiz yanlış satırların testi
-yoktur; issue'su son sütundadır (#421); kapanan satır 1'in (#418), 5'in
-(#419) ve 8'in (#420) testleri düzeltmeleriyle girdi. Ayıklamanın sessiz
+yoktur; issue'su son sütundadır; kapanan satır 1'in (#418), 5'in
+(#419), 8'in (#420) ve 9'un (#421) testleri düzeltmeleriyle girdi. Ayıklamanın sessiz
 olmayan bulguları (yanlış W2013, yanlış E2006, yanıltıcı E2005, okunmayan
 `DomainInfo.reset`) #422'dedir.
 
@@ -255,7 +255,7 @@ olmayan bulguları (yanlış W2013, yanlış E2006, yanıltıcı E2005, okunmaya
 | 6 | Test dilinde tasarım sabiti | Yalnız düz (ya da eksi) literal sabit sayılır; hesaplanan `const` sayılmaz. | reddedilen | hesaplanan const E8506; düz literal const E8512 sığma denetimine girer. | `row6_*` |
 | 7 | Takma adlı saat/reset | #234 ile giderildi: sınıf `port_class` ya da `signal_class`'tan okunur (bölüm 3); kalan sınır #415. | kapandı (#416) | #234'ün örnekleri doğrudan yazılanla aynı tanı ve dosyalar; kalan #415 reddedilen (E5011; E0019 önerisinde `on <clock>`). | `aliased_clock_reset_tests.rs`; `row7_issue_415_*`; sınıflama gölgesi (ADR-0137 §4) |
 | 8 | `domain` bildirimi | #420 ile giderildi: bir alan anahtarı bildirimde en çok bir kez yazılır, ikinci yazım E1003 (iki alanı gösterir; ADR-0140). Alanları okuyan beş yer (TD `collect_domain_decls`, RDC `declared_reset`, SDC `collect_domains` ve `apply_edges`, SV `collect_domains`) ORTAK `volt_ast::domain_fields`'ı okur; "son alan kazanır", `any` ve kenarda "ilk alan" kodda kalmadı. | kapandı (#420) | Önce `reset = none` ardından `reset = sync active_high` tanısız derleniyordu: SV ve RDC son alanı alıyor, senkronizör üretiliyor; XDC onun `ASYNC_REG` satırını yazmıyordu. Şimdi E1003. | `domain_field_once_tests.rs`; `ui/fail/317_domain_field_written_twice.volt`; `ui/pass/164_domain_every_field_once.volt`; `tests/real_bugs/420_domain_reset_written_twice.volt` |
-| 9 | Sürücü saati | SDC `@clockport` zincirini izlemez; TD ve SV izler. | sessiz yanlış | `@a_clk` açıklamalı sinyalden `let` ile `sync()`: XDC `set_max_delay -datapath_only` yerine `set_false_path`. Yakalama register'ı da (`sync_<x>_src`) yalnız `@Alan` yazımında üretilir. Saat portu başka bir saat portuyla açıklanınca (`in c1 : clock @c0`) SDC yanlış W0022 verir, `create_clock` yazmaz. | #421 |
+| 9 | Sürücü saati | ADR-0153 ile giderildi: kısıt modeli kaynağın ve saat portunun alanını TD `DomainResult`'tan okur; SV'nin yakalama saati `@saat_portu` zincirini izler (`sync_capture_clock`) ve TD'nin E3016 denetimi alan kimliğiyle aynı saati seçer. | kapandı (#421, #372) | Önce `@a_clk` açıklamalı sinyalden `sync()`: XDC `set_max_delay -datapath_only` yerine `set_false_path`, yakalama register'ı (`sync_<x>_src`) yalnız `@Alan` yazımında; `in c1 : clock @c0` yanlış W0022 alıyor, `create_clock` yazılmıyordu. Şimdi iki yazım aynı çıktıyı verir. | `sync_source_clock_tests.rs`; `ui/pass/172_sync_source_clock_forms.volt`; `ui/fail/386_edgeless_sync_source_clock_port_annotation.volt`; `tests/real_bugs/421_clock_port_annotation.volt`, `372_sync_source_clock.volt` |
 | 10 | Struct yaprak adı | `Leaf::suffix` dışında üç ayrı yazım. | gizli | SV, SDC ve test dili `p.i.x`'i `p_i_x` yazar; çakışma E1003. | `row10_*` |
 | 11 | Değer aralığı | "Sığar mı" TD'de yedi kez, SIM'de bir kez yazılmış. | gizli | yedi TD kopyası 1..=64 bitte aynı sınırı verir (E2010, W2010); SIM'in bit deseni kabulü ADR-0059'un kuralı. | `row11_*` |
 

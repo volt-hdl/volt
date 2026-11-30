@@ -29,7 +29,7 @@ fn render_style(src: &str, module: &str, dialect: Dialect, style: SdcStyle) -> S
     let parsed = parse(FileId(0), src);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.error_codes());
     let a = volt_hir::analyze(&parsed.ast);
-    let r = collect_constraints(&parsed.ast, &a.resolve, &a.typeck);
+    let r = collect_constraints(&parsed.ast, &a.resolve, &a.typeck, &a.domain);
     assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
     let mc = r
         .modules

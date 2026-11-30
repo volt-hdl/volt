@@ -67,8 +67,8 @@ impl Inferencer<'_> {
         self.module_clocks.clear();
         self.annotated_ports.clear();
         for p in &m.ports {
-            if let (Some(def), Some(ann)) = (self.decl_def(&p.name), &p.domain) {
-                self.annotated_ports.insert(def, ann.text.clone());
+            if let (Some(def), Some(_)) = (self.decl_def(&p.name), &p.domain) {
+                self.annotated_ports.insert(def);
             }
         }
         // Saat portu başka bir saat portuyla açıklanabilir (`in c1 : clock
@@ -124,7 +124,6 @@ impl Inferencer<'_> {
             self.clock_candidates.push((p.name.span, self.display(dom)));
             self.module_clocks.push(ModuleClock {
                 name: p.name.text.clone(),
-                annotation: p.domain.as_ref().map(|a| a.text.clone()),
                 dom,
             });
         }

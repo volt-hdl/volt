@@ -9,6 +9,36 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
+- **Davranış değişikliği.** Kısıt dosyalarında (`--emit=sdc,xdc`) bir
+  `sync()` kaynağının saati ve bir saat portunun alanı alan çıkarımından
+  okunur (#372, #421; sessiz yanlış düzeltmesi, ADR-0100; ADR-0153).
+  0.1.8 kaynağın saatini kaynağın metninden sığ izliyordu. Kaynak 8'den
+  çok `let` arkasındaysa, bir örnek çıkışıysa (`let so = s.o`), bir `comb`
+  bloğunda sürülen `wire`'sa, bir struct literal `let`'iyse ya da bir saat
+  portunun adıyla açıklanmışsa (`in d : bool @a_clk`) `.xdc` köprüyü
+  `# sync 'sync_so': ? -> b_clk` yorumu ve `set_false_path` ile yazıyordu:
+  senkronizöre giden yol Vivado'da hiç zamanlanmıyordu, tanı da yoktu.
+  Şimdi bu köprüler kaynak saatin periyoduyla `set_max_delay
+  -datapath_only` alır, yorum iki saati de yazar; `.sdc`'nin
+  `set_false_path`'ine `-from` eklenir. Başka bir saat portuyla açıklanan
+  saat portu (`in c1 : clock @c0`) o portun alanındadır: yanlış `W0022`
+  gider, alanın frekansıyla `create_clock` yazılır. Üretilen SV de
+  değişir: `@a_clk` açıklamalı bir port kaynağı, `@A` yazımında olduğu
+  gibi, senkronizörden önce kendi saatinde yakalanır (`sync_<x>_src`) ve
+  geçiş bir çevrim uzar. Kaynağın alanı kenarsızsa (`clock = none`) bu
+  yakalama `E3016` alır; `@A` yazımı 0.1.8'de de aynı tanıyı alıyordu,
+  iki yazım artık aynı davranır. Aynı alanda birden çok saat portu varsa
+  yorum alanın ilk saat portunu adlandırır. Kimi etkiler: bu biçimlerden
+  birini kullanıp kısıt dosyası üreten tasarımlar. Depoda
+  `tests/ui/pass/162`'nin altı ve `tests/real_bugs/373`'ün iki köprüsü
+  sınırlandı, `141`–`144`'te yalnız yorum satırları değişti;
+  `examples/`, şablonlar ve kitabın blokları değişmedi. Ne yapmalı:
+  kısıt dosyalarını ve SV'yi yeniden üretin. Bu köprüler için elle
+  eklediğiniz `set_max_delay -datapath_only` satırlarını silin: üretilen
+  dosya aynı yolu artık kendisi kısıtlıyor, aynı yol için iki satır
+  kalmasın. `@a_clk` açıklamalı port kaynağının yakalanmasıyla gelen bir
+  çevrimlik gecikmeyi hesaba katın.
+
 - **Davranış değişikliği.** Ebeveynin ham reset'inden bir çocuğun otomatik
   reset portuna (`rst` / `rst_n`) bağlanan bırakma zinciri, çocuğun
   reset'li register'larının saatinden seçilir (#507; sessiz yanlış

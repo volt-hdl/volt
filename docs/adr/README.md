@@ -238,6 +238,7 @@ denetler.
 |---|---|---|---|
 | [0048](ADR-0048-zamanlama-kisitlari.md) | Zamanlama Kısıtları — Uygulanmayan Nitelikler W0021 Üretir, SDC Üretimi V1 Planı | Uygulanmayan nitelikler W0021 üretir; SDC üretimi için V1 planı çizildi. | Kısmen yerini aldı: ADR-0054 |
 | [0054](ADR-0054-sdc-uretimi.md) | SDC/XDC Üretimi — `@timing` Uygulanıyor, Zamanlama Kısıtları Domain Bilgisinden Türetiliyor | `@timing` uygulanır; SDC/XDC kısıtları domain bilgisinden türetilir. | Kısmen yerini aldı: ADR-0065 |
+| [0153](ADR-0153-sync-kaynak-saati-alandan.md) | `sync()` Kaynağının Saati Alan Çıkarımından Okunur — Kısıt Dosyaları ve Yakalama Register'ı `@saat_portu` Zincirini İzler | Kısıt modeli `sync()` kaynağının saatini ve saat portunun alanını alan çıkarımından (`DomainResult`) okur: 9+ `let`, örnek çıkışı, `wire` + `comb`, struct literal `let` ve `@a_clk` kaynaklarında köprü XDC'de `set_max_delay -datapath_only` alır (önce `?` ve `set_false_path`, #372, #421); `in c1 : clock @c0` yanlış W0022 yerine `create_clock` alır. sv-emit'in yakalama register'ı (`sync_<x>_src`) `@saat_portu` zincirini izler; kural sv-emit'te tek fonksiyonda, çağıranları ADR-0137 izin listesinde (A2b'ye kadar). Kenarsız alanda iki yazım aynı E3016'yı verir. Sessiz yanlış düzeltmesi (ADR-0100). | Önerildi |
 
 ## HW-SW köprüsü (`@mmio`)
 

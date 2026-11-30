@@ -161,7 +161,7 @@ fn analyze_with(ast: &SourceFile, resolve: ResolveResult) -> AnalysisResult {
 
     // Zamanlama kısıtları (ADR-0054): @timing / @false_path / @multicycle
     // biçim ve tutarlılık denetimi (E0017); W0022 yalnız --emit=sdc,xdc'de.
-    let constraint_diags = constraints::check_constraints(ast, &resolve, &typeck);
+    let constraint_diags = constraints::check_constraints(ast, &resolve, &typeck, &domain);
 
     // Uygulanmayan nitelikler (ADR-0048): W0021 — çözümlemeden bağımsız,
     // tek dosya API'sinde varsayılan politika uyarıdır.

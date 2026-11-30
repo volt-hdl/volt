@@ -2463,7 +2463,8 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #463: 167 Trit'in tanındığı yerler (gölgenin girdisi).
     // #208, #79: 168 PLL'in saat çıkışı, 169 aynı alanda iki saat portu.
     // #209: 170 reset değerinin sabit biçimleri, 171 `as` ve `~`.
-    assert_eq!(total, 156, "ui/pass 156 dosya içermeli");
+    // #372, #421: 172 sync() kaynağı biçimleri.
+    assert_eq!(total, 157, "ui/pass 157 dosya içermeli");
     // F1b öncesi 02 ve 19 'out out : u8' yazıyordu (port adı olarak
     // 'out' anahtar kelimesi); fixture'lar 'result' olarak düzeltildi,
     // artık tamamı temiz ayrışmalı. F4b 23_provable_invariant'ı ekledi;
@@ -2534,10 +2535,11 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // 166'yı (Trit'in tersi `-t`), #463 167'yi (Trit'in tanındığı yerler,
     // gölgenin girdisi), #208/#79 168'i (PLL'in saat çıkışı) ve 169'u
     // (aynı alanda iki saat portu), #209 170'i (reset değerinin sabit
-    // biçimleri) ve 171'i (`as` ve `~` ile reset değeri).
+    // biçimleri) ve 171'i (`as` ve `~` ile reset değeri), #372/#421 172'yi
+    // (sync() kaynağı biçimleri, ADR-0153).
     assert_eq!(
-        clean, 156,
-        "156/156 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
+        clean, 157,
+        "157/157 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
     );
 }
 

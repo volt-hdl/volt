@@ -15,6 +15,11 @@
 //! (`rdc::facts::reset_samplers`) ikinci kez yaşar ve sv-emit o sonucu
 //! okuyamaz; kopyanın çağıranı [`ALLOWED_RESET`]'te, onu kaldıracak
 //! adımla (C3, RTL IR) durur.
+//!
+//! `sync()` kaynağının yakalama saati de öyle (ADR-0153 A2a): kural
+//! volt-hir'de alan çıkarımından okunur (kısıt modeli ve E3016), sv-emit
+//! açıklama zincirinden (`sync_capture::sync_capture_clock`); kopyanın
+//! çağıranları [`ALLOWED_CAPTURE`]'ta, onu kaldıracak adımla (A2b) durur.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -87,6 +92,22 @@ const ALLOWED_RESET: [Allowed; 1] = [Allowed {
     until: "C3: sv-emit reset örnekleyen saatleri RTL IR'den okur (v0.2.0)",
 }];
 
+/// `sync()` yakalama saati kuralının sv-emit kopyasını çağıranlar (#421).
+const ALLOWED_CAPTURE: [Allowed; 2] = [
+    Allowed {
+        file: "crates/volt-sv-emit/src/lib.rs",
+        function: "try_emit_sync_bridge",
+        reason: "port kaynağının yakalama register'ı (`sync_<x>_src`): sv-emit volt-hir'e bağlı                  değil (ADR-0136), kaynağın alanını alan çıkarımından okuyamaz; kısıt modeli                  aynı hücreyi hedef alır (`sdc_emit_tests` hücre adı testi)",
+        until: "A2b: sv-emit kaynak saati RTL IR'den okur (v0.2.0)",
+    },
+    Allowed {
+        file: "crates/volt-sv-emit/src/flop_audit.rs",
+        function: "audit_sync",
+        reason: "yakalama flop'unun kenar denetimi (E3016): üretimle aynı saati denetler",
+        until: "A2b: sv-emit kaynak saati RTL IR'den okur (v0.2.0)",
+    },
+];
+
 /// İzlenen bir sözdizimsel kural: adı, tanımının dosyası (taranmaz), izin
 /// listesi, çağrıyı gizleyen joker içe aktarma ve hata metninin parçaları.
 struct Tracked {
@@ -130,6 +151,16 @@ const RESET_SAMPLERS: Tracked = Tracked {
     how: "yeni kod kopyayı çağırmasın; çağırması gerekiyorsa nedenini ve onu kaldıracak \
           adımı (C3, RTL IR) yazarak `ALLOWED_RESET`'e ekle. Artık çağırmayan girdiyi sil; \
           içe aktarmayı adıyla yaz.",
+};
+
+const SYNC_CAPTURE: Tracked = Tracked {
+    name: "sync_capture_clock",
+    definition: "crates/volt-sv-emit/src/sync_capture.rs",
+    allowed: &ALLOWED_CAPTURE,
+    glob: "sync_capture::*",
+    what: "`sync()` yakalama saati kuralının sv-emit kopyasının            (`sync_capture::sync_capture_clock`) çağıranları izin listesiyle uyuşmuyor",
+    why: "bir `sync()` kaynağının alanı alan çıkarımında bellidir; kısıt modeli ve E3016 onu           oradan okur (ADR-0153). sv-emit'teki kopya ondan ayrışırsa kısıt dosyası olmayan bir           yakalama register'ını hedef alır ya da port kaynağı yakalanmadan senkronize edilir           (#421).",
+    how: "yeni kod kopyayı çağırmasın; çağırması gerekiyorsa nedenini ve onu kaldıracak adımı           (A2b, RTL IR) yazarak `ALLOWED_CAPTURE`'a ekle. Artık çağırmayan girdiyi sil; içe           aktarmayı adıyla yaz.",
 };
 
 fn repo_root() -> PathBuf {
@@ -292,6 +323,11 @@ fn every_caller_of_the_syntactic_class_is_on_the_allowlist() {
 #[test]
 fn every_caller_of_the_emitter_reset_sampler_rule_is_on_the_allowlist() {
     check_tracked(&RESET_SAMPLERS);
+}
+
+#[test]
+fn every_caller_of_the_emitter_sync_capture_rule_is_on_the_allowlist() {
+    check_tracked(&SYNC_CAPTURE);
 }
 
 fn check_tracked(t: &Tracked) {
