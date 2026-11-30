@@ -3,7 +3,7 @@
 > STATÜ: BAĞLAYICI SPESİFİKASYON
 > Her Volt yapısının ürettiği SystemVerilog burada tanımlıdır.
 > Hedef standart: IEEE 1800-2017
-> Karar kayıtları: ADR-0008 (çıktı stili §0, yasak liste §11), ADR-0012 (1:1 modül, isim korunumu İ1/İ2), ADR-0010 (string template üretim, CIRCT ertelendi)
+> Karar kayıtları: ADR-0008 (çıktı stili §0, yasak liste §11), ADR-0012 (1:1 modül, isim korunumu İ1/İ2), ADR-0010 (string template üretim, CIRCT ertelendi), ADR-0151 (reset değeri çalışma zamanı değeri okumaz §3-4)
 
 ---
 
@@ -118,6 +118,27 @@ logic [7:0] count;
 **Kural:** Başlangıç değeri bildirimde değil, reset bloğunda
 üretilir (bkz. §4).
 
+**Kural:** Başlangıç değeri (reset değeri) her tipte bir çalışma
+zamanı değeri okumaz (ADR-0151; struct için ADR-0077 Karar 4). Tanım
+yapısaldır: ifadedeki her ad, ad çözümlemesindeki türüne göre
+denetlenir. İzin verilen adlar: `const`, generic const parametresi,
+enum varyantı, tip ve struct adı, fonksiyon (argümanları da bu kurala
+uyar) ve argümanlarının fonksiyonu olan yerleşikler (`clog2`, `zext`
+vb.). Port, register, `wire`, `let`, örnek ve örnek çıkışı, döngü
+değişkeni, `sync()`, `prev()` ya da başka bir ad türü E2021'dir.
+Literaller ad değildir. Değer hesaplanmaz: i128'e sığmayan literal ve
+sabitten seçim (`K[3:0]`) kabul edilir. Gerekçe: değer reset etkinken
+yüklenir; bir sinyal orada saat alanı ve güven denetimlerinin dışında
+kalırdı, asenkron reset'te sinyal reset değeri standart bir flip-flop
+değildir. Hiç örneklenmemiş generic şablonda da kural aynıdır (generic
+parametre bir derleme zamanı adıdır); şablonun SV'si üretilmez (W1006).
+
+```volt
+reg r : u8 = a              // ✗ E2021: 'a' bir port
+reg r : u8 = 0              // ✓ sinyal 'on' bloğunda yüklenir
+reg m : u4 = K[3:0] as u4   // ✓ sabitten seçim
+```
+
 ---
 
 ## 4. Sıralı Blok (`on`)
@@ -150,7 +171,8 @@ end
 
 **Kurallar:**
 - Reset bloğu **otomatik eklenir**, `reg` bildirimindeki
-  başlangıç değeri kullanılır
+  başlangıç değeri kullanılır; bu değer bir çalışma zamanı değeri
+  okumaz (§3), asenkron reset varyantında da
 - Varsayılan: senkron reset, aktif-yüksek
 - Sayısal literaller genişliğe göre boyutlandırılır: `8'd1`
 - Her `if` bloğu `begin`/`end` ile sarılır (lint dostu)
