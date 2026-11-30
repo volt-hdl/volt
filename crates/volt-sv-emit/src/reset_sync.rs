@@ -7,10 +7,12 @@
 //! (`ResetCfg::synced`); o alan otomatik `rst`/`rst_n` portu almaz.
 //! Bağlama kuralı volt-hir `domain/rdc/facts.rs::feeds_of` ile aynıdır.
 
+use std::collections::HashMap;
+
 use volt_ast::builtin::BuiltinPrim;
 use volt_ast::{
-    ExprKind, ModuleDecl, OnBlock, OnTrigger, Port, PortDir, RegDecl, ResetPolarity, SourceFile,
-    StmtKind, TypeRefKind,
+    ExprKind, InstanceDecl, ItemKind, ModuleDecl, OnBlock, OnTrigger, Port, PortDir, RegDecl,
+    ResetPolarity, SourceFile, StmtKind, TypeRefKind,
 };
 
 use volt_span::Span;
@@ -79,52 +81,108 @@ pub(crate) fn feeding_raw(
     })
 }
 
-/// Saat modülde yalnız reset'siz yerleşik saat bağlamasında mı
-/// kullanılıyor (ADR-0065 R5', `BuiltinPrim::clock_resets_flops`)?
-/// Tutucu: `on clk`, `reg(clk)`, başka bir örnek bağlaması ya da
-/// modül gövdesinde `sync(_, clk)` saati reset örnekleyen
-/// sayar. volt-hir `rdc::facts::ClockFact::used` ile aynı kural.
-pub(crate) fn reset_free_clock(ast: &SourceFile, module: &ModuleDecl, clk: &str) -> bool {
-    let mut reset_free_use = false;
-    for &s in &module.body {
-        match &ast.stmts[s].kind {
-            StmtKind::On(OnBlock {
-                trigger: OnTrigger::Clock(n),
-                ..
-            }) if n.text == clk => return false,
-            StmtKind::Reg(RegDecl {
-                domain: Some(n), ..
-            }) if n.text == clk => return false,
-            StmtKind::Instance(inst) => {
-                let prim = match inst.module_path.segments.as_slice() {
-                    [seg] => BuiltinPrim::from_name(&seg.text),
-                    _ => None,
-                };
-                for b in &inst.bindings {
-                    if crate::path_single(ast, b.value) != Some(clk) {
-                        continue;
-                    }
-                    match prim {
-                        Some(p) if !p.clock_resets_flops(&b.port_name.text) => {
-                            reset_free_use = true;
-                        }
-                        _ => return false,
-                    }
-                }
-            }
-            // Saati doğrudan kullanmayan deyimler; `sync(_, clk)` synced_to'da aranır.
-            StmtKind::Reg(_)
-            | StmtKind::Let(_)
-            | StmtKind::Wire(_)
-            | StmtKind::On(_)
-            | StmtKind::Comb(_)
-            | StmtKind::Assign(_)
-            | StmtKind::For(_)
-            | StmtKind::Expr(_)
-            | StmtKind::Error => {}
+/// Saat modülde reset'li bir flop sürebilecek bir yerde kullanılıyor mu
+/// (ADR-0065 §5.2, ADR-0152 C1): `on clk` / `on clk.reset`, `reg(clk)`,
+/// flop'larını reset'leyen yerleşik saat portu
+/// (`BuiltinPrim::clock_resets_flops`), bir Volt modülü örneğinin
+/// bağlaması ya da modül gövdesinde `sync(_, clk)`. Extern örneğinin
+/// bağlaması reset taşımaz (extern'e reset gitmez; ayrım hedefin
+/// `extern module` bildirimi, volt-hir `rdc::facts::is_extern_instance`
+/// ile aynı kural). Hiç kullanılmayan saat örneklemez. Hedefi bulunmayan
+/// örnek tutucu biçimde örnekler sayılır (deyim sırasında E0003).
+///
+/// Kural volt-hir'de `rdc::facts::reset_free_bindings` ve
+/// `ClockFact::drives` olarak ikinci kez yaşar; ikisinin ayrışmasını
+/// üretimden sonra `child_reset::check` yakalar (ADR-0152 C2).
+pub(crate) fn samples_reset(ast: &SourceFile, module: &ModuleDecl, clk: &str) -> bool {
+    let used = module.body.iter().any(|&s| match &ast.stmts[s].kind {
+        StmtKind::On(OnBlock {
+            trigger: OnTrigger::Clock(n) | OnTrigger::Reset(n),
+            ..
+        }) => n.text == clk,
+        StmtKind::Reg(RegDecl {
+            domain: Some(n), ..
+        }) => n.text == clk,
+        StmtKind::Instance(inst) => inst.bindings.iter().any(|b| {
+            crate::path_single(ast, b.value) == Some(clk)
+                && binding_carries_reset(ast, inst, &b.port_name.text)
+        }),
+        // Saati doğrudan kullanmayan deyimler; `sync(_, clk)` synced_to'da aranır.
+        StmtKind::Reg(_)
+        | StmtKind::Let(_)
+        | StmtKind::Wire(_)
+        | StmtKind::On(_)
+        | StmtKind::Comb(_)
+        | StmtKind::Assign(_)
+        | StmtKind::For(_)
+        | StmtKind::Expr(_)
+        | StmtKind::Error => false,
+    });
+    used || synced_to(ast, module, clk)
+}
+
+/// Örneğin `port` bağlaması çocuğa reset taşır mı: yerleşik primitifte
+/// tablodan, extern'de hayır, Volt modülünde ve bilinmeyen hedefte evet.
+fn binding_carries_reset(ast: &SourceFile, inst: &InstanceDecl, port: &str) -> bool {
+    let [seg] = inst.module_path.segments.as_slice() else {
+        return true;
+    };
+    match BuiltinPrim::from_name(&seg.text) {
+        Some(prim) => prim.clock_resets_flops(port),
+        None => !is_extern_target(ast, &seg.text),
+    }
+}
+
+/// `name` bir `extern module` bildirimi mi (aynı adlı Volt modülü önce
+/// gelir: `Emitter::inst_target_named` ile aynı sıra).
+fn is_extern_target(ast: &SourceFile, name: &str) -> bool {
+    ast.items
+        .iter()
+        .find_map(|&i| match &ast.items_arena[i].kind {
+            ItemKind::Module(m) => (m.name.text == name).then_some(false),
+            ItemKind::Extern(e) => (e.name.text == name).then_some(true),
+            ItemKind::Domain(_)
+            | ItemKind::Fn(_)
+            | ItemKind::Struct(_)
+            | ItemKind::Enum(_)
+            | ItemKind::Const(_)
+            | ItemKind::TypeAlias(_)
+            | ItemKind::Test(_)
+            | ItemKind::Error => None,
+        })
+        .unwrap_or(false)
+}
+
+/// Saatin reset paylaşımındaki kimliği (ADR-0150 Karar 1: saat alandır).
+/// Anotasyon bildirilmiş bir alansa alan; modülün başka bir saat portunu
+/// anıyorsa o portun kimliği; anotasyonsuz port kendi örtük alanıdır
+/// (domain-inference.md K2). `flop_audit::port_domain` ile aynı sıra.
+pub(crate) fn clock_identity<'a>(
+    domains: &HashMap<String, DomainInfo>,
+    clocks: &'a [ClockPort],
+    name: &'a str,
+) -> ClockId {
+    let mut cur = name;
+    for _ in 0..=clocks.len() {
+        let Some(port) = clocks.iter().find(|c| c.name == cur) else {
+            break;
+        };
+        match &port.domain {
+            None => return ClockId::Port(port.name.clone()),
+            Some(d) if domains.contains_key(d) => return ClockId::Domain(d.clone()),
+            Some(d) => cur = d,
         }
     }
-    reset_free_use && !synced_to(ast, module, clk)
+    ClockId::Named(cur.to_string())
+}
+
+/// Reset paylaşımında bir saatin kimliği: bildirilmiş alan, örtük alanlı
+/// port ya da çözülemeyen ad (sembolik alan, örnek çıkışı).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ClockId {
+    Domain(String),
+    Port(String),
+    Named(String),
 }
 
 /// Modülün gövde aralığında `sync(_, clk)` çağrısı var mı. Aralık

@@ -237,15 +237,33 @@ fn child_reset_comes_from_the_chain_of_the_clock_that_samples_it() {
 fn child_write_clock_with_flops_or_a_sync_samples_the_reset_too() {
     // Tutucu kural: kendi register'ı, `sync(_, sys_clk)` ya da kullanıcı
     // örneği bağlaması varsa sys de örnekler; ilk aday kalır (HIR bu
-    // durumda W3010 verir).
+    // durumda W3010 verir). Her biçimde sys_clk'te `rst`'yi okuyan bir
+    // flop vardır: zincir flop'lardan birinin saatine aittir (ADR-0152 C2).
     for extra in [
-        "reg(sys_clk) r : bool = false",
         "reg r : bool = false on sys_clk { r <= wd }",
         "wire s : bool s = sync(rd, sys_clk)",
         "let g = Sub { clk: sys_clk }",
     ] {
         assert_eq!(fb_reset(extra), "rst_sync_sys_clk_stage1", "{extra}");
     }
+}
+
+#[test]
+fn child_write_clock_with_an_unwritten_register_is_refused() {
+    // `reg(sys_clk)` bildirilip hiç yazılmıyor: kural sys'i örnekleyen
+    // sayar ve sys'in zincirini seçer, ama üretilen SV'de sys_clk'te flop
+    // yok; `rst`'yi okuyan tek flop pix_clk'teki RAM okuma register'ı.
+    // 0.1.8 `.rst(rst_sync_sys_clk_stage1)` üretiyordu (#507'nin kökü);
+    // son güvence bu bağlantıyı üretmez (ADR-0152 C2): E3003.
+    let ast = parse(&RAM_CHILD.replace("EXTRA", "reg(sys_clk) r : bool = false"));
+    let out = emit(&ast, "test.volt");
+    let codes: Vec<&str> = out.diagnostics.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(codes, ["E3003"], "{:?}", out.diagnostics);
+    let msg = &out.diagnostics[0].message;
+    assert!(
+        msg.contains("'fb'") && msg.contains("'sys_clk'") && msg.contains("'pix_clk'"),
+        "{msg}"
+    );
 }
 
 #[test]

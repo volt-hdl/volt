@@ -745,6 +745,36 @@ pub const SPECIALS: &[Special] = &[
         near_miss: true,
         spec: "ADR-0065 R6 (at most one chain per (clock, raw reset) in the instance tree: here there is one)",
     },
+    // #507: Child gets a leading clock in another reset domain whose one
+    // use is an extern binding; Top's raw reset gives that clock a chain too.
+    // The extern carries no reset, so Child's automatic rst_n takes the
+    // chain of clk, where its register runs. A generator that picked the
+    // chain of aux would release the register asynchronously; its last
+    // check refuses that connection (E3003), so this near miss stays
+    // silent while the choice is right.
+    Special {
+        kind: "near.child-clock-to-extern",
+        design: UI85,
+        site: "Child's leading clock aux drives an extern and nothing else",
+        edits: &[
+            (
+                "domain Core {",
+                "domain Aux {\n    clock = posedge\n    reset = async active_low\n}\n\n\
+                 extern module Probe {\n    in  clk : clock @Aux\n    in  x   : u8 @Aux\n    out y   : u8 @Aux\n}\n\n\
+                 domain Core {",
+            ),
+            ("module Child {\n    in  clk : clock @Core\n", "module Child {\n    in  aux : clock @Aux\n    in  clk : clock @Core\n"),
+            // Two clocks: the data ports name their domain (E3010).
+            ("    in  d   : u8\n    out q   : u8\n", "    in  d   : u8 @Core\n    out q   : u8 @Core\n"),
+            ("    in  d     : u8\n    out q     : u8\n", "    in  d     : u8 @Core\n    out q     : u8 @Core\n"),
+            ("    q = r\n", "    q = r\n    let p = Probe { clk: aux, x: 0 }\n"),
+            ("module Top {\n    in  clk   : clock @Core\n", "module Top {\n    in  aux   : clock @Aux\n    in  clk   : clock @Core\n"),
+            ("        clk: clk,\n", "        aux: aux,\n        clk: clk,\n"),
+        ],
+        codes: &[],
+        near_miss: true,
+        spec: "ADR-0065 sec. 5.2 + ADR-0152 (an extern binding carries no reset; the child's automatic reset port takes the chain of the clock its registers run on: no diagnostic)",
+    },
     Special {
         kind: "rdc.child-resync",
         design: HYBRID,

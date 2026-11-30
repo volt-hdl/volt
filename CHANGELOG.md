@@ -5,6 +5,37 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+- **Davranış değişikliği.** Ebeveynin ham reset'inden bir çocuğun otomatik
+  reset portuna (`rst` / `rst_n`) bağlanan bırakma zinciri, çocuğun
+  reset'li register'larının saatinden seçilir (#507; sessiz yanlış
+  düzeltmesi, ADR-0100; ADR-0152). 0.1.8 çocuğun port sırasındaki ilk
+  reset'li saatinin zincirini bağlıyordu; o saat hiç kullanılmıyorsa ya da
+  yalnız bir `extern module` örneğine gidiyorsa çocuğun register'ları başka
+  bir saatin zinciriyle, kendi saatlerine asenkron bırakılıyordu. Tanı
+  yoktu; zamanlama aracı da bu yolu yakalamaz (OpenSTA onu MET gösterir).
+  Şimdi extern'e giden ve hiç kullanılmayan saat aday değildir: bu
+  tasarımlarda üretilen SV değişir (`.rst(rst_sync_a_clk_stage1)` yerine
+  `.rst(rst_sync_b_clk_stage1)`). Çocuğun register'ları bir örneğin saat
+  çıkışındaysa (`ca: p.c0`) ve öteki saati yalnız bir extern'e gidiyorsa
+  `E4011` alır, çocuğun tek saati `p.c0` olduğunda olduğu gibi (önce
+  `osc`'un zinciri bağlanıyordu). Üretici bağladığı zinciri çocuğun reset'i
+  okuyan register'larının saatleriyle denetler; zincir hiçbirinin saatine
+  ait değilse `E3003` (yeni kod yok). Bu, çocukta `reg(sys_clk)` bildirilip
+  hiç yazılmadığı ve reset'li register'ın başka saatte olduğu biçimi de
+  reddeder: 0.1.8 orada `W3010` ile yanlış saatin zincirini bağlıyordu.
+  `volt check` ve dil sunucusu da bu tanıyı gösterir. Kimi etkiler: ham
+  reset portlu bir ebeveynin, birden çok reset'li saat alanı olan bir
+  çocuğa otomatik reset verdiği tasarımlar; `examples/`, şablonlar,
+  `tests/` ve kitabın blokları bu biçimi kullanmıyor (çıktıları
+  değişmedi). Ne yapmalı: üretilen SV'yi yeniden üretin. `E4011` ya da bu
+  `E3003`'te çocuğa ham bir reset portu verip ebeveynin ham reset'ini ona
+  bağlayın (`in rst : reset(async, active_high)`, `rst: ext_rst`); çocuk
+  reset'i kendi saatlerinin her birinde senkronlar. Help bu yolu gösterir.
+
 ## [0.1.8] - 2026-11-30
 
 ### Behavior changes
