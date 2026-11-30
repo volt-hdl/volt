@@ -282,11 +282,11 @@ fn a_function_reads_a_signal_only_through_its_arguments() {
 }
 
 /// `sync()` bir sinyalin senkronlanmış değerini okur: argümanı sabit olsa
-/// da E2021.
+/// da E2021. Tek argümanlı biçim (E2003) hiçbir port adlandırmaz; E2021'i
+/// yalnız yerleşiğin kendisi verir (`builtin_is_pure`).
 #[test]
 fn sync_in_a_reset_value_is_e2021() {
-    let c = codes_of("sync", &u8_reg("sync(K, clk)"));
-    assert!(c.iter().any(|x| x == "E2021"), "{c:?}");
+    assert_eq!(codes_of("sync", &u8_reg("sync(K)")), ["E2003", "E2021"]);
 }
 
 /// `match`'in sorgulanan ifadesi, koşulu ya da kolu sinyal okursa E2021;
