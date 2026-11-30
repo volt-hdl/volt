@@ -1,6 +1,6 @@
 # ADR-0151: Register'ın Reset Değeri Bir Çalışma Zamanı Değeri Okumaz — ADR-0077 Karar 4 Bütün Register'lara Genişler (E2021)
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-11-30
 > İlgili: ADR-0077 (Karar 4'ün struct register'ı için koyduğu "reset değeri sabit bir değerdir, aksi hâlde E2021" kuralı bütün tiplere genişler ve yapısal tanımı alır; struct'ta sinyal okuyan reset değeri yine E2021), ADR-0088 (açıklamalı register'ın alanı; reset değeri artık bir alana ait değildir), ADR-0052 (güven seviyesi; reset değeri hiçbir seviyeye ait değildir), ADR-0137 (kural tek fonksiyonda: ad türü `names_a_compile_time_value`'dan okunur), ADR-0041 (monomorfizasyon: generic const parametresi örneklemede literale döner), ADR-0111 (hiç örneklenmemiş şablonun SV'si yazılmaz, W1006), ADR-0136 (iki sabit değerlendirici; kural onlara dayanmaz), ADR-0100 (sessiz yanlış düzeltmesi önce kabul edileni reddedebilir; yeni kod yok, v0.1.8), ADR-0125 (help metni son hanede değişebilir), ADR-0099 (help'in deseni gidiş-dönüş yapar; kullanıcı metninde ADR ve spec yolu yok), ADR-0113 (tohumlanmış hata türü `reset.signal-value`), ADR-0117 (gerçek hata derlemi: `209_reset_value_signal.volt`), ADR-0144 (fark testinin üreteci register üretmez; ret tablosuna satır gerekmez)
 > Issue: #209
 > Tarih: 2026-11-30

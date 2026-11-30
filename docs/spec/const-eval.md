@@ -3,7 +3,7 @@
 > STATÜ: BAĞLAYICI
 > İlgili: `type-inference.md`, `name-resolution.md`
 > Aşama: F2 — tip kontrolüyle iç içe
-> Karar kaydı: ADR-0015 (değerlendirme sırası DefId'ye sabit — determinizm)
+> Karar kaydı: ADR-0015 (değerlendirme sırası DefId'ye sabit — determinizm), ADR-0151 (register'ın reset değeri değerlendirilmez, yapısal denetlenir)
 
 ---
 
@@ -25,6 +25,12 @@ let x = data[WIDTH - 1]          // bit indeksi
 
 Bu değerler bilinmezse tip hesaplanamaz, dizi boyutu
 belirlenemez, döngü açılamaz.
+
+Register'ın reset değeri (`reg r : u8 = 0`) bu bağlamlardan biri
+değildir: değeri burada hesaplanmaz, bir çalışma zamanı değeri okuyup
+okumadığına adlarının türüyle bakılır (`sv-mapping.md` §3, ADR-0151).
+Bu yüzden §2'de değerlendirilemeyen bir sabit biçim (sabitten seçim
+`K[3:0]`, i128'e sığmayan literal) reset değerinde kabul edilir.
 
 ---
 
