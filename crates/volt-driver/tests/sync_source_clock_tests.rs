@@ -283,31 +283,80 @@ fn netlist(
     Some((flops, ports))
 }
 
+/// In the netlist of `top`, the port `d` feeds one flop, on a_clk, and
+/// that flop feeds one flop, on b_clk (the first stage). Without Yosys,
+/// nothing.
+fn assert_d_captured_on_a_clk_then_b_clk(dir: &Dir, top: &str) {
+    let Some((flops, ports)) = netlist(dir, top) else {
+        return;
+    };
+    let port = |n: &str| ports[n][0].clone();
+    let (d, a_clk, b_clk) = (port("d"), port("a_clk"), port("b_clk"));
+    let readers: Vec<_> = flops.iter().filter(|f| f.1.contains(&d)).collect();
+    assert_eq!(readers.len(), 1, "{top}: d'yi okuyan flop'lar: {readers:?}");
+    let capture = readers[0];
+    assert_eq!(
+        capture.0, a_clk,
+        "{top}: d a_clk'te yakalanmalı: {capture:?}"
+    );
+    let q = &capture.2[0];
+    let next: Vec<_> = flops.iter().filter(|f| f.1.contains(q)).collect();
+    assert_eq!(next.len(), 1, "{top}: yakalamayı okuyan flop'lar: {next:?}");
+    assert_eq!(
+        next[0].0, b_clk,
+        "{top}: ilk aşama b_clk'te olmalı: {next:?}"
+    );
+}
+
 #[test]
 fn port_annotated_with_a_clock_port_is_sampled_in_its_clock_then_in_the_destination() {
     // ADR-0054: a sync() source port from another domain is captured in
-    // the clock of its own domain, then synchronized. In the netlist the
-    // port `d` (`@a_clk`) feeds a flop on a_clk only, and that flop feeds
-    // a flop on b_clk (the first stage). 0.1.8 sampled `d` on b_clk.
+    // the clock of its own domain, then synchronized. 0.1.8 sampled `d`
+    // on b_clk.
     let dir = Dir::new("rb421-net");
     build(
         &dir,
         "tests/real_bugs/421_clock_port_annotation.volt",
         "ClockPortAnnotation",
     );
-    let Some((flops, ports)) = netlist(&dir, "ClockPortAnnotation") else {
-        return;
-    };
-    let port = |n: &str| ports[n][0].clone();
-    let (d, a_clk, b_clk) = (port("d"), port("a_clk"), port("b_clk"));
-    let readers: Vec<_> = flops.iter().filter(|f| f.1.contains(&d)).collect();
-    assert_eq!(readers.len(), 1, "d'yi okuyan flop'lar: {readers:?}");
-    let capture = readers[0];
-    assert_eq!(capture.0, a_clk, "d a_clk'te yakalanmalı: {capture:?}");
-    let q = &capture.2[0];
-    let next: Vec<_> = flops.iter().filter(|f| f.1.contains(q)).collect();
-    assert_eq!(next.len(), 1, "yakalamayı okuyan flop'lar: {next:?}");
-    assert_eq!(next[0].0, b_clk, "ilk aşama b_clk'te olmalı: {next:?}");
+    assert_d_captured_on_a_clk_then_b_clk(&dir, "ClockPortAnnotation");
+}
+
+#[test]
+fn capture_follows_the_named_clock_port_when_another_clock_comes_first() {
+    // K1 + ADR-0150: `d : bool @a_clk` is in a_clk's domain A whatever the
+    // order of the clock ports. Here the destination b_clk (domain B) is
+    // declared first: the annotation chain must follow the port named
+    // a_clk, not the first clock port, or `d` would be read as a B signal
+    // and get no capture register (ADR-0054). The constraint files name
+    // `sync_d_src`, so the SV must declare it (ADR-0054 names it
+    // `sync_<x>_src`), and the netlist samples `d` on a_clk.
+    let dir = Dir::new("order");
+    let src = dir.0.join("clock_order.volt");
+    std::fs::write(
+        &src,
+        "domain A { clock = posedge, reset = none, frequency = 100.mhz, }
+         domain B { clock = posedge, reset = none, frequency = 50.mhz, }
+         pub module ClockOrder {
+             in  b_clk : clock @B
+             in  a_clk : clock @A
+             in  d     : bool  @a_clk
+             out y     : bool  @B
+             y = sync(d, b_clk)
+         }
+",
+    )
+    .expect("tasarım");
+    let b = build(&dir, src.to_str().expect("yol"), "ClockOrder");
+    let from = "[get_cells {sync_d_src_reg*}]";
+    assert_bounded(&b, "sync_d", ("a_clk", "b_clk"), "10.000", from);
+    let sv = std::fs::read_to_string(dir.0.join("build/rtl/ClockOrder.sv")).expect("SV okunmalı");
+    assert!(
+        sv.contains("sync_d_src <= d;"),
+        "yakalama register'ı yok:
+{sv}"
+    );
+    assert_d_captured_on_a_clk_then_b_clk(&dir, "ClockOrder");
 }
 
 /// `volt check --format json`: (code, primary line, message) of each
