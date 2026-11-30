@@ -309,6 +309,38 @@ none                        (port yok)         @(posedge clk)
 in rst : reset(async, active_low)   // isim: rst_n olur
 ```
 
+### 7.1 Ham reset ve çocuğun otomatik reset portu (ADR-0065, ADR-0152)
+
+Ham reset portu (`in r : reset(...)`) beslediği her saat için iki aşamalı
+bir bırakma zinciri üretir (`rst_sync_<saat>_stage0`, `_stage1`: asenkron
+etkinleşme, saatin kenarıyla bırakma). O alanın register'ları zincirin son
+aşamasıyla sıfırlanır; alan otomatik port almaz (ADR-0065 §1-§2).
+
+Ebeveyn bir çocuğu örneklediğinde çocuğun otomatik `rst`/`rst_n` portuna
+şu bağlanır:
+
+1. **Aday saatler.** Çocuğun o porta ait saatlerinden reset örnekleyenler
+   aday olur. Bir saat, çocukta `on saat`, `reg(saat)`, flop'larını
+   reset'leyen bir yerleşik saat portu, bir Volt modülü örneğinin bağlaması
+   ya da `sync(_, saat)` ile kullanılıyorsa reset örnekler. Bir
+   `extern module` örneğinin bağlaması ve reset'siz yerleşik saat portu
+   (`AsyncDualPortRam.wr_clk`) reset taşımaz; hiç kullanılmayan saat reset
+   örneklemez. Saat kimliği alandır (ADR-0150): reset örnekleyen bir
+   saatin alanındaki her saat adaydır. Hiçbir saat reset örneklemiyorsa
+   bütün saatler adaydır.
+2. **Zincir.** Adaylardan, ebeveynde reset'i ham portla beslenen ve aynı
+   polariteli bir saat portuna bağlananın zinciri bağlanır (çocuğun port
+   sırasıyla ilki): `.rst(rst_sync_<ebeveyn saati>_stage1)`.
+3. **Zincir yoksa** ebeveynin aynı adlı otomatik portu bağlanır; ebeveynin
+   öyle bir portu yoksa E4011.
+
+Üretici bağladığı zinciri denetler: zincirin saati, çocuğun o portu okuyan
+register'larının (portu geçirdiği alt örneklerinkiler dahil) saatlerinden
+hiçbiriyle aynı alanda değilse bağlantı üretilmez, E3003. Böyle bir çocuk
+reset'i kendisi senkronlar: ham bir reset portu alır ve ebeveynin ham
+reset'i ona bağlanır (`in rst : reset(async, active_high)`,
+`rst: ext_rst`).
+
 ---
 
 ## 8. CDC Köprüsü

@@ -1,6 +1,6 @@
 # ADR-0152: Çocuğun Otomatik Reset'i Flop'larının Saatinin Zinciriyle Bırakılır — Üretici Bağladığı Zinciri Denetler (E3003)
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-11-30
 > İlgili: ADR-0065 (§5.2'nin "reset taşımayan bağlamalar" kuralı sv-emit'te de uygulanır: extern örneğinin her bağlaması reset taşımaz; hiç kullanılmayan saat reset örneklemez; §5.1'in anlattığı sessiz RDC hatası için son güvence), ADR-0150 (saat kimliği alandır: aday saatler ve zincirin denetimi alan düzeyinde), ADR-0072 (`chain_referenced` gibi üretimden sonra koşan güvence), ADR-0137 (kural iki yerde: sv-emit kopyasının çağıranı izin listesinde, onu kaldıracak adımla), ADR-0136 (sv-emit volt-hir'e bağlı değil; C3 RTL IR'ye), ADR-0070 (`volt check` ve dil sunucusu üreticiyi çıktısız koşar: E3003'ü ikisi de görür), ADR-0100 (sessiz yanlış düzeltmesi önce kabul edileni reddedebilir; yeni kod ve yazım yok, v0.1.9), ADR-0125 (ne oldu, neden, ne yapabilirsin), ADR-0099 (help'in kodu gidiş-dönüş yapar; kullanıcı metninde ADR ve spec yolu yok), ADR-0113 (tohumlanmış yakın ıska `near.child-clock-to-extern`), ADR-0117 (gerçek hata derlemi: `507_child_reset_chain.volt`)
 > Issue: #507
 > Tarih: 2026-11-30
