@@ -106,6 +106,16 @@ const HAND: &[(&str, Hand, &str)] = &[
         Hand::Expect(&["E1009"]),
         "name-resolution.md: the instance binds `rst`, which the child no longer declares; an unknown port is E1009",
     ),
+    (
+        "rdc.drop-raw-reset | examples/sample_link/clocked_top.volt | ClockedTop.rst_n",
+        Hand::Expect(&["E1001"]),
+        "name-resolution.md: the binding `rst_n: rst_n` names the removed port; an unresolved name is E1001",
+    ),
+    (
+        "rdc.drop-raw-reset | examples/sample_link/clocked_top.volt | Fabric.rst_n",
+        Hand::Expect(&["E1009"]),
+        "name-resolution.md: the instance binds `rst_n`, which the child no longer declares; an unknown port is E1009",
+    ),
     // TwoPorts' two clock ports are one domain (ADR-0150 rule 2): no R5;
     // the root's async domain has no raw port (R1).
     ("rdc.drop-raw-reset | tests/ui/pass/169_same_domain_clock_ports_async_reset.volt | Top.rst_n", Hand::Expect(&["W3009"]), R1),
@@ -120,6 +130,10 @@ const HAND: &[(&str, Hand, &str)] = &[
     ("rdc.reset-polarity-flip | tests/ui/pass/168_extern_pll_clock_domains.volt | Top.rst: active_high -> active_low", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
     ("rdc.reset-kind-flip | tests/ui/pass/168_extern_pll_clock_domains.volt | Sink.rst: sync -> async", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
     ("rdc.reset-kind-flip | tests/ui/pass/168_extern_pll_clock_domains.volt | Top.rst: sync -> async", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
+    ("rdc.reset-polarity-flip | examples/sample_link/clocked_top.volt | Fabric.rst_n: active_low -> active_high", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
+    ("rdc.reset-polarity-flip | examples/sample_link/clocked_top.volt | ClockedTop.rst_n: active_low -> active_high", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
+    ("rdc.reset-kind-flip | examples/sample_link/clocked_top.volt | Fabric.rst_n: sync -> async", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
+    ("rdc.reset-kind-flip | examples/sample_link/clocked_top.volt | ClockedTop.rst_n: sync -> async", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
     // ── a declared domain of a PLL's clock output renamed to a name declared
     //    nowhere: no longer a rename of a symbolic parameter but the
     //    symbolic form of cdc.leak-derived-clock ──
@@ -140,6 +154,11 @@ const HAND: &[(&str, Hand, &str)] = &[
     ("timing.drop-retiming | tests/ui/pass/160_delayed_declared_counts.volt | let f: Delayed annotation removed", Hand::Expect(&["E5010"]), "ADR-0037: the arms a (1) and b (2) are combined without the retiming assertion"),
     ("cdc.extern-domain-merge | tests/ui/pass/62_extern_domains.volt | ExtAsyncFifo: @Dst -> @Src", Hand::Expect(&["E3014"]), "K8a: the instance binds wr_clk to sys_clk and rd_clk to pix_clk, now the same symbolic domain"),
     ("cdc.extern-domain-merge | tests/ui/pass/168_extern_pll_clock_domains.volt | Pll: @Fast -> @Osc", Hand::Expect(&["E3001"]), "K1/K8a: c0 is declared @Osc now, the input clock's domain; Sink's dst_clk is bound to an @Osc clock, so s.q is @Osc and y is @Fast: E3001 (K6)"),
+    (
+        "cdc.extern-domain-merge | examples/sample_link/clocked_top.volt | ClkWiz: @Core -> @Board",
+        Hand::Safe(&[]),
+        "K8/K8a: core_clk is declared @Board now, the input clock's domain, so Fabric's Core maps to Board at the instance; no port of Fabric but core_clk carries Core, and its Board -> Core crossings are sync()s checked inside Fabric (K9); two declared domains of a child bound to one parent domain is not E3014 (one symbolic domain, two clocks): no unsynchronized crossing, no code",
+    ),
     // ── the source of the removed sync() is a constant (#373 fixture) ──
     ("cdc.drop-sync | tests/ui/pass/162_sync_struct_value_sources.volt | sync(c, sclk)", Hand::Safe(&[]), "domain-inference.md, Timeless: c is bound to the constant K, and a constant belongs to no clock domain and fits every domain (`q6 = c` crosses nothing)"),
     // ── the sync result is read inside an `on` block: K7 names both codes ──
@@ -239,6 +258,16 @@ const KNOWN_FALSE_ALARMS: &[(&str, u32, &str)] = &[
     ),
     (
         "near.raw-reset-spec-dropped | tests/ui/pass/168_extern_pll_clock_domains.volt | Top.rst: reset(sync, active_high) -> reset",
+        342,
+        "E2003",
+    ),
+    (
+        "near.raw-reset-spec-dropped | examples/sample_link/clocked_top.volt | ClockedTop.rst_n: reset(sync, active_low) -> reset",
+        342,
+        "E2003",
+    ),
+    (
+        "near.raw-reset-spec-dropped | examples/sample_link/clocked_top.volt | Fabric.rst_n: reset(sync, active_low) -> reset",
         342,
         "E2003",
     ),

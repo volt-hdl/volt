@@ -13,6 +13,7 @@
 //! | C başlığı | `cc -std=c99` / `c++ -std=c++17`, `-Wall -Wextra -Werror -pedantic` | `cc_…`, `cxx_…` |
 //! | Rust sürücüsü | `rustc --crate-type lib -D warnings` | `rustc_compiles_rust_drivers` |
 //! | regmap JSON | `volt-regmap/1` şeması + `volt check-regmap` | `regmap_json_…` |
+//! | SV (test) | Verilator simülasyonu, elle hesaplanmış beklenen değerler (`volt test`) | `example_testbenches_pass_in_verilator` |
 //!
 //! SDC → OpenSTA `read_sdc` ayrı betiktir (`scripts/sta/sweep.py`, timing
 //! işi): tasarımı Yosys'le hücrelere indirmek ve OpenSTA imajı gerekir.
@@ -990,6 +991,61 @@ fn regmap_schema_rejects_overlapping_fields() {
         1,
         "{:?}",
         regmap_schema_errors(&v)
+    );
+}
+
+// ═══ Örnek testbench'leri (volt test) ══════════════════════════════
+
+/// `examples/` altındaki testbench'ler (`*_test.volt`). Ağın öteki
+/// testleri tasarımları derler ve çıktılarını araçlara verir; bunlar
+/// tasarımın Verilator'daki DAVRANIŞINI, kaynaktan elle hesaplanmış
+/// değerlerle sınar (her dosyanın başındaki yorum hesabı anlatır).
+///
+/// Liste açıktır: örnekleri gerçekçi tasarımlarla genişleten iş (PLL'li
+/// üst modül, struct veri yolu, generic çevre birimi) eklediklerini
+/// buraya koydu. `examples/`'ın daha eski testbench'leri (axi4lite_slave,
+/// fir_filter, hybrid_accel, i2c, riscv_core, riscv_pipeline, soc,
+/// uart_tx, vga) bu iş sırasında yerelde geçti ama burada koşmaz: mutasyon
+/// kapısının süresi (ADR-0128) için ayrı bir karardır.
+const EXAMPLE_TESTBENCHES: &[&str] = &[
+    "examples/sample_link/scaler_test.volt",
+    "examples/sample_link/clocked_top_test.volt",
+    "examples/pwm/pwm_core_test.volt",
+    "examples/pwm/motor_pwm_test.volt",
+    "examples/pwm/led_dimmer_test.volt",
+];
+
+#[test]
+fn example_testbenches_pass_in_verilator() {
+    if tools::require(Tool::Verilator).is_none() {
+        return;
+    }
+    let root = root();
+    let failures: Vec<String> = par_map(EXAMPLE_TESTBENCHES, |tb| {
+        let id = tb.trim_end_matches(".volt").replace('/', "__");
+        let out = Command::new(env!("CARGO_BIN_EXE_volt"))
+            // Araç arka ucu açık: Verilator yoksa Docker'a düşülmez.
+            .env("VOLT_TOOL_BACKEND", "local")
+            .args(["--lang", "en", "test", "--target-dir"])
+            .arg(work_dir().join("tb").join(&id))
+            .arg(tb)
+            .current_dir(&root)
+            .output()
+            .expect("volt çalışmalı");
+        let log = text_of(&out);
+        let ok = out.status.success()
+            && log.contains(" passed; 0 failed")
+            && !log.contains(" 0 passed;");
+        (!ok).then(|| format!("{tb}:\n{log}"))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(
+        failures.is_empty(),
+        "{} testbench düştü:\n{}",
+        failures.len(),
+        failures.join("\n")
     );
 }
 
