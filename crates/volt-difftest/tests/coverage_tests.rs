@@ -151,3 +151,118 @@ fn the_run_report_ends_with_the_coverage() {
     // Özet satırı ayrıştırıcısının (`difftest_summary.py`) satırı önde.
     assert!(text.starts_with("difftest: seed="), "{text}");
 }
+
+/// Aşama 2 (#458): register'lar ve `prev()`'li değişmez satır satır
+/// sayılır; `prev()`'in işleneninin tipi (#413'ün alanı: esnek aralık,
+/// işaret) ayrıca.
+#[test]
+fn registers_and_the_invariant_are_counted_row_by_row() {
+    use volt_difftest::ast::{BinOp, Expr, LitFmt, PortTy};
+    use volt_difftest::harness::Case;
+    use volt_difftest::state::{PrevForm, PrevRhs, Reg, Update};
+    let ports = [
+        PortTy::UInt(8),
+        PortTy::UInt(8),
+        PortTy::Bits(4),
+        PortTy::SInt(4),
+        PortTy::Bool,
+        PortTy::Bits(4),
+    ];
+    let lit = |v| Expr::Lit(v, LitFmt::Dec);
+    let e = Expr::bin(BinOp::Add, Expr::Port(0), Expr::Port(1));
+    let mut c = Case::new(0, e, &ports, &mut Rng::new(1));
+    c.set_regs(vec![
+        Reg {
+            slot: 1,
+            ty: PortTy::UInt(8),
+            owner: 0,
+            reset: Expr::Lit(0, LitFmt::Hex),
+            update: Update::Set(Expr::bin(BinOp::Add, Expr::Port(1), Expr::Port(0))),
+        },
+        Reg {
+            slot: 2,
+            ty: PortTy::Bits(4),
+            owner: 0,
+            reset: Expr::cast(Expr::WideLit(5, LitFmt::Dec), PortTy::Bits(4)),
+            update: Update::If(Expr::Port(4), Expr::Port(2), None),
+        },
+        Reg {
+            slot: 3,
+            ty: PortTy::SInt(4),
+            owner: 0,
+            reset: lit(-1),
+            update: Update::If(Expr::Port(4), lit(2), Some(Expr::Port(3))),
+        },
+        Reg {
+            slot: 5,
+            ty: PortTy::Bits(4),
+            owner: 0,
+            reset: Expr::cast(Expr::WideLit(0, LitFmt::Bin), PortTy::Bits(4)),
+            update: Update::Set(Expr::Port(2)),
+        },
+    ]);
+    c.set_prev(
+        PrevForm {
+            depth: 3,
+            explicit: true,
+            op: BinOp::Lt,
+            rhs: PrevRhs::Lit(300),
+        },
+        &ports,
+    );
+    let mut cov = Coverage::default();
+    cov.add_case(&c, &ports);
+    let want = [
+        ("reg : uN/iN", 2),
+        ("reg : bits<N>", 2),
+        ("reset value 0", 2),
+        ("reset value not 0", 2),
+        ("r <= e", 2),
+        ("if c { r <= e }", 1),
+        ("if c { r <= e } else { r <= f }", 1),
+        ("register read", 1),
+        ("register read in its own assignment", 3),
+        ("invariant: prev(..)", 1),
+        ("prev(x, N)", 1),
+        ("prev(x)", 0),
+    ];
+    for (k, n) in want {
+        assert_eq!(cov.count(k), n, "{k}: {:?}", cov.items);
+    }
+    assert_eq!(cov.op_types.get("prev(x, N) on uN (N <= 64)"), Some(&1));
+    assert_eq!(cov.op_types.get("prev(x, N) on a flex range"), Some(&1));
+    assert_eq!(cov.forms.get(&Variant::S), Some(&1));
+    assert_eq!(cov.forms.get(&Variant::P), Some(&1));
+    // `prev(e)` (N = 1, yazılmamış) ayrı satır; işaretli işlenen.
+    let mut d = Case::new(1, Expr::Port(3), &ports, &mut Rng::new(2));
+    d.set_prev(
+        PrevForm {
+            depth: 1,
+            explicit: false,
+            op: BinOp::Ne,
+            rhs: PrevRhs::Now,
+        },
+        &ports,
+    );
+    let mut cov = Coverage::default();
+    cov.add_case(&d, &ports);
+    assert_eq!(cov.count("prev(x)"), 1);
+    assert_eq!(cov.count("prev(x, N)"), 0);
+    assert_eq!(cov.op_types.get("prev(x) on iN (N <= 64)"), Some(&1));
+    assert_eq!(cov.op_types.get("prev(x) on a flex range"), None);
+    assert_eq!(cov.count("register read"), 0);
+    // `prev(e, 1)` (açık yazılmış) `prev(x, N)` satırıdır.
+    d.set_prev(
+        PrevForm {
+            depth: 1,
+            explicit: true,
+            op: BinOp::Ne,
+            rhs: PrevRhs::Now,
+        },
+        &ports,
+    );
+    let mut cov = Coverage::default();
+    cov.add_case(&d, &ports);
+    assert_eq!(cov.count("prev(x)"), 0);
+    assert_eq!(cov.count("prev(x, N)"), 1);
+}

@@ -14,19 +14,47 @@
 use crate::ast::{BinOp, Expr, LitFmt, PortTy, UnOp};
 use crate::model::{Model, Ty, MAX_BITS, MAX_INT};
 use crate::rng::Rng;
+use crate::state::{Reg, Update};
 use crate::value::mask;
 
-/// Bir toplu koşunun giriş portları. Aynı tipte port çoğu zaman yeniden
-/// kullanılır: ifadeler ortak girişleri paylaşır, testbench küçük kalır.
+/// Bir toplu koşunun giriş portları ve register'ları. Aynı tipte port
+/// çoğu zaman yeniden kullanılır: ifadeler ortak girişleri paylaşır,
+/// testbench küçük kalır.
+///
+/// Register (#458, aşama 2) havuzda bir yuvadır (`Expr::Port(slot)`, adı
+/// `p<slot>`): ifade onu bir port gibi okur, değeri vektörden değil
+/// durumdan gelir (`state::simulate`). `owner` verilmişse (üretilen
+/// ifadenin kimliği) tam sayı ve `bits<N>` yaprağı bazen o ifadenin bir
+/// register'ıdır; register'lar ifadeler arasında paylaşılmaz (satırları
+/// sahibinindir, `harness::build`).
 #[derive(Clone, Debug, Default)]
 pub struct Pool {
     pub ports: Vec<PortTy>,
+    pub regs: Vec<Reg>,
+    pub owner: Option<usize>,
+    /// Ataması henüz üretilmemiş register yuvaları (`Gen::finish_regs`).
+    pending: Vec<usize>,
 }
+
+/// Yaprağın register olma olasılığı (yüzde, `owner` verilmişken).
+pub const REG_LEAF: u32 = 7;
+/// Bir ifadenin en çok register'ı.
+pub const MAX_REGS: usize = 4;
 
 impl Pool {
     pub fn leaf(&mut self, rng: &mut Rng, t: PortTy) -> Expr {
+        if let Some(owner) = self.owner {
+            if matches!(t, PortTy::UInt(_) | PortTy::SInt(_) | PortTy::Bits(_))
+                && rng.chance(REG_LEAF)
+            {
+                if let Some(e) = self.reg_leaf(rng, t, owner) {
+                    return e;
+                }
+            }
+        }
+        let regs = self.reg_slots();
         let same: Vec<usize> = (0..self.ports.len())
-            .filter(|i| self.ports[*i] == t)
+            .filter(|i| self.ports[*i] == t && !regs.contains(i))
             .collect();
         if !same.is_empty() && rng.chance(65) {
             Expr::Port(rng.pick(&same))
@@ -34,6 +62,48 @@ impl Pool {
             self.ports.push(t);
             Expr::Port(self.ports.len() - 1)
         }
+    }
+
+    /// Register yuvaları (atanmış ve bekleyen).
+    pub fn reg_slots(&self) -> Vec<usize> {
+        self.regs
+            .iter()
+            .map(|r| r.slot)
+            .chain(self.pending.iter().copied())
+            .collect()
+    }
+
+    /// `owner`'ın `t` tipinde bir register'ı: varsa çoğu zaman yeniden
+    /// kullanılır, yoksa (sınırın altında) yenisi açılır.
+    fn reg_leaf(&mut self, rng: &mut Rng, t: PortTy, owner: usize) -> Option<Expr> {
+        let mine: Vec<usize> = self
+            .regs
+            .iter()
+            .filter(|r| r.owner == owner)
+            .map(|r| r.slot)
+            .chain(self.pending.iter().copied())
+            .collect();
+        let same: Vec<usize> = mine
+            .iter()
+            .copied()
+            .filter(|k| self.ports[*k] == t)
+            .collect();
+        if !same.is_empty() && (mine.len() >= MAX_REGS || rng.chance(50)) {
+            return Some(Expr::Port(rng.pick(&same)));
+        }
+        if mine.len() >= MAX_REGS {
+            return None;
+        }
+        self.ports.push(t);
+        let slot = self.ports.len() - 1;
+        self.pending.push(slot);
+        Some(Expr::Port(slot))
+    }
+
+    /// `owner`'ın register'larını giriş portuna çevirir (ifade geçersiz
+    /// çıktı: satırları modüle girmez, yuvalar yine okunur).
+    pub fn drop_regs_of(&mut self, owner: usize) {
+        self.regs.retain(|r| r.owner != owner);
     }
 }
 
@@ -898,6 +968,146 @@ impl Gen<'_> {
                 }
             }
         }
+    }
+
+    /// Bekleyen register'ların reset değerini ve `on` bloğundaki atamasını
+    /// üretir (#458, aşama 2). Atama register'ın kendisini (sayaç,
+    /// biriktirici) ve sahibinin öteki register'larını okuyabilir; yeni
+    /// register açabilir (`MAX_REGS`'e kadar), o da sırayla üretilir.
+    pub fn finish_regs(&mut self) {
+        while !self.pool.pending.is_empty() {
+            let slot = self.pool.pending[0];
+            let owner = self.pool.owner.expect("bekleyen register'ın sahibi");
+            let t = self.pool.ports[slot];
+            let reset = self.reset_value(t);
+            let update = self.reg_update(slot, t);
+            self.pool.pending.retain(|k| *k != slot);
+            self.pool.regs.push(Reg {
+                slot,
+                ty: t,
+                owner,
+                reset,
+                update,
+            });
+        }
+    }
+
+    /// Sabit reset değeri: yarısı 0, yarısı 0 olmayan; `bits<N>`'de
+    /// `K as bits<N>` (A14).
+    pub fn reset_value(&mut self, t: PortTy) -> Expr {
+        let zero = self.rng.chance(50);
+        match t {
+            PortTy::UInt(w) | PortTy::SInt(w) => {
+                if zero {
+                    let fmt = self.rng.pick(&[LitFmt::Dec, LitFmt::Hex, LitFmt::Bin]);
+                    return Expr::Lit(0, fmt);
+                }
+                for _ in 0..8 {
+                    // `lit`'in küçük değeri dar tipe sığmayabilir (0..3).
+                    if let e @ Expr::Lit(v, _) = self.lit(t.signed(), w) {
+                        if v != 0 && crate::value::fits(v, w, t.signed()) {
+                            return e;
+                        }
+                    }
+                }
+                Expr::Lit(if t.signed() && w == 1 { -1 } else { 1 }, LitFmt::Dec)
+            }
+            PortTy::Bits(w) => {
+                let v = if zero {
+                    0
+                } else {
+                    match self.rng.bits(w) {
+                        0 => 1,
+                        v => v,
+                    }
+                };
+                let fmt = self.rng.pick(&[LitFmt::Dec, LitFmt::Hex, LitFmt::Bin]);
+                Expr::cast(Expr::WideLit(v, fmt), t)
+            }
+            PortTy::Bool | PortTy::Trit => unreachable!("register yalnız tam sayı ve bits<N>"),
+        }
+    }
+
+    /// `on` bloğundaki atama: `r <= e`, `if c { r <= e }` ya da
+    /// `if c { r <= e } else { r <= f }`.
+    fn reg_update(&mut self, slot: usize, t: PortTy) -> Update {
+        let a = self.reg_value(slot, t);
+        match self.rng.weighted(&[45, 35, 20]) {
+            0 => Update::Set(a),
+            k => {
+                let d = self.rng.range(0, 2);
+                let c = self.boolean(d);
+                let b = (k == 2).then(|| self.reg_value(slot, t));
+                Update::If(c, a, b)
+            }
+        }
+    }
+
+    /// Register'a atanan değer (register'ın tipine check kipinde uyar):
+    /// çoğu zaman bir ifade, bazen register'ın kendisinden (`r + K`,
+    /// `r ^ x`, `~r`, `r << 1`).
+    fn reg_value(&mut self, slot: usize, t: PortTy) -> Expr {
+        let r = Expr::Port(slot);
+        for _ in 0..12 {
+            let d = self.rng.range(0, 3);
+            let own = self.rng.chance(35);
+            let e = match t {
+                PortTy::UInt(w) | PortTy::SInt(w) => {
+                    let s = t.signed();
+                    if own {
+                        let op = self.rng.pick(&[
+                            BinOp::Add,
+                            BinOp::Sub,
+                            BinOp::Xor,
+                            BinOp::And,
+                            BinOp::Or,
+                        ]);
+                        let y = if self.rng.chance(40) {
+                            self.lit(s, w)
+                        } else {
+                            self.int_exact(s, w, d)
+                        };
+                        Expr::bin(op, r.clone(), y)
+                    } else {
+                        self.int(s, w, d)
+                    }
+                }
+                PortTy::Bits(w) => {
+                    let x = |g: &mut Self| {
+                        if w > MAX_BITS {
+                            g.wide(w, d)
+                        } else {
+                            g.bits(w, d)
+                        }
+                    };
+                    if own {
+                        match self.rng.weighted(&[35, 40, 25]) {
+                            0 => Expr::un(UnOp::BitNot, r.clone()),
+                            1 => {
+                                let y = x(self);
+                                Expr::bin(BinOp::Xor, r.clone(), y)
+                            }
+                            _ => {
+                                let op = self.rng.pick(&[BinOp::Shl, BinOp::Shr]);
+                                Expr::bin(op, r.clone(), Expr::Lit(1, LitFmt::Dec))
+                            }
+                        }
+                    } else {
+                        x(self)
+                    }
+                }
+                PortTy::Bool | PortTy::Trit => unreachable!("register yalnız tam sayı ve bits<N>"),
+            };
+            if (Model {
+                ports: &self.pool.ports,
+            })
+            .check(&e, t)
+            .is_ok()
+            {
+                return e;
+            }
+        }
+        r
     }
 
     /// `concat(...)`: belgelenmiş E0003 sınırı (ADR-0072).
