@@ -252,6 +252,23 @@ fn negative_shift_e2024() {
     assert!(codes.contains(&"E2024"), "{codes:?}");
 }
 
+/// Kaydırma miktarının sınırları (const-eval.md §4: miktar 0..128
+/// aralığında): 0 ve 127 geçerli, 128 E2024 (i128'de kaydırılamaz), -1
+/// E2024 (#491: negatif miktarın tanısı ayrı, kod aynı).
+#[test]
+fn shift_amount_bounds() {
+    assert_eq!(eval_expr("5 << 0"), ConstValue::Int(5));
+    assert_eq!(eval_expr("5 >> 0"), ConstValue::Int(5));
+    assert_eq!(eval_expr("1 >> 127"), ConstValue::Int(0));
+    for src in [
+        "const X : u32 = 1 << 128;",
+        "const X : u32 = 1 >> 128;",
+        "const X : u32 = 1 >> -1;",
+    ] {
+        assert_eq!(codes(src), ["E2024"], "{src}");
+    }
+}
+
 #[test]
 fn multiplication_overflow_e2022() {
     let codes = codes("const X : u32 = (1 << 126) * 4;");
