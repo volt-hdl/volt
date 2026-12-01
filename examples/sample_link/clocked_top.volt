@@ -30,14 +30,15 @@
 // follows osc, io_clk is osc / 2, locked after four osc edges); volt test
 // and volt verify read it through @source.
 //
-// Core and Io carry no frequency on purpose (#514). With
-// `frequency = 100.mhz` on Core, ClockedTop's constraint files get no
-// create_clock for the PLL outputs and no diagnostic, and every bridge
-// clocked by them (the AsyncFifo's gray pointers, the sync() of done_r)
-// becomes a set_false_path there, without the set_max_delay -datapath_only
-// and set_bus_skew that Fabric's own files have. Without the frequency the
-// compiler says so with W0022. When #514 is fixed, give Core 100 MHz and
-// Io 25 MHz.
+// Constraint files (volt build --emit=sdc,xdc): Fabric's files define
+// board_clk, core_clk and io_clk with create_clock and time everything the
+// PLL clocks. In ClockedTop's files the bridges clocked by the PLL outputs
+// (the AsyncFifo's gray pointers, the sync() of done_r) get the periods of
+// Core and Io, as in Fabric's files, but the PLL outputs themselves get no
+// create_clock there: Volt writes create_clock on ports, not on the pin of
+// an instance (a clock on pll/core_clk comes with #494). W0022 names
+// pll.core_clk and pll.io_clk for that; time the PLL-clocked registers
+// with Fabric's files.
 
 package sample_link::clocked_top;
 
@@ -52,11 +53,13 @@ domain Board {
 domain Core {
     clock = posedge,
     reset = sync active_low,
+    frequency = 100.mhz,
 }
 
 domain Io {
     clock = posedge,
     reset = sync active_low,
+    frequency = 25.mhz,
 }
 
 @source("rtl/clk_wiz_model.sv")

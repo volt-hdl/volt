@@ -2,7 +2,7 @@
 
 > Statü: Kısmen yerini aldı: ADR-0065 — §2 `set_clock_groups -asynchronous` ve §6 `-datapath_only` kararları; eski davranış `--sdc-style=clock-groups`
 > Önceki karar: ADR-0048 — Bölüm 2 (SDC üretim planı)
-> İlgili: ADR-0118 (kaçış kuralları: `@false_path` ve `@multicycle` raporda; E6003/E6004 kanıtı v0.2.0'da), ADR-0153 ("Sınırlar"daki sığ kaynak saati izlemesi kalktı: kaynağın saati alan çıkarımından; `sync_<x>_src` yakalaması `@saat_portu` yazımında da), ADR-0154 ("Sınırlar"daki `<ad>_reg*` satırı genişler: `<ad>` SV'nin sinyal adı, struct register alan başına desen, başka bir flop'u seçen desen E0017)
+> İlgili: ADR-0118 (kaçış kuralları: `@false_path` ve `@multicycle` raporda; E6003/E6004 kanıtı v0.2.0'da), ADR-0153 ("Sınırlar"daki sığ kaynak saati izlemesi kalktı: kaynağın saati alan çıkarımından; `sync_<x>_src` yakalaması `@saat_portu` yazımında da), ADR-0154 ("Sınırlar"daki `<ad>_reg*` satırı genişler: `<ad>` SV'nin sinyal adı, struct register alan başına desen, başka bir flop'u seçen desen E0017), ADR-0157 (bir çocuk saat portuna bağlı örnek saat çıkışı kısıt modelinin saat listesine `create_clock` almadan girer; W0022 onu adlandırır)
 > Tarih: 2026-09-16
 > Etkilenen: volt-hir (`constraints/` YENİ: mod.rs, parse.rs, walk.rs;
 > `attrs.rs` listesi ve W0021 notu; `lib.rs` `analyze`), volt-sdc-emit

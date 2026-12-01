@@ -43,9 +43,18 @@ fn header(mc: &ModuleConstraints, dialect: Dialect, opts: &EmitOpts) -> String {
 fn clocks_section(mc: &ModuleConstraints, out: &mut String) {
     out.push_str("\n# ── Clocks (from domain frequency / @timing) ──\n");
     for c in &mc.clocks {
-        match c.period_ps() {
-            Some(ps) => out.push_str(&create_clock(c, ps)),
-            None => out.push_str(&format!(
+        match (&c.instance, c.period_ps()) {
+            (None, Some(ps)) => out.push_str(&create_clock(c, ps)),
+            // Örnek saat çıkışı (ADR-0157): pin üstünde saat yazılmaz;
+            // periyodu köprülerin sınırıdır, W0022 adıyla söyler.
+            (Some(inst), Some(_)) => out.push_str(&format!(
+                "# {}: domain '{}', {} Hz -- instance clock output {}, no create_clock here (W0022)\n",
+                c.port,
+                c.domain,
+                c.freq_hz.unwrap_or(0),
+                inst.pin
+            )),
+            (_, None) => out.push_str(&format!(
                 "# {}: domain '{}' has no frequency -- no create_clock (W0022)\n",
                 c.port, c.domain
             )),
@@ -78,7 +87,9 @@ fn create_clock(c: &ClockConstraint, ps: u64) -> String {
 
 fn groups_section(mc: &ModuleConstraints, out: &mut String) {
     let groups = mc.async_groups();
-    if mc.clocks.len() < 2 {
+    // Gruba yalnız `create_clock` alabilen saat portları girer; örnek saat
+    // çıkışı (ADR-0157) sayılmaz.
+    if mc.clocks.iter().filter(|c| c.instance.is_none()).count() < 2 {
         return;
     }
     out.push_str("\n# ── Clock groups (each domain is asynchronous to the others) ──\n");
@@ -171,12 +182,11 @@ fn crossing_rule(mc: &ModuleConstraints, r: &PathRule, c: &Crossing, dialect: Di
     if !bounded {
         return path_rule(r);
     }
-    let period = c
-        .src_clock
-        .as_deref()
-        .and_then(|clk| mc.clocks.iter().find(|k| k.port == clk))
-        .and_then(ClockConstraint::period_ps);
-    let Some(ps) = period else {
+    let period = c.src_clock.as_deref().and_then(|clk| {
+        let ps = mc.clocks.iter().find(|k| k.port == clk)?.period_ps()?;
+        Some((clk, ps))
+    });
+    let Some((clk, ps)) = period else {
         // Kaynak saat yoksa (alansız giriş portu, asenkron pad) bağlanacak
         // bir periyot da yoktur: false path doğru kısıttır.
         return match &c.src_clock {
@@ -187,6 +197,15 @@ fn crossing_rule(mc: &ModuleConstraints, r: &PathRule, c: &Crossing, dialect: Di
             None => path_rule(r),
         };
     };
+    // `-datapath_only` bir `-from` ister. Kaynağı ne register ne port olan
+    // köprü kaynak saatini `get_clocks` ile adlandırır; `create_clock`
+    // almayan örnek saat çıkışı (ADR-0157) adlandırılamaz: false path kalır.
+    if r.from.is_none() {
+        return format!(
+            "# source clock '{clk}' gets no create_clock here (W0022) -- set_false_path instead of set_max_delay\n{}",
+            path_rule(r)
+        );
+    }
     let ends = endpoints(r);
     let t = format_ps(ps);
     match (c.class, dialect) {

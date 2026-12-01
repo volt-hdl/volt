@@ -1144,7 +1144,9 @@ module VgaTiming { /* ... */ }
             "A constraint file was requested (--emit=sdc or xdc), but this clock's domain declares no 'frequency', so its create_clock line is missing.",
             "A create_clock needs a period. Without it the timing tool treats every path in that domain as unconstrained: synthesis reports no violation because it checks nothing, and the design can fail on the board while every report is green. Volt knows the domain from the @Name annotation; it only lacks the number. The warning is emitted once per domain (or per unannotated clock port) and only when a constraint file is actually being generated — a design that never asks for SDC is not asked for frequencies.
 
-Declare the frequency in the domain so that every module sharing it is constrained the same way; @timing(clk = F) on a module also fills the gap, but it lives on one module only.",
+Declare the frequency in the domain so that every module sharing it is constrained the same way; @timing(clk = F) on a module also fills the gap, but it lives on one module only.
+
+The same code names a clock output of an instance (a PLL's 'p.c0') whose domain has a frequency: in the constraint files of the module that declares the instance it gets no create_clock, because Volt writes create_clock on ports, not on the pin of an instance. The bridges clocked by it still get its period there; the registers it clocks are timed by the files of the child whose clock port it drives, or by a clock you write on the pin yourself.",
             "domain PixDomain {\n    clock = posedge,\n    reset = sync active_high,\n}                        // ⚠ W0022 when --emit=sdc: no period for pix_clk",
             "domain PixDomain {\n    clock = posedge,\n    reset = sync active_high,\n    frequency = 25_175.khz,   // ✓ create_clock -period 39.722\n}",
         )

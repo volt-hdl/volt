@@ -552,3 +552,92 @@ fn child_raw_reset_chain_is_prefixed_and_domain_without_reset_has_none() {
         "{x}"
     );
 }
+
+// ═══ Örnek saat çıkışı (#514, ADR-0157) ═══════════════════════════
+
+/// PLL'in Core (100 MHz) çıkışı bir çocuğa bağlı; çocukta Core → osc
+/// `sync()`'i (register kaynağı) ve `let` kaynaklı bir `sync()`.
+fn pll_top(ports: &str) -> String {
+    format!(
+        "domain Osc  {{ clock = posedge, reset = none, frequency = 50.mhz }}
+domain Aux  {{ clock = posedge, reset = none, frequency = 25.mhz }}
+domain Core {{ clock = posedge, reset = none, frequency = 100.mhz }}
+extern module Pll {{
+    in  refclk : clock @Osc
+    out c0     : clock @Core
+}}
+module Child {{
+    in  clk  : clock @Core
+    in  oclk : clock @Osc
+    out q    : bool @Osc
+    out q2   : bool @Osc
+    reg n : u8 = 0
+    reg hit : bool = false
+    on clk {{
+        n <= n + 1
+        hit <= n == 255
+    }}
+    q = sync(hit, oclk)
+    let half = n == 128
+    q2 = sync(half, oclk)
+}}
+module Top {{
+    in  osc : clock @Osc
+{ports}    out q  : bool @Osc
+    out q2 : bool @Osc
+    let p = Pll {{ refclk: osc }}
+    let c = Child {{ clk: p.c0, oclk: osc }}
+    q = c.q
+    q2 = c.q2
+}}
+"
+    )
+}
+
+#[test]
+fn instance_clock_is_a_comment_line_and_bounds_its_bridges() {
+    let src = pll_top("");
+    for dialect in [Dialect::Sdc, Dialect::Xdc] {
+        let s = render(&src, "Top", dialect);
+        assert!(s.contains(
+            "# osc: domain 'Osc', 50000000 Hz from domain\n\
+             create_clock -name osc -period 20.000 [get_ports osc]\n\
+             # p.c0: domain 'Core', 100000000 Hz -- instance clock output p/c0, no create_clock here (W0022)\n"
+        ), "{s}");
+        assert_eq!(s.matches("create_clock -name").count(), 1, "{s}");
+        assert!(s.contains("# sync 'c/sync_hit': p.c0 -> osc\n"), "{s}");
+        // Two domains in Top: the targeted header (ADR-0065 §4).
+        assert!(
+            s.contains("# ── Clock domains (no set_clock_groups; ADR-0065) ──"),
+            "{s}"
+        );
+        syntax_check(&s).unwrap();
+    }
+    let x = render(&src, "Top", Dialect::Xdc);
+    assert!(x.contains(
+        "set_max_delay -datapath_only 10.000 -from [get_cells {c/hit_reg*}] -to [get_cells {c/sync_hit_stage0_reg*}]\n"
+    ), "{x}");
+    // `let` kaynağı `-from [get_clocks p.c0]` isterdi; o saat bu dosyada
+    // tanımlı değil: false path ve nedeni.
+    assert!(x.contains(
+        "# sync 'c/sync_half': p.c0 -> osc\n\
+         # source clock 'p.c0' gets no create_clock here (W0022) -- set_false_path instead of set_max_delay\n\
+         set_false_path -to [get_cells {c/sync_half_stage0_reg*}]\n"
+    ), "{x}");
+    assert!(!x.contains("get_clocks"), "{x}");
+}
+
+#[test]
+fn clock_groups_style_counts_only_clocks_with_a_create_clock() {
+    // Bir saat portu ve bir örnek saati: grup bölümü yok (önceki gibi).
+    let one = render_groups(&pll_top(""), "Top", Dialect::Sdc);
+    assert!(!one.contains("Clock groups"), "{one}");
+    assert!(!one.contains("fewer than two clocks"), "{one}");
+    // İki saat portu ve bir örnek saati: grup yalnız portlarla.
+    let two = render_groups(&pll_top("    in  aux : clock @Aux\n"), "Top", Dialect::Sdc);
+    assert!(two.contains(
+        "set_clock_groups -asynchronous \\\n    -group [get_clocks {osc}] \\\n    -group [get_clocks {aux}]\n"
+    ), "{two}");
+    assert!(!two.contains("get_clocks {p.c0}"), "{two}");
+    syntax_check(&two).unwrap();
+}

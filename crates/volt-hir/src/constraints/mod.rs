@@ -10,15 +10,21 @@
 //!   Her zaman koşar (`volt check`, LSP, `analyze`): yanlış yazılmış bir
 //!   kısıt sessizce yok sayılamaz (UX Anayasası).
 //! * **W0022** — saat portunun alanında `frequency` yok, `create_clock`
-//!   üretilmedi. Yalnız kısıt dosyası İSTENDİĞİNDE (`--emit=sdc,xdc`)
+//!   üretilmedi; ya da bir örneğin saat çıkışı (`p.c0`) frekanslı bir
+//!   alanda ama bu modülün dosyasında `create_clock` alamıyor (#514,
+//!   ADR-0157). Yalnız kısıt dosyası İSTENDİĞİNDE (`--emit=sdc,xdc`)
 //!   raporlanır: SDC istemeyen bir tasarımcıya frekans dayatılmaz.
 //!
 //! Portlar, register'lar, wire/let'ler ve örnekler modül gövdesinden ada
 //! göre toplanır; alt modül örnekleri `örnek/` öneki ile düzleştirilir
 //! (Vivado / DC hiyerarşik hücre adı biçimi). Saat portunun alanı ve
 //! `sync()` kaynağının saati alan çıkarımından okunur (`DomainResult`,
-//! ADR-0153): kaynağın alanı → modülün o alandaki ilk saat portu. Kural
-//! tek yerdedir (ADR-0137); kısıt modeli onu yeniden hesaplamaz.
+//! ADR-0153): kaynağın alanı → modülün o alandaki ilk saat portu. Bir
+//! örneğin saat çıkışının alanı da oradan (`DomainResult::instance_clocks`,
+//! ADR-0150, ADR-0157): çocuğun saat portuna bağlanan `p.c0` modülün bir
+//! saat portunun alanındaysa o porttur (saat tamponu), değilse modelde
+//! `create_clock` almayan, periyodu köprülere sınır olan bir saattir.
+//! Kural tek yerdedir (ADR-0137); kısıt modeli onu yeniden hesaplamaz.
 //!
 //! Bir register'ın hücre adları (struct register'da alan başına bir ad)
 //! ve modülün flop tablosu `cells`'tedir (ADR-0154): nitelik uçları ve
@@ -72,10 +78,13 @@ impl Target {
     }
 }
 
-/// Modülün bir saat portu ve alanının bilinen zamanlama bilgisi.
+/// Modülün bir saati — saat portu ya da bir örneğin saat çıkışı — ve
+/// alanının bilinen zamanlama bilgisi.
 #[derive(Debug, Clone)]
 pub struct ClockConstraint {
-    /// Saat portunun adı — `create_clock -name` ve `get_ports`.
+    /// Saat portunun adı — `create_clock -name` ve `get_ports`. Örnek saat
+    /// çıkışında Volt'taki adı (`p.c0`, alt örnekte `fab/p.c0`): yorum
+    /// satırları ve köprülerin periyot araması.
     pub port: String,
     /// Alan adı: `@Ad` anotasyonu ya da anotasyonsuz portta portun adı (K2).
     pub domain: String,
@@ -84,13 +93,38 @@ pub struct ClockConstraint {
     pub freq_hz: Option<u64>,
     /// Frekansın kaynağı (yorum satırı için).
     pub freq_source: Option<FreqSource>,
-    /// Port bildirimi.
+    /// Port bildirimi; örnek saat çıkışında ilk bağlaması (`p.c0`).
     pub span: Span,
     /// Açık domain bildiriminin adı konumu (W0022 buraya bağlanır).
     pub domain_span: Option<Span>,
+    /// Örnek saat çıkışıysa (`p.c0`, ADR-0150) pini ve modülleri; saat
+    /// portunda `None`. Bu dosyada `create_clock` almaz (ADR-0157).
+    pub instance: Option<InstanceClock>,
+}
+
+/// Bir örneğin saat çıkışı (#514, ADR-0157): ebeveynin kısıt dosyasında
+/// `create_clock` almaz (pin üstünde saat yazılmaz), periyodu köprülerin
+/// sınırıdır; W0022 onu adıyla söyler.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceClock {
+    /// Hiyerarşik pin (`pll/core_clk`, alt örnekte `fab/p/c0`).
+    pub pin: String,
+    /// Örneği bildiren modüldeki adı (`p.c0`, önek yok): W0022 onu bu adla
+    /// söyler; uyarı hangi modülün dosyasından gelirse gelsin aynıdır.
+    pub local: String,
+    /// Örneği bildiren modül.
+    pub module: String,
+    /// Saat portu bu saate bağlanan ilk çocuk modül: kendi kısıt dosyası
+    /// saati portunda tanımlar.
+    pub child: String,
 }
 
 impl ClockConstraint {
+    /// Bu dosyada `create_clock` alır mı: periyodu bilinen saat portu.
+    pub fn creates_clock(&self) -> bool {
+        self.instance.is_none() && self.freq_hz.is_some()
+    }
+
     /// Periyot, pikosaniye (en yakına yuvarlanır); frekans yoksa `None`.
     pub fn period_ps(&self) -> Option<u64> {
         self.freq_hz
@@ -194,13 +228,14 @@ pub struct ModuleConstraints {
 }
 
 impl ModuleConstraints {
-    /// Frekansı bilinen saat portları (yalnız bunlar `create_clock` alır).
+    /// Frekansı bilinen saat portları (yalnız bunlar `create_clock` alır;
+    /// örnek saat çıkışı almaz).
     pub fn defined_clocks(&self) -> impl Iterator<Item = &ClockConstraint> {
-        self.clocks.iter().filter(|c| c.freq_hz.is_some())
+        self.clocks.iter().filter(|c| c.creates_clock())
     }
 
     /// `set_clock_groups`'a giren gruplar: en az bir saati tanımlı
-    /// olanlar; iki gruptan az kaldıysa boş.
+    /// (`create_clock` almış) olanlar; iki gruptan az kaldıysa boş.
     pub fn async_groups(&self) -> Vec<Vec<String>> {
         let groups: Vec<Vec<String>> = self
             .groups
@@ -210,7 +245,7 @@ impl ModuleConstraints {
                     .filter(|p| {
                         self.clocks
                             .iter()
-                            .any(|c| &c.port == *p && c.freq_hz.is_some())
+                            .any(|c| &c.port == *p && c.creates_clock())
                     })
                     .cloned()
                     .collect::<Vec<_>>()
@@ -236,22 +271,64 @@ pub struct ConstraintResult {
 
 impl ConstraintResult {
     /// W0022: frekansı bilinmeyen her alan için bir uyarı (alan
-    /// bildirimi ya da anotasyonsuz saat portu başına BİR kez). Yalnız
-    /// kısıt dosyası istendiğinde çağrılır.
+    /// bildirimi ya da anotasyonsuz saat portu başına BİR kez) ve
+    /// `create_clock` alamayan frekanslı her örnek saat çıkışı için bir
+    /// uyarı (ilk bağlaması başına BİR kez, ADR-0157). Frekanssız örnek
+    /// saati yeni uyarı almaz: bağlandığı çocuk saat portunun alanı
+    /// frekanssızdır ve onun W0022'si söyler. Yalnız kısıt dosyası
+    /// istendiğinde çağrılır.
     pub fn missing_frequency_warnings(&self) -> Vec<Diagnostic> {
         let mut seen: HashSet<(u32, u32, u32)> = HashSet::new();
         let mut out = Vec::new();
         for m in &self.modules {
-            for c in m.clocks.iter().filter(|c| c.freq_hz.is_none()) {
-                let anchor = c.domain_span.unwrap_or(c.span);
-                if !seen.insert((anchor.file.0, anchor.start, anchor.end)) {
-                    continue;
+            for c in &m.clocks {
+                let (anchor, diag) = match (&c.instance, c.freq_hz) {
+                    (None, None) => (
+                        c.domain_span.unwrap_or(c.span),
+                        missing_frequency(c, &m.module),
+                    ),
+                    (Some(inst), Some(hz)) => (c.span, instance_clock(c, inst, hz)),
+                    (None, Some(_)) | (Some(_), None) => continue,
+                };
+                if seen.insert((anchor.file.0, anchor.start, anchor.end)) {
+                    out.push(diag);
                 }
-                out.push(missing_frequency(c, &m.module));
             }
         }
         out
     }
+}
+
+/// W0022, örnek saat çıkışı (ADR-0157): saatin frekansı var, ama örneği
+/// bildiren modülün dosyası onu bir pin üstünde tanımlayamaz.
+fn instance_clock(c: &ClockConstraint, inst: &InstanceClock, hz: u64) -> Diagnostic {
+    let (name, module, child) = (&inst.local, &inst.module, &inst.child);
+    // Örnek ve port adı tanımlayıcıdır: `p.c0`'da tek nokta vardır.
+    let pin = name.replace('.', "/");
+    let mut diag = Diagnostic::warning(
+        ErrorCode::W0022,
+        lstr!(en: "instance clock '{name}' gets no create_clock in the constraint files of '{module}'";
+              tr: "'{name}' örnek saati '{module}' modülünün kısıt dosyalarında create_clock almıyor"),
+        LabeledSpan::primary(
+            c.span,
+            lstr!(en: "clock of domain '{}' ({hz} Hz); bridges clocked by it get its period", c.domain;
+                  tr: "'{}' alanının saati ({hz} Hz); onunla çalışan köprüler periyodunu alır", c.domain),
+        ),
+        lstr!(en: "Volt has no way to do this today: it writes create_clock on ports, not on the pin of an instance. Time the registers on '{name}' with the constraint files of '{child}', where it is a clock port, or add a create_clock on pin '{pin}' to a constraint file of your own";
+              tr: "Volt'ta bunun bugün bir yolu yok: create_clock'u portlara yazar, bir örneğin pinine yazmaz. '{name}' saatindeki register'ları '{child}' modülünün kısıt dosyalarıyla zamanlayın (orada bir saat portudur) ya da kendi kısıt dosyanıza '{pin}' pini için bir create_clock ekleyin"),
+    )
+    .with_note(
+        NoteKind::Reason,
+        lstr!(en: "a register without a defined clock is not timed; in the files of '{module}' the timing tool leaves the paths between registers on '{name}' unconstrained";
+              tr: "tanımlı saati olmayan register zamanlanmaz; '{module}' dosyalarında zamanlama aracı '{name}' saatindeki register'lar arasındaki yolları kısıtsız bırakır"),
+    );
+    if let Some(ds) = c.domain_span {
+        diag = diag.with_secondary(
+            ds,
+            lstr!(en: "frequency declared here"; tr: "frekans burada bildirildi"),
+        );
+    }
+    diag
 }
 
 fn missing_frequency(c: &ClockConstraint, module: &str) -> Diagnostic {

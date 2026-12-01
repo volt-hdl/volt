@@ -2,7 +2,8 @@
 //! asenkron gruplar, üretilen CDC köprüleri (sv-emit'in adlandırmasıyla
 //! bire bir) ve kullanıcı nitelikleri. Alt modül örnekleri `örnek/`
 //! önekiyle düzleştirilir; alt modülün saat portları üst modülün saat
-//! adlarına bağlama üzerinden eşlenir.
+//! adlarına bağlama üzerinden eşlenir (`bound_clock`: saat portu ya da
+//! bir örneğin saat çıkışı, ADR-0157).
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,7 +18,7 @@ use volt_span::{FileId, Span};
 
 use crate::domain::{DomainId, DomainResult, DomainSource};
 use crate::port_class::DefTypes;
-use crate::resolve::{DefId, ResolveResult};
+use crate::resolve::{DefId, DefKind, ResolveResult};
 use crate::typeck::TypeckResult;
 
 use super::cells::generated_flop;
@@ -29,7 +30,7 @@ use super::parse::{
     parse_false_path, parse_multicycle, parse_timing, unsupported, PathKind, TimingForm,
 };
 use super::{
-    Bridge, ClockConstraint, ConstraintResult, Crossing, CrossingClass, FreqSource,
+    Bridge, ClockConstraint, ConstraintResult, Crossing, CrossingClass, FreqSource, InstanceClock,
     ModuleConstraints, PathRule, ResetChain, Target, RESET_SYNC_STAGES,
 };
 
@@ -182,6 +183,9 @@ struct Collector<'a> {
     /// Yürünen modülün hücre adı tablosu (ADR-0154): yalnız modülün kendi
     /// yürüyüşünde (önek boş) doldurulur.
     table: CellTable,
+    /// Yürünen modülün (alt örnekleri dahil) bir çocuk saat portuna bağlanan
+    /// örnek saat çıkışları, bulunma sırasıyla (`bound_clock`, ADR-0157).
+    inst_clocks: Vec<ClockConstraint>,
 }
 
 pub(super) fn collect(
@@ -200,6 +204,7 @@ pub(super) fn collect(
         diags: Vec::new(),
         reported: HashSet::new(),
         table: CellTable::default(),
+        inst_clocks: Vec::new(),
     };
     c.collect_domains();
     let mut modules = Vec::new();
@@ -241,6 +246,12 @@ impl<'a> Collector<'a> {
         let Some(DomainId::Explicit(id)) = self.port_domain(p) else {
             return (p.name.text.clone(), None);
         };
+        self.domain_decl(id)
+    }
+
+    /// Çıkarılan alanın adı ve (açık bildirimse) bildirimi: frekans ve
+    /// reset buradan okunur.
+    fn domain_decl(&self, id: u32) -> (String, Option<&DomainDecl>) {
         let info = &self.dom.domains[id as usize];
         let decl = match info.source {
             DomainSource::Decl(_) => self.domains.get(info.name.as_str()),
@@ -318,10 +329,12 @@ impl<'a> Collector<'a> {
                     freq_source: decl.and_then(|d| d.freq_hz.map(|_| FreqSource::Domain)),
                     span: p.name.span,
                     domain_span: decl.map(|d| d.span),
+                    instance: None,
                 }
             })
             .collect();
         self.apply_edges(&mut clocks);
+        self.inst_clocks.clear();
 
         let mut paths = Vec::new();
         let mut bridges = Vec::new();
@@ -344,6 +357,12 @@ impl<'a> Collector<'a> {
             &mut reset_chains,
             &mut Vec::new(),
         );
+        // ADR-0157: bağlanan örnek saat çıkışları `create_clock` almayan
+        // saatler olarak listeye katılır; köprülerin periyot araması ve
+        // W0022 onları buradan okur.
+        let mut inst_clocks = std::mem::take(&mut self.inst_clocks);
+        self.apply_edges(&mut inst_clocks);
+        clocks.extend(inst_clocks);
         // ADR-0154: başka bir flop'u da seçen desen. Her çakışma ayrı bir
         // tanıdır (bir niteliğin iki ucu aynı konumu paylaşır).
         let table = std::mem::take(&mut self.table);
@@ -863,7 +882,7 @@ impl<'a> Collector<'a> {
                         .map(|s| s.text.as_str())
                         .unwrap_or("");
                     if let Some(prim) = BuiltinPrim::from_name(target) {
-                        if let Some(b) = self.builtin_bridge(prim, inst, ctx) {
+                        if let Some(b) = self.builtin_bridge(prim, inst, scope, ctx) {
                             bridges.push(b);
                         }
                     } else {
@@ -1047,9 +1066,10 @@ impl<'a> Collector<'a> {
     /// Yerleşik CDC bileşenlerinin geçiş register'ları (sv-emit
     /// `builtin_prim.rs` adlandırması: `<örnek>_<reg>`, `cells::generated_flop`).
     fn builtin_bridge(
-        &self,
+        &mut self,
         prim: BuiltinPrim,
         inst: &'a InstanceDecl,
+        scope: &Scope<'a>,
         ctx: &Ctx,
     ) -> Option<Bridge> {
         let (kind, crossings, async_regs, src_port, dst_port): PrimSpec = match prim {
@@ -1100,13 +1120,12 @@ impl<'a> Collector<'a> {
             | BuiltinPrim::EdgeDetect => return None,
         };
         let name = format!("{}{}", ctx.prefix, inst.name.text);
-        let bound_clock = |port: &str| -> Option<String> {
+        let mut bound = |port: &str| -> Option<String> {
             let b = inst.bindings.iter().find(|b| b.port_name.text == port)?;
-            let local = single(self.ast, b.value)?;
-            ctx.map_clock(local)
+            self.bound_clock(b.value, scope, ctx, kind)
         };
-        let from_clock = bound_clock(src_port);
-        let to_clock = bound_clock(dst_port);
+        let from_clock = bound(src_port);
+        let to_clock = bound(dst_port);
         let arrow = format!(
             "{} -> {}",
             from_clock.as_deref().unwrap_or("?"),
@@ -1177,11 +1196,7 @@ impl<'a> Collector<'a> {
             else {
                 continue;
             };
-            let local = single(self.ast, b.value);
-            if let Some(mapped) = local
-                .filter(|l| scope.is_clock_port(l))
-                .and_then(|l| ctx.map_clock(l))
-            {
+            if let Some(mapped) = self.bound_clock(b.value, scope, ctx, target) {
                 clock_map.insert(p.name.text.clone(), mapped);
             }
         }
@@ -1197,6 +1212,73 @@ impl<'a> Collector<'a> {
             sub, &sub_scope, &sub_ctx, clocks, bridges, paths, chains, visiting,
         );
         visiting.pop();
+    }
+
+    /// Bir saat portuna bağlanan değerin üst modüldeki saati: çocuk modülün
+    /// (`user_instance`) ve yerleşik köprünün (`builtin_bridge`) saat
+    /// eşlemesinin tek kuralı (ADR-0157). Modülün saat portu adıyla eşlenir.
+    /// Bir örneğin saat çıkışının (`p.c0`) alanı alan çıkarımından okunur
+    /// (`DomainResult::instance_clocks`, ADR-0150, ADR-0137): alan modülün
+    /// bir saat portunun alanıysa saat o porttur (saat tamponu, `@refclk`);
+    /// değilse örnek saatinin kendisidir ve `create_clock` almayan bir saat
+    /// olarak modele girer (`inst_clocks`). `child`: bağlanan modülün adı
+    /// (W0022'nin yardımı). Saat olmayan değer `None`.
+    fn bound_clock(
+        &mut self,
+        value: Idx<volt_ast::Expr>,
+        scope: &Scope<'a>,
+        ctx: &Ctx,
+        child: &str,
+    ) -> Option<String> {
+        if let Some(local) = single(self.ast, value) {
+            return scope
+                .is_clock_port(local)
+                .then(|| ctx.map_clock(local))
+                .flatten();
+        }
+        let ExprKind::Field { base, field } = &self.ast.exprs[value].kind else {
+            return None;
+        };
+        let inst = self
+            .res
+            .resolutions
+            .get(base)
+            .copied()
+            .filter(|&d| self.res.def_kind(d) == DefKind::Instance)?;
+        let dom = self
+            .dom
+            .instance_clocks
+            .get(&(inst, field.text.clone()))
+            .copied()?;
+        if let Some(port) = scope.clock_of(Some(dom)) {
+            return ctx.map_clock(port);
+        }
+        let DomainId::Explicit(id) = dom else {
+            return None;
+        };
+        let inst_name = &self.res.defs[inst.0 as usize].name;
+        let name = format!("{}{inst_name}.{}", ctx.prefix, field.text);
+        if !self.inst_clocks.iter().any(|c| c.port == name) {
+            let (domain, decl) = self.domain_decl(id);
+            let freq_hz = decl.and_then(|d| d.freq_hz);
+            let clock = ClockConstraint {
+                port: name.clone(),
+                domain,
+                edge: ClockEdge::Posedge,
+                freq_hz,
+                freq_source: freq_hz.map(|_| FreqSource::Domain),
+                span: self.ast.exprs[value].span,
+                domain_span: decl.map(|d| d.span),
+                instance: Some(InstanceClock {
+                    pin: format!("{}{inst_name}/{}", ctx.prefix, field.text),
+                    local: format!("{inst_name}.{}", field.text),
+                    module: scope.module.name.text.clone(),
+                    child: child.to_string(),
+                }),
+            };
+            self.inst_clocks.push(clock);
+        }
+        Some(name)
     }
 
     /// Modülün ham reset senkronizörleri (ADR-0065 §1-§2) — sv-emit
