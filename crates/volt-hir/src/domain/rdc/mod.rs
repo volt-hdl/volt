@@ -11,6 +11,7 @@
 //! | `share`    | tek otomatik portun iki saatte paylaşımı (R5/R5'), kök  | E3003, W3010, W3009 |
 //! | `converge` | aynı ham reset'in bir saatte iki zinciri (R6)           | E3003        |
 //! | `extern_reset` | senkronize reset'li modülde ham reset extern'e (#93) | W3011        |
+//! | `edgeless_chain` | kenarsız saatte ham reset zinciri (#521)            | E3016        |
 //!
 //! Geçiş saat çıkarımından SONRA, ayrı koşar (`check_trust` gibi):
 //! saat portlarının alanını `DomainResult`'tan okur, çıkarım durumuna
@@ -19,6 +20,7 @@
 
 mod binding;
 mod converge;
+mod edgeless_chain;
 mod extern_reset;
 mod facts;
 mod share;
@@ -111,6 +113,7 @@ impl Rdc<'_> {
         }
         if !ambiguous {
             self.check_extern_raw_reset(m, &feeds);
+            self.check_edgeless_chains(m, &feeds);
         }
         for raw in 0..self.facts.modules[m].raws.len() {
             let def = self.facts.modules[m].raws[raw].def;

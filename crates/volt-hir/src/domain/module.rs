@@ -124,6 +124,7 @@ impl Inferencer<'_> {
             self.clock_candidates.push((p.name.span, self.display(dom)));
             self.module_clocks.push(ModuleClock {
                 name: p.name.text.clone(),
+                def,
                 dom,
             });
         }

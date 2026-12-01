@@ -1,7 +1,7 @@
 # ADR-0098: Sessiz Kabul, İkinci Tur — Register'a `=` E0019, Etkisiz Nitelik W0024, Ayrılmış Reset Anahtarları, Gerçek Reset Portlu Testbench, Joker Kol Kuralı
 
 > Statü: Uygulandı
-> İlgili: ADR-0073 (çift sürücü sondaları d04/d04b/d15 artık sürücü analizinden önce E0019 alır), ADR-0048 (W0021'in tamamlayıcısı: W0024 yanlış yerdeki ve bağlanmayan nitelik), ADR-0065 (E3004 rezervi; `reset_cycles`/`reset_sequence` E0003), ADR-0033 (testbench reset'i), ADR-0058 (test dili), ADR-0097 (saatsiz modülde kontrat E5005; bu ADR saatsiz modülün `volt test`'ini düzeltir).
+> İlgili: ADR-0073 (çift sürücü sondaları d04/d04b/d15 artık sürücü analizinden önce E0019 alır), ADR-0048 (W0021'in tamamlayıcısı: W0024 yanlış yerdeki ve bağlanmayan nitelik), ADR-0065 (E3004 rezervi; `reset_cycles`/`reset_sequence` E0003), ADR-0033 (testbench reset'i), ADR-0058 (test dili), ADR-0097 (saatsiz modülde kontrat E5005; bu ADR saatsiz modülün `volt test`'ini düzeltir)., ADR-0156 (E3016'nın yeni kullanımı: ham reset portunun kenarsız saatte, bir çocuğun otomatik reset'ine giden bırakma zinciri)
 > Tarih: 2026-10-02
 > Etkilenen: volt-syntax (`parser/register_assign.rs` YENİ: E0019;
 > `parser/attr_use.rs` YENİ: nitelik defteri + yerleşim tablosu, W0024;

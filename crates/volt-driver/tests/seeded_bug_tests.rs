@@ -69,6 +69,12 @@ const HAND: &[(&str, Hand, &str)] = &[
         "ADR-0065 R5' + ADR-0098 / sv-mapping.md §7: default sync reset; Display has flops on sys_clk (wa) and pix_clk (ra)",
     ),
     ("rdc.drop-raw-reset | tests/ui/pass/83_rdc_raw_reset_two_clocks.volt | Bridge.rst_n", Hand::Expect(&["E3003"]), R5),
+    // ── the #531 designs (ADR-0156): a sync() port source captured on its
+    //    own clock; without the raw port the capture register and the
+    //    stages share the automatic `rst` ──
+    ("rdc.drop-raw-reset | tests/ui/pass/13_cdc_correct_bridge.volt | CdcBridge.ext_rst", Hand::Expect(&["W3010"]), R5S_CAPTURE),
+    ("rdc.drop-raw-reset | tests/ui/pass/148_clockless_child_annotated_output.volt | Top.ext_rst", Hand::Expect(&["W3010"]), R5S_CAPTURE),
+    ("rdc.drop-raw-reset | tests/fixtures/parity/p24_sync_src_width.volt | M.ext_rst", Hand::Expect(&["W3010"]), R5S_CAPTURE),
     ("rdc.drop-raw-reset | book/src/cookbook/reset-sync.md#board.volt@2 | Board.rst_n", Hand::Expect(&["E3003"]), R5),
     ("rdc.drop-raw-reset | book/src/cookbook/reset-sync.md#board_led.volt | Board.rst_n", Hand::Expect(&["E3003"]), R5),
     ("rdc.drop-raw-reset | tests/ui/pass/84_rdc_raw_reset_per_domain.volt | Top.fast_rst_n", Hand::Expect(&["W3009"]), R1),
@@ -215,6 +221,7 @@ const SYNC_CHILD: &str = "K9 + K8b (ADR-0114): the port reaches only a clockless
 const R5: &str =
     "ADR-0065 R5: two async domains of one polarity share the automatic `rst_n`: E3003";
 const R5S: &str = "ADR-0065 R5': two sync domains with flops share the automatic `rst`: W3010";
+const R5S_CAPTURE: &str = "ADR-0065 R5' + domain-inference.md K8c (ADR-0156): the capture register of a sync() port source runs on the first clock of the source's domain and drives a flip-flop there, the stages on the destination clock; two sync domains share the automatic `rst`: W3010";
 const R1: &str = "ADR-0065 R1: an async domain of the unit root without a raw port: W3009";
 const SYNC_ROOT: &str = "ADR-0065 §3: the root warning is for async domains only; a sync automatic port is the documented contract, so no code";
 const ON_READ: &str = "domain-inference.md K7: the value is read in an `on` block of the other domain (the K7 example says E3001, §5 names E3012)";

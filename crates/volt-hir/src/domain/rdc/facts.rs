@@ -5,8 +5,9 @@
 use std::collections::{HashMap, HashSet};
 
 use volt_ast::{
-    builtin::BuiltinPrim, ExprKind, InstanceDecl, ItemKind, ModuleDecl, Port, PortBinding, PortDir,
-    ResetPolarity, ResetSpec, ResetSync, SourceFile, StmtKind,
+    builtin::BuiltinPrim, ClockEdge, ExprKind, InstanceDecl, ItemKind, ModuleDecl, OnBlock,
+    OnTrigger, Port, PortBinding, RegDecl, ResetPolarity, ResetSpec, ResetSync, SourceFile,
+    StmtKind,
 };
 use volt_span::Span;
 
@@ -56,11 +57,14 @@ pub(super) struct ClockFact<'a> {
     /// (`AsyncDualPortRam.wr_clk`) ve extern örneği bağlaması kullanım
     /// sayılmaz.
     pub(super) used: bool,
-    /// Saat flop sürebiliyor: kullanılan giriş saat portu; saat çıkış portu
-    /// yalnız atamanın hedefi olmanın dışında da kullanılıyorsa (`on cout`).
-    /// Yalnız atanan çıkış saati (`cout = p.c0`) reset örneklemez
-    /// (ADR-0150 kural 2, #79).
+    /// Saat flop sürebiliyor (domain-inference.md K8c, ADR-0156):
+    /// [`flop_clock_sites`] ve `sync()`'in hedef ve yakalama saatleri.
+    /// Yalnız açıklamada (`@saat`) geçen, yalnız bir saat çıkış portuna
+    /// atanan (`co = b_clk`, `cout = p.c0`; ADR-0150 kural 2, #79, #512)
+    /// ve kenarsız alanın saati flop sürmez.
     pub(super) drives: bool,
+    /// Alanı kenarsız (`clock = none`, ADR-0098): flop süremez.
+    pub(super) edgeless: bool,
 }
 
 /// Bir örneğin saat çıkışının (`p.c0`) bir Volt modülü örneğinin saat
@@ -142,7 +146,7 @@ fn clock_facts<'a>(
     m: &'a ModuleDecl,
 ) -> Vec<ClockFact<'a>> {
     let reset_free = reset_free_bindings(ast, res, m);
-    let targets = assign_targets(ast, m);
+    let flop_sites = flop_clock_sites(ast, m);
     let mut out = Vec::new();
     for port in &m.ports {
         if !classes.is_clock_port(res, port) {
@@ -171,10 +175,13 @@ fn clock_facts<'a>(
             .filter(|(s, d)| **d == def && !reset_free.iter().any(|b| contains(b, s)))
             .map(|(s, _)| s)
             .collect();
-        let drives = match port.direction {
-            PortDir::Out => uses.iter().any(|s| !targets.contains(s)),
-            PortDir::In | PortDir::InOut | PortDir::OpenDrain => !uses.is_empty(),
-        };
+        let edgeless = matches!(info.clock.edge, ClockEdge::None);
+        let drives = !edgeless
+            && (uses
+                .iter()
+                .any(|s| flop_sites.iter().any(|site| contains(site, s)))
+                || dom.sync_capture_clocks.contains(&def)
+                || dom.sync_dest_clocks.contains(&def));
         out.push(ClockFact {
             port,
             def,
@@ -184,23 +191,47 @@ fn clock_facts<'a>(
             reset_span,
             used: !uses.is_empty(),
             drives,
+            edgeless,
         });
     }
     out
 }
 
-/// Modül düzeyindeki atamaların hedef adları (`cout = p.c0`'daki `cout`).
-fn assign_targets(ast: &SourceFile, m: &ModuleDecl) -> Vec<Span> {
-    m.body
-        .iter()
-        .filter_map(|&s| {
-            if let StmtKind::Assign(a) = &ast.stmts[s].kind {
-                Some(a.lhs.base.span)
-            } else {
-                None
-            }
-        })
-        .collect()
+/// Bir saat kullanımının flop sürebildiği konumlar (domain-inference.md
+/// K8c, ADR-0156): `on clk` / `on clk.reset` tetikleyicisi, `reg(clk)` ve
+/// örnek bağlamaları. Reset taşımayan bağlamalar (extern örneği,
+/// `AsyncDualPortRam.wr_clk`) kullanımlardan önce ayıklanır
+/// (`reset_free_bindings`); Volt modülüne bağlama, çocuk saati kullanmasa
+/// da sayılır (sv-mapping.md §7.1, tutucu). `sync()`'in hedef ve yakalama
+/// saatleri alan çıkarımından gelir (`DomainResult::sync_dest_clocks`,
+/// `sync_capture_clocks`). Açıklama (`@clk`) ve atama (`co = clk`) bu
+/// listede yoktur: flop sürmezler (#512). Kontratlar da yoktur: SVA flop
+/// değildir, `disable iff` reset'i asenkron okur (ADR-0156).
+fn flop_clock_sites(ast: &SourceFile, m: &ModuleDecl) -> Vec<Span> {
+    let mut out = Vec::new();
+    for &s in &m.body {
+        match &ast.stmts[s].kind {
+            StmtKind::On(OnBlock {
+                trigger: OnTrigger::Clock(n) | OnTrigger::Reset(n),
+                ..
+            }) => out.push(n.span),
+            StmtKind::Reg(RegDecl {
+                domain: Some(n), ..
+            }) => out.push(n.span),
+            StmtKind::Instance(inst) => out.extend(inst.bindings.iter().map(|b| b.span)),
+            // Saati flop'a bağlamayan deyimler; `sync()` alan çıkarımından.
+            StmtKind::Reg(_)
+            | StmtKind::Let(_)
+            | StmtKind::Wire(_)
+            | StmtKind::On(_)
+            | StmtKind::Comb(_)
+            | StmtKind::Assign(_)
+            | StmtKind::For(_)
+            | StmtKind::Expr(_)
+            | StmtKind::Error => {}
+        }
+    }
+    out
 }
 
 /// Örnek çıkışı saatlerinin (`p.c0`) Volt modülü örneklerinin saat
@@ -261,8 +292,10 @@ fn inst_clock_facts<'a>(
 /// "Bu modülün otomatik reset portlarını hangi saatler örnekliyor?"
 /// sorusunun tek cevabı (ADR-0065 R5/R5', ADR-0150 kural 2):
 ///
-/// - ham portla beslenmeyen, reset'li ve flop sürebilen (`drives`) saat
-///   portu; reset'i alanının reset'i;
+/// - ham portla beslenmeyen, reset'li ve flop sürebilen (`drives`:
+///   `on`, `reg(saat)`, reset taşıyan bağlama, `sync()`'in hedefi ya da
+///   yakalama saati; kenarsız saat değil) saat portu;
+///   reset'i alanının reset'i (domain-inference.md K8c, ADR-0156);
 /// - otomatik reset'li ve ham portla beslenmeyen bir çocuk saat portuna
 ///   bağlanan örnek çıkışı saati (`p.c0`); reset'i çocuğun o saatinin
 ///   reset'i (sv-emit çocuğun otomatik portunu ebeveynin aynı adlı portuna
@@ -319,7 +352,7 @@ pub(super) fn reset_samplers<'a>(
 
 /// `domain D { reset = ... }` alanı: `(etkin reset, alan span'i)`;
 /// alan yazılmamışsa `None` (varsayılan reset geçerli).
-fn declared_reset(
+pub(super) fn declared_reset(
     ast: &SourceFile,
     res: &ResolveResult,
     decl: DefId,

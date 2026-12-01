@@ -137,7 +137,23 @@ fn an_unsynchronized_path_back_from_the_pll_clock_is_e3001_208p() {
          let p = Pll {{ refclk: osc }}\n    let c = Cross {{ src_clk: osc, dst_clk: p.c0, a: x }}\n    \
          let b0 = B {{ clk: p.c0, d: c.b }}\n    y = b0.q\n}}\n"
     );
-    assert_eq!(codes(&src), ["E3001", "W3010"]);
+    // W3010 twice: Top's automatic reset on osc and p.c0, and Cross's on
+    // src_clk (the capture register of `a`) and dst_clk (the stages):
+    // domain-inference.md K8c, ADR-0156 (#531).
+    assert_eq!(codes(&src), ["E3001", "W3010", "W3010"]);
+    assert_cross_shares_its_reset(&src);
+}
+
+/// Cross's W3010: its capture clock and its destination clock share the
+/// automatic reset (ADR-0156). Cross is declared in every unit that uses
+/// [`CROSS`], instantiated or not.
+fn assert_cross_shares_its_reset(src: &str) {
+    let w = only(src, "W3010");
+    assert!(
+        w.iter()
+            .any(|d| d.message.contains("('src_clk', 'dst_clk')")),
+        "{w:?}"
+    );
 }
 
 /// Two instances of one PLL are two clocks (one new domain per instance).
@@ -267,8 +283,10 @@ fn the_child_sync_help_applied_removes_the_e3001() {
         "    let c = Cross { src_clk: osc, dst_clk: p.c0, a: x }\n    \
          let b0 = B { clk: p.c0, d: c.b }\n",
     ));
-    assert_eq!(before, ["E3001", "W3010"]);
-    assert_eq!(after, ["W3010"]);
+    // Each has Cross's own W3010 (ADR-0156, #531; see 208p) next to Top's.
+    assert_eq!(before, ["E3001", "W3010", "W3010"]);
+    assert_eq!(after, ["W3010", "W3010"]);
+    assert_cross_shares_its_reset(&into_pll(""));
 }
 
 // ═══ #79: reset sharing counts clocks by domain ═════════════════════

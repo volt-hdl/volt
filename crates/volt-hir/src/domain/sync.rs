@@ -22,6 +22,12 @@ impl Inferencer<'_> {
         };
         // ADR-0098 eki 2: senkronizör aşamaları hedef saatte flop'tur.
         if let Some(&clk) = args.get(1) {
+            // Aşamaları süren saat (reset paylaşımı, ADR-0156); saat portu
+            // olmayan bir ad (`let c2 = cb`, E0003) da yazılır, RDC yalnız
+            // saat portlarını sorar.
+            if let Some(&def) = self.res.resolutions.get(&clk) {
+                self.sync_dest_clocks.insert(def);
+            }
             let clk_span = self.ast.exprs[clk].span;
             self.check_edgeless_use(dst, clk_span, EdgeUse::SyncDestination);
         }
@@ -51,7 +57,8 @@ impl Inferencer<'_> {
     /// Kaynağın yakalama flop'u (sv-emit `sync_capture_clock`, ADR-0153):
     /// kaynak açıklamalı bir portsa ve alanının (`@Alan` ya da
     /// `@saat_portu`) modüldeki ilk saat portu hedef saat değilse, kaynak
-    /// önce o saatle yakalanır. O saatin alanı kenarsızsa E3016.
+    /// önce o saatle yakalanır: saat `DomainResult::sync_capture_clocks`'a
+    /// yazılır (reset paylaşımı, ADR-0156). O saatin alanı kenarsızsa E3016.
     fn check_sync_capture(&mut self, data: Idx<Expr>, clk: Option<Idx<Expr>>) {
         let ExprKind::Path(p) = &self.ast.exprs[data].kind else {
             return;
@@ -89,6 +96,7 @@ impl Inferencer<'_> {
         if dst_name == Some(clock.name.as_str()) {
             return;
         }
+        self.sync_capture_clocks.insert(clock.def);
         let (dom, clock, source) = (clock.dom, clock.name.clone(), seg.text.clone());
         let span = self.ast.exprs[data].span;
         let use_ = EdgeUse::SyncSource {

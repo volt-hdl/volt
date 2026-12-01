@@ -665,8 +665,12 @@ fn instance_shortcut_binding_domain_checked() {
 
 #[test]
 fn sync_bridge_crosses_domains_clean() {
+    // Ham reset portu: `ff`'in yakalama register'ı fast_clk'te, aşamalar
+    // slow_clk'te; otomatik `rst` ile ikisi reset'i paylaşırdı (W3010,
+    // K8c, ADR-0156). Test köprünün CDC tanısı vermediğini sınar.
     let src = two_clock_module(
-        "    in  ff : bool @Fast\n    out sf : bool @Slow\n\n    sf = sync(ff, slow_clk)",
+        "    in  rst_in : reset(sync, active_high)\n    in  ff : bool @Fast\n    \
+         out sf : bool @Slow\n\n    sf = sync(ff, slow_clk)",
     );
     let result = check(&src);
     assert!(!result.has_errors(), "{:?}", result.error_codes());

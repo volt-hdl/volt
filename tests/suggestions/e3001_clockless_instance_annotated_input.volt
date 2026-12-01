@@ -4,6 +4,8 @@
 // bound to an annotated input must stay in that domain (K8 step 2), so the
 // fix synchronizes the other input, fast_flag, into @Slow above the
 // instance and binds the synchronized name.
+// The reset is a raw input port: the capture register the fix adds and
+// the synchronizer stages each get their own release chain (ADR-0156).
 domain Fast {
     clock = posedge
     reset = sync active_high
@@ -24,6 +26,7 @@ module And2 {
 module Merge {
     in  _fast_clk : clock @Fast
     in  slow_clk  : clock @Slow
+    in  ext_rst : reset(sync, active_high)
     in  fast_flag : bool  @Fast
     in  slow_in   : bool  @Slow
     out slow_out  : bool  @Slow

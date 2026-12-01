@@ -9,7 +9,56 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
-- Yok: bu bölümdeki değişiklikler yalnız fark testini değiştirir.
+- **Davranış değişikliği.** Bir `sync()` kaynağını yakalayan saat,
+  otomatik reset portunu örnekleyen saatlerden sayılır (#531; sessiz
+  yanlış düzeltmesi, ADR-0100; ADR-0156). Başka alandan gelen bir port
+  kaynağı (`in d : bool @A`, `q = sync(d, b_clk)`) senkronizörden önce
+  kendi alanının saatinde bir yakalama register'ına (`sync_d_src`) alınır;
+  aşamalar hedef saattedir. 0.1.9 (en az 0.1.7'den beri) yakalama saatinin
+  bu flop'unu saymıyordu: o saat başka bir flop sürmüyorsa yakalama
+  register'ı ile aşamalar aynı otomatik `rst`'yi senkronizörsüz
+  paylaşıyordu, tanı yoktu (async alanlarda yalnız `W3009`). Bir reset
+  bırakması iki saatten birine senkron, ötekine asenkrondur. Şimdi bu
+  tasarım async alanlarda `E3003`, senkron alanlarda `W3010` alır; çocuk
+  modülde de (ebeveyn ham reset'li olsa bile) tanı çocuktadır. Üretilen
+  SV değişmez. Kimi etkiler: iki saat alanında otomatik reset'i paylaşan
+  bir `sync()` köprüsü; kaynak, alanının saati başka hiçbir flop sürmeyen
+  açıklamalı bir port (`tests/ui/pass/13_cdc_correct_bridge.volt` ve
+  `tests/ui/pass/148_clockless_child_annotated_output.volt`'un 0.1.9
+  biçimi). Derleyicinin `E3001` ve `E3012` için önerdiği `sync()`
+  düzeltmesi böyle bir tasarımda uygulanınca da bu tanı gelir: düzeltmenin
+  eklediği yakalama register'ı o saatin flop'udur. Depoda `pass/13`,
+  `pass/148`, `tests/fixtures/parity/p24` ve `tests/suggestions`'ın on
+  `E3001`/`E3012` fikstürü ham reset portu aldı (SV'leri değişti: her saat
+  kendi zincirini alır); `parity/p01` ve `p19` (`E0003` ile reddedilir)
+  ek olarak `W3010` alır. `examples/`, şablonlar ve kitabın blokları
+  değişmedi. Ne yapmalı: reset'i ham giriş portu olarak bildirin (`in
+  ext_rst : reset(async, active_high)`, senkron alanlarda `reset(sync,
+  active_high)`): her saat kendi bırakma zincirini alır. Alanın
+  register'ı yoksa `reset = none` de yeter.
+- **Davranış değişikliği.** Yalnız bir açıklamada geçen (`in x : bool
+  @b_clk`), yalnız bir saat çıkış portuna atanan (`co = b_clk`) ya da
+  kenarsız bir alanın (`clock = none`) saati reset örneklemez (#512;
+  ADR-0156). 0.1.9 bu saatleri sayıyordu: register'larının hepsi `a_clk`'te
+  olan iki async alanlı modül yanlış `E3003` ("asynchronous reset 'rst' is
+  shared by 2 clock domains"), senkron alanlarda yanlış `W3010` alıyordu;
+  kenarsız saatin bir çocuğa bağlanması da `W3010` veriyordu. Şimdi bu
+  tasarımlar derlenir (async kökte `W3009`). Kimi etkiler: bu tanıdan
+  kaçınmak için ham reset portu yazan tasarımlar (port kalabilir, sonuç
+  aynı) ve uyarıyı bekleyen testler. Depoda `tests/real_bugs/204`'ün ve
+  `tests/ui/fail/386`'nın `W3010`'u gitti. Ne yapmalı: bir şey gerekmez.
+- **Davranış değişikliği.** Ham reset portlu bir modül, reset'li bir
+  `clock = none` alanının saatini otomatik reset'li bir çocuğa
+  bağladığında `volt check` ve `volt build` iç hatayla duruyordu
+  ("entered unreachable code", çıkış kodu 101). Şimdi `E3016` verilir:
+  "raw reset 'rst' would be released on clock 'nclk' of domain 'N', which
+  has no clock edge"; help alana `reset = none` yazmayı söyler (#521;
+  ADR-0156). Önce kabul edilen hiçbir girdi reddedilmez; zinciri
+  kullanılmayan kenarsız saat (çocuksuz) eskisi gibi temiz derlenir. Ham
+  reset türü alanınkiyle uyuşmayan biçimde `E3003`'ün yanına `E3016` de
+  gelir. Kimi etkiler: önce çöken tasarımlar. Ne yapmalı: kenarsız alana
+  `reset = none` yazın; alan register zamanlamalıysa ona bir kenar verin
+  (`clock = posedge`).
 
 ### Geliştirici notu — Fark testi register, `prev()` ve `prev()`'li değişmez üretir (#458 aşama 2, #413, #209, ADR-0155, 2026-12-01)
 

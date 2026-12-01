@@ -688,7 +688,7 @@ extern module ExtRegFile {
             "domain Async { clock = posedge }\non clk { r <= d }        // ✓ the domain has a clock edge\n// or, combinational:\ncomb { y = d }",
         )
         .with_note(
-            "Every use that makes flip-flops is checked, not only 'on' blocks: the destination clock of sync(); the clock port of the source's domain when sync() captures the source first; the clock ports of built-in primitives (SyncFifo, AsyncFifo, Ram, ...); a child module's clock port whose domain has an edge; and the clock contracts are sampled on (the module's first clock port).",
+            "Every use that makes flip-flops is checked, not only 'on' blocks: the destination clock of sync(); the clock port of the source's domain when sync() captures the source first; the clock ports of built-in primitives (SyncFifo, AsyncFifo, Ram, ...); a child module's clock port whose domain has an edge; the clock contracts are sampled on (the module's first clock port); and the release chain of a raw reset port, two flip-flops on the clock, when it resets a child's automatic reset: there, write 'reset = none' in the domain, since a clock without an edge clocks no register.",
         ),
 
         // ─── Connectivity/drivers (type-inference.md) ───
