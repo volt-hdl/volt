@@ -124,8 +124,10 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // #209 (ADR-0151): 170 reset değerinin sabit biçimleri, 171 `as` ve
     // `~` ile yazılan reset değeri. #372, #421 (ADR-0153): 172 alan
     // çıkarımının bildiği her sync() kaynağı biçimi. #219, #511
-    // (ADR-0154): 173 struct register'daki zamanlama nitelikleri.
-    assert_eq!((built, check_only), (158, 0));
+    // (ADR-0154): 173 struct register'daki zamanlama nitelikleri. #539
+    // (ADR-0158): 174 çocuğun PLL saatine her seviyede ham reset, 175
+    // reset'i yalnız çocuğun PLL saatinde örneklenen tasarım.
+    assert_eq!((built, check_only), (160, 0));
 }
 
 #[test]

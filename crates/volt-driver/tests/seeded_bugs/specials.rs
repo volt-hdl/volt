@@ -28,6 +28,26 @@ const UI62: &str = "tests/ui/pass/62_extern_domains.volt";
 const UI107: &str = "tests/ui/pass/107_struct_sync_contracts.volt";
 const UI130: &str = "tests/ui/pass/130_domain_annotations.volt";
 const UI168: &str = "tests/ui/pass/168_extern_pll_clock_domains.volt";
+const UI174: &str = "tests/ui/pass/174_raw_reset_to_child_pll_clock.volt";
+/// UI174's raw reset ports of PllCnt and CoreCnt and their bindings.
+const UI174_CHILD_RAW: [(&str, &str); 3] = [
+    (
+        "module CoreCnt {
+    in  rst : reset(async, active_high)
+",
+        "module CoreCnt {
+",
+    ),
+    (
+        "    in  rst    : reset(async, active_high)
+",
+        "",
+    ),
+    (
+        "    let c = CoreCnt { clk: p.c0, rst: rst }",
+        "    let c = CoreCnt { clk: p.c0 }",
+    ),
+];
 const LAST130: &str = "    reg last : bool @Fast = false";
 const RESET_VALUE: &str = "ADR-0151 (ADR-0077 Decision 4 for every register): the reset value of a register is a compile-time constant; a signal there is E2021";
 const PLL_C0: &str = "    out c0     : clock @Fast";
@@ -135,6 +155,48 @@ pub const SPECIALS: &[Special] = &[
         codes: &["E3003"],
         near_miss: false,
         spec: "ADR-0065 R5 + domain-inference.md K8c (ADR-0156, #531): fast_clk drives the capture register of fast_flag and slow_clk the stages; two async domains on one automatic `rst`: E3003",
+    },
+    // ── a reset sampled on a clock inside a child (#539, ADR-0158) ──
+    Special {
+        kind: "rdc.reset-on-child-instance-clock",
+        design: UI174,
+        site: "every raw reset port dropped: Top's automatic rst reaches osc and w.p.c0",
+        edits: &[
+            UI174_CHILD_RAW[0],
+            UI174_CHILD_RAW[1],
+            UI174_CHILD_RAW[2],
+            (
+                "module Top {
+    in  rst : reset(async, active_high)
+",
+                "module Top {
+",
+            ),
+            (
+                "    let w = PllCnt { refclk: osc, rst: rst }",
+                "    let w = PllCnt { refclk: osc }",
+            ),
+        ],
+        codes: &["E3003"],
+        near_miss: false,
+        spec: "ADR-0065 R5 + ADR-0150 rule 2 + domain-inference.md K8c (ADR-0158, #539): OscChild runs on osc and CoreCnt, inside PllCnt, on the PLL output w.p.c0; two async domains sample Top's automatic `rst`, as in the same design in one module: E3003",
+    },
+    Special {
+        kind: "rdc.raw-reset-on-child-instance-clock",
+        design: UI174,
+        site: "raw reset kept in Top, dropped in PllCnt and CoreCnt",
+        edits: &[
+            UI174_CHILD_RAW[0],
+            UI174_CHILD_RAW[1],
+            UI174_CHILD_RAW[2],
+            (
+                "    let w = PllCnt { refclk: osc, rst: rst }",
+                "    let w = PllCnt { refclk: osc }",
+            ),
+        ],
+        codes: &["E4011"],
+        near_miss: false,
+        spec: "sv-mapping.md sec. 7.1 step 3 (ADR-0158, #539): the registers of w run on w.p.c0, the output of a PLL inside it; Top has no reset synchronizer for that clock, as in the same design in one module: E4011",
     },
     Special {
         kind: "cdc.sync-multibit",

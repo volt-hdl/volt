@@ -5,6 +5,38 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+- **Davranış değişikliği.** Bir Volt çocuğunun içindeki saatte (çocuğun
+  örneklediği bir `extern` PLL'in çıkışı `p.c0`, ya da bir torununki)
+  örneklenen otomatik reset artık ebeveynin reset paylaşımı denetimine
+  ulaşır (#539; sessiz yanlış düzeltmesi, ADR-0100; ADR-0158). 0.1.10'da
+  ebeveyn aynı otomatik `rst`'yi başka bir alandaki bir register'a da
+  verdiğinde reset iki alanda senkronizörsüz paylaşılıyordu: async alanda
+  yalnız `W3009`, sync alanda hiçbir tanı yoktu, üretilen SV iki alanı tek
+  reset portundan sürüyordu. Aynı tasarım tek modülde yazılınca `E3003` /
+  `W3010` alıyordu. Şimdi hiyerarşik biçim de aynı kodu alır; ileti saati
+  yoluyla adlandırır (`asynchronous reset 'rst' is shared by 2 clock
+  domains`, saatler `'osc'` ve `'w.p.c0'`). Ebeveynde ham reset
+  (`in rst : reset(async, active_high)`) ve çocuklarda otomatik reset
+  varken 0.1.10 çocuğa `osc`'nin bırakma zincirini sessizce bağlıyordu;
+  şimdi `E4011` (`instance 'w' needs the reset port 'rst' on 'w.p.c0', a
+  clock inside it, ...`), tek modüllü biçimle aynı. Async biçimler ve ham
+  reset biçimi artık derlenmez; sync biçimler `W3010` alır ve derlenir.
+  Çocuğa bağlanan bir saat, o çocuk iç saatinde reset örnekliyorsa, yalnız
+  çocukta reset örnekliyorsa sayılır: saati yalnız çocuğun PLL'ine giden
+  tasarım temiz kalır. Üretilen SV ve kısıt dosyaları değişmez; depoda
+  `volt check` çıktısı değişen girdi yok (yeni test dosyaları dışında).
+  Kimi etkiler: bir PLL'i ve onun saatiyle çalışan mantığı bir alt modülde
+  örnekleyen ve reset'i o alt modülün dışında başka bir saate de veren
+  tasarımlar. Ne yapmalı: reset'i tepe modülde ham port olarak bildirin
+  (`in rst : reset(async, active_high)`); PLL'in saatiyle çalışan modüle
+  kadar yol üstündeki her modüle aynı türde bir ham reset portu verin ve
+  her seviyede bağlayın (`rst: rst`); o modül senkronizörü kendi saatinde
+  ekler. Tanıların help'i bu yolu modül ve örnek adlarıyla listeler.
+
 ## [0.1.10] - 2026-12-01
 
 ### Behavior changes

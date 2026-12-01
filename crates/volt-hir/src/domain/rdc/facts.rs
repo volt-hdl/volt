@@ -27,6 +27,10 @@ pub(super) struct UnitFacts<'a> {
     pub(super) modules: Vec<ModuleFacts<'a>>,
     /// Modül tanımı → `modules` indeksi (örnekleme hedefi araması).
     pub(super) by_def: HashMap<DefId, usize>,
+    /// Modül başına [`reset_samplers`]'ın sonucu: bir kez, çocuklardan
+    /// yukarı hesaplanır. Bir modülün sonucu, onu örnekleyen ebeveyn için
+    /// çocuğun özetidir (ADR-0158).
+    pub(super) samplers: Vec<ModuleSamplers>,
 }
 
 pub(super) struct ModuleFacts<'a> {
@@ -34,9 +38,32 @@ pub(super) struct ModuleFacts<'a> {
     pub(super) clocks: Vec<ClockFact<'a>>,
     /// Örnek çıkışı saatlerinin Volt modülü örneklerine bağlanması.
     pub(super) inst_clocks: Vec<InstClockFact<'a>>,
+    /// Modülün Volt modülü örnekleri (çocuk özetinin çevrildiği yer).
+    pub(super) children: Vec<ChildFact<'a>>,
     pub(super) raws: Vec<RawFact<'a>>,
     /// Birimde hiçbir modül bu modülü örneklemiyor (W3009 kapsamı).
     pub(super) is_root: bool,
+}
+
+/// Bir Volt modülü örneği ve saat portlarının bağlamaları (ADR-0158).
+pub(super) struct ChildFact<'a> {
+    /// Örneğin adı (`w`) ve konumu.
+    pub(super) name: &'a str,
+    pub(super) span: Span,
+    /// Çocuk modülün tanımı (`UnitFacts::by_def` anahtarı) ve adı.
+    pub(super) child: DefId,
+    pub(super) module: String,
+    /// Saat bağlamaları: (çocuğun portu, bağlamanın konumu, bağlanan saat).
+    /// Saat olmayan ya da çözülemeyen değer listede yoktur.
+    pub(super) bindings: Vec<(&'a str, Span, Bound)>,
+}
+
+/// Bir saat bağlamasının değeri, ebeveynde (ADR-0150 Karar 1-2).
+pub(super) enum Bound {
+    /// Ebeveynin saat portu (`ModuleFacts::clocks` indeksi).
+    Port(usize),
+    /// Bir örneğin saat çıkışı (`p.c0`): ad ve `instance_clocks`'tan alan.
+    InstClock(String, u32),
 }
 
 pub(super) struct ClockFact<'a> {
@@ -61,8 +88,13 @@ pub(super) struct ClockFact<'a> {
     /// [`flop_clock_sites`] ve `sync()`'in hedef ve yakalama saatleri.
     /// Yalnız açıklamada (`@saat`) geçen, yalnız bir saat çıkış portuna
     /// atanan (`co = b_clk`, `cout = p.c0`; ADR-0150 kural 2, #79, #512)
-    /// ve kenarsız alanın saati flop sürmez.
+    /// ve kenarsız alanın saati flop sürmez. Volt modülü örneklerinin
+    /// bağlamaları burada değil, `children`'dadır.
     pub(super) drives: bool,
+    /// Saatin reset taşıyan bağlamayla bağlandığı Volt modülü örnekleri
+    /// (sv-mapping.md §7.1: çocuk saati kullanmasa da sayılır, tutucu).
+    /// Özeti kullanılan çocukta (ADR-0158) sayım çocuğun özetinden gelir.
+    pub(super) children: Vec<&'a str>,
     /// Alanı kenarsız (`clock = none`, ADR-0098): flop süremez.
     pub(super) edgeless: bool,
 }
@@ -83,16 +115,43 @@ pub(super) struct InstClockFact<'a> {
 }
 
 /// Bir otomatik reset portunu örnekleyen saat (R5/R5', ADR-0150).
-pub(super) struct Sampler<'a> {
-    /// Tanıda görünen ad: saat portu (`osc`) ya da örnek çıkışı (`p.c0`).
-    pub(super) name: &'a str,
+#[derive(Clone)]
+pub(super) struct Sampler {
+    /// Tanıda görünen ad: saat portu (`osc`), örnek çıkışı (`p.c0`) ya da
+    /// bir çocuğun iç saati, yoluyla (`w.p.c0`, ADR-0158).
+    pub(super) name: String,
     pub(super) span: Span,
-    pub(super) domain: u32,
+    pub(super) key: ClockKey,
     pub(super) reset: ResetSpec,
     /// `reset = ...` alanının etiketi; örtük alanda ve örnek çıkışında yok.
     pub(super) reset_label: Option<Span>,
-    /// Örnek çıkışı saatinde, ona bağlı çocuk örneğin adı (`b0`).
-    pub(super) child: Option<&'a str>,
+    /// Bu modülün saat portuysa onun indeksi (`ModuleFacts::clocks`);
+    /// `None`: modülün içindeki bir saat (örnek çıkışı, çocuğun iç saati).
+    pub(super) port: Option<usize>,
+    /// İç saatte, bu modülden o saate bağlı çocuğa kadar örnekler:
+    /// (örnek adı, modül adı). `p.c0`'a bağlı `b0`: `[(b0, B)]`; `w`'nin
+    /// içindeki `p.c0`'a bağlı `c`: `[(w, PllCnt), (c, CoreCnt)]`.
+    pub(super) route: Vec<(String, String)>,
+}
+
+/// Saat kimliği (ADR-0150 Karar 1): alan. Bir çocuğun içinde açılan alan
+/// (bildirilmemiş, örnek başına; `p.c0`) ebeveynde örnek yoluyla ayrılır:
+/// bir modülün iki örneğinin iç saatleri iki saattir (ADR-0158).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ClockKey {
+    pub(super) domain: u32,
+    pub(super) path: Option<String>,
+}
+
+/// Bir modülün reset örnekleyicileri ve özeti kullanılan çocuklarının
+/// çevrilmiş üyeleri.
+#[derive(Default)]
+pub(super) struct ModuleSamplers {
+    pub(super) members: Vec<Sampler>,
+    /// Özeti kullanılan her çocuk örneği için, çevrilmiş üyelerinin
+    /// (otomatik port adı, kimlik) listesi: kimliklerin hepsi bir çocuğun
+    /// üyeleri arasındaysa paylaşım o çocukta zaten bildirilmiştir.
+    pub(super) covered: Vec<Vec<(&'static str, ClockKey)>>,
 }
 
 pub(super) struct RawFact<'a> {
@@ -122,24 +181,44 @@ impl<'a> UnitFacts<'a> {
                 continue;
             };
             by_def.insert(def, modules.len());
+            let clocks = clock_facts(ast, res, classes, dom, m);
+            let children = child_facts(ast, res, dom, m, &clocks);
             modules.push(ModuleFacts {
                 decl: m,
-                clocks: clock_facts(ast, res, classes, dom, m),
+                clocks,
                 inst_clocks: inst_clock_facts(ast, res, dom, m),
+                children,
                 raws: raw_facts(res, classes, m),
                 is_root: !instantiated.contains(&def),
             });
         }
-        UnitFacts {
+        let mut facts = UnitFacts {
             ast,
             modules,
             by_def,
-        }
+            samplers: Vec::new(),
+        };
+        facts.samplers = unit_samplers(&facts, dom);
+        facts
     }
 }
 
+/// Bir örnek deyiminin hedefi Volt modülüyse onun tanımı (extern ve
+/// yerleşik primitif değil).
+fn module_target(ast: &SourceFile, res: &ResolveResult, inst: &InstanceDecl) -> Option<DefId> {
+    res.decl_spans
+        .get(&inst.name.span)
+        .and_then(|d| res.instance_module.get(d))
+        .copied()
+        .filter(|t| {
+            res.item_of_def
+                .get(t)
+                .is_some_and(|&i| matches!(ast.items_arena[i].kind, ItemKind::Module(_)))
+        })
+}
+
 fn clock_facts<'a>(
-    ast: &SourceFile,
+    ast: &'a SourceFile,
     res: &ResolveResult,
     classes: DefTypes<'_>,
     dom: &DomainResult,
@@ -147,6 +226,22 @@ fn clock_facts<'a>(
 ) -> Vec<ClockFact<'a>> {
     let reset_free = reset_free_bindings(ast, res, m);
     let flop_sites = flop_clock_sites(ast, m);
+    // Volt modülü örneklerinin bağlamaları: (bağlama konumu, örnek adı).
+    let child_sites: Vec<(Span, &str)> = m
+        .body
+        .iter()
+        .filter_map(|&s| {
+            let StmtKind::Instance(inst) = &ast.stmts[s].kind else {
+                return None;
+            };
+            module_target(ast, res, inst).map(|_| inst)
+        })
+        .flat_map(|inst| {
+            inst.bindings
+                .iter()
+                .map(|b| (b.span, inst.name.text.as_str()))
+        })
+        .collect();
     let mut out = Vec::new();
     for port in &m.ports {
         if !classes.is_clock_port(res, port) {
@@ -176,12 +271,19 @@ fn clock_facts<'a>(
             .map(|(s, _)| s)
             .collect();
         let edgeless = matches!(info.clock.edge, ClockEdge::None);
+        let in_child = |s: &Span| child_sites.iter().find(|(b, _)| contains(b, s));
         let drives = !edgeless
             && (uses
                 .iter()
-                .any(|s| flop_sites.iter().any(|site| contains(site, s)))
+                .any(|s| in_child(s).is_none() && flop_sites.iter().any(|site| contains(site, s)))
                 || dom.sync_capture_clocks.contains(&def)
                 || dom.sync_dest_clocks.contains(&def));
+        let mut children: Vec<&str> = Vec::new();
+        for (_, inst) in uses.iter().filter_map(|s| in_child(s)) {
+            if !edgeless && !children.contains(inst) {
+                children.push(inst);
+            }
+        }
         out.push(ClockFact {
             port,
             def,
@@ -191,6 +293,7 @@ fn clock_facts<'a>(
             reset_span,
             used: !uses.is_empty(),
             drives,
+            children,
             edgeless,
         });
     }
@@ -249,42 +352,93 @@ fn inst_clock_facts<'a>(
         let StmtKind::Instance(inst) = &ast.stmts[s].kind else {
             continue;
         };
-        let Some(child) = res
-            .decl_spans
-            .get(&inst.name.span)
-            .and_then(|d| res.instance_module.get(d))
-            .copied()
-            .filter(|t| {
-                res.item_of_def
-                    .get(t)
-                    .is_some_and(|&i| matches!(ast.items_arena[i].kind, ItemKind::Module(_)))
-            })
-        else {
+        let Some(child) = module_target(ast, res, inst) else {
             continue;
         };
         for b in &inst.bindings {
-            let ExprKind::Field { base, field } = &ast.exprs[b.value].kind else {
-                continue;
-            };
-            let Some(&src) = res.resolutions.get(base) else {
-                continue;
-            };
-            if res.def_kind(src) != DefKind::Instance {
-                continue;
-            }
-            let Some(DomainId::Explicit(domain)) =
-                dom.instance_clocks.get(&(src, field.text.clone())).copied()
-            else {
+            let Some((name, domain)) = instance_clock(ast, res, dom, b) else {
                 continue;
             };
             out.push(InstClockFact {
-                name: format!("{}.{}", res.defs[src.0 as usize].name, field.text),
+                name,
                 binding: b,
                 inst: &inst.name.text,
                 domain,
                 child,
             });
         }
+    }
+    out
+}
+
+/// Bağlamanın değeri bir örneğin saat çıkışıysa (`p.c0`): adı ve alanı
+/// (`DomainResult::instance_clocks`, K8; ADR-0137).
+fn instance_clock(
+    ast: &SourceFile,
+    res: &ResolveResult,
+    dom: &DomainResult,
+    b: &PortBinding,
+) -> Option<(String, u32)> {
+    let ExprKind::Field { base, field } = &ast.exprs[b.value].kind else {
+        return None;
+    };
+    let &src = res.resolutions.get(base)?;
+    if res.def_kind(src) != DefKind::Instance {
+        return None;
+    }
+    let Some(DomainId::Explicit(domain)) =
+        dom.instance_clocks.get(&(src, field.text.clone())).copied()
+    else {
+        return None;
+    };
+    Some((
+        format!("{}.{}", res.defs[src.0 as usize].name, field.text),
+        domain,
+    ))
+}
+
+/// Modülün Volt modülü örnekleri ve saat bağlamaları (ADR-0158): değer
+/// ebeveynin bir saat portu ya da bir örneğin saat çıkışıdır.
+fn child_facts<'a>(
+    ast: &'a SourceFile,
+    res: &ResolveResult,
+    dom: &DomainResult,
+    m: &'a ModuleDecl,
+    clocks: &[ClockFact],
+) -> Vec<ChildFact<'a>> {
+    let mut out = Vec::new();
+    for &s in &m.body {
+        let StmtKind::Instance(inst) = &ast.stmts[s].kind else {
+            continue;
+        };
+        let Some(child) = module_target(ast, res, inst) else {
+            continue;
+        };
+        let bindings = inst
+            .bindings
+            .iter()
+            .filter_map(|b| {
+                let port = res
+                    .resolutions
+                    .get(&b.value)
+                    .and_then(|d| clocks.iter().position(|c| c.def == *d));
+                let bound = match port {
+                    Some(i) => Bound::Port(i),
+                    None => {
+                        let (name, domain) = instance_clock(ast, res, dom, b)?;
+                        Bound::InstClock(name, domain)
+                    }
+                };
+                Some((b.port_name.text.as_str(), b.span, bound))
+            })
+            .collect();
+        out.push(ChildFact {
+            name: &inst.name.text,
+            span: inst.name.span,
+            child,
+            module: res.defs[child.0 as usize].name.clone(),
+            bindings,
+        });
     }
     out
 }
@@ -301,53 +455,230 @@ fn inst_clock_facts<'a>(
 ///   reset'i (sv-emit çocuğun otomatik portunu ebeveynin aynı adlı portuna
 ///   bağlar).
 ///
+/// - özeti kullanılan bir Volt çocuğunun (ADR-0158) örnekleyicileri: o
+///   çocuğun bu fonksiyondaki sonucu, ebeveyne çevrilmiş. Çocuğun saat
+///   portu ebeveynin ona bağladığı saattir; iç saati (`p.c0`) yoluyla
+///   adlanır (`w.p.c0`), kimliği bildirilmiş alansa alan, değilse örnek
+///   yolu ve alan. Özet yalnız iç saatinde örnekleyicisi olan çocuklarda
+///   kullanılır; o çocuklara bağlanan saatler de yalnız özetten sayılır.
+///
 /// Saat kimliği alandır: aynı otomatik porta aynı alandan ikinci bir saat
 /// eklenmez. R6 (yakınsama) saati ağ olarak sayar ve bunu kullanmaz.
-pub(super) fn reset_samplers<'a>(
-    facts: &'a UnitFacts<'a>,
+fn reset_samplers(
+    facts: &UnitFacts,
+    dom: &DomainResult,
     m: usize,
-    feeds: &[Option<usize>],
-) -> Vec<Sampler<'a>> {
+    done: &[Option<ModuleSamplers>],
+) -> ModuleSamplers {
     let module = &facts.modules[m];
-    let ports = module.clocks.iter().zip(feeds).filter_map(|(c, fed)| {
-        let reset = c.reset?;
-        (fed.is_none() && c.drives).then(|| Sampler {
-            name: &c.port.name.text,
-            span: c.port.name.span,
-            domain: c.domain,
-            reset,
-            reset_label: (c.reset_span != c.port.name.span).then_some(c.reset_span),
-            child: None,
+    let feeds = feeds_of(module);
+    // Özeti kullanılan çocuklar: (örnek, çocuğun olguları, çocuğun sonucu).
+    let summarized: Vec<(&ChildFact, &ModuleFacts, &ModuleSamplers)> = module
+        .children
+        .iter()
+        .filter_map(|c| {
+            let ci = *facts.by_def.get(&c.child)?;
+            let child = &facts.modules[ci];
+            let result = done[ci].as_ref()?;
+            let inner = result
+                .members
+                .iter()
+                .any(|s| s.port.is_none() && has_auto_port(child, s.reset));
+            inner.then_some((c, child, result))
         })
-    });
-    let outputs = module.inst_clocks.iter().filter_map(|ic| {
-        let child = &facts.modules[*facts.by_def.get(&ic.child)?];
-        let (clock, fed) = child
-            .clocks
+        .collect();
+    let in_summary = |inst: &str| summarized.iter().any(|(c, _, _)| c.name == inst);
+    let ports = module
+        .clocks
+        .iter()
+        .zip(&feeds)
+        .enumerate()
+        .filter_map(|(i, (c, fed))| {
+            let reset = c.reset?;
+            let drives = c.drives || c.children.iter().any(|inst| !in_summary(inst));
+            (fed.is_none() && drives).then(|| port_sampler(c, i, reset))
+        });
+    let outputs = module
+        .inst_clocks
+        .iter()
+        .filter(|ic| !in_summary(ic.inst))
+        .filter_map(|ic| {
+            let child = &facts.modules[*facts.by_def.get(&ic.child)?];
+            let (clock, fed) = child
+                .clocks
+                .iter()
+                .zip(feeds_of(child))
+                .find(|(c, _)| c.port.name.text == ic.binding.port_name.text)?;
+            let reset = clock.reset?;
+            fed.is_none().then(|| Sampler {
+                name: ic.name.clone(),
+                span: ic.binding.span,
+                key: ClockKey {
+                    domain: ic.domain,
+                    path: None,
+                },
+                reset,
+                reset_label: None,
+                port: None,
+                route: vec![(ic.inst.to_string(), child.decl.name.text.clone())],
+            })
+        });
+    let mut out = ModuleSamplers::default();
+    let mut members: Vec<Sampler> = ports.chain(outputs).collect();
+    for (c, child, result) in &summarized {
+        let translated: Vec<Sampler> = result
+            .members
             .iter()
-            .zip(feeds_of(child))
-            .find(|(c, _)| c.port.name.text == ic.binding.port_name.text)?;
-        let reset = clock.reset?;
-        fed.is_none().then(|| Sampler {
-            name: &ic.name,
-            span: ic.binding.span,
-            domain: ic.domain,
-            reset,
-            reset_label: None,
-            child: Some(ic.inst),
-        })
-    });
-    let mut out: Vec<Sampler<'a>> = Vec::new();
-    for s in ports.chain(outputs) {
+            .filter(|s| has_auto_port(child, s.reset))
+            .filter_map(|s| translate(module, &feeds, dom, c, child, s))
+            .collect();
+        out.covered.push(
+            translated
+                .iter()
+                .map(|s| (auto_port_name(s.reset), s.key.clone()))
+                .collect(),
+        );
+        members.extend(translated);
+    }
+    for s in members {
         let port = auto_port_name(s.reset);
         if !out
+            .members
             .iter()
-            .any(|o| o.domain == s.domain && auto_port_name(o.reset) == port)
+            .any(|o| o.key == s.key && auto_port_name(o.reset) == port)
         {
-            out.push(s);
+            out.members.push(s);
         }
     }
     out
+}
+
+/// Bir saat portunun örnekleyici kaydı.
+fn port_sampler(c: &ClockFact, i: usize, reset: ResetSpec) -> Sampler {
+    Sampler {
+        name: c.port.name.text.clone(),
+        span: c.port.name.span,
+        key: ClockKey {
+            domain: c.domain,
+            path: None,
+        },
+        reset,
+        reset_label: (c.reset_span != c.port.name.span).then_some(c.reset_span),
+        port: Some(i),
+        route: Vec::new(),
+    }
+}
+
+/// Modülün bu reset türünün adıyla bir otomatik portu var mı: ham portla
+/// beslenmeyen, reset'i aynı adlı bir saat portu (sv-mapping.md §7). Yoksa
+/// ebeveyn o adı çocuğa bağlamaz; çocuğun o adlı örnekleyicileri ebeveyne
+/// taşınmaz.
+fn has_auto_port(m: &ModuleFacts, reset: ResetSpec) -> bool {
+    let name = auto_port_name(reset);
+    m.clocks
+        .iter()
+        .zip(feeds_of(m))
+        .any(|(c, fed)| fed.is_none() && c.reset.is_some_and(|r| auto_port_name(r) == name))
+}
+
+/// Çocuğun bir örnekleyicisini ebeveyne çevirir (ADR-0158). Çocuğun saat
+/// portu (ya da kimliği bir saat portunun örtük alanı olan iç saat)
+/// ebeveynin ona bağladığı saattir: ham portla beslenen ebeveyn saati
+/// örnekleyici değildir (zincir, ADR-0152), bağlanmamış port düşer. Öteki
+/// iç saatler örnek adıyla öneklenir; bildirilmemiş alan yolla ayrılır.
+fn translate(
+    parent: &ModuleFacts,
+    feeds: &[Option<usize>],
+    dom: &DomainResult,
+    c: &ChildFact,
+    child: &ModuleFacts,
+    s: &Sampler,
+) -> Option<Sampler> {
+    let source = dom.domains.get(s.key.domain as usize).map(|d| d.source);
+    let port = s.port.or_else(|| match (source, &s.key.path) {
+        (Some(DomainSource::ClockPort(def)), None) => {
+            child.clocks.iter().position(|cl| cl.def == def)
+        }
+        _ => None,
+    });
+    if let Some(i) = port {
+        let name = child.clocks[i].port.name.text.as_str();
+        let (_, span, bound) = c.bindings.iter().find(|(p, _, _)| *p == name)?;
+        return match bound {
+            Bound::Port(k) => {
+                let clock = &parent.clocks[*k];
+                if feeds[*k].is_some() {
+                    return None;
+                }
+                let mut out = port_sampler(clock, *k, s.reset);
+                out.reset_label = out.reset_label.filter(|_| clock.reset == Some(s.reset));
+                Some(out)
+            }
+            Bound::InstClock(name, domain) => Some(Sampler {
+                name: name.clone(),
+                span: *span,
+                key: ClockKey {
+                    domain: *domain,
+                    path: None,
+                },
+                reset: s.reset,
+                reset_label: None,
+                port: None,
+                route: vec![(c.name.to_string(), c.module.clone())],
+            }),
+        };
+    }
+    let path = match (source, &s.key.path) {
+        (Some(DomainSource::Decl(_)), None) => None,
+        (_, None) => Some(c.name.to_string()),
+        (_, Some(p)) => Some(format!("{}.{p}", c.name)),
+    };
+    let mut route = vec![(c.name.to_string(), c.module.clone())];
+    route.extend(s.route.iter().cloned());
+    Some(Sampler {
+        name: format!("{}.{}", c.name, s.name),
+        span: c.span,
+        key: ClockKey {
+            domain: s.key.domain,
+            path,
+        },
+        reset: s.reset,
+        reset_label: None,
+        port: None,
+        route,
+    })
+}
+
+/// Bütün modüllerin [`reset_samplers`] sonucu, her modül bir kez ve
+/// çocuklarından sonra (ADR-0158). Örnekleme döngüsünde (sürücü E1006
+/// verir) döngüyü kapatan çocuğun özeti yoktur.
+fn unit_samplers(facts: &UnitFacts, dom: &DomainResult) -> Vec<ModuleSamplers> {
+    let n = facts.modules.len();
+    let mut done: Vec<Option<ModuleSamplers>> = (0..n).map(|_| None).collect();
+    let mut entered = vec![false; n];
+    for root in 0..n {
+        // Özyinelemesiz derinlik öncelikli sıra: (modül, çocukları açıldı mı).
+        let mut stack = vec![(root, false)];
+        while let Some((m, opened)) = stack.pop() {
+            if opened {
+                done[m] = Some(reset_samplers(facts, dom, m, &done));
+                continue;
+            }
+            if entered[m] {
+                continue;
+            }
+            entered[m] = true;
+            stack.push((m, true));
+            for c in &facts.modules[m].children {
+                if let Some(&ci) = facts.by_def.get(&c.child) {
+                    if !entered[ci] {
+                        stack.push((ci, false));
+                    }
+                }
+            }
+        }
+    }
+    done.into_iter().map(Option::unwrap_or_default).collect()
 }
 
 /// `domain D { reset = ... }` alanı: `(etkin reset, alan span'i)`;
