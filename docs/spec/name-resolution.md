@@ -357,6 +357,27 @@ tanımsız addır. Değer deseni `x == P` gibi tiplenir: literal ve sabitin
 değeri sınananın aralığına sığmalı (E2010), enum tipli sabit sayısal
 sınananda E2003.
 
+### 5.2 Kontrat Türünün Okuyabildiği Adlar (ADR-0011)
+
+Kontrat ifadesindeki her ad, çözüldüğü tanımın türüne göre kontrat
+türünün kapsamında olmalıdır; değilse **E1001** ("'x' cannot be
+referenced in a 'ensures' contract"):
+
+| Kontrat | Okuyabildiği adlar |
+|---|---|
+| `requires`, `ensures` | port; sinyal olmayan her ad (const, enum varyantı, generic parametre, fn, yerleşik, döngü değişkeni, desen adı) |
+| `invariant` | `requires`/`ensures`'inkiler ve register |
+| `cover`, `assert`, `assume` | her ad (`wire`, `let`, örnek dahil) |
+
+`wire`, modül `let`'i ve örnek yalnız `cover`/`assert`/`assume`'da
+okunur. `prev(x)` (ADR-0040) bu kuralı değiştirmez: `x`'in adları
+kontratın türüne göre denetlenir (`invariant: prev(r) == r`, r register,
+geçerli; `ensures: prev(r) == r` E1001).
+
+Gerekçe: `requires`/`ensures` modülün arayüzü üzerine bir sözdür (üst
+modül onları portlardan görür, ADR-0097); `invariant` modülün iç
+durumunu da söyler.
+
 ---
 
 ## 6. Gölgeleme (Shadowing)

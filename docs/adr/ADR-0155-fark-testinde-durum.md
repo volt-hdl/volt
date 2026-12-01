@@ -1,6 +1,6 @@
 # ADR-0155: Fark Testinde Durum — Register, `prev()` ve `prev()`'li Değişmez Üretilir; Model Vektör Dizisi Üzerinde Çevrim Çevrim Koşar
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-01
 > İlgili: ADR-0108 (model derleyiciden bağımsız kalır; harness'ın çevrim düzeni, karşılaştırma anı ve yeni biçimler bu ADR'de), ADR-0144 (kapsam raporunun durum satırları ve beklenen ret ölçütünün durum tablosu bu ADR'de), ADR-0040 (`prev()`; §5'in ilk döngüsü model için tanımsız), ADR-0064 (`--emit=sva`'da `$past`'in reset içindeki örneği; ölçüm), ADR-0141 (`prev()`'in genişliği ve işareti; aşamanın v0.1.3'te yeniden bulduğu hata, #413), ADR-0151 (E2021; durum tablosunun reset satırları, #209)
 > Issue: #458 (aşama 2; yeniden bulunan #413, ret tablosunda #209)
 > Tarih: 2026-12-01
