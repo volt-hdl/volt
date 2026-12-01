@@ -322,11 +322,20 @@ Kurallar:
 - Tek alanlı modülün çıktısı iki stilde aynıdır (yalnız `# Style:` satırı).
 - Desteklenmeyen nitelik biçimi ya da alan frekansıyla çelişki **E0017**
   (her zaman, `volt check` dâhil); hata varsa kısıt dosyası yazılmaz.
+- Bir niteliğin ya da bir `sync()` senkronizörünün aşamalarının
+  `<ad>_reg*` deseni modülün başka bir flop'unun hücresini de seçiyorsa
+  (register, struct alanı, üretilen senkronizör ya da reset zinciri
+  register'ı, yerleşik primitif örneği; ör. `slow` ve `slow_reg`) **E0017**:
+  kısıt o flop'a da uygulanırdı. Adı ötekini `_reg` olmadan uzatan register
+  (`slower`) seçilmez (ADR-0154).
 - Yollar JSON `artifacts` listesine RTL ve SVA'dan sonra girer; saat
   portlu modül yoksa `Note: no module with a clock port in the unit;
   --emit=sdc produced nothing`, çıkış 0.
 - Register hücre adları Vivado / Design Compiler geleneğiyle
-  `get_cells {ad_reg*}`; Quartus kullanıcısı deseni uyarlar.
+  `get_cells {ad_reg*}`; Quartus kullanıcısı deseni uyarlar. `ad` üretilen
+  SV'deki sinyalin adıdır: struct register alan başına bir desen alır,
+  `get_cells {p_a_reg* p_b_reg*}` (iç içe alan `p_i_x_reg*`; sv-mapping §3,
+  ADR-0154).
 
 ### İnsan Çıktısı — Başarı
 
