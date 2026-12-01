@@ -9,6 +9,40 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
+- **Davranış değişikliği.** Bir örneğin saat çıkışı (`extern` PLL'in
+  `p.c0`'ı) PLL'i örnekleyen modülün `.sdc` ve `.xdc` dosyalarında bir saat
+  olarak tanınır (#514; sessiz yanlış düzeltmesi, ADR-0100; ADR-0157).
+  0.1.9 bu saati ebeveynin kısıt modelinde hiç bilmiyordu: çıkışın
+  bildirilmiş alanının frekansı olsa da (`out c0 : clock @Core`, `domain
+  Core { frequency = 100.mhz }`) o saatle çalışan her köprü yorumda `? ->
+  ?` ve `set_false_path` alıyordu, `AsyncFifo`'nun `set_bus_skew`'i
+  kayboluyordu, tanı yoktu. Kaynağı bir saat tamponunun çıkışında (`out o
+  : clock @i`) olan köprü de `? -> cclk` ve `set_false_path` alıyordu.
+  Şimdi köprüler çocuğun kendi dosyasındaki sınırları alır (`set_max_delay
+  -datapath_only <periyot>`, gray işaretçilerde `set_bus_skew`; `.sdc`'de
+  `-ignore_clock_latency`) ve yorumlar iki saati adlandırır; saat
+  tamponunun çıkışı girişinin saatidir. PLL saati ebeveynin dosyasında yine
+  `create_clock` almaz (pin üstünde saat #494 ile, v0.2.0); `volt build
+  --emit=sdc,xdc` bunu frekanslı alanda `W0022` ile söyler (`instance clock
+  'p.c0' gets no create_clock in the constraint files of 'Top'`). Kaynağı
+  `let` olan `sync()` bu saati `-from [get_clocks ...]` ile adlandıramaz:
+  `set_false_path` kalır, nedenini bir yorum satırı söyler. Üretilen SV
+  değişmez. Bir saat tamponunun çıkışına (ya da bir saat portunun alanında
+  bildirilmiş bir örnek saatine) bağlanan çocuğun `@timing(clk >= F)` /
+  `@timing(clk = F)` gereksinimi artık o portun frekansıyla denetlenir,
+  çocuk doğrudan o porta bağlanmış gibi: tutmuyorsa `volt check` de
+  `E0017` verir (0.1.9 bu denetimi atlıyordu; depoda böyle bir girdi yok).
+  Kimi etkiler: frekanslı alanlı bir PLL saatini bir çocuğa bağlayan ve
+  ebeveynin kısıt dosyalarını kullanan tasarımlar. Depoda `tests/ui/pass/168` (bir `W0022`, yorumlar),
+  `tests/ui/fail/371` (yorumlar), `tests/ui/fail/384` (bir `W0022`) ve
+  `examples/sample_link` değişti; örneğin `Core` (100 MHz) ve `Io` (25
+  MHz) alanları frekanslarını aldı (önce #514 yüzünden frekanssızdı),
+  `ClockedTop`'un köprüleri `Fabric`'inkilerle aynı. Ne yapmalı: `W0022`
+  alan ebeveynde o saatin register'larını zamanlamak için kendi kısıt
+  dosyanıza pine bir `create_clock` yazın (`pll/core_clk`) ya da saat
+  portuna bağlandığı çocuğun dosyalarını kullanın. #514 için ebeveynin
+  dosyasına elle eklenen köprü satırları (`set_max_delay`,
+  `set_bus_skew`) artık gereksizdir.
 - **Davranış değişikliği.** Bir `sync()` kaynağını yakalayan saat,
   otomatik reset portunu örnekleyen saatlerden sayılır (#531; sessiz
   yanlış düzeltmesi, ADR-0100; ADR-0156). Başka alandan gelen bir port

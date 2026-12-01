@@ -1047,3 +1047,229 @@ fn no_name_is_suggested_when_reg_is_in_a_generated_prefix() {
     assert!(h[0].contains("rename 'reg_clk' or 'rst_sync'"), "{h:?}");
     assert!(!h[0].contains("for example"), "{h:?}");
 }
+
+// ═══ Örnek saat çıkışı (#514, ADR-0157) ═══════════════════════════
+
+/// Frekanslı alanlı PLL çıkışı (Core 100 MHz) ve saat tamponu çıkışı
+/// (`@i`: girişinin alanı, Osc) çocuk saat portlarına bağlı.
+const PLL_AND_BUFFER: &str = "domain Osc  { clock = posedge, reset = none, frequency = 50.mhz }
+domain Core { clock = posedge, reset = none, frequency = 100.mhz }
+domain Io   { clock = posedge, reset = none }
+extern module Pll {
+    in  refclk : clock @Osc
+    out c0     : clock @Core
+    out c1     : clock @Io
+}
+extern module Bufg {
+    in  i : clock
+    out o : clock @i
+}
+module Child {
+    in  clk  : clock @Core
+    in  oclk : clock @Osc
+    out q    : bool @Osc
+    reg n : u8 = 0
+    reg hit : bool = false
+    on clk {
+        n <= n + 1
+        hit <= n == 255
+    }
+    q = sync(hit, oclk)
+}
+module Slow {
+    in  clk : clock @Io
+    in  d   : bool @Io
+    out q   : bool @Io
+    reg r : bool = false
+    on clk { r <= d }
+    q = r
+}
+module Top {
+    in  osc : clock @Osc
+    out q   : bool @Osc
+    out q2  : bool @Io
+    let p = Pll { refclk: osc }
+    let b = Bufg { i: osc }
+    let c = Child { clk: p.c0, oclk: b.o }
+    let s = Slow { clk: p.c1, d: false }
+    let c2 = Child { clk: p.c0, oclk: osc }
+    q = c.q
+    q2 = s.q
+}
+";
+
+#[test]
+fn instance_clock_output_enters_the_model_without_a_create_clock() {
+    let r = collect(PLL_AND_BUFFER);
+    assert!(r.diagnostics.is_empty(), "{:?}", codes(&r.diagnostics));
+    let top = r.modules.iter().find(|m| m.module == "Top").unwrap();
+    let names: Vec<&str> = top.clocks.iter().map(|c| c.port.as_str()).collect();
+    // b.o is osc (the buffer's output is in the domain of its input); p.c0
+    // is listed once although two children are bound to it.
+    assert_eq!(names, ["osc", "p.c0", "p.c1"]);
+    let c0 = &top.clocks[1];
+    assert_eq!(c0.domain, "Core");
+    assert_eq!(c0.freq_hz, Some(100_000_000));
+    assert_eq!(c0.period_ps(), Some(10_000));
+    assert!(c0.domain_span.is_some());
+    let inst = c0.instance.as_ref().unwrap();
+    assert_eq!(
+        (
+            inst.pin.as_str(),
+            inst.local.as_str(),
+            inst.module.as_str(),
+            inst.child.as_str()
+        ),
+        ("p/c0", "p.c0", "Top", "Child")
+    );
+    assert!(!c0.creates_clock());
+    assert!(top.clocks[0].creates_clock());
+    assert_eq!(top.clocks[2].freq_hz, None);
+    assert!(!top.clocks[2].creates_clock());
+    let defined: Vec<&str> = top.defined_clocks().map(|c| c.port.as_str()).collect();
+    assert_eq!(defined, ["osc"]);
+    // Three domains, one clock with a create_clock: no async group.
+    assert_eq!(top.groups.len(), 3);
+    assert!(top.async_groups().is_empty());
+    // The bridges name the clocks; the buffer's output is osc.
+    let names: Vec<(&str, Option<&str>, Option<&str>)> = top
+        .bridges
+        .iter()
+        .map(|b| {
+            (
+                b.name.as_str(),
+                b.from_clock.as_deref(),
+                b.to_clock.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("c/sync_hit", Some("p.c0"), Some("osc")),
+            ("c2/sync_hit", Some("p.c0"), Some("osc")),
+        ]
+    );
+}
+
+#[test]
+fn instance_clock_with_a_frequency_gets_one_w0022_and_one_without_none() {
+    let r = collect(PLL_AND_BUFFER);
+    let w = r.missing_frequency_warnings();
+    let msgs: Vec<&str> = w.iter().map(|d| d.message.as_str()).collect();
+    // Io has no frequency: its W0022 is the child's clock port (Slow.clk),
+    // not p.c1. p.c0 is named once, at the binding found earliest.
+    assert_eq!(
+        msgs,
+        [
+            "domain 'Io' has no frequency; no create_clock emitted for 'clk'",
+            "instance clock 'p.c0' gets no create_clock in the constraint files of 'Top'",
+        ]
+    );
+    let d = &w[1];
+    assert_eq!(d.code.as_str(), "W0022");
+    assert!(d
+        .help
+        .as_deref()
+        .unwrap()
+        .contains("add a create_clock on pin 'p/c0'"));
+    assert!(d
+        .help
+        .as_deref()
+        .unwrap()
+        .contains("the constraint files of 'Child'"));
+    let p = d.primary_span().unwrap();
+    let src = PLL_AND_BUFFER;
+    assert_eq!(&src[p.span.start as usize..p.span.end as usize], "p.c0");
+    assert!(PLL_AND_BUFFER[..p.span.start as usize].ends_with("let c = Child { clk: "));
+}
+
+#[test]
+fn clock_groups_keep_to_the_clocks_with_a_create_clock() {
+    let src = "domain Osc  { clock = posedge, reset = none, frequency = 50.mhz }
+domain Aux  { clock = posedge, reset = none, frequency = 25.mhz }
+domain Core { clock = posedge, reset = none, frequency = 100.mhz }
+extern module Pll {
+    in  refclk : clock @Osc
+    out c0     : clock @Core
+}
+module Child {
+    in  clk : clock @Core
+    in  d   : bool @Core
+    out q   : bool @Core
+    reg r : bool = false
+    on clk { r <= d }
+    q = r
+}
+module Top {
+    in  osc : clock @Osc
+    in  aux : clock @Aux
+    in  a   : bool @Aux
+    out y   : bool @Aux
+    out q   : bool @Core
+    reg r : bool = false
+    on aux { r <= a }
+    y = r
+    let p = Pll { refclk: osc }
+    let c = Child { clk: p.c0, d: false }
+    q = c.q
+}
+";
+    let r = collect(src);
+    let top = r.modules.iter().find(|m| m.module == "Top").unwrap();
+    assert_eq!(top.groups.len(), 3);
+    assert_eq!(
+        top.async_groups(),
+        vec![vec!["osc".to_string()], vec!["aux".to_string()]]
+    );
+}
+
+/// Saat tamponunun çıkışı girişinin saatidir (ADR-0157 Karar 1): çocuğun
+/// `@timing(clk >= F)` gereksinimi, çocuk doğrudan o porta bağlanmış gibi
+/// üst saate karşı denetlenir (ADR-0054). 50 MHz < 80 MHz: E0017; 100 MHz
+/// gereksinimi karşılar.
+#[test]
+fn child_timing_requirement_through_a_clock_buffer_is_checked_against_the_input_clock() {
+    let src = |mhz: u32| {
+        format!(
+            "domain Osc {{ clock = posedge, reset = none, frequency = {mhz}.mhz }}
+extern module Bufg {{
+    in  i : clock
+    out o : clock @i
+}}
+@timing(clk >= 80.mhz)
+module Child {{
+    in  clk : clock
+    in  d   : bool @clk
+    out q   : bool @clk
+    reg r : bool = false
+    on clk {{ r <= d }}
+    q = r
+}}
+module Top {{
+    in  osc : clock @Osc
+    in  d   : bool @Osc
+    out q   : bool @Osc
+    let b = Bufg {{ i: osc }}
+    let c = Child {{ clk: b.o, d: d }}
+    q = c.q
+}}
+"
+        )
+    };
+    let slow = collect(&src(50));
+    assert_eq!(codes(&slow.diagnostics), ["E0017"]);
+    assert!(
+        slow.diagnostics[0]
+            .message
+            .contains("requires 'clk' >= 80000000 Hz, but its domain 'Osc' runs at 50000000 Hz"),
+        "{}",
+        slow.diagnostics[0].message
+    );
+    let fast = collect(&src(100));
+    assert!(
+        fast.diagnostics.is_empty(),
+        "{:?}",
+        codes(&fast.diagnostics)
+    );
+}

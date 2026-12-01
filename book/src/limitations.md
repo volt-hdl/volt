@@ -40,7 +40,6 @@ workaround of each.
 - [#214](https://github.com/volt-hdl/volt/issues/214): a `const` that does not fit its type is accepted; compile time and the hardware see different values.
 - [#490](https://github.com/volt-hdl/volt/issues/490): an unsigned constant expression whose value goes below zero (`K - 4` with `const K : u8 = 3`) is written as the 32-bit -1 in a shift amount, which SystemVerilog reads as 2^32 - 1, while the type checker reads 511; on a value wider than 511 bits the shift then gives another result (measured with `volt test`).
 - [#500](https://github.com/volt-hdl/volt/issues/500): an index or part-select start written as a bit or range select of a constant (`b[K[2:0]]`, `c[K[7:4] +: 2]`) is not bounds-checked, and out of range it reads 0 (measured with `volt test`), where the same index written as a literal is `E2006`.
-- [#514](https://github.com/volt-hdl/volt/issues/514): when the declared domain of an `extern` PLL's clock output has a frequency (`out c0 : clock @Core` with `domain Core { frequency = 100.mhz }`), the constraint files of the module that instantiates the PLL have no `create_clock` for that clock, and every bridge clocked by it there gets `set_false_path` (an `AsyncFifo` also loses its `set_bus_skew`), with no diagnostic. The constraint files of the child whose clock ports the PLL drives are right; use those, or leave the frequency out (`W0022` then names the clock).
 - [#527](https://github.com/volt-hdl/volt/issues/527) (suspected): the cell patterns of a built-in primitive's registers (`fifo_wgray_reg*` of an `AsyncFifo` instance `fifo`) and of a reset synchronizer (`rst_sync_clk_stage0_reg*`) are not checked against the module's registers, and the pattern of a register is not checked against instance names: a register named `fifo_wgray_regx`, or an instance named `slow_reg_u` next to a constrained register `slow` (`get_cells {slow_reg*}`), would get the other constraint too, without `E0017`. This was found by reading the patterns, not measured in a timing tool. Do not start a register name with such a generated name, and do not start an instance name with `<register>_reg` (`slow_u`, not `slow_reg_u`).
 - [#217](https://github.com/volt-hdl/volt/issues/217): `E5010` is missed when values of different delays meet in a `comb` block.
 - [#231](https://github.com/volt-hdl/volt/issues/231): `@false_path` and `@multicycle` are written to the SDC file without a check, and the timing tool then leaves the path untimed; `volt explain E6003` and `E6004` say that Volt proves them ([#345](https://github.com/volt-hdl/volt/issues/345)).
@@ -511,8 +510,16 @@ help of `E3001` says. When an output is a known clock, declare a domain for it
 (`out c0 : clock @Fast` with a `domain Fast` item) and use that domain,
 also on a port that passes the clock out (`out cout : clock @Fast`). The
 same domain on two clocks says that they are the same clock, and Volt
-takes your word for it. The constraint files have no `create_clock` or
-`create_generated_clock` for these clocks: declare them in your own
+takes your word for it. The constraint files of the module that
+instantiates the PLL have no `create_clock` or `create_generated_clock`
+for these clocks: Volt writes `create_clock` on ports, not on the pin of
+an instance. When the domain of an output has a `frequency`, the bridges
+clocked by it there get its period (`set_max_delay -datapath_only`,
+`set_bus_skew`, as in the child's own files), and `W0022` names the
+output (`instance clock 'p.c0' gets no create_clock ...`): the registers
+it clocks are not timed in that module's files. Time them with the files
+of the child whose clock port the output drives, where it is a port with
+a `create_clock`, or declare the clock on the pin (`pll/c0`) in your own
 constraints. Related and generated clocks are tracked in
 [issue #494](https://github.com/volt-hdl/volt/issues/494).
 

@@ -1144,7 +1144,9 @@ module VgaTiming { /* ... */ }
             "Kısıt dosyası istendi (--emit=sdc ya da xdc), ama bu saatin alanı 'frequency' bildirmiyor; create_clock satırı eksik.",
             "create_clock bir periyot ister. Onsuz zamanlama aracı o alandaki her yolu kısıtsız sayar: sentez hiçbir ihlal raporlamaz çünkü hiçbir şeyi denetlemez, tasarım her rapor yeşilken kartta düşer. Volt alanı @Ad anotasyonundan biliyor; eksik olan yalnız sayı. Uyarı alan başına (ya da anotasyonsuz saat portu başına) bir kez ve yalnız gerçekten kısıt dosyası üretilirken verilir — SDC istemeyen bir tasarımdan frekans istenmez.
 
-Frekansı alanda bildirin ki alanı paylaşan her modül aynı biçimde kısıtlansın; modül üstünde @timing(clk = F) de boşluğu doldurur ama yalnız o modülde yaşar.",
+Frekansı alanda bildirin ki alanı paylaşan her modül aynı biçimde kısıtlansın; modül üstünde @timing(clk = F) de boşluğu doldurur ama yalnız o modülde yaşar.
+
+Aynı kod, alanının frekansı olan bir örnek saat çıkışını (bir PLL'in 'p.c0'ı) da adlandırır: örneği bildiren modülün kısıt dosyalarında create_clock almaz, çünkü Volt create_clock'u portlara yazar, bir örneğin pinine yazmaz. Onunla çalışan köprüler orada yine periyodunu alır; sürdüğü register'ları, saat portuna bağlandığı çocuğun dosyaları ya da pine sizin yazdığınız bir saat zamanlar.",
             "domain PixDomain {\n    clock = posedge,\n    reset = sync active_high,\n}                        // ⚠ W0022 --emit=sdc ile: pix_clk için periyot yok",
             "domain PixDomain {\n    clock = posedge,\n    reset = sync active_high,\n    frequency = 25_175.khz,   // ✓ create_clock -period 39.722\n}",
         )

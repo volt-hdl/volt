@@ -162,8 +162,8 @@ const HAND: &[(&str, Hand, &str)] = &[
     ("cdc.extern-domain-merge | tests/ui/pass/168_extern_pll_clock_domains.volt | Pll: @Fast -> @Osc", Hand::Expect(&["E3001"]), "K1/K8a: c0 is declared @Osc now, the input clock's domain; Sink's dst_clk is bound to an @Osc clock, so s.q is @Osc and y is @Fast: E3001 (K6)"),
     (
         "cdc.extern-domain-merge | examples/sample_link/clocked_top.volt | ClkWiz: @Core -> @Board",
-        Hand::Safe(&[]),
-        "K8/K8a: core_clk is declared @Board now, the input clock's domain, so Fabric's Core maps to Board at the instance; no port of Fabric but core_clk carries Core, and its Board -> Core crossings are sync()s checked inside Fabric (K9); two declared domains of a child bound to one parent domain is not E3014 (one symbolic domain, two clocks): no unsynchronized crossing, no code",
+        Hand::Expect(&["E0017"]),
+        "K8/K8a: core_clk is declared @Board now, the input clock's domain, so Fabric's Core maps to Board at the instance; no port of Fabric but core_clk carries Core, and its Board -> Core crossings are sync()s checked inside Fabric (K9); two declared domains of a child bound to one parent domain is not E3014 (one symbolic domain, two clocks): no CDC code. ADR-0150: pll.core_clk in Board is the clock osc (50 MHz), and ADR-0157 maps it so in ClockedTop; ADR-0054 checks a child's @timing against the parent's clock, and Scaler's @timing(clk >= 80.mhz) is not met by 50 MHz: E0017 (cli-contract.md, @timing row), as with clk bound to osc itself",
     ),
     // ── the source of the removed sync() is a constant (#373 fixture) ──
     ("cdc.drop-sync | tests/ui/pass/162_sync_struct_value_sources.volt | sync(c, sclk)", Hand::Safe(&[]), "domain-inference.md, Timeless: c is bound to the constant K, and a constant belongs to no clock domain and fits every domain (`q6 = c` crosses nothing)"),
