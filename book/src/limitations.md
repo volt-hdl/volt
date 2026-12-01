@@ -40,8 +40,7 @@ workaround of each.
 - [#214](https://github.com/volt-hdl/volt/issues/214): a `const` that does not fit its type is accepted; compile time and the hardware see different values.
 - [#490](https://github.com/volt-hdl/volt/issues/490): an unsigned constant expression whose value goes below zero (`K - 4` with `const K : u8 = 3`) is written as the 32-bit -1 in a shift amount, which SystemVerilog reads as 2^32 - 1, while the type checker reads 511; on a value wider than 511 bits the shift then gives another result (measured with `volt test`).
 - [#500](https://github.com/volt-hdl/volt/issues/500): an index or part-select start written as a bit or range select of a constant (`b[K[2:0]]`, `c[K[7:4] +: 2]`) is not bounds-checked, and out of range it reads 0 (measured with `volt test`), where the same index written as a literal is `E2006`.
-- [#372](https://github.com/volt-hdl/volt/issues/372): when the source of a `sync()` is an instance output or is reached through more than 8 `let`s, the constraint files leave the path into the synchronizer untimed (`set_false_path`).
-- [#421](https://github.com/volt-hdl/volt/issues/421): a signal annotated with a clock port name (`@a_clk`) loses its source clock in the constraint files, and a `sync()` of such a port gets no capture register.
+- [#514](https://github.com/volt-hdl/volt/issues/514): when the declared domain of an `extern` PLL's clock output has a frequency (`out c0 : clock @Core` with `domain Core { frequency = 100.mhz }`), the constraint files of the module that instantiates the PLL have no `create_clock` for that clock, and every bridge clocked by it there gets `set_false_path` (an `AsyncFifo` also loses its `set_bus_skew`), with no diagnostic. The constraint files of the child whose clock ports the PLL drives are right; use those, or leave the frequency out (`W0022` then names the clock).
 - [#217](https://github.com/volt-hdl/volt/issues/217): `E5010` is missed when values of different delays meet in a `comb` block.
 - [#219](https://github.com/volt-hdl/volt/issues/219): a timing constraint on a register `slow` also applies to a register named `slow_reg…`.
 - [#231](https://github.com/volt-hdl/volt/issues/231): `@false_path` and `@multicycle` are written to the SDC file without a check, and the timing tool then leaves the path untimed; `volt explain E6003` and `E6004` say that Volt proves them ([#345](https://github.com/volt-hdl/volt/issues/345)).
@@ -125,19 +124,6 @@ a type** (`in x : uint<N>`) is rejected with `E2021` ("this is a generic
 parameter (runtime value)"), also in a file loaded with `use`. Instantiate
 the module once, for example `Fir<8> { ... }`. Tracked in
 [issue #172](https://github.com/volt-hdl/volt/issues/172).
-
-**A `sync()` can lose its source clock in the constraint files.** When
-the source of a `sync()` is an instance output (`let so = s.o`), is
-reached through more than 8 `let`s, or is a signal annotated with a
-clock port name (`in d : bool @a_clk`) instead of a domain name, the XDC
-file writes `set_false_path` instead of
-`set_max_delay -datapath_only`, so the path into the synchronizer is not
-timed; with `@a_clk` a port source also gets no capture register.
-Annotate signals with the domain name (`@A`), and look for a `?` in the
-`# sync` comments of the constraint files (`# sync 'sync_so': ? -> sclk`):
-for each one, add the `set_max_delay -datapath_only` line yourself.
-Tracked in [issue #372](https://github.com/volt-hdl/volt/issues/372) and
-[issue #421](https://github.com/volt-hdl/volt/issues/421).
 
 **A `Trit` in a form the generator does not recognize (suspected).** The
 SystemVerilog generator decides whether a value is a `Trit` from the form

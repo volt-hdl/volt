@@ -30,14 +30,14 @@
 // follows osc, io_clk is osc / 2, locked after four osc edges); volt test
 // and volt verify read it through @source.
 //
-// Core and Io carry no frequency on purpose. With `frequency = 100.mhz`
-// on Core, ClockedTop's constraint files get no create_clock for the
-// PLL outputs and no diagnostic, and the AsyncFifo's gray-pointer bound
-// (set_max_delay -datapath_only and set_bus_skew in Fabric's own files)
-// becomes a set_false_path (no issue number yet: the pull request that
-// added this example describes it). Without
-// the frequency the compiler says so with W0022. When that is fixed, give
-// Core 100 MHz and Io 25 MHz.
+// Core and Io carry no frequency on purpose (#514). With
+// `frequency = 100.mhz` on Core, ClockedTop's constraint files get no
+// create_clock for the PLL outputs and no diagnostic, and every bridge
+// clocked by them (the AsyncFifo's gray pointers, the sync() of done_r)
+// becomes a set_false_path there, without the set_max_delay -datapath_only
+// and set_bus_skew that Fabric's own files have. Without the frequency the
+// compiler says so with W0022. When #514 is fixed, give Core 100 MHz and
+// Io 25 MHz.
 
 package sample_link::clocked_top;
 

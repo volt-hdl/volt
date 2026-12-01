@@ -334,6 +334,10 @@ fn every_generated_cell_pattern_names_a_register_in_the_generated_sv() {
         ui("pass/86_rdc_raw_reset_sync_domains.volt"),
         // #373: struct değerli sync() kaynakları (tipsiz let/reg dâhil).
         ui("pass/162_sync_struct_value_sources.volt"),
+        // #421: `@saat_portu` açıklamalı port kaynağının yakalama
+        // register'ı (`sync_d_src`) ve kaynak saati alan çıkarımından
+        // okunan köprüler (ADR-0153).
+        ui("pass/172_sync_source_clock_forms.volt"),
         root().join("examples/vga/vga_top.volt"),
         root().join("examples/hybrid_accel/hybrid_top.volt"),
     ];

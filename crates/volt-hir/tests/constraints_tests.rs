@@ -24,7 +24,7 @@ fn parse_clean(src: &str) -> volt_ast::SourceFile {
 fn collect(src: &str) -> ConstraintResult {
     let ast = parse_clean(src);
     let a = analyze(&ast);
-    collect_constraints(&ast, &a.resolve, &a.typeck)
+    collect_constraints(&ast, &a.resolve, &a.typeck, &a.domain)
 }
 
 fn codes(diags: &[Diagnostic]) -> Vec<&str> {

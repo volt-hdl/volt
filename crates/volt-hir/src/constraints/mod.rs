@@ -12,10 +12,12 @@
 //!   üretilmedi. Yalnız kısıt dosyası İSTENDİĞİNDE (`--emit=sdc,xdc`)
 //!   raporlanır: SDC istemeyen bir tasarımcıya frekans dayatılmaz.
 //!
-//! Model çözümleme sonucuna bağlı değildir: portlar, register'lar,
-//! wire/let'ler ve örnekler modül gövdesinden ada göre toplanır; alt
-//! modül örnekleri `örnek/` öneki ile düzleştirilir (Vivado / DC
-//! hiyerarşik hücre adı biçimi).
+//! Portlar, register'lar, wire/let'ler ve örnekler modül gövdesinden ada
+//! göre toplanır; alt modül örnekleri `örnek/` öneki ile düzleştirilir
+//! (Vivado / DC hiyerarşik hücre adı biçimi). Saat portunun alanı ve
+//! `sync()` kaynağının saati alan çıkarımından okunur (`DomainResult`,
+//! ADR-0153): kaynağın alanı → modülün o alandaki ilk saat portu. Kural
+//! tek yerdedir (ADR-0137); kısıt modeli onu yeniden hesaplamaz.
 
 mod parse;
 mod walk;
@@ -26,6 +28,7 @@ use volt_ast::{ClockEdge, SourceFile};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::Span;
 
+use crate::domain::DomainResult;
 use crate::resolve::ResolveResult;
 use crate::typeck::TypeckResult;
 
@@ -277,15 +280,17 @@ fn missing_frequency(c: &ClockConstraint, module: &str) -> Diagnostic {
 
 /// Birimdeki her saatli modül için kısıt modeli kurar; E0017 tanıları
 /// `diagnostics`'te döner.
-/// `tyck`: tasarıma yazılmayan `match` kolları (`dead_arms`; onlardaki
-/// yazma register'ın saatini belirlemez) ve portların saat/reset sınıfı
-/// (`port_class`, takma ad dahil, #234).
+/// `tyck`: portların saat/reset sınıfı (`port_class`, takma ad dahil,
+/// #234). `dom`: saat portlarının ve `sync()` kaynaklarının alanı
+/// (ADR-0153; tasarıma yazılmayan `match` kolu bir register'ın alanını
+/// orada da belirlemez).
 pub fn collect_constraints(
     ast: &SourceFile,
     res: &ResolveResult,
     tyck: &TypeckResult,
+    dom: &DomainResult,
 ) -> ConstraintResult {
-    walk::collect(ast, res, tyck)
+    walk::collect(ast, res, tyck, dom)
 }
 
 /// Yalnız tanılar (sürücü `check`, LSP ve `analyze` için kısayol).
@@ -293,6 +298,7 @@ pub fn check_constraints(
     ast: &SourceFile,
     res: &ResolveResult,
     tyck: &TypeckResult,
+    dom: &DomainResult,
 ) -> Vec<Diagnostic> {
-    collect_constraints(ast, res, tyck).diagnostics
+    collect_constraints(ast, res, tyck, dom).diagnostics
 }

@@ -38,6 +38,7 @@ use std::collections::HashMap;
 use volt_ast::builtin::{BuiltinPrim, PortKind};
 use volt_ast::{Block, ClockEdge, Idx, MatchStmt};
 
+use crate::sync_capture::{domain_key, sync_capture_clock, DomainKey};
 use crate::{clock_ports_of, is_sync_call, path_single, ClockPort, DomainInfo, Emitter};
 
 /// Saat portunun alanı, kaynaktan (ADR-0098 eki 2): açıklamasız port
@@ -51,23 +52,9 @@ pub(crate) fn port_domain(
     module: &ModuleDecl,
     port: &Port,
 ) -> Option<DomainInfo> {
-    let mut cur = port;
-    let mut seen: Vec<&str> = Vec::new();
-    loop {
-        let Some(ann) = &cur.domain else {
-            return Some(DomainInfo::SPEC_DEFAULT);
-        };
-        if let Some(info) = domains.get(&ann.text) {
-            return Some(info.clone());
-        }
-        if seen.contains(&ann.text.as_str()) {
-            return None;
-        }
-        seen.push(&ann.text);
-        cur = module
-            .ports
-            .iter()
-            .find(|p| p.name.text == ann.text && is_clock_type(ast, p))?;
+    match domain_key(ast, domains, module, port)? {
+        DomainKey::Implicit(_) => Some(DomainInfo::SPEC_DEFAULT),
+        DomainKey::Decl(name) => domains.get(name).cloned(),
     }
 }
 
@@ -169,10 +156,11 @@ impl Emitter<'_> {
         }
     }
 
-    /// `sync(src, clk)`: hedef aşamalar `clk`'de; kaynak `@Alan`
-    /// açıklamalı bir portsa ve aynı açıklamalı ilk saat hedef değilse
-    /// kaynak önce o saatte yakalanır (`try_emit_sync_bridge` ile aynı
-    /// kural). Köprü kurulamayan biçimler üretimde E0003 alır.
+    /// `sync(src, clk)`: hedef aşamalar `clk`'de; kaynak açıklamalı bir
+    /// portsa ve alanının ilk saati hedef değilse kaynak önce o saatte
+    /// yakalanır (`try_emit_sync_bridge` ile aynı kural,
+    /// `sync_capture_clock`). Köprü kurulamayan biçimler üretimde E0003
+    /// alır.
     fn audit_sync(&mut self, m: &ModuleDecl, clocks: &[ClockPort], call: Idx<Expr>) {
         let ast = self.ast;
         let ExprKind::Call { args, .. } = &ast.exprs[call].kind else {
@@ -190,13 +178,7 @@ impl Emitter<'_> {
         };
         let what = lstr!(en: "a sync() destination"; tr: "bir sync() hedefi");
         self.audit_edge(dst, ast.exprs[*clk_arg].span, what);
-        let capture = m
-            .ports
-            .iter()
-            .find(|p| p.name.text == src)
-            .and_then(|p| p.domain.as_ref())
-            .and_then(|d| clocks.iter().find(|c| c.domain.as_deref() == Some(&d.text)))
-            .filter(|c| c.name != dst.name);
+        let capture = sync_capture_clock(ast, &self.domains, m, clocks, src, &dst.name);
         if let Some(cap) = capture {
             let what = lstr!(en: "a sync() source capture"; tr: "bir sync() kaynak yakalaması");
             self.audit_edge(cap, ast.exprs[*src_arg].span, what);

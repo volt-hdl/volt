@@ -138,7 +138,7 @@ pub fn run_semantic_stages(
 
     // ── Zamanlama kısıtları (ADR-0054): E0017 her zaman; W0022 yalnız
     // `--emit=sdc,xdc`'de ──
-    let constraints = crate::collect_constraints(ast, resolve, &typeck);
+    let constraints = crate::collect_constraints(ast, resolve, &typeck, &domain);
     out.extend(constraints.diagnostics.iter().cloned());
 
     stages.typeck = Some(typeck);

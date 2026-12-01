@@ -9,15 +9,16 @@ use std::collections::{HashMap, HashSet};
 use volt_ast::builtin::BuiltinPrim;
 use volt_ast::struct_signals::StructTypes;
 use volt_ast::{
-    Attribute, Block, BlockStmt, ClockEdge, DomainValue, ElseBranch, ExprKind, Idx, InstanceDecl,
-    ItemKind, MatchArmBody, ModuleDecl, Port, PortDir, ResetSync, SourceFile, Stmt, StmtKind,
+    Attribute, ClockEdge, DomainValue, ExprKind, Idx, InstanceDecl, ItemKind, ModuleDecl, Port,
+    PortDir, ResetSync, SourceFile, Stmt, StmtKind,
 };
 use volt_diagnostics::{lstr, Diagnostic, LabeledSpan, NoteKind};
 use volt_span::{FileId, Span};
 
+use crate::domain::{DomainId, DomainResult, DomainSource};
 use crate::port_class::DefTypes;
-use crate::resolve::ResolveResult;
-use crate::typeck::{DeadArms, TypeckResult};
+use crate::resolve::{DefId, ResolveResult};
+use crate::typeck::TypeckResult;
 
 use super::parse::{
     parse_false_path, parse_multicycle, parse_timing, unsupported, PathKind, TimingForm,
@@ -59,49 +60,40 @@ struct DomainDecl {
 }
 
 /// Bir modülün ad tabloları — gövdeden toplanır; portun saat olup
-/// olmadığı tip denetiminden (`DefTypes`, takma ad dahil, #234).
+/// olmadığı tip denetiminden (`DefTypes`, takma ad dahil, #234), saat
+/// portlarının alanı alan çıkarımından (ADR-0153).
 struct Scope<'a> {
-    ast: &'a SourceFile,
-    /// Tasarıma yazılmayan `match` kolları (tip denetiminden): onlardaki
-    /// yazma ve okuma saat izlemesine girmez.
-    dead: &'a DeadArms,
     module: &'a ModuleDecl,
-    /// port adı → (yön, saat mi, `@Domain`)
-    ports: HashMap<&'a str, (PortDir, bool, Option<&'a str>)>,
+    /// port adı → (yön, saat mi)
+    ports: HashMap<&'a str, (PortDir, bool)>,
     regs: HashSet<&'a str>,
     nets: HashSet<&'a str>,
-    /// `let ad = ifade` — kaynak saati ifadedeki sinyallerden izlenir.
-    let_exprs: HashMap<&'a str, Idx<volt_ast::Expr>>,
-    /// register → onu süren `on` bloğunun saat portu
-    reg_clock: HashMap<&'a str, &'a str>,
+    /// Saat portları kaynak sırasıyla ve çıkarılan alanları.
+    clock_domains: Vec<(&'a str, Option<DomainId>)>,
 }
 
 impl<'a> Scope<'a> {
     fn new(c: &Collector<'a>, module: &'a ModuleDecl) -> Self {
-        let (ast, dead) = (c.ast, c.dead);
         let mut scope = Scope {
-            ast,
-            dead,
             module,
             ports: HashMap::new(),
             regs: HashSet::new(),
             nets: HashSet::new(),
-            let_exprs: HashMap::new(),
-            reg_clock: HashMap::new(),
+            clock_domains: Vec::new(),
         };
         for p in &module.ports {
             let is_clock = c.classes.is_clock_port(c.res, p);
-            scope.ports.insert(
-                p.name.text.as_str(),
-                (
-                    p.direction,
-                    is_clock,
-                    p.domain.as_ref().map(|d| d.text.as_str()),
-                ),
-            );
+            scope
+                .ports
+                .insert(p.name.text.as_str(), (p.direction, is_clock));
+            if is_clock {
+                scope
+                    .clock_domains
+                    .push((p.name.text.as_str(), c.port_domain(p)));
+            }
         }
         for &stmt in &module.body {
-            match &ast.stmts[stmt].kind {
+            match &c.ast.stmts[stmt].kind {
                 StmtKind::Reg(r) => {
                     scope.regs.insert(r.name.text.as_str());
                 }
@@ -110,19 +102,10 @@ impl<'a> Scope<'a> {
                 }
                 StmtKind::Let(l) => {
                     scope.nets.insert(l.name.text.as_str());
-                    scope.let_exprs.insert(l.name.text.as_str(), l.value);
-                }
-                StmtKind::On(on) => {
-                    if let volt_ast::OnTrigger::Clock(clk) = &on.trigger {
-                        let mut targets = Vec::new();
-                        collect_nonblocking_targets(ast, dead, on.body, &mut targets);
-                        for t in targets {
-                            scope.reg_clock.entry(t).or_insert(clk.text.as_str());
-                        }
-                    }
                 }
                 // Ad bildirmeyen ya da zamanlama ucu olmayan deyimler.
-                StmtKind::Instance(_)
+                StmtKind::On(_)
+                | StmtKind::Instance(_)
                 | StmtKind::Comb(_)
                 | StmtKind::Assign(_)
                 | StmtKind::For(_)
@@ -145,147 +128,26 @@ impl<'a> Scope<'a> {
         self.ports.get(name).is_some_and(|e| e.1)
     }
 
-    /// `@Domain` anotasyonlu bir sinyalin alanının saat portu.
-    fn clock_of_domain(&self, domain: &str) -> Option<&'a str> {
-        self.clock_ports()
-            .find(|p| p.domain.as_ref().is_some_and(|d| d.text == domain))
-            .map(|p| p.name.text.as_str())
-    }
-
-    /// Bir sinyalin sürücü saati: port ise alanının saati, register ise
-    /// `on` bloğunun saati, `let` ise ifadesindeki ilk saatli sinyalin
-    /// saati (sığ izleme, derinlik sınırlı).
-    fn driver_clock(&self, name: &str) -> Option<&'a str> {
-        self.driver_clock_depth(name, 0)
-    }
-
-    fn driver_clock_depth(&self, name: &str, depth: usize) -> Option<&'a str> {
-        if let Some((_, _, Some(domain))) = self.ports.get(name) {
-            return self.clock_of_domain(domain);
-        }
-        if let Some(clk) = self.reg_clock.get(name) {
-            return Some(clk);
-        }
-        if depth >= 8 {
+    /// Bir alanın saati: modülün o alandaki ilk saat portu (kaynak
+    /// sırası). Alan bir saat portunun değilse (sabit, saatsiz değer,
+    /// örnek saat çıkışının alanı) `None`.
+    fn clock_of(&self, dom: Option<DomainId>) -> Option<&'a str> {
+        let id @ DomainId::Explicit(_) = dom? else {
             return None;
-        }
-        let expr = *self.let_exprs.get(name)?;
-        let mut names = Vec::new();
-        collect_path_names(self.ast, self.dead, expr, &mut names);
-        names
-            .into_iter()
-            .find_map(|n| self.driver_clock_depth(n, depth + 1))
-    }
-}
-
-/// İfadedeki tek segmentli yol adları (sığ: alt ifadeler dâhil, çağrı
-/// adları hariç).
-fn collect_path_names<'a>(
-    ast: &'a SourceFile,
-    dead: &DeadArms,
-    e: Idx<volt_ast::Expr>,
-    out: &mut Vec<&'a str>,
-) {
-    match &ast.exprs[e].kind {
-        ExprKind::Path(p) if p.segments.len() == 1 => out.push(p.segments[0].text.as_str()),
-        ExprKind::Binary { lhs, rhs, .. } => {
-            collect_path_names(ast, dead, *lhs, out);
-            collect_path_names(ast, dead, *rhs, out);
-        }
-        ExprKind::Unary { operand, .. } => collect_path_names(ast, dead, *operand, out),
-        ExprKind::Index { base, index } => {
-            collect_path_names(ast, dead, *base, out);
-            collect_path_names(ast, dead, *index, out);
-        }
-        ExprKind::Range { base, .. }
-        | ExprKind::PartSelect { base, .. }
-        | ExprKind::Field { base, .. } => collect_path_names(ast, dead, *base, out),
-        ExprKind::Cast { expr, .. } => collect_path_names(ast, dead, *expr, out),
-        ExprKind::Call { args, .. } => {
-            for a in args {
-                collect_path_names(ast, dead, *a, out);
-            }
-        }
-        ExprKind::If {
-            cond,
-            then_expr,
-            else_expr,
-        } => {
-            collect_path_names(ast, dead, *cond, out);
-            collect_path_names(ast, dead, *then_expr, out);
-            collect_path_names(ast, dead, *else_expr, out);
-        }
-        // Sınanan, muhafızlar ve kollar (ADR-0083); tasarıma yazılmayan
-        // kol donanımda yoktur.
-        ExprKind::Match { scrutinee, arms } => {
-            collect_path_names(ast, dead, *scrutinee, out);
-            for arm in dead.live(arms) {
-                if let Some(g) = arm.guard {
-                    collect_path_names(ast, dead, g, out);
-                }
-                if let MatchArmBody::Expr(b) = arm.body {
-                    collect_path_names(ast, dead, b, out);
-                }
-            }
-        }
-        // Yapraklar ve çok segmentli yollar (enum varyantı, sabit yolu).
-        ExprKind::Path(_)
-        | ExprKind::IntLit { .. }
-        | ExprKind::BoolLit(_)
-        | ExprKind::StringLit(_)
-        | ExprKind::Todo { .. }
-        | ExprKind::Error => {}
-        // Toplu değerlerin öğelerine inilmez (mevcut davranış).
-        ExprKind::StructLit { .. }
-        | ExprKind::ArrayLit(_)
-        | ExprKind::TupleLit(_)
-        | ExprKind::Concat(_) => {}
-    }
-}
-
-/// `on` bloğu içindeki (`if`/`match` dâhil) `x <= ...` hedef adları.
-fn collect_nonblocking_targets<'a>(
-    ast: &'a SourceFile,
-    dead: &DeadArms,
-    block: Idx<Block>,
-    out: &mut Vec<&'a str>,
-) {
-    for stmt in &ast.blocks[block].stmts {
-        match stmt {
-            BlockStmt::NonBlockAssign { lhs, .. } => out.push(lhs.base.text.as_str()),
-            BlockStmt::If(i) => collect_if_targets(ast, dead, i, out),
-            BlockStmt::Match(m) => {
-                for arm in dead.live(&m.arms) {
-                    if let MatchArmBody::Block(b) = &arm.body {
-                        collect_nonblocking_targets(ast, dead, *b, out);
-                    }
-                }
-            }
-            BlockStmt::For(f) => collect_nonblocking_targets(ast, dead, f.body, out),
-            // `=` ataması ve let register yazmaz.
-            BlockStmt::BlockAssign { .. } | BlockStmt::Let(_) | BlockStmt::Error => {}
-        }
-    }
-}
-
-fn collect_if_targets<'a>(
-    ast: &'a SourceFile,
-    dead: &DeadArms,
-    i: &'a volt_ast::IfStmt,
-    out: &mut Vec<&'a str>,
-) {
-    collect_nonblocking_targets(ast, dead, i.then_block, out);
-    match &i.else_branch {
-        Some(ElseBranch::Block(b)) => collect_nonblocking_targets(ast, dead, *b, out),
-        Some(ElseBranch::If(e)) => collect_if_targets(ast, dead, e, out),
-        None => {}
+        };
+        self.clock_domains
+            .iter()
+            .find(|(_, d)| *d == Some(id))
+            .map(|(name, _)| *name)
     }
 }
 
 struct Collector<'a> {
     ast: &'a SourceFile,
     res: &'a ResolveResult,
-    dead: &'a DeadArms,
+    /// Alan çıkarımının sonucu: saat portlarının ve `sync()` kaynaklarının
+    /// alanı (ADR-0153).
+    dom: &'a DomainResult,
     /// Portların saat/reset sınıfı (tip denetiminden).
     classes: DefTypes<'a>,
     /// Sinyallerin struct tipi: sv-emit'in yaprak sinyalleriyle aynı
@@ -301,11 +163,12 @@ pub(super) fn collect(
     ast: &SourceFile,
     res: &ResolveResult,
     tyck: &TypeckResult,
+    dom: &DomainResult,
 ) -> ConstraintResult {
     let mut c = Collector {
         ast,
         res,
-        dead: &tyck.dead_arms,
+        dom,
         classes: DefTypes::of(tyck),
         types: StructTypes::new(ast),
         domains: HashMap::new(),
@@ -334,6 +197,32 @@ pub(super) fn collect(
 }
 
 impl<'a> Collector<'a> {
+    /// Tanımın çıkarılan alanı (kısıt değişkenleri izlenerek).
+    fn def_domain(&self, def: Option<DefId>) -> Option<DomainId> {
+        self.dom.resolved_signal(def?)
+    }
+
+    /// Portun çıkarılan alanı (bildirim adının tanımından).
+    fn port_domain(&self, p: &Port) -> Option<DomainId> {
+        self.def_domain(self.res.decl_spans.get(&p.name.span).copied())
+    }
+
+    /// Saat portunun alanının adı ve bildirimi, alan çıkarımından (K1, K2,
+    /// ADR-0150): `@c0` başka bir saat portuysa onun alanı (ek bulgu E1);
+    /// açıklamasız saat kendi örtük alanında, alanın adı portun adı.
+    /// Alanı çıkarılamayan saat (E3002) de kendi adıyla, bildirimsiz.
+    fn clock_domain(&self, p: &Port) -> (String, Option<&DomainDecl>) {
+        let Some(DomainId::Explicit(id)) = self.port_domain(p) else {
+            return (p.name.text.clone(), None);
+        };
+        let info = &self.dom.domains[id as usize];
+        let decl = match info.source {
+            DomainSource::Decl(_) => self.domains.get(info.name.as_str()),
+            DomainSource::ClockPort(_) | DomainSource::InstanceClock(_) => None,
+        };
+        (info.name.clone(), decl)
+    }
+
     fn push(&mut self, d: Diagnostic) {
         let key = d
             .primary_span()
@@ -394,17 +283,10 @@ impl<'a> Collector<'a> {
         let mut clocks: Vec<ClockConstraint> = scope
             .clock_ports()
             .map(|p| {
-                let domain = p
-                    .domain
-                    .as_ref()
-                    .map_or(p.name.text.as_str(), |d| d.text.as_str());
-                let decl = p
-                    .domain
-                    .as_ref()
-                    .and_then(|d| self.domains.get(d.text.as_str()));
+                let (domain, decl) = self.clock_domain(p);
                 ClockConstraint {
                     port: p.name.text.clone(),
-                    domain: domain.to_string(),
+                    domain,
                     edge: ClockEdge::Posedge,
                     freq_hz: decl.and_then(|d| d.freq_hz),
                     freq_source: decl.and_then(|d| d.freq_hz.map(|_| FreqSource::Domain)),
@@ -972,7 +854,13 @@ impl<'a> Collector<'a> {
         if !scope.is_clock_port(dst_clk) {
             return None;
         }
-        let src_clk = scope.driver_clock(src).filter(|c| *c != dst_clk);
+        // Kaynağın saati alan çıkarımından (ADR-0153): kaynağın alanının
+        // modüldeki ilk saat portu. sv-emit'in yakalama kuralı aynı saati
+        // seçer (`sync_capture_clock`).
+        let src_def = self.res.resolutions.get(&args[0]).copied();
+        let src_clk = scope
+            .clock_of(self.def_domain(src_def))
+            .filter(|c| *c != dst_clk);
         // SV adı: struct yaprağında `p_a` (üyelik denetimi özgün adla).
         let sv = leaf.map_or_else(|| src.to_string(), |l| format!("{src}_{l}"));
         let base = format!("{}sync_{sv}", ctx.prefix);
