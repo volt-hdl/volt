@@ -31,7 +31,7 @@ the cut operand of `+`, `-` and `*`
 ([#266](https://github.com/volt-hdl/volt/issues/266)) are under
 [Language](#language) below.
 
-**Wrong results without a diagnostic.** These open bugs of Volt 0.1.9
+**Wrong results without a diagnostic.** These open bugs of Volt 0.1.10
 compile without an error and give a result other than the one the source
 says. "Suspected" marks a bug that was found by reading the code and has
 not been reproduced by running it yet. The paragraphs below give the
@@ -57,7 +57,7 @@ workaround of each.
 - [#484](https://github.com/volt-hdl/volt/issues/484): a generic `const S : W` whose type is an alias of `Trit` (`type W = Trit`) is still typed as an integer literal, the bug that 0.1.7 fixed for `const S : Trit`: `(-S * x) as i12` gives +2 where a `Trit` signal gives -2, and `x[S]` compiles without `E2003` (measured with `volt test`).
 - [#467](https://github.com/volt-hdl/volt/issues/467) (suspected): the SystemVerilog generator recognizes a `Trit` by the form of the expression; a `Trit` product or `-t` in a form it does not recognize would get the width of a two-bit integer in an untyped `let`. No such form is known.
 
-**Errors, false warnings and failures.** These open bugs of Volt 0.1.9
+**Errors, false warnings and failures.** These open bugs of Volt 0.1.10
 do not give a wrong result: Volt stops with an error or warns where
 nothing is wrong, or a step fails. The paragraphs below describe more
 bugs of this kind, each with its workaround.
@@ -88,6 +88,7 @@ bugs of this kind, each with its workaround.
 - [#516](https://github.com/volt-hdl/volt/issues/516): a generic `@mmio` module (`@mmio(...) pub module Pwm<const W : u32>`) gets its AXI4-Lite register block in the SystemVerilog, but `--emit=c,rust,regmap` writes nothing and says that the unit has no `@mmio` module, with exit code 0; keep the generic logic in a generic module and put `@mmio` on a module without generic parameters that instantiates it, as `examples/pwm/` does.
 - [#517](https://github.com/volt-hdl/volt/issues/517): a `[bool; 1]` port or signal (also a generic `[bool; CH]` with `CH = 1`) is declared without a range (`output logic q`) and selected as `q[0 +: 1]`, so `volt check` and `volt build` pass and Verilator stops `volt test` ("Illegal bit or array select"); declare one bit as `bool`, or use two or more elements.
 - [#518](https://github.com/volt-hdl/volt/issues/518): in a test block, an index into a DUT array output (`assert_true(dut.led[2])` with `out led : [bool; 4]`) gets `E8505` ("'assert_true' expects 1 argument(s), got 2"); read the whole output as one number, element i in bit i: `assert_eq(dut.led, 4)`.
+- [#534](https://github.com/volt-hdl/volt/issues/534): in a module with automatic resets in two clock domains, the `sync()` fix that `E3001` and `E3012` suggest adds a capture register on the source's clock (`sync_a_src`); when that clock drives no other flip-flop, the capture register and the synchronizer stages share the automatic reset, and the fixed module gets `W3010` (synchronous resets) or `E3003` (asynchronous resets); declare the reset as a raw input port, `in ext_rst : reset(sync, active_high)` (`reset(async, active_high)` in asynchronous domains): each clock then gets its own release chain.
 
 **A struct `let` whose flattened field name equals another name.** A
 struct `let` in a block becomes one signal per field in the generated
@@ -515,11 +516,12 @@ instantiates the PLL have no `create_clock` or `create_generated_clock`
 for these clocks: Volt writes `create_clock` on ports, not on the pin of
 an instance. When the domain of an output has a `frequency`, the bridges
 clocked by it there get its period (`set_max_delay -datapath_only`,
-`set_bus_skew`, as in the child's own files), and `W0022` names the
-output (`instance clock 'p.c0' gets no create_clock ...`): the registers
+`set_bus_skew`, as in the child's own files), and when the constraint
+files are written (`--emit=sdc,xdc`), `W0022` names the output
+(`instance clock 'p.c0' gets no create_clock ...`): the registers
 it clocks are not timed in that module's files. Time them with the files
 of the child whose clock port the output drives, where it is a port with
-a `create_clock`, or declare the clock on the pin (`pll/c0`) in your own
+a `create_clock`, or declare the clock on the pin (`p/c0`) in your own
 constraints. Related and generated clocks are tracked in
 [issue #494](https://github.com/volt-hdl/volt/issues/494).
 
