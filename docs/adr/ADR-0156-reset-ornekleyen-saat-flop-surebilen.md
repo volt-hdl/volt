@@ -1,6 +1,6 @@
 # ADR-0156: Reset Örnekleyen Saat Flop Sürebilen Saattir — `sync()`'in Yakalama Saati Sayılır, Açıklama, Atama ve Kenarsız Saat Sayılmaz; Kenarsız Saate Ham Reset Zinciri E3016
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-01
 > İlgili: ADR-0065 (R5/R5' bu ADR'nin saydığı saatlerle çalışır; §2'nin bırakma zinciri kenarsız saatte E3016), ADR-0150 (Karar 3'ün "giriş saat portu kullanılıyorsa flop sürebilir" cümlesi "flop sürebilen kullanım" diye okunur: onayda ADR-0150'nin statüsü bu cümle için ADR-0156'yı adlandırır), ADR-0153 (yakalama saati alan çıkarımında hesaplanır; reset paylaşımı onu `DomainResult::sync_capture_clocks`'tan okur), ADR-0152 (C2 son güvencesi iki alanlı paylaşımı volt-hir'e bırakır; çocuk konumundaki yakalama saati artık volt-hir'de yakalanır), ADR-0098 (E3016'ya yeni kullanım: kenarsız saatte ham reset zinciri), ADR-0137 (kural volt-hir'de tek fonksiyonda; sv-emit kopyası ve çağıranları değişmez)
 > Issue: #531, #512, #521
 > Tarih: 2026-12-01
