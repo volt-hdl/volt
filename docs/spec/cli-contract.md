@@ -295,6 +295,7 @@ Kurallar:
 | Kaynak | Üretilen satır (`targeted`) |
 |---|---|
 | `domain D { frequency = 100.mhz }` + `in clk : clock @D` | `create_clock -name clk -period 10.000 [get_ports clk]` |
+| bir çocuğun saat portuna bağlı örnek saat çıkışı `p.c0` (alanı `D`, frekanslı) | `create_clock` YOK; yorum `# p.c0: domain 'D', <Hz> Hz -- instance clock output p/c0, no create_clock here (W0022)`; periyodu `p.c0` ile çalışan köprülerin `T_kaynak`'ıdır |
 | iki+ farklı alan | `set_clock_groups` YOK; açıklayıcı yorum (`clock-groups` stilinde `set_clock_groups -asynchronous -group [get_clocks {a}] -group [get_clocks {b}]`) |
 | `sync()` / `sync3()`, `HandshakeSync` req/ack, `PulseSync` toggle | `.sdc`: `set_false_path -from ... -to [get_cells {<ilk aşama>_reg*}]`; `.xdc`: `set_max_delay -datapath_only <T_kaynak> -from ... -to ...` |
 | `AsyncFifo` gray işaretçiler | `.sdc`: `set_max_delay -ignore_clock_latency <T_kaynak>`; `.xdc`: `set_max_delay -datapath_only <T_kaynak>` + `set_bus_skew <T_kaynak>` |
@@ -317,6 +318,20 @@ Kurallar:
   için hedef saat); kaynak saatin frekansı yoksa `set_false_path` yazılır
   ve bir yorum satırı nedenini söyler; kaynak saat yoksa (alansız giriş
   portu) `set_false_path` doğru kısıttır.
+- Bir örneğin saat çıkışı (`p.c0`, domain-inference.md K8c) bir çocuğun
+  saat portuna bağlıysa alanı alan çıkarımından okunur. Alan modülün bir
+  saat portunun alanıysa (saat tamponu, `out o : clock @i`) saat o
+  porttur. Değilse ebeveynin kısıt dosyasında `create_clock` almaz (pin
+  üstünde saat yazılmaz); alanın frekansı varsa o saatle çalışan köprülerin
+  `T_kaynak`'ıdır ve **W0022** saati adıyla söyler (ilk bağlaması başına
+  bir kez, yalnız `--emit=sdc,xdc` istendiğinde): ebeveynin dosyasında o
+  saatin register'ları zamanlanmaz; onları saat portuna bağlandığı çocuğun
+  dosyası ya da kullanıcının pine yazdığı saat zamanlar. Kaynağı
+  `-from [get_clocks ...]` gerektiren köprü (`let` kaynaklı `sync()`) o
+  saati adlandıramaz: `set_false_path` ve nedenini söyleyen bir yorum
+  satırı. Örnek saati `set_clock_groups`'a girmez. Frekanssız alanda yeni
+  uyarı yoktur: bağlandığı çocuk saat portunun alanının W0022'si söyler
+  (ADR-0157).
 - Otomatik reset portu (`rst`/`rst_n`) hiçbir kısıt almaz; zincir çıkışından
   register temizleme pinlerine giden yollar hiçbir stilde kapatılmaz.
 - Tek alanlı modülün çıktısı iki stilde aynıdır (yalnız `# Style:` satırı).

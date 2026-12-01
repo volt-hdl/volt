@@ -1,6 +1,6 @@
 # ADR-0157: Örnek Saat Çıkışı Ebeveynin Kısıt Dosyasında — Köprüler Periyodunu Alır, `create_clock` Yazılamayan Saat W0022 ile Adlandırılır
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-01
 > İlgili: ADR-0054 (kısıt modeli; saat listesine örnek saat çıkışları girer, `create_clock` almadan), ADR-0065 (§4.2'nin `T_src`'si örnek saatinde alanın periyodudur), ADR-0137 (örnek saatinin alanı K8'in sonucundan okunur; kısıt modeli onu yeniden hesaplamaz), ADR-0150 ("Sınırlar"daki "SDC/XDC'de PLL saati yok" satırının köprü yarısı kapanır; `create_clock` yarısı #494'te kalır), ADR-0153 ("Sınırlar"daki "#514 kapanmaz" satırının köprü yarısı kapanır; a16'nın `osc -> ?` yorumu saati adlandırır)
 > Issue: #514
 > Tarih: 2026-12-01
