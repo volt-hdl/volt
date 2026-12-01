@@ -787,6 +787,23 @@ mod tests {
         );
     }
 
+    /// Karşılaştırmanın yuvaları: `prev(e, N)` `ports.len()`'te, gölge
+    /// halkası ayrı bir yuvada (`ports.len() + 1`), ikisi de doğal tipte.
+    #[test]
+    fn the_shadow_has_its_own_slot_in_the_comparison() {
+        let ports = [PortTy::UInt(3), PortTy::Bool];
+        let f = PrevForm {
+            depth: 2,
+            explicit: true,
+            op: BinOp::Eq,
+            rhs: PrevRhs::Shadow,
+        };
+        let (ext, cmp) = f.comparison(&ports, &p(0), PortTy::UInt(3));
+        assert_eq!(ext.len(), 4);
+        assert_eq!(&ext[2..], &[PortTy::UInt(3), PortTy::UInt(3)]);
+        assert_eq!(cmp, Expr::bin(BinOp::Eq, p(2), p(3)));
+    }
+
     /// `bool`'un gölgesi yok; literal yalnız sayısal ve Trit'te.
     #[test]
     fn bool_has_no_shadow_and_no_literal_comparison() {

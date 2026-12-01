@@ -465,6 +465,10 @@ fn accepted_state_forms_are_differences() {
     )
     .unwrap();
     assert_eq!(rows.iter().map(|r| r.cases).sum::<usize>(), ks.len());
+    assert_eq!(
+        rows.iter().map(|r| r.as_expected).sum::<usize>(),
+        ks.len() - 2
+    );
     assert_eq!(rows[cases[ks[0]].row].accepted, 1);
     assert_eq!(rows[cases[ks[1]].row].other.get("E2001"), Some(&1));
     assert_eq!(findings.len(), 2);
@@ -537,4 +541,29 @@ fn the_report_counts_both_tables() {
     empty.findings.clear();
     assert_eq!(empty.diffs(), 0);
     assert!(!empty.ok());
+}
+
+/// #209'un biçimi birkaç yazımla üretilir: port, `p ^ 1`, `p + 1` (tam
+/// sayı), `~p` (`bits<N>`); ilk tanı hepsinde E2021.
+#[test]
+fn the_reset_forms_of_209_vary() {
+    use volt_difftest::ast::{BinOp, Expr, UnOp};
+    let (cases, _) = generate_state(458, 8);
+    let mut seen = std::collections::BTreeSet::new();
+    for c in cases
+        .iter()
+        .filter(|c| STATE_UNDEFINED[c.row].op == StateOp::ResetReadsPort)
+    {
+        seen.insert(match &c.x {
+            Expr::Port(_) => "port",
+            Expr::Bin(BinOp::Xor, ..) => "xor",
+            Expr::Bin(BinOp::Add, ..) => "add",
+            Expr::Un(UnOp::BitNot, _) => "not",
+            other => panic!("{other:?}"),
+        });
+    }
+    assert_eq!(
+        seen.into_iter().collect::<Vec<_>>(),
+        vec!["add", "not", "port", "xor"]
+    );
 }
