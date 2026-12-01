@@ -1,6 +1,6 @@
 # ADR-0154: Kısıt Hedeflerinin Hücre Adları Tek Tablodan — Struct Register Alanlarına Açılır, Başka Bir Flop'u Seçen Desen E0017
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-01
 > İlgili: ADR-0054 ("Sınırlar"daki `<ad>_reg*` geleneği satırını genişletir: `<ad>` üretilen SV'nin sinyal adıdır, struct register alan başına bir desen alır, başka bir flop'u da seçen desen E0017'dir), ADR-0065 (senkronizör aşamalarının `-to` ve `ASYNC_REG` desenleri aynı denetimden geçer), ADR-0077 (Karar 5: struct sinyali alan başına bir SV sinyali; kısıt dosyası aynı adları yazar, ad sv-emit'le ortak fonksiyondan), ADR-0137 (register'dan hücre adına giden kural tek fonksiyonda; sv-emit'in ürettiği flop adlarının kısıt modelindeki kopyası izin listesinde, B2'ye kadar), ADR-0153 (aynı kısıt modeli; `sync()` köprüsü aynı tablodan ad alır), ADR-0136 (sv-emit volt-hir'e bağlı değil; tek kaynak RTL IR'de), ADR-0090 (E1003 aynı adın iki bildirimidir; bu ADR farklı adların desen çakışmasıdır), ADR-0100 (sessiz yanlış düzeltmesi: üretilen SDC/XDC değişir, önce kabul edilen bir girdi E0017 alabilir; yeni kod ve yazım yok, v0.1.9), ADR-0117 (gerçek hata derlemi: `219_constraint_prefix_capture.volt`, `511_struct_register_timing.volt`), ADR-0125 (tanı ne oldu, neden, ne yapılmalı; önerilen ad sınanır), ADR-0099 (öneri uygulanınca tanı gider)
 > Issue: #219, #511
 > Tarih: 2026-12-01

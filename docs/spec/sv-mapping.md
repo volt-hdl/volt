@@ -118,6 +118,12 @@ logic [7:0] count;
 **Kural:** Başlangıç değeri bildirimde değil, reset bloğunda
 üretilir (bkz. §4).
 
+**Kural:** Struct tipli register alan başına bir SV sinyalidir:
+`reg p : P` → `p_a`, `p_b`; iç içe alan `p_i_x`, dizi alanı paketlenmiş
+tek sinyal `p_arr` (ADR-0077 Karar 5; ad `<register>_<alan yolu>`, yol `_`
+ile). Kısıt dosyaları register'ı bu adlarla seçer (cli-contract,
+`get_cells {p_a_reg* p_b_reg*}`; ADR-0154).
+
 **Kural:** Başlangıç değeri (reset değeri) her tipte bir çalışma
 zamanı değeri okumaz (ADR-0151; struct için ADR-0077 Karar 4). Tanım
 yapısaldır: ifadedeki her ad, ad çözümlemesindeki türüne göre
