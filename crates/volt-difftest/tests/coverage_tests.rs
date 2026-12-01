@@ -167,6 +167,7 @@ fn registers_and_the_invariant_are_counted_row_by_row() {
         PortTy::SInt(4),
         PortTy::Bool,
         PortTy::Bits(4),
+        PortTy::UInt(8),
     ];
     let lit = |v| Expr::Lit(v, LitFmt::Dec);
     let e = Expr::bin(BinOp::Add, Expr::Port(0), Expr::Port(1));
@@ -176,7 +177,7 @@ fn registers_and_the_invariant_are_counted_row_by_row() {
             slot: 1,
             ty: PortTy::UInt(8),
             owner: 0,
-            reset: Expr::Lit(3, LitFmt::Hex),
+            reset: Expr::Lit(0, LitFmt::Hex),
             update: Update::Set(Expr::bin(BinOp::Add, Expr::Port(1), Expr::Port(0))),
         },
         Reg {
@@ -200,6 +201,13 @@ fn registers_and_the_invariant_are_counted_row_by_row() {
             reset: Expr::cast(Expr::WideLit(0, LitFmt::Bin), PortTy::Bits(4)),
             update: Update::Set(Expr::Port(2)),
         },
+        Reg {
+            slot: 6,
+            ty: PortTy::UInt(8),
+            owner: 0,
+            reset: lit(7),
+            update: Update::Set(Expr::Port(0)),
+        },
     ]);
     c.set_prev(
         PrevForm {
@@ -213,12 +221,13 @@ fn registers_and_the_invariant_are_counted_row_by_row() {
     let mut cov = Coverage::default();
     cov.add_case(&c, &ports);
     let want = [
-        ("reg : uN/iN", 2),
+        ("reg : uN/iN", 3),
         ("reg : bits<N>", 2),
-        // Literal 3 ve -1, `5 as bits<4>` sıfır değil; `0b0 as bits<4>` sıfır.
-        ("reset value 0", 1),
+        // Literal 0 ve `0b0 as bits<4>` sıfır; literal -1 ve 7, `5 as
+        // bits<4>` sıfır değil (sayılar bilerek eşit değil).
+        ("reset value 0", 2),
         ("reset value not 0", 3),
-        ("r <= e", 2),
+        ("r <= e", 3),
         ("if c { r <= e }", 1),
         ("if c { r <= e } else { r <= f }", 1),
         ("register read", 1),
