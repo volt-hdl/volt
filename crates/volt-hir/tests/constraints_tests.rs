@@ -997,6 +997,28 @@ fn the_suggested_name_is_not_one_already_in_use() {
     );
 }
 
+/// Önerilen ad modülde bir `let`, `wire` ya da örnek adıysa da kullanılmaz
+/// (yalnız register değil; mutasyon kapısı, `Scope::declares`).
+#[test]
+fn the_suggested_name_is_not_a_net_or_an_instance_name() {
+    for taken in [
+        "    let slow_r = d ^ 1",
+        "    wire slow_r : u8\n    slow_r = d ^ 1",
+        "    let slow_r = Counter<8> { clk: clk, enable: true, clear: false }",
+    ] {
+        let r = collect(&one_clock(
+            "",
+            &format!(
+                "    @multicycle(4)\n    reg slow : u8 = 0\n    reg slow_reg : u8 = 0\n{taken}\n    \
+                 on clk {{ slow <= d\n slow_reg <= slow }}\n    q = slow_reg"
+            ),
+        ));
+        let h = e0017_helps(&r);
+        assert_eq!(h.len(), 1, "{taken}: {h:?}");
+        assert!(h[0].contains("for example to 'slow_q'"), "{taken}: {h:?}");
+    }
+}
+
 #[test]
 fn the_suggested_name_does_not_make_a_new_collision() {
     // `slow_reg` de kısıtlı: `slow_r` olsa deseni `slow_r_reg*`, `slow_r_regz`'yi
