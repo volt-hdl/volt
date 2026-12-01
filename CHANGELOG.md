@@ -5,7 +5,7 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
-## [Yayımlanmadı]
+## [0.1.9] - 2026-12-01
 
 ### Behavior changes
 
@@ -93,7 +93,10 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   değişmedi). Ne yapmalı: üretilen SV'yi yeniden üretin. `E4011` ya da bu
   `E3003`'te çocuğa ham bir reset portu verip ebeveynin ham reset'ini ona
   bağlayın (`in rst : reset(async, active_high)`, `rst: ext_rst`); çocuk
-  reset'i kendi saatlerinin her birinde senkronlar. Help bu yolu gösterir.
+  reset'i kendi saatlerinin her birinde senkronlar. `E3003`'ün help'i bu
+  yolu gösterir; `E4011`'in help'i (ebeveyne aynı alanda bir saat portu)
+  bir örneğin saatinde çalışan çocuğa uymaz, orada da ham reset portunu
+  kullanın.
 
 ## [0.1.8] - 2026-11-30
 

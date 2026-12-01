@@ -485,7 +485,7 @@ okumaz, yalnız kopyalar.
 | `volt-sv-emit/src/lib.rs:1790` `try_emit_sync_bridge` | SV | `sync` 2, `sync3` 3 aşama (satır 1801); yakalama kopya 2. | arka uç | dağınık |
 | `volt-sv-emit/src/lib.rs:296` `sync_always_ff` | SV | Senkronizörün `always_ff` metni. | arka uç | dağınık |
 | `volt-sv-emit/src/flop_audit.rs:176` `audit_sync`; `:208` `audit_builtin` | SV | Yakalama kopya 3. | arka uç | dağınık |
-| `volt-hir/src/constraints/walk.rs:958` `sync_bridge` | SDC | Aşama 2/3 (satır 970); yakalama `driver_clock` ile (#421). | arka uç | dağınık |
+| `volt-hir/src/constraints/walk.rs:958` `sync_bridge` | SDC | Aşama 2/3 (satır 970); yakalama `driver_clock` ile (#421). **Kapandı (#421, #372, PR #523):** kaynağın saati TD `DomainResult`'tan okunur (ADR-0153); `driver_clock` kaldırıldı. Aşama ve yakalama register'larının adları sv-emit'in kopyasıdır (ADR-0154, `ALLOWED_CELLS`). | arka uç | dağınık |
 | `volt-hir/src/domain/builtin_instance.rs:25` `check_builtin_instance`; `:77` `builtin_clock_domains` | TD | `DomainRole`. | dil | tek |
 | `volt-sv-emit/src/builtin_prim.rs:320` `emit_async_fifo` … `:931` `emit_edge_detect` | SV | Primitiflerin çevrim davranışı yalnız SV şablonunda; TD portların alanını bilir. | belirsiz | tek |
 | `volt-sv-emit/src/builtin_prim.rs:1575` `edge_of`; `:1582` `builtin_always_ff_no_reset`; `:1596` `builtin_always_ff` | SV | `always_ff` metni. | arka uç | dağınık |
@@ -500,7 +500,7 @@ okumaz, yalnız kopyalar.
 | `volt-hir/src/domain/rdc/facts.rs:368` `reset_free_bindings`; `:444` `feeds_of`; `:273` `reset_samplers` | TD | Reset örneklemeyen saat kullanımı; ham reset → saat. Bir reset'i hangi saatlerin örneklediği tek fonksiyonda (#79, #208, ADR-0150, PR #496, `reset_samplers`): alan başına bir üye, örnek çıkışı saatleri dahil; yalnız atanan saat çıkış portu sayılmaz (`ClockFact::drives`). | dil | dağınık |
 | `volt-hir/src/domain/rdc/converge.rs:43` `release_clocks`; `rdc/share.rs:20` `check_shared_ports`, `:47` `check_root_contract` | TD | E3003, W3009, W3010. `check_shared_ports` `reset_samplers`'ın listesini otomatik port adına göre gruplar: aynı alandaki iki saat portu tek saattir (#79, ADR-0150, PR #496; önce yanlış W3010, async reset'te yanlış E3003); R6 (`converge.rs`) ağ saymaya devam eder. | dil | tek |
 | `volt-sv-emit/src/reset_sync.rs:21` `RESET_SYNC_STAGES` (sabit, 2); `:32` `stage_name` | SV, SIM | ADR-0065'te; dil yüzeyinde yazılamaz. | belirsiz | dağınık |
-| `volt-sv-emit/src/reset_sync.rs:37` `is_raw_reset`; `:47` `feeding_raw`; `:87` `reset_free_clock`; `:166` `synchronizer_block` | SV | `port_class` ve RDC kurallarının kopyaları. | arka uç | dağınık |
+| `volt-sv-emit/src/reset_sync.rs:37` `is_raw_reset`; `:47` `feeding_raw`; `:87` `reset_free_clock`; `:166` `synchronizer_block` | SV | `port_class` ve RDC kurallarının kopyaları. **#507 (PR #519, ADR-0152):** `reset_free_clock` kaldırıldı; çocuğun aday saati `samples_reset` ile seçilir (extern'e giden ve hiç kullanılmayan saat elenir), saat kimliği `clock_identity` ile alandır; bağlanan zincir üretimden sonra `child_reset::check` ile denetlenir (E3003). Kural RDC `reset_samplers`'ın kopyası olarak kalır (ADR-0137 izin listesi `ALLOWED_RESET`; tek kaynak C3, #522). | arka uç | dağınık |
 | `volt-sv-emit/src/lib.rs:1041` `chain_consumed`; `instance.rs:404` `parent_synced_reset` | SV | ORTAK `reset_chain`. | arka uç | tek |
 | `volt-hir/src/constraints/walk.rs:1180` `reset_chains`; `:1214` `has_reset`; `:1225` `feeding_raw` | SDC | `feeding_raw` kopya 3. | arka uç | dağınık |
 | `volt-hir/src/constraints/mod.rs:133` `RESET_SYNC_STAGES` (sabit, 2) | SDC | SV sabitinin kopyası. | arka uç | dağınık |
@@ -543,7 +543,7 @@ okumaz, yalnız kopyalar.
 | `volt-hir/src/constraints/parse.rs:90` `parse_frequency` | SDC | `frequency = 100.mhz` yalnız burada okunur; kaynakta yazılır, anlamı yalnız STA'da. | belirsiz | tek |
 | `volt-hir/src/constraints/parse.rs:188` `parse_timing`; `:356` `parse_false_path`; `:381` `parse_multicycle` | SDC | `@multicycle(cycles = N)`; gerekçe yukarıdaki gibi. | belirsiz | tek |
 | `volt-hir/src/constraints/walk.rs:81` `Scope::new` | SDC | Register → ilk `on` saati. | arka uç | dağınık |
-| `volt-hir/src/constraints/walk.rs:150` `clock_of_domain`; `:159` `driver_clock`; `:163` `driver_clock_depth` | SDC | Ayrı sürücü saati izleyicisi (#421). | arka uç | dağınık |
+| `volt-hir/src/constraints/walk.rs:150` `clock_of_domain`; `:159` `driver_clock`; `:163` `driver_clock_depth` | SDC | Ayrı sürücü saati izleyicisi (#421). **Kapandı (#421, #372, PR #523):** üç fonksiyon kaldırıldı; `sync()` kaynağının saati ve saat portunun alanı TD `DomainResult`'tan okunur (ADR-0153). | arka uç | dağınık |
 | `volt-hir/src/constraints/walk.rs:392` `collect_module` | SDC | Saat tipli her port bir `ClockConstraint`; kenar süzgeci yok. | arka uç | dağınık |
 | `volt-sdc-emit/src/render.rs:56` `create_clock`; `:79` `groups_section`; `:152` `async_reg`; `:166` `crossing_rule`; `:208` `resets_section`; `:249` `path_rule` | SDC | `ASYNC_REG`, `set_max_delay`, `set_multicycle_path`. | arka uç | tek |
 
@@ -705,6 +705,10 @@ Aynı ikili ya da saatli bilginin birden çok yerde hesaplandığı yerler.
     varsayılanı).
 32. **Saat portunun alanı (`@clk` zinciri)**, 3 yer: TD `module.rs:55`,
     SV `flop_audit.rs:48`, SDC `walk.rs:150` (zinciri izlemez, #421).
+    **SDC kopyası kapandı (#421, PR #523):** kısıt modeli alanı TD
+    `DomainResult`'tan okur (ADR-0153); SV'nin yakalama saati
+    `sync_capture::sync_capture_clock`'ta zinciri izler (izin listesi
+    `ALLOWED_CAPTURE`, A2b'ye kadar).
 33. **Register → saat**, 2 yer: TD `reg.rs:53`/`:70` (E3011), SDC
     `walk.rs:81` (ilk `on` bloğu kazanır).
 34. **`on` tetiği bir saat portu mu**, 2 yer: TD `reg.rs:195`, SV
