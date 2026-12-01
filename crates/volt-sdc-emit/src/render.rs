@@ -285,11 +285,15 @@ fn endpoints(r: &PathRule) -> String {
     s
 }
 
-/// Uç noktanın Tcl sorgusu.
+/// Uç noktanın Tcl sorgusu. Register'ın her SV sinyali bir desen: struct
+/// register `[get_cells {p_a_reg* p_b_reg*}]` (ADR-0154).
 pub fn target(t: &Target) -> String {
     match t {
         Target::Port(n) => format!("[get_ports {n}]"),
-        Target::Cells(n) => format!("[get_cells {{{n}_reg*}}]"),
+        Target::Cells(names) => {
+            let cells: Vec<String> = names.iter().map(|n| format!("{n}_reg*")).collect();
+            format!("[get_cells {{{}}}]", cells.join(" "))
+        }
         Target::Pin(n) => format!("[get_pins {{{n}}}]"),
         Target::Clock(n) => format!("[get_clocks {n}]"),
     }

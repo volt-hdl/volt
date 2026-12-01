@@ -58,7 +58,9 @@ Göze çarpanlar:
   (`constraints/walk.rs`). SV ve SDC TD'nin `DomainResult`'ını okumaz;
   yalnız LSP ve `trust.rs` okur.
 - **Struct sinyalleri:** bit düzeni tamamen ortak (`struct_layout`,
-  `struct_signals`); yaprak adı kuralı (`i_x`) üç yerde yeniden yazılmış.
+  `struct_signals`). Yaprak sinyal adını (`p_i_x`) SV'nin struct
+  indirgemesi ve kısıt modeli ortak `struct_layout::leaf_signal`'dan alır
+  (ADR-0154); `inline` ve test dilinde iki kopya kalıyor.
 
 ## 1. Genişlik ve işaret
 
@@ -215,7 +217,7 @@ her portunda iki yolun aynı sınıfı verdiğini sınar; bilinen tek fark
 |---|---|---|---|
 | `volt-ast/src/struct_layout.rs:171` `layout`; `:193`; `:222`; `:289`; `:150`; `:162`; `:325`; `:318`; `:56` `Leaf::dotted`; `:61` `Leaf::suffix`; `:99`; `:107` | ORTAK | — | Yapraklar, genişlikler, LSB'ler, ad kuralları. |
 | `volt-ast/src/struct_signals.rs:49` `StructTypes::new`; `:95`; `:127` `module_signals`; `:245` `struct_of_expr` | ORTAK | `struct_layout` | |
-| `volt-sv-emit/src/structs/mod.rs:165` `leaf_name` | SV | **kendi** | `Leaf::suffix`'i yeniden yazar. |
+| `volt-sv-emit/src/structs/mod.rs:172` `leaf_name` | SV | ORTAK `struct_layout::leaf_signal` | ADR-0154'ten beri kısıt modeliyle aynı fonksiyon. |
 | `volt-sv-emit/src/structs/mod.rs:95` `lower`; `:260`; `:448`; `:498`; `:568`; `:616`; `:781`; `structs/value.rs:198`, `:229`, `:397`, `:412`, `:431` | SV | ORTAK `StructTypes`, düzen | |
 | `volt-sv-emit/src/structs/prim.rs:29` `pack_struct_prims` | SV | `struct_layout` + kendi | Veri çıkışlarını kendisi bulur (`prim_data_outs`'un kopyası). |
 | `volt-sv-emit/src/inline/types.rs:205` `struct_field`; `:224` `struct_leaves`; `inline/expand.rs:688`, `:708` | SV | kısmen kendi | Struct'ı adıyla kendisi arar; sonek `path.join("_")`. |
@@ -223,7 +225,8 @@ her portunda iki yolun aynı sınıfı verdiğini sınar; bilinen tek fark
 | `volt-hir/src/typeck/structs.rs:23`, `:172`, `:266`, `:316`; `select.rs:263`; `stmt.rs:295`, `:316`, `:375`, `:458`; `instance.rs:168` | TD | ORTAK `struct_layout` (TD `try_const_eval` ile) | Öteki tüketiciler `const_eval::const_int` kullanır. |
 | `volt-hir/src/sim_struct.rs:40`, `:51`, `:232`; `sim_top.rs:19` | SIM | ORTAK `struct_layout` | |
 | `volt-hir/src/sim_struct.rs:70` `sv_port_name` | SIM | **kendi** | `replace('.', "_")`: sonek kuralının ayrı kopyası. |
-| `volt-hir/src/constraints/walk.rs:934` `struct_leaf_suffixes` | SDC | ORTAK `module_signals` + `suffix` | |
+| `volt-hir/src/constraints/cells.rs` `signal_cells` | SDC | ORTAK `module_signals` + `Leaf::signal` | ADR-0154: register'dan hücre adlarına giden kuralın tek yeri; nitelik uçları ve `sync()` köprüleri çağırır (`struct_leaf_suffixes` kalktı). |
+| `volt-hir/src/constraints/cells.rs` `generated_flop` | SDC | **kendi** | sv-emit'in senkronizör, reset zinciri ve primitif register adlarının kopyası; çağıranları ADR-0137 izin listesinde (`ALLOWED_CELLS`, B2'ye kadar). |
 | `volt-driver/src/sim_struct.rs:86`, `:122` `packed_port`, `:136` `packed_literal`, `:163`; `sim_lower.rs:426`, `:462` | SIM | düzen yaprakları | `packed_port`/`packed_literal` `leaf.lsb` yerine kaydırma ve veya ile paketler. |
 | `volt-lsp/src/hover.rs:150`, `:179`; `completion.rs:217`, `:286` | LSP | ORTAK `struct_layout`; `Ty::Struct` | |
 

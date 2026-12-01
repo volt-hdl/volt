@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use volt_ast::builtin::BuiltinPrim;
-use volt_ast::struct_signals::StructTypes;
+use volt_ast::struct_signals::{ModuleSignals, StructTypes};
 use volt_ast::{
     Attribute, ClockEdge, DomainValue, ExprKind, Idx, InstanceDecl, ItemKind, ModuleDecl, Port,
     PortDir, ResetSync, SourceFile, Stmt, StmtKind,
@@ -20,6 +20,11 @@ use crate::port_class::DefTypes;
 use crate::resolve::{DefId, ResolveResult};
 use crate::typeck::TypeckResult;
 
+use super::cells::generated_flop;
+use super::cells::{
+    signal_cells, CellTable, Generated, Owner, OwnerKind, SignalCell, UseKind, RESET_PREFIX,
+    SYNC_PREFIX,
+};
 use super::parse::{
     parse_false_path, parse_multicycle, parse_timing, unsupported, PathKind, TimingForm,
 };
@@ -68,8 +73,13 @@ struct Scope<'a> {
     ports: HashMap<&'a str, (PortDir, bool)>,
     regs: HashSet<&'a str>,
     nets: HashSet<&'a str>,
+    /// Örnek adları (kullanıcı modülü ve yerleşik primitif).
+    insts: HashSet<&'a str>,
     /// Saat portları kaynak sırasıyla ve çıkarılan alanları.
     clock_domains: Vec<(&'a str, Option<DomainId>)>,
+    /// Struct tipli sinyaller (`StructTypes::module_signals`): hücre adı
+    /// tablosunun girdisi (ADR-0154).
+    signals: ModuleSignals,
 }
 
 impl<'a> Scope<'a> {
@@ -79,7 +89,9 @@ impl<'a> Scope<'a> {
             ports: HashMap::new(),
             regs: HashSet::new(),
             nets: HashSet::new(),
+            insts: HashSet::new(),
             clock_domains: Vec::new(),
+            signals: c.types.module_signals(c.ast, module),
         };
         for p in &module.ports {
             let is_clock = c.classes.is_clock_port(c.res, p);
@@ -103,9 +115,11 @@ impl<'a> Scope<'a> {
                 StmtKind::Let(l) => {
                     scope.nets.insert(l.name.text.as_str());
                 }
+                StmtKind::Instance(i) => {
+                    scope.insts.insert(i.name.text.as_str());
+                }
                 // Ad bildirmeyen ya da zamanlama ucu olmayan deyimler.
                 StmtKind::On(_)
-                | StmtKind::Instance(_)
                 | StmtKind::Comb(_)
                 | StmtKind::Assign(_)
                 | StmtKind::For(_)
@@ -126,6 +140,14 @@ impl<'a> Scope<'a> {
 
     fn is_clock_port(&self, name: &str) -> bool {
         self.ports.get(name).is_some_and(|e| e.1)
+    }
+
+    /// Ad modülde bir port, register, tel, `let` ya da örnek mi.
+    fn declares(&self, name: &str) -> bool {
+        self.ports.contains_key(name)
+            || self.regs.contains(name)
+            || self.nets.contains(name)
+            || self.insts.contains(name)
     }
 
     /// Bir alanın saati: modülün o alandaki ilk saat portu (kaynak
@@ -157,6 +179,9 @@ struct Collector<'a> {
     diags: Vec<Diagnostic>,
     /// Aynı konum için tek E0017 (alt modül birden çok üstten yürünür).
     reported: HashSet<(FileId, u32, u32)>,
+    /// Yürünen modülün hücre adı tablosu (ADR-0154): yalnız modülün kendi
+    /// yürüyüşünde (önek boş) doldurulur.
+    table: CellTable,
 }
 
 pub(super) fn collect(
@@ -174,6 +199,7 @@ pub(super) fn collect(
         domains: HashMap::new(),
         diags: Vec::new(),
         reported: HashSet::new(),
+        table: CellTable::default(),
     };
     c.collect_domains();
     let mut modules = Vec::new();
@@ -305,6 +331,8 @@ impl<'a> Collector<'a> {
             clock_map: None,
             depth: 0,
         };
+        self.table = CellTable::default();
+        self.table_flops(m, &scope);
         self.module_attrs(m, attrs, &scope, &ctx, &mut clocks, &mut paths);
         self.body(
             m,
@@ -316,6 +344,11 @@ impl<'a> Collector<'a> {
             &mut reset_chains,
             &mut Vec::new(),
         );
+        // ADR-0154: başka bir flop'u da seçen desen. Her çakışma ayrı bir
+        // tanıdır (bir niteliğin iki ucu aynı konumu paylaşır).
+        let table = std::mem::take(&mut self.table);
+        self.diags
+            .extend(table.diagnostics(&|name: &str| scope.declares(name)));
 
         if clocks.is_empty() {
             return None;
@@ -344,6 +377,39 @@ impl<'a> Collector<'a> {
             raw_resets,
             reset_chains,
         })
+    }
+
+    /// Modülün register'ları (struct alanlarıyla) ve flop üreten yerleşik
+    /// primitif örnekleri hücre adı tablosuna (ADR-0154). Üretilen
+    /// senkronizör ve reset zinciri register'ları gövde yürüyüşünde eklenir.
+    fn table_flops(&mut self, m: &'a ModuleDecl, scope: &Scope<'a>) {
+        for &stmt in &m.body {
+            match &self.ast.stmts[stmt].kind {
+                StmtKind::Reg(r) => {
+                    let cells = self.signal_cells(scope, &r.name.text);
+                    self.table.reg(&r.name.text, r.name.span, &cells);
+                }
+                StmtKind::Instance(inst) => {
+                    let target = inst.module_path.segments.last().map(|s| s.text.as_str());
+                    if let Some(prim) = target.and_then(BuiltinPrim::from_name) {
+                        self.table.prim(prim, &inst.name.text, inst.name.span);
+                    }
+                }
+                StmtKind::Wire(_)
+                | StmtKind::Let(_)
+                | StmtKind::On(_)
+                | StmtKind::Comb(_)
+                | StmtKind::Assign(_)
+                | StmtKind::For(_)
+                | StmtKind::Expr(_)
+                | StmtKind::Error => {}
+            }
+        }
+    }
+
+    /// Bir modül sinyalinin SV sinyalleri (`cells::signal_cells`, ADR-0154).
+    fn signal_cells(&self, scope: &Scope<'a>, name: &str) -> Vec<SignalCell> {
+        signal_cells(&self.types, &scope.signals, name)
     }
 
     /// Alan bildirimindeki `clock = negedge` kenarı.
@@ -675,6 +741,13 @@ impl<'a> Collector<'a> {
                 return;
             }
         };
+        if ctx.prefix.is_empty() {
+            for (name, target) in [(from, &from_t), (to, &to_t)] {
+                if let (Some(name), Some(Target::Cells(cells))) = (name, target) {
+                    self.table.add_use(UseKind::Attr, span, "", name, cells);
+                }
+            }
+        }
         let where_ = if ctx.prefix.is_empty() {
             String::new()
         } else {
@@ -695,7 +768,8 @@ impl<'a> Collector<'a> {
     }
 
     /// Port → `get_ports` (üst) / `get_pins` (alt modül), register →
-    /// `get_cells`; wire/let uç nokta olamaz.
+    /// `get_cells` (struct register alan başına bir ad, ADR-0154); wire/let
+    /// uç nokta olamaz.
     fn endpoint(
         &self,
         name: &str,
@@ -712,7 +786,13 @@ impl<'a> Collector<'a> {
             });
         }
         if scope.regs.contains(name) {
-            return Ok(Target::Cells(hier));
+            let cells = self.signal_cells(scope, name);
+            return Ok(Target::Cells(
+                cells
+                    .into_iter()
+                    .map(|c| format!("{}{}", ctx.prefix, c.name))
+                    .collect(),
+            ));
         }
         if scope.nets.contains(name) {
             return Err(Box::new(unsupported(
@@ -743,16 +823,37 @@ impl<'a> Collector<'a> {
         chains: &mut Vec<ResetChain>,
         visiting: &mut Vec<&'a str>,
     ) {
-        chains.extend(self.reset_chains(m, scope, ctx));
+        let top = ctx.prefix.is_empty();
+        let own_chains = self.reset_chains(m, scope, ctx);
+        if top {
+            for chain in &own_chains {
+                let Some(clk) = m
+                    .ports
+                    .iter()
+                    .find(|p| Some(&p.name.text) == chain.clock.as_ref())
+                else {
+                    continue;
+                };
+                for stage in &chain.stages {
+                    let owner = Owner {
+                        name: clk.name.text.clone(),
+                        span: clk.name.span,
+                        kind: OwnerKind::Reset,
+                    };
+                    self.table.generated(RESET_PREFIX, stage, owner);
+                }
+            }
+        }
+        chains.extend(own_chains);
         for &stmt_idx in &m.body {
             match &self.ast.stmts[stmt_idx].kind {
                 StmtKind::Assign(a) => {
                     let sliced = !a.lhs.suffixes.is_empty();
-                    bridges.extend(self.sync_bridges(a.rhs, sliced, scope, ctx, clocks));
+                    self.sync_stmt(a.rhs, sliced, scope, ctx, clocks, bridges);
                 }
                 // ADR-0090 §3: `let s = sync(..)` aynı köprüdür.
                 StmtKind::Let(l) => {
-                    bridges.extend(self.sync_bridges(l.value, false, scope, ctx, clocks));
+                    self.sync_stmt(l.value, false, scope, ctx, clocks, bridges);
                 }
                 StmtKind::Instance(inst) => {
                     let target = inst
@@ -784,9 +885,51 @@ impl<'a> Collector<'a> {
         }
     }
 
+    /// `dest = <rhs>` / `let dest = <rhs>`: `sync()` köprüleri. Modülün
+    /// kendi yürüyüşünde köprünün register'ları (aşamalar, yakalama) ve
+    /// aşama desenleri hücre adı tablosuna girer (ADR-0154).
+    #[allow(clippy::too_many_arguments)]
+    fn sync_stmt(
+        &mut self,
+        rhs: Idx<volt_ast::Expr>,
+        sliced: bool,
+        scope: &Scope<'a>,
+        ctx: &Ctx,
+        clocks: &[ClockConstraint],
+        bridges: &mut Vec<Bridge>,
+    ) {
+        let made = self.sync_bridges(rhs, sliced, scope, ctx, clocks);
+        if let (true, Some(src)) = (ctx.prefix.is_empty(), self.call_source(rhs)) {
+            let span = self.ast.exprs[rhs].span;
+            let owner = Owner {
+                name: src.to_string(),
+                span,
+                kind: OwnerKind::Sync,
+            };
+            for (bridge, flops) in &made {
+                for flop in flops {
+                    self.table.generated(SYNC_PREFIX, flop, owner.clone());
+                }
+                self.table
+                    .add_use(UseKind::Sync, span, SYNC_PREFIX, src, &bridge.async_regs);
+            }
+        }
+        bridges.extend(made.into_iter().map(|(bridge, _)| bridge));
+    }
+
+    /// Çağrının ilk argümanı tek segmentli bir adsa o ad (`sync(src, clk)`).
+    fn call_source(&self, rhs: Idx<volt_ast::Expr>) -> Option<&'a str> {
+        let ExprKind::Call { args, .. } = &self.ast.exprs[rhs].kind else {
+            return None;
+        };
+        args.first().and_then(|&s| single(self.ast, s))
+    }
+
     /// Struct kaynaklı `sync()` SV'de yaprak başına bir senkronizördür
     /// (ADR-0077 Karar 5 kural 12): kısıt satırları yaprak adlarıyla
-    /// (`sync_p_a_stage0`, …). Struct olmayan kaynakta tek köprü.
+    /// (`sync_p_a_stage0`, …); adlar hücre adı tablosundan
+    /// (`cells::signal_cells`, ADR-0154). Struct olmayan kaynakta tek köprü.
+    /// Her köprü üretilen register'larıyla (aşamalar, yakalama) döner.
     fn sync_bridges(
         &self,
         rhs: Idx<volt_ast::Expr>,
@@ -794,41 +937,22 @@ impl<'a> Collector<'a> {
         scope: &Scope<'a>,
         ctx: &Ctx,
         clocks: &[ClockConstraint],
-    ) -> Vec<Bridge> {
-        let src = if let ExprKind::Call { args, .. } = &self.ast.exprs[rhs].kind {
-            args.first().and_then(|&s| single(self.ast, s))
-        } else {
-            None
+    ) -> Vec<(Bridge, Vec<String>)> {
+        let Some(src) = self.call_source(rhs) else {
+            return Vec::new();
         };
-        let leaves = src
-            .and_then(|s| self.struct_leaf_suffixes(scope.module, s))
-            .unwrap_or_default();
-        if leaves.is_empty() {
-            return self
-                .sync_bridge(rhs, sliced, scope, ctx, clocks, None)
-                .into_iter()
-                .collect();
-        }
-        leaves
+        self.signal_cells(scope, src)
             .iter()
-            .filter_map(|suffix| self.sync_bridge(rhs, sliced, scope, ctx, clocks, Some(suffix)))
+            .filter_map(|cell| self.sync_bridge(rhs, sliced, scope, ctx, clocks, &cell.name))
             .collect()
-    }
-
-    /// Modülde struct tipli sinyalse (bildirilen tipten ya da tipsiz
-    /// `let`/`reg`'in değerinden, `StructTypes::module_signals`) yaprak
-    /// sonekleri (`a`, `i_x`; ADR-0077 düzeni); değilse `None`.
-    fn struct_leaf_suffixes(&self, m: &ModuleDecl, name: &str) -> Option<Vec<String>> {
-        let signals = self.types.module_signals(self.ast, m);
-        let layout = self.types.layout(signals.sigs.get(name)?)?;
-        Some(layout.leaves.iter().map(|l| l.suffix()).collect())
     }
 
     /// `dest = sync(src, dst_clk)` / `sync3(...)` (ya da `let dest = …`,
     /// ADR-0090 §3; `sliced`: indeksli hedef, köprü yok) — sv-emit
-    /// `try_emit_sync_bridge` adlandırması: `sync_<src>_stage<i>` ve
-    /// başka alandan gelen portta `sync_<src>_src` yakalama register'ı.
-    /// `leaf`: struct kaynağının yaprak soneki (`a` → `p_a`).
+    /// `try_emit_sync_bridge` adlandırması (`cells::generated_flop`):
+    /// `sync_<src>_stage<i>` ve başka alandan gelen portta `sync_<src>_src`
+    /// yakalama register'ı. `sv`: kaynağın SV adı (struct yaprağında `p_a`).
+    /// Köprü ve üretilen register'ları (aşamalar, varsa yakalama).
     fn sync_bridge(
         &self,
         rhs: Idx<volt_ast::Expr>,
@@ -836,8 +960,8 @@ impl<'a> Collector<'a> {
         scope: &Scope<'a>,
         ctx: &Ctx,
         clocks: &[ClockConstraint],
-        leaf: Option<&str>,
-    ) -> Option<Bridge> {
+        sv: &str,
+    ) -> Option<(Bridge, Vec<String>)> {
         let ExprKind::Call { callee, args } = &self.ast.exprs[rhs].kind else {
             return None;
         };
@@ -861,20 +985,32 @@ impl<'a> Collector<'a> {
         let src_clk = scope
             .clock_of(self.def_domain(src_def))
             .filter(|c| *c != dst_clk);
-        // SV adı: struct yaprağında `p_a` (üyelik denetimi özgün adla).
-        let sv = leaf.map_or_else(|| src.to_string(), |l| format!("{src}_{l}"));
-        let base = format!("{}sync_{sv}", ctx.prefix);
-        let capture = src_clk.is_some() && scope.ports.contains_key(src);
-        let from = if capture {
-            Some(Target::Cells(format!("{base}_src")))
+        // Köprünün adı ve register'ları; üyelik denetimi özgün adla (`src`).
+        let base = format!("{}{SYNC_PREFIX}{sv}", ctx.prefix);
+        let stage = |i: usize| {
+            format!(
+                "{}{}",
+                ctx.prefix,
+                generated_flop(Generated::SyncStage(sv, i))
+            )
+        };
+        let capture = (src_clk.is_some() && scope.ports.contains_key(src)).then(|| {
+            format!(
+                "{}{}",
+                ctx.prefix,
+                generated_flop(Generated::SyncCapture(sv))
+            )
+        });
+        let from = if let Some(cell) = &capture {
+            Some(Target::Cells(vec![cell.clone()]))
         } else if scope.ports.contains_key(src) {
             Some(if ctx.prefix.is_empty() {
-                Target::Port(sv.clone())
+                Target::Port(sv.to_string())
             } else {
                 Target::Pin(format!("{}{sv}", ctx.prefix))
             })
         } else if scope.regs.contains(src) {
-            Some(Target::Cells(format!("{}{sv}", ctx.prefix)))
+            Some(Target::Cells(vec![format!("{}{sv}", ctx.prefix)]))
         } else {
             src_clk
                 .and_then(|c| ctx.map_clock(c))
@@ -883,15 +1019,17 @@ impl<'a> Collector<'a> {
         };
         let to_clock = ctx.map_clock(dst_clk);
         let from_clock = src_clk.and_then(|c| ctx.map_clock(c));
-        Some(Bridge {
+        let async_regs: Vec<String> = (0..stages).map(stage).collect();
+        let flops = async_regs.iter().cloned().chain(capture).collect();
+        let bridge = Bridge {
             kind,
-            name: base.clone(),
+            name: base,
             from_clock: from_clock.clone(),
             to_clock: to_clock.clone(),
             rules: vec![PathRule {
                 kind: PathKind::FalsePath,
                 from,
-                to: Some(Target::Cells(format!("{base}_stage0"))),
+                to: Some(Target::Cells(vec![stage(0)])),
                 comment: format!(
                     "{kind}(): {sv} -> {} ({stages} stages)",
                     to_clock.as_deref().unwrap_or(dst_clk)
@@ -901,12 +1039,13 @@ impl<'a> Collector<'a> {
                     src_clock: from_clock.clone(),
                 }),
             }],
-            async_regs: (0..stages).map(|i| format!("{base}_stage{i}")).collect(),
-        })
+            async_regs,
+        };
+        Some((bridge, flops))
     }
 
     /// Yerleşik CDC bileşenlerinin geçiş register'ları (sv-emit
-    /// `builtin_prim.rs` adlandırması: `<örnek>_<reg>`).
+    /// `builtin_prim.rs` adlandırması: `<örnek>_<reg>`, `cells::generated_flop`).
     fn builtin_bridge(
         &self,
         prim: BuiltinPrim,
@@ -977,8 +1116,12 @@ impl<'a> Collector<'a> {
             .iter()
             .map(|&(from, to, class, reverse)| PathRule {
                 kind: PathKind::FalsePath,
-                from: Some(Target::Cells(format!("{name}_{from}"))),
-                to: Some(Target::Cells(format!("{name}_{to}"))),
+                from: Some(Target::Cells(vec![generated_flop(Generated::Prim(
+                    &name, from,
+                ))])),
+                to: Some(Target::Cells(vec![generated_flop(Generated::Prim(
+                    &name, to,
+                ))])),
                 comment: format!("{kind} '{}': {from} -> {to} ({arrow})", inst.name.text),
                 crossing: Some(Crossing {
                     class,
@@ -996,7 +1139,10 @@ impl<'a> Collector<'a> {
             from_clock,
             to_clock,
             rules,
-            async_regs: async_regs.iter().map(|r| format!("{name}_{r}")).collect(),
+            async_regs: async_regs
+                .iter()
+                .map(|r| generated_flop(Generated::Prim(&name, r)))
+                .collect(),
         })
     }
 
@@ -1082,7 +1228,13 @@ impl<'a> Collector<'a> {
                 raw_port: raw.name.text.clone(),
                 clock: ctx.map_clock(local),
                 stages: (0..RESET_SYNC_STAGES)
-                    .map(|i| format!("{}rst_sync_{local}_stage{i}", ctx.prefix))
+                    .map(|i| {
+                        format!(
+                            "{}{}",
+                            ctx.prefix,
+                            generated_flop(Generated::ResetStage(local, i))
+                        )
+                    })
                     .collect(),
             });
         }

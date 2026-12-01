@@ -153,7 +153,7 @@ Desteklenen biçimler: @timing(clk = 100.mhz) (saat portunun tam frekansı), @ti
             "@timing(pix_clk >= 25_175.khz)        // ✓ kHz yazımı\n@timing(max_delay(a, b) <= 5.ns)      // ✓\n@false_path(from = cfg_r, to = y)     // ✓ register -> port\n@timing(clk >= 50.mhz)                // ✓ gereksinim, 100.mhz karşılıyor",
         )
         .with_note(
-            "Üretilen adlar Vivado / Design Compiler geleneğini izler: register'lar get_cells {ad_reg*} olur, alt modül sinyalleri örnek önekini alır (fb/mem_reg*). set_clock_groups -asynchronous hiçbir nitelik olmadan alanlardan türetilir; sync()/AsyncFifo/HandshakeSync/PulseSync/AsyncDualPortRam geçişleri kendiliğinden set_false_path alır.",
+            "Üretilen adlar Vivado / Design Compiler geleneğini izler: register'lar get_cells {ad_reg*} olur, struct register alan başına bir desen (get_cells {p_a_reg* p_b_reg*}; SystemVerilog alanları p_a ve p_b diye adlandırır), alt modül sinyalleri örnek önekini alır (fb/mem_reg*). Desen adı onunla başlayan her hücreyi seçer; slow register'ının yanında slow_reg adlı bir register varsa kısıt ikisine de uygulanırdı: bir niteliğin ya da bir senkronizör aşamasının deseni modülün başka bir flop'unu da (register, struct alanı, üretilen senkronizör ya da reset senkronizörü, yerleşik primitif örneği) seçiyorsa E0017 verilir; ikisinden birini yeniden adlandırın (slow_reg yerine slow_r). Adı ötekini _reg olmadan uzatan register (slower) seçilmez. set_clock_groups -asynchronous hiçbir nitelik olmadan alanlardan türetilir; sync()/AsyncFifo/HandshakeSync/PulseSync/AsyncDualPortRam geçişleri kendiliğinden set_false_path alır.",
         ),
         E0018 => Explanation::new(
             "İç içelik ya da zincir çok derin",

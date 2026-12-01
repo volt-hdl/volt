@@ -10,6 +10,35 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 ### Behavior changes
 
 - **Davranış değişikliği.** Kısıt dosyalarında (`--emit=sdc,xdc`) bir
+  register'ın hücre adları üretilen SV'nin adlandırmasından, tek bir
+  tablodan türer (#219, #511; sessiz yanlış düzeltmesi, ADR-0100;
+  ADR-0154). 0.1.8 struct register'a yazılan `@timing(max_delay)`,
+  `@false_path` ve `@multicycle`'ı `get_cells {p_reg*}` diye yazıyordu.
+  SV'de o register'ın hücreleri `p_a_reg`, `p_b_reg`'dir; desen hiçbir
+  hücre bulmuyor, zamanlama aracı kısıtı bir uyarıyla düşürüyordu
+  (OpenSTA `Warning 349`, çıkış 0), tanı da yoktu. Şimdi alan başına bir
+  desen yazılır: `get_cells {p_a_reg* p_b_reg*}` (iç içe alan
+  `p_i_x_reg*`, dizi alanı `p_arr_reg*`). 0.1.8'de `slow` register'ının
+  deseni `slow_reg*`, `slow_reg…` adlı ikinci bir register'ın hücrelerini
+  de seçiyordu ve kısıt ona da uygulanıyordu. Şimdi bir niteliğin ya da
+  bir `sync()` senkronizörünün aşamalarının deseni modülün başka bir
+  flop'unu da seçiyorsa (register, struct alanı, üretilen senkronizör ya
+  da reset zinciri register'ı, yerleşik primitif örneği) `E0017` verilir
+  ve kısıt dosyası yazılmaz. Tanı iki adı, deseni ve bir yeniden
+  adlandırmayı söyler; `volt explain E0017` iki kuralı da anlatır. Kimi
+  etkiler: struct register'a zamanlama niteliği
+  yazan tasarımlar (kısıt dosyaları değişir) ve kısıtlı bir register'ın
+  yanında adı `<ad>_reg` ile başlayan bir register bulunan tasarımlar
+  (önce kabul ediliyordu, şimdi `E0017`). Depoda (`examples/`, şablonlar,
+  `tests/ui/pass`, fikstürler, `tests/real_bugs`, kitabın blokları) ikisi
+  de yoktu: hiçbir dosya `E0017` almadı, hiçbir kısıt satırı değişmedi.
+  `examples/sample_link/scaler.volt` #511 yüzünden alanlara ayrılmış
+  register'lar kullanıyordu; struct register'lara döndü. Ne yapmalı:
+  `E0017` alan bir tasarımda register'lardan birini yeniden adlandırın
+  (tanının önerdiği ad, örneğin `slow_reg` → `slow_r`). Struct
+  register'ın alanlarını kısıt için ayrı register'lara böldüyseniz
+  struct register'a dönebilirsiniz. Kısıt dosyalarını yeniden üretin.
+- **Davranış değişikliği.** Kısıt dosyalarında (`--emit=sdc,xdc`) bir
   `sync()` kaynağının saati ve bir saat portunun alanı alan çıkarımından
   okunur (#372, #421; sessiz yanlış düzeltmesi, ADR-0100; ADR-0153).
   0.1.8 kaynağın saatini kaynağın metninden sığ izliyordu. Kaynak 8'den

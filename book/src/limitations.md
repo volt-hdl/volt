@@ -42,7 +42,6 @@ workaround of each.
 - [#500](https://github.com/volt-hdl/volt/issues/500): an index or part-select start written as a bit or range select of a constant (`b[K[2:0]]`, `c[K[7:4] +: 2]`) is not bounds-checked, and out of range it reads 0 (measured with `volt test`), where the same index written as a literal is `E2006`.
 - [#514](https://github.com/volt-hdl/volt/issues/514): when the declared domain of an `extern` PLL's clock output has a frequency (`out c0 : clock @Core` with `domain Core { frequency = 100.mhz }`), the constraint files of the module that instantiates the PLL have no `create_clock` for that clock, and every bridge clocked by it there gets `set_false_path` (an `AsyncFifo` also loses its `set_bus_skew`), with no diagnostic. The constraint files of the child whose clock ports the PLL drives are right; use those, or leave the frequency out (`W0022` then names the clock).
 - [#217](https://github.com/volt-hdl/volt/issues/217): `E5010` is missed when values of different delays meet in a `comb` block.
-- [#219](https://github.com/volt-hdl/volt/issues/219): a timing constraint on a register `slow` also applies to a register named `slow_reg…`.
 - [#231](https://github.com/volt-hdl/volt/issues/231): `@false_path` and `@multicycle` are written to the SDC file without a check, and the timing tool then leaves the path untimed; `volt explain E6003` and `E6004` say that Volt proves them ([#345](https://github.com/volt-hdl/volt/issues/345)).
 - [#210](https://github.com/volt-hdl/volt/issues/210): a secret passes through an unclassified input port of a submodule to a public output without `E3009`.
 - [#211](https://github.com/volt-hdl/volt/issues/211): the trust annotation of a `wire` or a `let` is not read.
@@ -185,13 +184,6 @@ choosing between values of different delays inside a `comb` block
 choice written as `let w = if x[0] { a } else { b }` gets `E5010`. Write
 such a choice as a `let`. Tracked in
 [issue #217](https://github.com/volt-hdl/volt/issues/217).
-
-**A timing constraint can apply to a second register.** `@multicycle`,
-`@false_path` and `@timing(max_delay)` on a register `slow` are written
-to the SDC file as `get_cells {slow_reg*}`, which also matches a
-register named `slow_reg`. Do not name a register `<name>_reg…` next to
-a constrained register `<name>`. Tracked in
-[issue #219](https://github.com/volt-hdl/volt/issues/219).
 
 **A secret passes through an unclassified input port of a submodule.**
 With `module Mid { in x : u8  out o : u8 @Pub  o = x }`, binding a

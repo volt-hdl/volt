@@ -215,7 +215,7 @@ fn false_path_from_register_to_port() {
     assert!(r.diagnostics.is_empty(), "{:?}", codes(&r.diagnostics));
     let p = &r.modules[0].paths[0];
     assert_eq!(p.kind, PathKind::FalsePath);
-    assert_eq!(p.from, Some(Target::Cells("cfg_r".into())));
+    assert_eq!(p.from, Some(Target::Cells(vec!["cfg_r".into()])));
     assert_eq!(p.to, Some(Target::Port("y".into())));
 }
 
@@ -245,7 +245,7 @@ fn multicycle_on_register_statement_targets_that_register() {
     let p = &r.modules[0].paths[0];
     assert_eq!(p.kind, PathKind::Multicycle(2));
     assert_eq!(p.from, None);
-    assert_eq!(p.to, Some(Target::Cells("r".into())));
+    assert_eq!(p.to, Some(Target::Cells(vec!["r".into()])));
 }
 
 #[test]
@@ -318,8 +318,11 @@ fn sync_bridge_from_register_into_stage0() {
     assert_eq!(b.to_clock.as_deref(), Some("slow_clk"));
     assert_eq!(b.rules.len(), 1);
     assert_eq!(b.rules[0].kind, PathKind::FalsePath);
-    assert_eq!(b.rules[0].from, Some(Target::Cells("r".into())));
-    assert_eq!(b.rules[0].to, Some(Target::Cells("sync_r_stage0".into())));
+    assert_eq!(b.rules[0].from, Some(Target::Cells(vec!["r".into()])));
+    assert_eq!(
+        b.rules[0].to,
+        Some(Target::Cells(vec!["sync_r_stage0".into()]))
+    );
     assert_eq!(b.async_regs, vec!["sync_r_stage0", "sync_r_stage1"]);
 }
 
@@ -337,7 +340,10 @@ fn sync_of_annotated_port_uses_capture_register() {
     // register'ı üretir; geçiş oradan stage0'a.
     let r = collect(&two_clock_module("", "    y = sync(a, slow_clk)"));
     let b = &r.modules[0].bridges[0];
-    assert_eq!(b.rules[0].from, Some(Target::Cells("sync_a_src".into())));
+    assert_eq!(
+        b.rules[0].from,
+        Some(Target::Cells(vec!["sync_a_src".into()]))
+    );
     assert_eq!(b.from_clock.as_deref(), Some("fast_clk"));
 }
 
@@ -374,18 +380,33 @@ fn builtin_bridges_async_fifo_handshake_pulse_ram() {
         ]
     );
     assert_eq!(b[0].rules.len(), 3);
-    assert_eq!(b[0].rules[0].from, Some(Target::Cells("f_rgray".into())));
-    assert_eq!(b[0].rules[0].to, Some(Target::Cells("f_rgray_s0".into())));
+    assert_eq!(
+        b[0].rules[0].from,
+        Some(Target::Cells(vec!["f_rgray".into()]))
+    );
+    assert_eq!(
+        b[0].rules[0].to,
+        Some(Target::Cells(vec!["f_rgray_s0".into()]))
+    );
     assert_eq!(
         b[0].async_regs,
         vec!["f_rgray_s0", "f_rgray_s1", "f_wgray_s0", "f_wgray_s1"]
     );
     assert_eq!(b[1].rules.len(), 3);
     assert_eq!(b[1].async_regs.len(), 4);
-    assert_eq!(b[2].rules[0].to, Some(Target::Cells("ps_sync0".into())));
+    assert_eq!(
+        b[2].rules[0].to,
+        Some(Target::Cells(vec!["ps_sync0".into()]))
+    );
     assert_eq!(b[2].async_regs, vec!["ps_sync0", "ps_sync1", "ps_sync2"]);
-    assert_eq!(b[3].rules[0].from, Some(Target::Cells("ram_mem".into())));
-    assert_eq!(b[3].rules[0].to, Some(Target::Cells("ram_rd_data".into())));
+    assert_eq!(
+        b[3].rules[0].from,
+        Some(Target::Cells(vec!["ram_mem".into()]))
+    );
+    assert_eq!(
+        b[3].rules[0].to,
+        Some(Target::Cells(vec!["ram_rd_data".into()]))
+    );
     assert!(b[3].async_regs.is_empty());
     for bridge in b {
         assert_eq!(bridge.from_clock.as_deref(), Some("fast_clk"));
@@ -409,12 +430,15 @@ fn sub_module_bridges_get_instance_prefix_and_mapped_clocks() {
     assert_eq!(b.name, "u/sync_a");
     assert_eq!(b.from_clock.as_deref(), Some("fast_clk"));
     assert_eq!(b.to_clock.as_deref(), Some("slow_clk"));
-    assert_eq!(b.rules[0].from, Some(Target::Cells("u/sync_a_src".into())));
+    assert_eq!(
+        b.rules[0].from,
+        Some(Target::Cells(vec!["u/sync_a_src".into()]))
+    );
     assert_eq!(b.async_regs[0], "u/sync_a_stage0");
     // Alt modülün @false_path'i üstte önekli, alt modülün portu get_pins.
     assert_eq!(top.paths.len(), 1);
     assert_eq!(top.paths[0].from, Some(Target::Pin("w/ctl".into())));
-    assert_eq!(top.paths[0].to, Some(Target::Cells("w/out_r".into())));
+    assert_eq!(top.paths[0].to, Some(Target::Cells(vec!["w/out_r".into()])));
     // Alt modülün kendi girişi öneksiz.
     let sub2 = r.modules.iter().find(|m| m.module == "Sub2").unwrap();
     assert_eq!(sub2.paths[0].from, Some(Target::Port("ctl".into())));
@@ -718,4 +742,308 @@ fn a_reset_free_domain_gets_no_reset_chain() {
     };
     assert_eq!(chains("sync active_high"), ["rst_sync_clk_stage0"]);
     assert!(chains("none").is_empty());
+}
+
+// ═══ Hücre adı tablosu: başka bir flop'u seçen desen (#219, ADR-0154) ═══
+//
+// Bir niteliğin ya da `sync()` aşamasının `<ad>_reg*` deseni modülün başka
+// bir flop'unun hücresini (`<öteki>_reg…`) de seçiyorsa E0017. Tablo
+// kullanıcı register'larını (struct alanları dahil), üretilen senkronizör
+// ve reset zinciri register'larını ve yerleşik primitif örneklerini bilir.
+
+fn one_clock(attrs: &str, body: &str) -> String {
+    format!(
+        "domain A {{ clock = posedge, reset = none, frequency = 100.mhz }}\n\
+         domain B {{ clock = posedge, reset = none, frequency = 50.mhz }}\n\
+         struct Pair {{ a : u8, b : u8 }}\n{attrs}\nmodule M {{\n    in clk : clock @A\n    \
+         in b_clk : clock @B\n    in d : u8 @A\n    out q : u8 @A\n{body}\n}}\n"
+    )
+}
+
+fn e0017_messages(r: &ConstraintResult) -> Vec<String> {
+    r.diagnostics
+        .iter()
+        .filter(|d| d.code.as_str() == "E0017")
+        .map(|d| d.message.clone())
+        .collect()
+}
+
+#[test]
+fn attribute_pattern_selecting_another_register_is_e0017() {
+    let r = collect(&one_clock(
+        "",
+        "    @multicycle(4)\n    reg slow : u8 = 0\n    reg slow_reg : u8 = 0\n    \
+         on clk { slow <= d\n slow_reg <= slow }\n    q = slow_reg",
+    ));
+    let m = e0017_messages(&r);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(
+        m[0].contains("'slow_reg*'") && m[0].contains("'slow_reg'"),
+        "{m:?}"
+    );
+}
+
+#[test]
+fn a_name_extending_the_target_without_reg_is_not_selected() {
+    let r = collect(&one_clock(
+        "",
+        "    @multicycle(4)\n    reg slow : u8 = 0\n    reg slower : u8 = 0\n    reg slow_re : u8 = 0\n    \
+         on clk { slow <= d\n slower <= slow\n slow_re <= slow }\n    q = slower ^ slow_re",
+    ));
+    assert!(r.diagnostics.is_empty(), "{:?}", codes(&r.diagnostics));
+}
+
+#[test]
+fn struct_field_pattern_selecting_a_register_is_e0017() {
+    let r = collect(&one_clock(
+        "",
+        "    @multicycle(2)\n    reg p : Pair = Pair { a: 0, b: 0 }\n    reg p_a_reg : u8 = 0\n    \
+         on clk { p <= Pair { a: d, b: d }\n p_a_reg <= p.a }\n    q = p_a_reg ^ p.b",
+    ));
+    let m = e0017_messages(&r);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(
+        m[0].contains("'p_a_reg*'") && m[0].contains("'p_a_reg'"),
+        "{m:?}"
+    );
+}
+
+#[test]
+fn fields_of_the_same_register_do_not_select_each_other() {
+    // `p_a_reg*`'in seçtiği `p_a_reg_x` zaten aynı kısıtın hücresi.
+    let src = one_clock(
+        "struct Odd { a : u8, a_reg_x : u8 }",
+        "    @false_path\n    reg p : Odd = Odd { a: 0, a_reg_x: 0 }\n    \
+         on clk { p <= Odd { a: d, a_reg_x: d } }\n    q = p.a ^ p.a_reg_x",
+    );
+    let r = collect(&src);
+    assert!(r.diagnostics.is_empty(), "{:?}", codes(&r.diagnostics));
+}
+
+#[test]
+fn the_other_endpoint_of_the_same_rule_is_another_register() {
+    let r = collect(&one_clock(
+        "@timing(max_delay(x, x_reg_y) <= 5.ns)",
+        "    reg x : u8 = 0\n    reg x_reg_y : u8 = 0\n    on clk { x <= d\n x_reg_y <= x }\n    q = x_reg_y",
+    ));
+    assert_eq!(e0017_messages(&r).len(), 1, "{:?}", e0017_messages(&r));
+}
+
+#[test]
+fn every_colliding_endpoint_of_one_attribute_is_reported() {
+    let r = collect(&one_clock(
+        "@timing(max_delay(cfg, acc) <= 5.ns)",
+        "    reg cfg : u8 = 0\n    reg cfg_reg_x : u8 = 0\n    reg acc : u8 = 0\n    reg acc_regs : u8 = 0\n    \
+         on clk { cfg <= d\n cfg_reg_x <= d\n acc <= cfg\n acc_regs <= cfg_reg_x }\n    q = acc ^ acc_regs",
+    ));
+    let m = e0017_messages(&r);
+    assert_eq!(m.len(), 2, "{m:?}");
+    assert!(
+        m[0].contains("'cfg_reg_x'") && m[1].contains("'acc_regs'"),
+        "{m:?}"
+    );
+}
+
+#[test]
+fn sync_stage_pattern_selecting_a_register_is_e0017() {
+    let r = collect(&one_clock(
+        "",
+        "    out y : bool @B\n    out z : bool @B\n    reg x : bool = false\n    on clk { x <= d[0] }\n    \
+         reg sync_x_stage1_regq : bool = false\n    on b_clk { sync_x_stage1_regq <= y }\n    \
+         y = sync(x, b_clk)\n    z = sync_x_stage1_regq\n    q = d",
+    ));
+    let m = e0017_messages(&r);
+    assert_eq!(m.len(), 1, "ASYNC_REG ikinci aşamayı da adlandırır: {m:?}");
+    assert!(m[0].contains("'sync_x_stage1_reg*'"), "{m:?}");
+}
+
+#[test]
+fn sync_source_pattern_is_not_checked() {
+    // `-from [get_cells {x_reg*}] -to [get_cells {sync_x_stage0_reg*}]`:
+    // `x_reg*` `x_reg_b`'yi de seçer, ama `-to` aşaması yalnız `x`'ten
+    // beslenir; yol kümesi değişmez (b04 ölçümü). ADR-0154 yalnız
+    // niteliklerin ve senkronizör aşamalarının desenini denetler.
+    let r = collect(&one_clock(
+        "",
+        "    out y : bool @B\n    out y2 : bool @B\n    reg x : bool = false\n    reg x_reg_b : bool = false\n    \
+         on clk { x <= d[0]\n x_reg_b <= d[1] }\n    y = sync(x, b_clk)\n    y2 = sync(x_reg_b, b_clk)\n    q = d",
+    ));
+    assert!(e0017_messages(&r).is_empty(), "{:?}", e0017_messages(&r));
+}
+
+#[test]
+fn attribute_pattern_selecting_a_generated_synchronizer_is_e0017() {
+    // `sync_d_reg*` üretilen `sync_d_reg_src` ve `sync_d_reg_stage0/1`'i seçer.
+    let r = collect(&one_clock(
+        "",
+        "    in d_reg : bool @A\n    out y : bool @B\n    @false_path\n    reg sync_d : u8 = 0\n    \
+         on clk { sync_d <= d }\n    y = sync(d_reg, b_clk)\n    q = sync_d",
+    ));
+    let m = e0017_messages(&r);
+    assert!(!m.is_empty(), "{:?}", codes(&r.diagnostics));
+    assert!(
+        m.iter()
+            .all(|s| s.contains("'sync_d_reg*'") && s.contains("synchronizer of 'd_reg'")),
+        "{m:?}"
+    );
+}
+
+#[test]
+fn attribute_pattern_selecting_a_reset_synchronizer_is_e0017() {
+    let src = "domain R { clock = posedge, reset = sync active_high, frequency = 100.mhz }\n\
+               module M {\n    in reg_clk : clock @R\n    in ext_rst : reset(sync, active_high)\n    \
+               in d : u8 @R\n    out q : u8 @R\n    @false_path\n    reg rst_sync : u8 = 0\n    \
+               on reg_clk { rst_sync <= d }\n    q = rst_sync\n}\n";
+    let r = collect(src);
+    let m = e0017_messages(&r);
+    assert_eq!(m.len(), 1, "{:?}", codes(&r.diagnostics));
+    assert!(
+        m[0].contains("'rst_sync_reg*'") && m[0].contains("reset synchronizer of clock 'reg_clk'"),
+        "{m:?}"
+    );
+}
+
+#[test]
+fn attribute_pattern_selecting_a_builtin_instance_is_e0017_unless_it_has_no_flop() {
+    let stateful = one_clock(
+        "",
+        "    @false_path\n    reg f : u8 = 0\n    on clk { f <= d }\n    \
+         let f_reg_q = SyncFifo<u8, 4> { clk: clk, wr_data: d, wr_en: true, rd_en: true }\n    \
+         q = f ^ f_reg_q.rd_data",
+    );
+    let m = e0017_messages(&collect(&stateful));
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(m[0].contains("SyncFifo instance 'f_reg_q'"), "{m:?}");
+    // PriorityArbiter durumsuzdur: flop'u yok, desen bir şey seçmez.
+    let stateless = one_clock(
+        "",
+        "    out g : bits<4> @A\n    @false_path\n    reg f : u8 = 0\n    on clk { f <= d }\n    \
+         let f_reg_a = PriorityArbiter<4> { clk: clk, req: d[3:0] as bits<4> }\n    g = f_reg_a.grant\n    q = f",
+    );
+    let r = collect(&stateless);
+    assert!(e0017_messages(&r).is_empty(), "{:?}", e0017_messages(&r));
+}
+
+#[test]
+fn a_child_module_collision_is_reported_once_at_its_attribute() {
+    let src = "domain A { clock = posedge, reset = none, frequency = 100.mhz }\n\
+               module Sub {\n    in clk : clock @A\n    in d : u8 @A\n    out q : u8 @A\n    \
+               @multicycle(3)\n    reg acc : u8 = 0\n    reg acc_reg : u8 = 0\n    \
+               on clk { acc <= d\n acc_reg <= acc }\n    q = acc_reg\n}\n\
+               module Top {\n    in clk : clock @A\n    in d : u8 @A\n    out q : u8 @A\n    out q2 : u8 @A\n    \
+               let u = Sub { clk: clk, d: d }\n    let u_2 = Sub { clk: clk, d: d }\n    q = u.q\n    q2 = u_2.q\n}\n";
+    let r = collect(src);
+    assert_eq!(e0017_messages(&r).len(), 1, "{:?}", e0017_messages(&r));
+}
+
+#[test]
+fn each_attribute_on_the_register_reports_its_own_collision() {
+    let r = collect(&one_clock(
+        "@timing(max_delay(slow, acc) <= 5.ns)",
+        "    @multicycle(4)\n    reg slow : u8 = 0\n    reg slow_reg : u8 = 0\n    reg acc : u8 = 0\n    \
+         on clk { slow <= d\n slow_reg <= slow\n acc <= slow }\n    q = slow_reg ^ acc",
+    ));
+    assert_eq!(e0017_messages(&r).len(), 2, "{:?}", e0017_messages(&r));
+}
+
+#[test]
+fn one_pattern_selecting_two_registers_reports_each() {
+    let r = collect(&one_clock(
+        "",
+        "    @multicycle(4)\n    reg slow : u8 = 0\n    reg slow_reg : u8 = 0\n    reg slow_regx : u8 = 0\n    \
+         on clk { slow <= d\n slow_reg <= slow\n slow_regx <= slow }\n    q = slow_reg ^ slow_regx",
+    ));
+    let m = e0017_messages(&r);
+    assert_eq!(m.len(), 2, "{m:?}");
+    assert!(
+        m[0].contains("'slow_reg'") && m[1].contains("'slow_regx'"),
+        "{m:?}"
+    );
+}
+
+#[test]
+fn a_struct_register_selected_by_a_pattern_is_one_diagnostic() {
+    // `q_reg*` `q_reg`'in iki alanını da seçer: bir sahip, bir tanı.
+    let r = collect(&one_clock(
+        "",
+        "    @false_path\n    reg q_r : u8 = 0\n    reg q_r_reg : Pair = Pair { a: 0, b: 0 }\n    \
+         on clk { q_r <= d\n q_r_reg <= Pair { a: q_r, b: d } }\n    q = q_r_reg.a ^ q_r_reg.b",
+    ));
+    let m = e0017_messages(&r);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(m[0].contains("field 'a' of register 'q_r_reg'"), "{m:?}");
+}
+
+fn e0017_helps(r: &ConstraintResult) -> Vec<String> {
+    r.diagnostics
+        .iter()
+        .filter(|d| d.code.as_str() == "E0017")
+        .map(|d| d.help.clone().unwrap_or_default())
+        .collect()
+}
+
+#[test]
+fn the_suggested_name_is_not_one_already_in_use() {
+    let r = collect(&one_clock(
+        "",
+        "    @multicycle(4)\n    reg slow : u8 = 0\n    reg slow_reg : u8 = 0\n    reg slow_r : u8 = 0\n    \
+         on clk { slow <= d\n slow_reg <= slow\n slow_r <= slow }\n    q = slow_reg ^ slow_r",
+    ));
+    let h = e0017_helps(&r);
+    assert_eq!(h.len(), 1, "{h:?}");
+    assert!(
+        h[0].contains("rename 'slow_reg'") && h[0].contains("for example to 'slow_q'"),
+        "{h:?}"
+    );
+}
+
+/// Önerilen ad modülde bir `let`, `wire` ya da örnek adıysa da kullanılmaz
+/// (yalnız register değil; mutasyon kapısı, `Scope::declares`).
+#[test]
+fn the_suggested_name_is_not_a_net_or_an_instance_name() {
+    for taken in [
+        "    let slow_r = d ^ 1",
+        "    wire slow_r : u8\n    slow_r = d ^ 1",
+        "    let slow_r = Counter<8> { clk: clk, enable: true, clear: false }",
+    ] {
+        let r = collect(&one_clock(
+            "",
+            &format!(
+                "    @multicycle(4)\n    reg slow : u8 = 0\n    reg slow_reg : u8 = 0\n{taken}\n    \
+                 on clk {{ slow <= d\n slow_reg <= slow }}\n    q = slow_reg"
+            ),
+        ));
+        let h = e0017_helps(&r);
+        assert_eq!(h.len(), 1, "{taken}: {h:?}");
+        assert!(h[0].contains("for example to 'slow_q'"), "{taken}: {h:?}");
+    }
+}
+
+#[test]
+fn the_suggested_name_does_not_make_a_new_collision() {
+    // `slow_reg` de kısıtlı: `slow_r` olsa deseni `slow_r_reg*`, `slow_r_regz`'yi
+    // seçerdi. Öneri bir sonraki adı verir.
+    let r = collect(&one_clock(
+        "",
+        "    @multicycle(4)\n    reg slow : u8 = 0\n    @false_path\n    reg slow_reg : u8 = 0\n    \
+         reg slow_r_regz : u8 = 0\n    \
+         on clk { slow <= d\n slow_reg <= slow\n slow_r_regz <= slow }\n    q = slow_reg ^ slow_r_regz",
+    ));
+    let h = e0017_helps(&r);
+    assert_eq!(h.len(), 1, "{h:?}");
+    assert!(h[0].contains("for example to 'slow_q'"), "{h:?}");
+}
+
+#[test]
+fn no_name_is_suggested_when_reg_is_in_a_generated_prefix() {
+    // `rst_sync_reg_clk_stage0`: `_reg` saat portunun adında değil, üretilen
+    // önekin sınırında; yardım iki addan birini değiştirmeyi söyler.
+    let src = "domain R { clock = posedge, reset = sync active_high, frequency = 100.mhz }\n\
+               module M {\n    in reg_clk : clock @R\n    in ext_rst : reset(sync, active_high)\n    \
+               in d : u8 @R\n    out q : u8 @R\n    @false_path\n    reg rst_sync : u8 = 0\n    \
+               on reg_clk { rst_sync <= d }\n    q = rst_sync\n}\n";
+    let h = e0017_helps(&collect(src));
+    assert_eq!(h.len(), 1, "{h:?}");
+    assert!(h[0].contains("rename 'reg_clk' or 'rst_sync'"), "{h:?}");
+    assert!(!h[0].contains("for example"), "{h:?}");
 }

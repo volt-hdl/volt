@@ -12,7 +12,10 @@ parity negatives) is read by the real consumer:
     Yosys (run.synth: cells from min.lib, hierarchy kept, flops renamed)
     OpenSTA: read_liberty, read_verilog, link_design <module>, read_sdc
       -> no "Error"/"Warning" line (an unknown object is a warning there)
-      -> every get_cells pattern names >= 1 cell
+      -> every get_cells pattern names >= 1 cell (a struct register is one
+         pattern per field, {p_a_reg* p_b_reg*}: each is checked)
+      -> no pattern <name>_reg* selects a cell of another register: every
+         cell it finds is <name>_reg or <name>_reg[i]... (#219, ADR-0154)
 
 Fixtures marked `//~ NET-SKIP` or `//~ SYNTH-SKIP` (see
 crates/volt-driver/tests/output_net_tests.rs) are left out: they cannot be
@@ -94,8 +97,10 @@ def stage_rtl(design: pathlib.Path, rtl: pathlib.Path, dst: pathlib.Path) -> Non
 def read_sdc(netlist: pathlib.Path, top: str, sdc: pathlib.Path, work: pathlib.Path) -> list[str]:
     """Problems OpenSTA reports while reading one .sdc; empty = clean."""
     lines = ["read_liberty min.lib", f"read_verilog {netlist.name}", f"link_design {top}", f"read_sdc {sdc.name}"]
-    for p in sta_run.sdc_patterns(sdc):
-        lines.append(f'puts "PATTERN {p} => [llength [get_cells {{{p}}}]]"')
+    for group in sta_run.sdc_patterns(sdc):
+        for p in group.split():
+            lines.append(f"set _c [get_cells {{{p}}}]; set _n {{}}; foreach _x $_c {{ lappend _n [get_full_name $_x] }}")
+            lines.append(f'puts "PATTERN {p} => [llength $_c]: $_n"')
     lines += ['puts "## end"', "exit", ""]
     name = f"read_{sdc.stem}"
     (work / f"{name}.tcl").write_text("\n".join(lines), encoding="utf-8", newline="\n")
@@ -103,9 +108,25 @@ def read_sdc(netlist: pathlib.Path, top: str, sdc: pathlib.Path, work: pathlib.P
     problems = [l for l in out.splitlines() if l.startswith(("Error", "Warning"))]
     if "## end" not in out:
         problems.append("OpenSTA stopped before the end of the script")
-    for m in re.finditer(r"^PATTERN (.*) => (\d+)$", out, re.M):
-        if int(m.group(2)) == 0:
-            problems.append(f"get_cells {{{m.group(1)}}} names no cell")
+    problems += pattern_problems(out)
+    return problems
+
+
+def pattern_problems(out: str) -> list[str]:
+    """`PATTERN <p> => <n>: <names>` lines: a pattern that finds no cell, or
+    one that finds a cell of another register (<p> is <name>_reg*, its own
+    cells are <name>_reg and <name>_reg[i][j]...)."""
+    problems = []
+    for m in re.finditer(r"^PATTERN (\S+) => (\d+):(.*)$", out, re.M):
+        pattern, count, names = m.group(1), int(m.group(2)), m.group(3)
+        if count == 0:
+            problems.append(f"get_cells {{{pattern}}} names no cell")
+            continue
+        own = re.compile(re.escape(pattern.removesuffix("*")) + r"(\[\d+\])*")
+        found = [a or b for a, b in re.findall(r"\{([^}]*)\}|(\S+)", names)]
+        others = [n for n in found if not own.fullmatch(n)]
+        if others:
+            problems.append(f"get_cells {{{pattern}}} also selects {len(others)} cell(s) of another register: {' '.join(others[:4])}")
     return problems
 
 
