@@ -321,6 +321,9 @@ Ham reset portu (`in r : reset(...)`) beslediği her saat için iki aşamalı
 bir bırakma zinciri üretir (`rst_sync_<saat>_stage0`, `_stage1`: asenkron
 etkinleşme, saatin kenarıyla bırakma). O alanın register'ları zincirin son
 aşamasıyla sıfırlanır; alan otomatik port almaz (ADR-0065 §1-§2).
+Kenarsız alanın (`clock = none`) saatine zincir üretilmez: zincir bir
+çocuğun otomatik reset'i için gerekiyorsa E3016 verilir; alana
+`reset = none` yazılır (ADR-0156).
 
 Ebeveyn bir çocuğu örneklediğinde çocuğun otomatik `rst`/`rst_n` portuna
 şu bağlanır:
@@ -333,7 +336,10 @@ Ebeveyn bir çocuğu örneklediğinde çocuğun otomatik `rst`/`rst_n` portuna
    (`AsyncDualPortRam.wr_clk`) reset taşımaz; hiç kullanılmayan saat reset
    örneklemez. Saat kimliği alandır (ADR-0150): reset örnekleyen bir
    saatin alanındaki her saat adaydır. Hiçbir saat reset örneklemiyorsa
-   bütün saatler adaydır.
+   bütün saatler adaydır. Bir `sync()` kaynağının yakalama register'ının
+   saati bu listede yoktur; o register'ın reset'i iki alanda
+   paylaşılıyorsa volt-hir bunu R5/R5' ile çocukta bildirir (E3003,
+   W3010; domain-inference.md K8c, ADR-0156).
 2. **Zincir.** Adaylardan, ebeveynde reset'i ham portla beslenen ve aynı
    polariteli bir saat portuna bağlananın zinciri bağlanır (çocuğun port
    sırasıyla ilki): `.rst(rst_sync_<ebeveyn saati>_stage1)`.

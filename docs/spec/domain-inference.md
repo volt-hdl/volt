@@ -638,10 +638,17 @@ beyanıdır.
 | Çok saat kipi (K2/K3: E3010) | port |
 
 Reset paylaşımında bir otomatik reset portunu örnekleyen saatler: ham
-reset portuyla beslenmeyen, reset'li ve flop sürebilen saat portları
-(yalnız atanan, `cout = p.c0`, saat çıkış portu sayılmaz) ve otomatik
-reset'li bir çocuk saat portuna bağlanan örnek çıkışı saatleri (reset'i
-çocuğun o saatinin reset'idir). Aynı alandaki ikinci saat ayrı sayılmaz:
+reset portuyla beslenmeyen, reset'li ve flop sürebilen saat portları ve
+otomatik reset'li bir çocuk saat portuna bağlanan örnek çıkışı saatleri
+(reset'i çocuğun o saatinin reset'idir). Bir saat portu `on saat` /
+`on saat.reset`, `reg(saat)`, reset taşıyan bir örnek bağlaması,
+`sync(_, saat)` ya da modülün bir `sync()` kaynağını yakalayan saat
+olarak (yakalama register'ı `sync_<x>_src`: kaynak açıklamalı bir port
+ve bu saat alanının modüldeki ilk saat portuysa) flop sürer. Bir saatin
+yalnız bir açıklamada geçmesi (`@saat`), yalnız bir saat çıkış portuna
+atanması (`co = saat`, `cout = p.c0`) ya da yalnız kontratları örneklemesi
+flop sürmez. Kenarsız alanın saati (`clock = none`) hiçbir flop süremez ve
+reset örneklemez (ADR-0156). Aynı alandaki ikinci saat ayrı sayılmaz:
 `in c1 : clock @c0` ile c0 ve c1 tek saattir. Modül bir örnek çıkışı
 saatine reset senkronize edemez; o saatle çalışan çocuk ham reset portunu
 alır ve senkronizörü kendi saatinde ekler. Yakınsamada (R6) iki ağ, aynı
