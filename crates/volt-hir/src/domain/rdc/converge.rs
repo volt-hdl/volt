@@ -135,7 +135,7 @@ impl<'a> Rdc<'a> {
     /// yerleşik primitif) ya da bir çocuğun OTOMATİK reset'li saatine bağlı (zincir
     /// çıkışı o porta gider). Yalnız ham port geçiren ara seviyenin
     /// zinciri ölü mantıktır, yakınsama sayılmaz.
-    fn chain_used(&self, module: &ModuleFacts, clock: DefId) -> bool {
+    fn chain_used(&self, module: &ModuleFacts<'a>, clock: DefId) -> bool {
         let facts = self.facts;
         let insts = instances(facts.ast, module);
         let mut skipped: Vec<Span> = insts
@@ -153,19 +153,32 @@ impl<'a> Rdc<'a> {
         {
             return true;
         }
-        insts.iter().any(|inst| {
-            let Some(child) = self.target_of(inst).map(|t| &facts.modules[t]) else {
-                return false;
-            };
+        self.child_auto_reset_binding(module, clock).is_some()
+    }
+
+    /// `clock`'un bir Volt modülü örneğinde OTOMATİK reset'li (reset'li ve
+    /// çocukta ham portla beslenmeyen) bir saat portuna bağlanması: zincir
+    /// çıkışı çocuğun otomatik reset portuna gider (sv-emit
+    /// `parent_synced_reset`, volt-ast `reset_chain::chain_consumed`).
+    /// İlk böyle bağlama: (örnek, bağlama).
+    pub(super) fn child_auto_reset_binding(
+        &self,
+        module: &ModuleFacts<'a>,
+        clock: DefId,
+    ) -> Option<(&'a InstanceDecl, &'a PortBinding)> {
+        let facts = self.facts;
+        instances(facts.ast, module).into_iter().find_map(|inst| {
+            let child = &facts.modules[self.target_of(inst)?];
             let feeds = feeds_of(child);
             inst.bindings
                 .iter()
                 .filter(|b| self.bound_def(b) == Some(clock))
-                .any(|b| {
+                .find(|b| {
                     child.clocks.iter().zip(&feeds).any(|(c, f)| {
                         c.port.name.text == b.port_name.text && c.reset.is_some() && f.is_none()
                     })
                 })
+                .map(|b| (inst, b))
         })
     }
 

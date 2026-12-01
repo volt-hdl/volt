@@ -109,6 +109,34 @@ pub const SPECIALS: &[Special] = &[
         spec: DERIVED,
     },
     Special {
+        kind: "rdc.capture-clock-shared-reset",
+        design: UI13,
+        site: "CdcBridge: raw ext_rst dropped, Fast and Slow async",
+        edits: &[
+            ("    in  ext_rst   : reset(sync, active_high)
+", ""),
+            (
+                "domain Fast {
+    clock = posedge
+    reset = sync active_high",
+                "domain Fast {
+    clock = posedge
+    reset = async active_high",
+            ),
+            (
+                "domain Slow {
+    clock = posedge
+    reset = sync active_high",
+                "domain Slow {
+    clock = posedge
+    reset = async active_high",
+            ),
+        ],
+        codes: &["E3003"],
+        near_miss: false,
+        spec: "ADR-0065 R5 + domain-inference.md K8c (ADR-0156, #531): fast_clk drives the capture register of fast_flag and slow_clk the stages; two async domains on one automatic `rst`: E3003",
+    },
+    Special {
         kind: "cdc.sync-multibit",
         design: UI13,
         site: "fast_flag/slow_flag widened to u4",

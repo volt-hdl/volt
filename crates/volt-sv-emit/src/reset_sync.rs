@@ -11,8 +11,8 @@ use std::collections::HashMap;
 
 use volt_ast::builtin::BuiltinPrim;
 use volt_ast::{
-    ExprKind, InstanceDecl, ItemKind, ModuleDecl, OnBlock, OnTrigger, Port, PortDir, RegDecl,
-    ResetPolarity, SourceFile, StmtKind, TypeRefKind,
+    ClockEdge, ExprKind, InstanceDecl, ItemKind, ModuleDecl, OnBlock, OnTrigger, Port, PortDir,
+    RegDecl, ResetPolarity, SourceFile, StmtKind, TypeRefKind,
 };
 
 use volt_span::Span;
@@ -220,9 +220,14 @@ pub(crate) fn chain_referenced(clock: &ClockPort, chunks: &[String], sva: Option
 
 /// Saat portunun bırakma senkronizörü (ADR-0065 §2). Zincir ham portun
 /// polaritesiyle etkinleşir; aşamaların değeri alanın polaritesidir
-/// (farklıysa ilk aşamada evrilir).
+/// (farklıysa ilk aşamada evrilir). Kenarsız saatte (`clock = none`) zincir
+/// yoktur: tüketildiği her biçim ön uçta E3016'dır (ADR-0098, ADR-0156;
+/// #521'de burası çöküyordu).
 pub(crate) fn synchronizer_block(clock: &ClockPort) -> Option<String> {
     let raw = clock.raw_reset.as_ref()?;
+    if matches!(clock.info.edge, ClockEdge::None) {
+        return None;
+    }
     let clk = &clock.name;
     let edge = clock.info.flop_edge();
     let (sens, cond) = match raw.polarity {

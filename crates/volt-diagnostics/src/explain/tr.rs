@@ -688,7 +688,7 @@ extern module ExtRegFile {
             "domain Async { clock = posedge }\non clk { r <= d }        // ✓ alanın saat kenarı var\n// ya da kombinasyonel:\ncomb { y = d }",
         )
         .with_note(
-            "Yalnız 'on' blokları değil, flop üreten her kullanım denetlenir: sync() hedef saati; sync() kaynağı önce yakaladığında kaynağın alanının saat portu; yerleşik primitiflerin saat portları (SyncFifo, AsyncFifo, Ram, ...); alanı kenarlı olan alt modül saat portu; kontratların örneklendiği saat (modülün ilk saat portu).",
+            "Yalnız 'on' blokları değil, flop üreten her kullanım denetlenir: sync() hedef saati; sync() kaynağı önce yakaladığında kaynağın alanının saat portu; yerleşik primitiflerin saat portları (SyncFifo, AsyncFifo, Ram, ...); alanı kenarlı olan alt modül saat portu; kontratların örneklendiği saat (modülün ilk saat portu); bir ham reset portunun, bir çocuğun otomatik reset'ini sıfırlayan bırakma zinciri (saatte iki flop): orada alana 'reset = none' yazılır, çünkü kenarı olmayan saat hiçbir register'ı zamanlamaz.",
         ),
 
         // ─── Bağlantı/sürücü (type-inference.md) ───

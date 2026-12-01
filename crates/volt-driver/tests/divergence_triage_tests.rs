@@ -328,7 +328,9 @@ dut.p.b = true;\n    step(8);\n    assert_eq(dut.q.i.x, 9);\n    assert_eq(dut.q
 fn row10_struct_leaves_have_one_name_in_sv_sdc_and_tests() {
     let run = build("r10", LEAVES);
     // Beş bitlik yapının iki bayraklı senkronu W3003 (domain-inference.md).
-    assert_codes(&run, 0, &["W3003"]);
+    // W3010: yakalama register'ları `_a_clk`'te, aşamalar `b_clk`'te; iki
+    // alan varsayılan senkron reset'i (`rst`) paylaşır (K8c, ADR-0156, #531).
+    assert_codes(&run, 0, &["W3003", "W3010"]);
     let text = |suffix: &str| {
         run.files
             .iter()

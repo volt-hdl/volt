@@ -85,12 +85,27 @@ fn e3003_suppresses_the_root_warning_of_the_same_module() {
 
 #[test]
 fn unused_clock_does_not_count_as_a_second_domain() {
-    // Saatin flop'u yoksa reset'i örnekleyen de yok (ui/pass/13 deseni).
+    // Saatin flop'u yoksa reset'i örnekleyen de yok: fast_clk hiç
+    // kullanılmıyor, register slow_clk'te.
+    let src = format!(
+        "{ASYNC_TWO}module M {{\n    in fast_clk : clock @Fast\n    in slow_clk : clock @Slow\n\
+         in a : bool @Slow\n    out q : bool @Slow\n    reg r : bool = false\n    \
+         on slow_clk {{ r <= a }}\n    q = r\n}}\n"
+    );
+    assert_eq!(rdc_codes(&src), ["W3009"]);
+}
+
+#[test]
+fn capture_clock_counts_as_a_second_domain() {
+    // ui/pass/13'ün 0.1.9 deseni: `a`'nın yakalama register'ı fast_clk'te
+    // (sync_a_src), aşamalar slow_clk'te; fast_clk flop sürer ve otomatik
+    // reset'i örnekler (domain-inference.md K8c, ADR-0156, #531). 0.1.9
+    // bunu W3009 sayıyordu.
     let src = format!(
         "{ASYNC_TWO}module M {{\n    in fast_clk : clock @Fast\n    in slow_clk : clock @Slow\n\
          in a : bool @Fast\n    out q : bool @Slow\n    q = sync(a, slow_clk)\n}}\n"
     );
-    assert_eq!(rdc_codes(&src), ["W3009"]);
+    assert_eq!(rdc_codes(&src), ["E3003"]);
 }
 
 #[test]

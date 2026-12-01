@@ -125,6 +125,15 @@ pub struct DomainResult {
     /// ADR-0150): reset paylaşımı (R5/R5') örnek çıkışı saatinin alanını
     /// buradan okur, ikinci bir hesap yapmaz (ADR-0137).
     pub instance_clocks: HashMap<(DefId, String), DomainId>,
+    /// `sync()`/`sync3()` kaynağının yakalama saati (K9, ADR-0153): kaynak
+    /// açıklamalı bir portsa, alanının modüldeki ilk saat portu (hedef saat
+    /// değilse). O saat yakalama register'ını (`sync_<x>_src`) sürer; reset
+    /// paylaşımı (R5/R5') onu buradan okur, yeniden hesaplamaz (ADR-0137,
+    /// ADR-0156).
+    pub sync_capture_clocks: HashSet<DefId>,
+    /// `sync(_, clk)`/`sync3(_, clk)`'nin hedef saat portları: aşamaları
+    /// sürer (K9, ADR-0156).
+    pub sync_dest_clocks: HashSet<DefId>,
     pub diagnostics: Vec<Diagnostic>,
     /// Kısıt değişkenlerinin bağları (`DomainId::Unresolved` → alan):
     /// çoklu saatli modülde açıklamasız `wire`'ın alanı sürücüsünden
@@ -179,6 +188,8 @@ pub fn infer_domains(
         signal_domains: inf.signal_domains,
         decl_domains: inf.by_decl,
         instance_clocks: inf.instance_clocks,
+        sync_capture_clocks: inf.sync_capture_clocks,
+        sync_dest_clocks: inf.sync_dest_clocks,
         diagnostics: inf.diagnostics,
         var_bindings: inf.vars,
     }
@@ -201,6 +212,10 @@ struct Inferencer<'a> {
     instance_ports: HashMap<DefId, HashMap<String, DomainId>>,
     /// (örnek, saat çıkış portu) → alan; `DomainResult::instance_clocks`.
     instance_clocks: HashMap<(DefId, String), DomainId>,
+    /// `DomainResult::sync_capture_clocks`.
+    sync_capture_clocks: HashSet<DefId>,
+    /// `DomainResult::sync_dest_clocks`.
+    sync_dest_clocks: HashSet<DefId>,
     /// Modül özetleri (ADR-0114, birim başına bir kez hesaplanır).
     summaries: &'a Summaries,
     /// Saatsiz hedefli örnek → (hedef adı, çıkış → bağlı girişler):
@@ -247,6 +262,7 @@ struct Inferencer<'a> {
 #[derive(Debug, Clone)]
 struct ModuleClock {
     name: String,
+    def: DefId,
     dom: DomainId,
 }
 
@@ -269,6 +285,8 @@ impl<'a> Inferencer<'a> {
             vars: Vec::new(),
             instance_ports: HashMap::new(),
             instance_clocks: HashMap::new(),
+            sync_capture_clocks: HashSet::new(),
+            sync_dest_clocks: HashSet::new(),
             summaries,
             clockless_deps: HashMap::new(),
             cur_stmt: None,

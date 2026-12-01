@@ -2,7 +2,9 @@
 // without a clock keeps its own domain when the inputs it depends on
 // carry that domain. P.y is declared @Fast and follows a; a is bound to a
 // @Fast value. P.k reads no input: a constant fits every domain. The
-// @Slow input is synchronized before it enters the module.
+// @Slow input is synchronized before it enters the module. The reset is a
+// raw input port, so the capture register of slow_flag (on _slow_clk) and
+// the stages (on fast_clk) each get their own release chain (ADR-0156).
 domain Fast {
     clock = posedge
     reset = sync active_high
@@ -27,6 +29,7 @@ module P {
 module Top {
     in  fast_clk  : clock @Fast
     in  _slow_clk : clock @Slow
+    in  ext_rst   : reset(sync, active_high)
     in  fast_flag : bool  @Fast
     in  slow_flag : bool  @Slow
     out fast_out  : bool  @Fast
