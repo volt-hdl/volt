@@ -1,6 +1,6 @@
 # ADR-0153: `sync()` Kaynağının Saati Alan Çıkarımından Okunur — Kısıt Dosyaları ve Yakalama Register'ı `@saat_portu` Zincirini İzler
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-01
 > İlgili: ADR-0054 ("Sınırlar"daki "`let` kaynaklı `sync()` için kaynak saat sığ izlenir, 8 derinlik" satırı kapanır; yakalama register'ı `sync_<x>_src` kuralı `@saat_portu` yazımına da uygulanır), ADR-0065 (§4.2'nin `T_src`'si kaynak saatin periyodudur: kaynağın saati bilindiği her biçimde `set_max_delay -datapath_only` yazılır), ADR-0150 (saat kimliği alandır: `@a_clk` ve `in c1 : clock @c0` alanlarını K1 zincirinden alır; aynı alandaki saat portlarından ilki alanı adlandırır), ADR-0137 (kural tek yerde: kısıt modeli onu yeniden hesaplamaz; sv-emit'in sözdizimsel kopyasının çağıranları izin listesinde, onu kaldıracak adımla), ADR-0136 (sv-emit volt-hir'e bağlı değil; A2b RTL IR'ye), ADR-0098 (eki 2: kenarsız alanda yakalama flop'u E3016; iki yazım aynı tanıya gelir), ADR-0100 (sessiz yanlış düzeltmesi: üretilen XDC/SDC ve SV değişir; yeni kod ve yazım yok, v0.1.9), ADR-0117 (gerçek hata derlemi: `372_sync_source_clock.volt`, `421_clock_port_annotation.volt`)
 > Issue: #372, #421
 > Tarih: 2026-11-30
