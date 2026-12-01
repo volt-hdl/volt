@@ -457,7 +457,7 @@ okumaz, yalnız kopyalar.
 | `volt-sv-emit/src/lib.rs:1944` `emit_on_block` | SV | `always_ff @(edge clk [or edge rst])`; `on clk.reset` E0003. | arka uç | dağınık |
 | `volt-sv-emit/src/lib.rs:2039` `reset_assignments`; `:2661` `collect_written` | SV | Reset dalı = yazılan reg'lerin `init` değeri; bu dil anlamı yalnız burada. `init` bir derleme zamanı sabitidir (#209, ADR-0151, PR #499): bir port, register, `wire`, `let`, örnek çıkışı, `sync()` ya da `prev()` okuyan reset değeri TD'de E2021 (`typeck/reset_value.rs:27` `check_reset_value`); önce struct dışındaki register'da reset dalı bir sinyal yüklüyor, CDC ve güven denetimlerinin dışında kalıyordu. | dil | tek |
 | `volt-sv-emit/src/lib.rs:206` `reset_port_set`; `:1335` `emit_ports` | SV | Kaynakta yazılmayan `rst`/`rst_n` portu eklenir; arayüzü değiştiren bir kural, yalnız SV'de. | belirsiz | tek |
-| `volt-sv-emit/src/lib.rs:141` `async_sensitivity`; `:173` `flop_edge` | SV | `None` kenar `unreachable!`. | arka uç | tek |
+| `volt-sv-emit/src/lib.rs:141` `async_sensitivity`; `:173` `flop_edge` | SV | `None` kenar `unreachable!`. **#521 kapandı (PR #532, ADR-0156):** ham reset'in kenarsız bir saate, bir çocuğun otomatik reset'ine giden zinciri bu `unreachable!`'a ulaşıyordu (çıkış 101); artık üretimden önce hir'de `E3016` (`rdc/edgeless_chain.rs`). `unreachable!` kalır. | arka uç | tek |
 | `volt-sv-emit/src/flop_audit.rs:98` `audit_module`; `:232` `audit_edge`; `:253` `audit_reset_targets` | SV | TD kurallarının üretimden önceki aynası (E3016, E0020, E3002). | arka uç | dağınık |
 | `volt-hir/src/summary.rs:329` `CombGraph::build` | TD | `on`, `reg`, `sync` kombinasyonel yolu keser. | dil | tek |
 
@@ -497,7 +497,7 @@ okumaz, yalnız kopyalar.
 | Yer | Kullanan | Not | Sınıf | Bilgi |
 |---|---|---|---|---|
 | `volt-hir/src/domain/rdc/mod.rs:39` `check_rdc`; `:125` `is_raw_reset_port` | TD | | dil | tek |
-| `volt-hir/src/domain/rdc/facts.rs:368` `reset_free_bindings`; `:444` `feeds_of`; `:273` `reset_samplers` | TD | Reset örneklemeyen saat kullanımı; ham reset → saat. Bir reset'i hangi saatlerin örneklediği tek fonksiyonda (#79, #208, ADR-0150, PR #496, `reset_samplers`): alan başına bir üye, örnek çıkışı saatleri dahil; yalnız atanan saat çıkış portu sayılmaz (`ClockFact::drives`). | dil | dağınık |
+| `volt-hir/src/domain/rdc/facts.rs:368` `reset_free_bindings`; `:444` `feeds_of`; `:273` `reset_samplers` | TD | Reset örneklemeyen saat kullanımı; ham reset → saat. Bir reset'i hangi saatlerin örneklediği tek fonksiyonda (#79, #208, ADR-0150, PR #496, `reset_samplers`): alan başına bir üye, örnek çıkışı saatleri dahil; yalnız atanan saat çıkış portu sayılmaz (`ClockFact::drives`). **#531, #512 kapandı (PR #532, ADR-0156):** örnekleyen saat flop sürebilen saattir: `sync()`'in yakalama saati sayılır; yalnız açıklamada geçen, yalnız saat çıkışına atanan ve kenarsız saat sayılmaz (domain-inference.md K8c). sv-emit'teki kopya kalır (#522, C3). | dil | dağınık |
 | `volt-hir/src/domain/rdc/converge.rs:43` `release_clocks`; `rdc/share.rs:20` `check_shared_ports`, `:47` `check_root_contract` | TD | E3003, W3009, W3010. `check_shared_ports` `reset_samplers`'ın listesini otomatik port adına göre gruplar: aynı alandaki iki saat portu tek saattir (#79, ADR-0150, PR #496; önce yanlış W3010, async reset'te yanlış E3003); R6 (`converge.rs`) ağ saymaya devam eder. | dil | tek |
 | `volt-sv-emit/src/reset_sync.rs:21` `RESET_SYNC_STAGES` (sabit, 2); `:32` `stage_name` | SV, SIM | ADR-0065'te; dil yüzeyinde yazılamaz. | belirsiz | dağınık |
 | `volt-sv-emit/src/reset_sync.rs:37` `is_raw_reset`; `:47` `feeding_raw`; `:87` `reset_free_clock`; `:166` `synchronizer_block` | SV | `port_class` ve RDC kurallarının kopyaları. **#507 (PR #519, ADR-0152):** `reset_free_clock` kaldırıldı; çocuğun aday saati `samples_reset` ile seçilir (extern'e giden ve hiç kullanılmayan saat elenir), saat kimliği `clock_identity` ile alandır; bağlanan zincir üretimden sonra `child_reset::check` ile denetlenir (E3003). Kural RDC `reset_samplers`'ın kopyası olarak kalır (ADR-0137 izin listesi `ALLOWED_RESET`; tek kaynak C3, #522). | arka uç | dağınık |
@@ -539,7 +539,7 @@ okumaz, yalnız kopyalar.
 
 | Yer | Kullanan | Not | Sınıf | Bilgi |
 |---|---|---|---|---|
-| `volt-hir/src/constraints/mod.rs:62` `ClockConstraint` (tip); `:80` `period_ps`; `:189` `async_groups`; `:242` `missing_frequency` | SDC | Saat = periyot; W0022. | arka uç | tek |
+| `volt-hir/src/constraints/mod.rs:62` `ClockConstraint` (tip); `:80` `period_ps`; `:189` `async_groups`; `:242` `missing_frequency` | SDC | Saat = periyot; W0022. **#514 kapandı (PR #535, ADR-0157):** `ClockConstraint` bir örneğin saat çıkışını da taşır (`InstanceClock`, alanı TD `DomainResult::instance_clocks`'tan): `create_clock` almaz, periyodu köprülerin sınırıdır, frekanslıysa W0022 onu adıyla söyler. | arka uç | tek |
 | `volt-hir/src/constraints/parse.rs:90` `parse_frequency` | SDC | `frequency = 100.mhz` yalnız burada okunur; kaynakta yazılır, anlamı yalnız STA'da. | belirsiz | tek |
 | `volt-hir/src/constraints/parse.rs:188` `parse_timing`; `:356` `parse_false_path`; `:381` `parse_multicycle` | SDC | `@multicycle(cycles = N)`; gerekçe yukarıdaki gibi. | belirsiz | tek |
 | `volt-hir/src/constraints/walk.rs:81` `Scope::new` | SDC | Register → ilk `on` saati. | arka uç | dağınık |
