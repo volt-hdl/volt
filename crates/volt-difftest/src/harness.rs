@@ -12,6 +12,7 @@ use crate::hygiene::Hygiene;
 use crate::model::Model;
 use crate::print::{port_name, print, print_operand, Style};
 use crate::rng::Rng;
+use crate::state::{PrevForm, PrevRhs, Reg};
 use crate::value::mask;
 
 /// Bir ifadenin modüldeki biçimleri.
@@ -46,10 +47,20 @@ pub enum Variant {
     /// Trit sinyalinin tipini ve değerini alır; beklenen değer a
     /// biçimininkidir.
     T,
+    /// `prev()`'li değişmez (#458, aşama 2): `invariant: prev(e, N) op
+    /// sağ`; sağ yan bir literal, N halkalı gölge register zinciri ya da
+    /// `e`'nin kendisi (`state::PrevForm`). Model her çevrimde kontratın
+    /// değerini verir; kontrat tam modelin yanlış dediği çevrimlerde
+    /// düşmeli.
+    P,
+    /// İfadenin register'ları (#458, aşama 2): `reg` bildirimleri ve `on`
+    /// bloğu (`state::Reg`). Çıkışı yok; ifadenin öteki biçimleri
+    /// register'ı okur.
+    S,
 }
 
 impl Variant {
-    pub const ALL: [Variant; 11] = [
+    pub const ALL: [Variant; 13] = [
         Variant::A,
         Variant::B,
         Variant::C,
@@ -61,6 +72,8 @@ impl Variant {
         Variant::G,
         Variant::R,
         Variant::T,
+        Variant::P,
+        Variant::S,
     ];
 
     pub fn letter(self) -> char {
@@ -76,6 +89,8 @@ impl Variant {
             Variant::G => 'g',
             Variant::R => 'r',
             Variant::T => 't',
+            Variant::P => 'p',
+            Variant::S => 's',
         }
     }
 
@@ -96,6 +111,8 @@ impl Variant {
             Variant::G => "contract (ensures)",
             Variant::R => "in a function, names colliding with the caller's loop variable and lets",
             Variant::T => "a Trit port as a generic const S : Trit",
+            Variant::P => "invariant with prev(e) or prev(e, N)",
+            Variant::S => "registers read by the expression (reg, on block)",
         }
     }
 }
@@ -127,6 +144,10 @@ pub struct Case {
     pub hygiene: Option<Hygiene>,
     /// T biçimi: generic sabite dönen Trit portu.
     pub generic_trit: Option<usize>,
+    /// P biçimi: `prev()`'li değişmez.
+    pub prev: Option<PrevForm>,
+    /// S biçimi: ifadenin register'ları (satırları bu ifadenin).
+    pub regs: Vec<Reg>,
     /// Modüle giren biçimler (modelin geçerli dediği).
     pub variants: Vec<Variant>,
 }
@@ -179,6 +200,8 @@ impl Case {
             wide: None,
             hygiene: None,
             generic_trit: None,
+            prev: None,
+            regs: Vec::new(),
             variants: vec![],
         };
         let Kind::Valid(nat) = case.kind else {
@@ -242,6 +265,7 @@ impl Case {
         let mut read = Vec::new();
         case.expr.ports(&mut read);
         case.generic_trit = read.into_iter().find(|&k| ports[k] == PortTy::Trit);
+        case.prev = prev_form(rng, ports, &case.expr, nat);
         case.variants = Variant::ALL
             .into_iter()
             .filter(|v| match v {
@@ -250,10 +274,62 @@ impl Case {
                 Variant::W => case.wide.is_some(),
                 Variant::R => case.hygiene.is_some(),
                 Variant::T => case.generic_trit.is_some(),
+                Variant::P => case.prev.is_some(),
+                // Register'lar üretimden sonra bağlanır (`set_regs`).
+                Variant::S => false,
                 _ => true,
             })
             .collect();
         case
+    }
+
+    /// İfadenin register'larını bağlar (S biçimi). Register'lar geçerli
+    /// ifadenindir; geçersiz ifadenin yuvaları giriş portu kalır.
+    ///
+    /// Register okuyan ifadede sözleşme biçimi (g, `ensures`) yoktur:
+    /// `requires`/`ensures` yalnız portları okur, `invariant` portları ve
+    /// register'ları (derleyici E1001; kitap, `tutorial/contracts-formal.md`;
+    /// `docs/spec` bu kapsamı yazmaz, #458 aşama 2'nin raporu). P biçimi
+    /// `invariant`'tır.
+    pub fn set_regs(&mut self, regs: Vec<Reg>) {
+        assert!(
+            self.is_valid() || regs.is_empty(),
+            "geçersiz ifadenin register'ı"
+        );
+        self.variants.retain(|v| *v != Variant::S);
+        if !regs.is_empty() {
+            self.variants.retain(|v| *v != Variant::G);
+            self.variants.push(Variant::S);
+        }
+        self.regs = regs;
+    }
+
+    /// P biçimini sabitler (küçültme: adaylar bulgunun değişmezini taşır);
+    /// biçim bu ifadede geçersizse ya da ifadede değişken seçim varsa
+    /// (`prev_form`) P yok.
+    pub fn set_prev(&mut self, f: PrevForm, ports: &[PortTy]) {
+        self.variants.retain(|v| *v != Variant::P);
+        self.prev = None;
+        let Kind::Valid(nat) = self.kind else {
+            return;
+        };
+        if f.valid(ports, &self.expr, nat) && !has_variable_select(&self.expr) {
+            self.prev = Some(f);
+            let at = self
+                .variants
+                .iter()
+                .position(|v| *v == Variant::S)
+                .unwrap_or(self.variants.len());
+            self.variants.insert(at, Variant::P);
+        }
+    }
+
+    /// P biçiminin her çevrimdeki değeri (`state::PrevForm::truth`).
+    pub fn prev_truth(&self, ports: &[PortTy], envs: &[Vec<Option<u128>>]) -> Vec<Option<bool>> {
+        match (&self.prev, &self.kind) {
+            (Some(f), Kind::Valid(nat)) => f.truth(ports, &self.expr, *nat, envs),
+            _ => vec![None; envs.len()],
+        }
     }
 
     /// Geniş hedefi (w biçimi) sabitler: regresyon örneğinin elle
@@ -279,18 +355,35 @@ impl Case {
     /// Sözleşme biçimi (g) iki x'i karşılaştırırdı: modelin herhangi bir
     /// vektörde x dediği ifadede (sınır dışı değişken seçim, ADR-0035)
     /// sözleşme konmaz; değer biçimleri o vektörü zaten atlar.
-    pub fn drop_x_contract(&mut self, ports: &[PortTy], vecs: &[Vec<u128>]) {
+    /// Çevrimlerin değerleri `envs` (`state::simulate`; bilinmeyen
+    /// register değeri de x sayılır).
+    pub fn drop_x_contract(&mut self, ports: &[PortTy], envs: &[Vec<Option<u128>>]) {
         if !self.is_valid() {
             return;
         }
         let model = Model { ports };
-        if vecs.iter().any(|v| model.eval(&self.expr, v).is_none()) {
+        if envs
+            .iter()
+            .any(|v| crate::state::eval_env(&model, &self.expr, v).is_none())
+        {
             self.variants.retain(|v| *v != Variant::G);
         }
     }
 
     pub fn is_valid(&self) -> bool {
         matches!(self.kind, Kind::Valid(_))
+    }
+
+    /// `expected`, bir çevrimin değerleriyle: ifadenin okuduğu bir yuva
+    /// bilinmiyorsa (register'a x girdi) karşılaştırılmaz.
+    pub fn expected_env(&self, v: Variant, model: &Model, env: &[Option<u128>]) -> Option<u128> {
+        let mut read = Vec::new();
+        self.expr.ports(&mut read);
+        if read.iter().any(|k| env[*k].is_none()) {
+            return None;
+        }
+        let inp: Vec<u128> = env.iter().map(|x| x.unwrap_or(0)).collect();
+        self.expected(v, model, &inp)
     }
 
     /// Biçimin modeldeki beklenen değeri; `None` = karşılaştırılmaz (x).
@@ -317,7 +410,8 @@ impl Case {
                 model.eval(&e, inp)
             }
             Variant::W => model.eval_check(&self.expr, self.wide?, inp),
-            Variant::G => None,
+            // Kontratlar ve register satırları çıkış değildir.
+            Variant::G | Variant::P | Variant::S => None,
             // Gövdenin `let`'i C biçiminin alt ifadesidir.
             Variant::R => match self.hygiene.as_ref()?.body_let {
                 Some(_) => model.eval_check(self.extracted.as_ref()?, nat, inp),
@@ -374,7 +468,7 @@ impl Case {
         match v {
             Variant::F | Variant::K => Some(PortTy::Bool),
             Variant::W => self.wide,
-            Variant::G => None,
+            Variant::G | Variant::P | Variant::S => None,
             _ => Some(nat),
         }
     }
@@ -473,6 +567,17 @@ impl Case {
                 lines.extend(h.module_lines(id, &out_name(id, v)));
                 lines.join("\n")
             }
+            Variant::P => {
+                let f = self.prev.as_ref().expect("P biçimi");
+                let Kind::Valid(nat) = self.kind else {
+                    unreachable!("P biçimi geçerli ifadede")
+                };
+                let mut lines = vec![f.contract(id, &self.expr)];
+                lines.extend(f.shadow_lines(id, &self.expr, nat));
+                lines.join("\n")
+            }
+            // Raporda portların tipi yok: register'ın tipi bildirimde.
+            Variant::S => self.reg_lines().join("\n"),
             Variant::T => {
                 let k = self.generic_trit.expect("T biçimi");
                 let ret = self.out_ty(v).expect("T biçiminin çıkışı");
@@ -486,6 +591,12 @@ impl Case {
                 lines.join("\n")
             }
         }
+    }
+
+    /// S biçiminin satırları (girintisiz): bildirimler ve tek `on` bloğu;
+    /// register yoksa boş.
+    pub fn reg_lines(&self) -> Vec<String> {
+        reg_block(&self.regs)
     }
 
     /// T biçiminin gövdesi: ifade, Trit portu `S` ile.
@@ -540,6 +651,98 @@ impl Case {
         lines.push("}".into());
         lines
     }
+}
+
+/// Register'ların bildirimleri ve tek `on clk` bloğu (girintisiz); register
+/// yoksa boş.
+pub fn reg_block(regs: &[Reg]) -> Vec<String> {
+    if regs.is_empty() {
+        return Vec::new();
+    }
+    let mut lines: Vec<String> = regs.iter().map(Reg::decl).collect();
+    lines.push("on clk {".into());
+    for r in regs {
+        lines.extend(r.body().into_iter().map(|l| format!("    {l}")));
+    }
+    lines.push("}".into());
+    lines
+}
+
+/// P biçimi: `prev()`'in derinliği, yazımı, karşılaştırması ve sağ yanı
+/// (`state::PrevForm`). Sağ yan doğal tipe göre: tam sayıda literal, gölge
+/// zinciri ya da ifadenin kendisi; Trit'te {-1, 0, +1} literali, gölge ya
+/// da kendisi; `bits<N>`'de gölge ya da kendisi; `bool`'da kendisi (literal
+/// ve gölge yok, sıralama tanımsız). Gölge zinciri hep doğru bir ilişki
+/// verir (`==`, `<=`, `>=`); literal ve kendisi çevrime göre doğru ya da
+/// yanlış. İfadelerin yarısında.
+///
+/// Değişken indeksli seçim (`x[i]`, `x[i +: w]`, `x[i -: w]`; i port ya da
+/// ifade) içeren ifadede P yoktur: `--emit=sva` `prev()`'i `$past` yazar ve
+/// Verilator 5.054 `$past`'in içindeki her değişken indeksi "Selection
+/// index is constantly unknown" ile reddeder. SV geçerlidir; ADR-0040
+/// "Sınırlar": `$past` Verilator'ın hedefi değildir.
+pub fn prev_form(rng: &mut Rng, ports: &[PortTy], expr: &Expr, nat: PortTy) -> Option<PrevForm> {
+    if !rng.chance(50) || has_variable_select(expr) {
+        return None;
+    }
+    let depth = rng.range(1, 4);
+    let explicit = depth == 1 && rng.chance(30);
+    let ordering = matches!(nat, PortTy::UInt(_) | PortTy::SInt(_) | PortTy::Trit);
+    let rhs = match nat {
+        PortTy::UInt(w) | PortTy::SInt(w) => match rng.weighted(&[45, 30, 25]) {
+            0 => {
+                let s = nat.signed();
+                let raw = match rng.weighted(&[50, 25, 25]) {
+                    0 => rng.bits(w),
+                    1 => rng.pick(&[mask(w), mask(w) >> 1, 1u128 << (w - 1)]),
+                    _ => u128::from(rng.range(0, 3)) & mask(w),
+                };
+                let v = if s {
+                    crate::value::to_i128(raw, w, true)
+                } else {
+                    raw as i128
+                };
+                PrevRhs::Lit(v)
+            }
+            1 => PrevRhs::Shadow,
+            _ => PrevRhs::Now,
+        },
+        PortTy::Trit => match rng.weighted(&[45, 30, 25]) {
+            0 => PrevRhs::Lit(rng.pick(&[-1, 0, 1])),
+            1 => PrevRhs::Shadow,
+            _ => PrevRhs::Now,
+        },
+        PortTy::Bits(_) => {
+            if rng.chance(55) {
+                PrevRhs::Shadow
+            } else {
+                PrevRhs::Now
+            }
+        }
+        PortTy::Bool => PrevRhs::Now,
+    };
+    let op = match rhs {
+        PrevRhs::Shadow if ordering => rng.pick(&[BinOp::Eq, BinOp::Eq, BinOp::Le, BinOp::Ge]),
+        PrevRhs::Shadow => BinOp::Eq,
+        _ if ordering => rng.pick(&BinOp::CMP),
+        _ => rng.pick(&[BinOp::Eq, BinOp::Ne]),
+    };
+    let f = PrevForm {
+        depth,
+        explicit,
+        op,
+        rhs,
+    };
+    f.valid(ports, expr, nat).then_some(f)
+}
+
+/// İfadede indeksi literal olmayan bir seçim var mı (`prev_form`)?
+pub fn has_variable_select(e: &Expr) -> bool {
+    let here = match e {
+        Expr::Index(_, i) | Expr::Part(_, i, ..) => !matches!(&**i, Expr::Lit(..)),
+        _ => false,
+    };
+    here || e.children().into_iter().any(has_variable_select)
 }
 
 /// T biçiminin örnekleri: argüman ve örnek adının soneki (`u12tp`).
@@ -608,19 +811,47 @@ pub struct Built {
     /// Volt satırı (0 tabanlı) → (ifade kimliği, biçim).
     pub line_owner: Vec<Option<(usize, Variant)>>,
     pub outputs: Vec<OutSig>,
-    /// Kullanılan giriş portları, artan sırada.
+    /// Kullanılan giriş portları, artan sırada (register yuvaları hariç).
     pub inputs: Vec<usize>,
+    /// Register yuvası → sahibi olan ifade (paylaşılan register'ın sahibi
+    /// yok: küçültme, `build_with`).
+    pub reg_owner: BTreeMap<usize, Option<usize>>,
+    /// `invariant` (P) satırlarının ifade kimlikleri, modüldeki sırayla.
+    pub invariants: Vec<usize>,
 }
 
 pub const MODULE: &str = "Dt";
 
 pub fn build(cases: &[Case], ports: &[PortTy]) -> Built {
+    build_with(cases, ports, &[])
+}
+
+/// `build`; `shared`: hiçbir ifadenin olmayan register'lar (küçültmede
+/// adayların hepsi özgün ifadenin register'larını okur). Satırları
+/// sahipsizdir: bulunduğu toplu koşuda derlenmişlerdir.
+pub fn build_with(cases: &[Case], ports: &[PortTy], shared: &[Reg]) -> Built {
+    let mut reg_owner: BTreeMap<usize, Option<usize>> = BTreeMap::new();
+    for r in shared {
+        reg_owner.insert(r.slot, None);
+    }
+    for c in cases {
+        for r in &c.regs {
+            reg_owner.insert(r.slot, Some(c.id));
+        }
+    }
     let mut used = Vec::new();
     for c in cases {
         c.expr.ports(&mut used);
+        for r in &c.regs {
+            r.update.reads(&mut used);
+        }
+    }
+    for r in shared {
+        r.update.reads(&mut used);
     }
     used.sort_unstable();
     used.dedup();
+    used.retain(|k| !reg_owner.contains_key(k));
 
     let mut lines: Vec<(String, Option<(usize, Variant)>)> = vec![
         (format!("module {MODULE} {{"), None),
@@ -653,6 +884,36 @@ pub fn build(cases: &[Case], ports: &[PortTy]) -> Built {
                 format!("    {}", c.variant_text(Variant::G)),
                 Some((c.id, Variant::G)),
             ));
+        }
+    }
+    // `prev()`'li değişmezler (P): kontratlar deyimlerden önce (grammar
+    // §4 `ModuleBody`).
+    let mut invariants = Vec::new();
+    for c in cases.iter().filter(|c| c.variants.contains(&Variant::P)) {
+        let f = c.prev.as_ref().expect("P biçimi");
+        lines.push((
+            format!("    {}", f.contract(c.id, &c.expr)),
+            Some((c.id, Variant::P)),
+        ));
+        invariants.push(c.id);
+    }
+    // Register'lar (S) ve P'nin gölge zincirleri: ifade başına bildirimler
+    // ve bir `on` bloğu.
+    for l in reg_block(shared) {
+        lines.push((format!("    {l}"), None));
+    }
+    for c in cases {
+        if c.variants.contains(&Variant::S) {
+            for l in c.reg_lines() {
+                lines.push((format!("    {l}"), Some((c.id, Variant::S))));
+            }
+        }
+        if let (true, Some(f), Kind::Valid(nat)) =
+            (c.variants.contains(&Variant::P), &c.prev, c.kind.clone())
+        {
+            for l in f.shadow_lines(c.id, &c.expr, nat) {
+                lines.push((format!("    {l}"), Some((c.id, Variant::P))));
+            }
         }
     }
     for c in cases {
@@ -706,6 +967,8 @@ pub fn build(cases: &[Case], ports: &[PortTy]) -> Built {
                     }
                     continue;
                 }
+                // Kontrat ve register satırları yukarıda.
+                Variant::P | Variant::S => continue,
                 _ => c.variant_text(*v),
             };
             lines.push((format!("    {text}"), Some((id, *v))));
@@ -743,6 +1006,8 @@ pub fn build(cases: &[Case], ports: &[PortTy]) -> Built {
         line_owner,
         outputs,
         inputs: used,
+        reg_owner,
+        invariants,
     }
 }
 
@@ -841,6 +1106,9 @@ pub fn testbench(b: &Built, ports: &[PortTy], nvec: usize) -> String {
             names.join(", ")
         ));
     }
+    // Çevrimin kenar zamanı: kontrat iletisinin zamanı çevrime buradan
+    // eşlenir (#458, aşama 2). Kenar aynı zamanda, hemen sonra.
+    s.push_str("            $display(\"C %0d %0t\", i, $time);\n");
     s.push_str(
         "            clk = 1'b1;\n            #1 clk = 1'b0;\n            #1;\n        end\n",
     );
@@ -1053,38 +1321,110 @@ pub fn parse_sim(b: &Built, stdout: &str, nvec: usize) -> Result<Vec<Vec<u128>>,
 /// Üretilen SV'nin satır sahipleri: satırdaki ilk `o<id><harf>`,
 /// `t<id><harf>`, `s<id>c` adı; `property ens_N` bloğu N'inci sözleşme.
 pub fn sv_owners(sv: &str, ensures: &[usize]) -> Vec<Option<(usize, Variant)>> {
+    sv_owners_with(sv, ensures, &[], &BTreeMap::new())
+}
+
+/// `sv_owners`; ayrıca `property inv_N` bloğu N'inci değişmezin (P,
+/// `invariants`), register'ın adı (`p<yuva>`, `reg_owner`) sahibinin S
+/// biçiminin ve bir `always_ff` bloğunun sahipsiz satırları bloğun ilk
+/// sahipli satırının (#458, aşama 2: `on` bloğu ifade başına).
+pub fn sv_owners_with(
+    sv: &str,
+    ensures: &[usize],
+    invariants: &[usize],
+    reg_owner: &BTreeMap<usize, Option<usize>>,
+) -> Vec<Option<(usize, Variant)>> {
     let mut out = Vec::new();
-    let mut prop: Option<usize> = None;
+    let mut prop: Option<Option<(usize, Variant)>> = None;
+    // `always_ff` bloğunun içindeyken bloğun sahibi (henüz yoksa `None`).
+    let mut block: Option<Option<(usize, Variant)>> = None;
     for line in sv.lines() {
-        if let Some(n) = find_ens(line) {
+        let owner_of_prop = |p: (char, usize)| match p {
+            ('e', n) => ensures.get(n).map(|c| (*c, Variant::G)),
+            (_, n) => invariants.get(n).map(|c| (*c, Variant::P)),
+        };
+        if let Some(p) = find_prop(line) {
             if line.trim_start().starts_with("property") {
-                prop = Some(n);
+                prop = Some(owner_of_prop(p));
             }
-            out.push(ensures.get(n).map(|c| (*c, Variant::G)));
+            out.push(owner_of_prop(p));
             if line.contains("assert property") {
                 prop = None;
             }
             continue;
         }
-        if let Some(n) = prop {
-            out.push(ensures.get(n).map(|c| (*c, Variant::G)));
-            if line.contains("endproperty") {
-                // `assert property (ens_N)` satırı da bu sözleşmenin.
-            }
+        if let Some(o) = prop {
+            // `assert property (ens_N)` satırı da bu sözleşmenin.
+            out.push(o);
             continue;
         }
-        out.push(first_owned_name(line));
+        let own = first_owned_name(line).or_else(|| reg_name_owner(line, reg_owner));
+        if line.trim_start().starts_with("always_ff") {
+            block = Some(own);
+            out.push(own);
+            continue;
+        }
+        if let Some(b) = block {
+            let o = own.or(b);
+            if b.is_none() {
+                block = Some(own);
+            }
+            // Bloğun sonu modül gövdesinin girintisinde (`    end`, adlı
+            // blokta `    end : on_0`).
+            let t = line.trim_start();
+            if line.len() - t.len() == 4 && t.starts_with("end") {
+                block = None;
+            }
+            out.push(o);
+            continue;
+        }
+        out.push(own);
     }
     out
 }
 
-fn find_ens(line: &str) -> Option<usize> {
-    let i = line.find("ens_")?;
-    let digits: String = line[i + 4..]
-        .chars()
-        .take_while(char::is_ascii_digit)
-        .collect();
-    digits.parse().ok()
+/// `ens_N` (`'e'`) ya da `inv_N` (`'i'`).
+fn find_prop(line: &str) -> Option<(char, usize)> {
+    for (tag, kind) in [("ens_", 'e'), ("inv_", 'i')] {
+        let Some(i) = line.find(tag) else {
+            continue;
+        };
+        let digits: String = line[i + 4..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        if let Ok(n) = digits.parse() {
+            return Some((kind, n));
+        }
+    }
+    None
+}
+
+/// Satırdaki ilk register adının (`p<yuva>`) sahibi ve S biçimi.
+fn reg_name_owner(
+    line: &str,
+    reg_owner: &BTreeMap<usize, Option<usize>>,
+) -> Option<(usize, Variant)> {
+    let bytes = line.as_bytes();
+    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'p' && (i == 0 || !is_ident(bytes[i - 1])) {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j > i + 1 && (j == bytes.len() || !is_ident(bytes[j])) {
+                if let Ok(k) = line[i + 1..j].parse::<usize>() {
+                    if let Some(Some(owner)) = reg_owner.get(&k) {
+                        return Some((*owner, Variant::S));
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
 }
 
 fn first_owned_name(line: &str) -> Option<(usize, Variant)> {
@@ -1100,8 +1440,19 @@ fn first_owned_name(line: &str) -> Option<(usize, Variant)> {
             }
             if j > i + 1 && j < bytes.len() {
                 let letter = bytes[j] as char;
-                let end_ok = j + 1 >= bytes.len()
-                    || !(bytes[j + 1].is_ascii_alphanumeric() || bytes[j + 1] == b'_');
+                // P'nin gölge halkası `t<id>p_<k>` (#458, aşama 2).
+                let mut end = j + 1;
+                if c == b't' && letter == 'p' && bytes.get(end) == Some(&b'_') {
+                    let mut k = end + 1;
+                    while k < bytes.len() && bytes[k].is_ascii_digit() {
+                        k += 1;
+                    }
+                    if k > end + 1 {
+                        end = k;
+                    }
+                }
+                let end_ok = end >= bytes.len()
+                    || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
                 if end_ok {
                     if let (Ok(id), Some(v)) =
                         (line[i + 1..j].parse(), Variant::from_letter(letter))
@@ -1121,6 +1472,25 @@ fn first_owned_name(line: &str) -> Option<(usize, Variant)> {
         i += 1;
     }
     None
+}
+
+/// Değişmezin (P) zamanı → çevrim: testbench her çevrimin kenar zamanını
+/// basar (`C <çevrim> <zaman>`, `testbench`). Zaman yazımı iletininkiyle
+/// aynıdır (`%0t`).
+pub fn cycle_times(stdout: &str) -> BTreeMap<String, usize> {
+    let mut out = BTreeMap::new();
+    for line in stdout.lines() {
+        let Some(rest) = line.trim().strip_prefix("C ") else {
+            continue;
+        };
+        let mut it = rest.split_whitespace();
+        if let (Some(i), Some(t)) = (it.next(), it.next()) {
+            if let Ok(i) = i.parse() {
+                out.insert(t.to_string(), i);
+            }
+        }
+    }
+    out
 }
 
 /// Sözleşme sırası: modüldeki `ensures` satırlarının ifade kimlikleri.

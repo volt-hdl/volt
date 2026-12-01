@@ -5,6 +5,51 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+- Yok: bu bölümdeki değişiklikler yalnız fark testini değiştirir.
+
+### Geliştirici notu — Fark testi register, `prev()` ve `prev()`'li değişmez üretir (#458 aşama 2, #413, #209, ADR-0155, 2026-12-01)
+
+- Üreteç geçerli bir ifadenin tam sayı ve `bits<N>` yapraklarının bir
+  kısmını o ifadenin register'ı yapar: reset değeri sabit (0 ya da 0
+  olmayan), ataması `r <= e`, `if c { r <= e }` ya da `if/else`, bazen
+  register'ın kendisinden (sayaç, biriktirici). Geçerli ifadelerin
+  yarısına `invariant: prev(e, N) op sağ` eklenir (N 1–4; sağ yan literal,
+  gölge register zinciri ya da `e`'nin kendisi).
+- Model (`crates/volt-difftest/src/state.rs`) vektör dizisi üzerinde
+  çevrim çevrim koşar: reset kenarından sonra register'lar reset
+  değerinde, her kenarda kenardan önceki değerlerle güncellenir, atanmayan
+  register değerini tutar; `prev(x, N)` ilk N çevrimde karşılaştırılmaz
+  (ADR-0040 §5). Değişmez tam modelin yanlış dediği çevrimlerde düşmeli:
+  Verilator'ın iletisinin zamanı testbench'in yeni `C <çevrim> <zaman>`
+  satırıyla çevrime eşlenir; yeni bulgu sınıfı "contract did not fire".
+- Kapsam raporunda `prev(x)`, `prev(x, N)` ve yeni "state" satırları
+  (register tipleri, reset değeri, atama biçimleri, register okuma,
+  değişmez) üretilir; "stage 2 (#458)" notları kalktı. Rapor bir "state"
+  satırı basar (register, değişmez, doğru/yanlış/karşılaştırılmayan
+  çevrim sayıları).
+- Beklenen ret ölçütüne durum tablosu girdi: portu, `let`'i ya da
+  register'ı okuyan reset değeri E2021 (#209'un biçimi; v0.1.7 bu beş
+  satırın 40 örneğini kabul eder), `prev()`'in port ya da 0 derinliği ve
+  RTL'de `prev()` E5017 (iki ayrı `volt check`: E5017 tip denetiminin
+  tanılarını gizler).
+- Yeniden bulma: v0.1.3 ile (`cargo run --release -p volt-difftest
+  --example volt-difftest-run -- --volt <yol> --skip t`, tohum 20261104,
+  2000 ifade) aşama #413'ü buldu; en küçük biçim `invariant: prev(p142 +
+  p4, 2) > 1` (`u3`): v0.1.3 `$past(p142 + p4, 2) > 3'd1` yazar, toplamın
+  elde biti kaybolur.
+- Üretilmeyen iki biçim: register okuyan ifadede `ensures` (derleyici
+  E1001; kural `docs/spec`'te yok, kitapta var) ve değişken indeksli seçim
+  içeren `prev()` (Verilator 5.054 `$past`'in içindeki değişken indeksi
+  reddeder; ADR-0040 `$past`'i Verilator'ın hedefi saymaz).
+- Gece süresi: aynı tohum ve sayıyla (2026120100, 12 500 ifade, 53 toplu
+  koşu; Docker'da Verilator 5.054) bir parçanın testi main'de 318 sn, bu
+  değişiklikle 414 sn (+96 sn, %30). Gece koşusunun test adımı parça
+  başına 6–8 dk, zaman aşımı 300 dk: `difftest.yml` değişmedi.
+
 ## [0.1.9] - 2026-12-01
 
 ### Behavior changes

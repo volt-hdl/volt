@@ -1,7 +1,9 @@
 //! Beklenen ret ölçütü (#458) verilen bir `volt` ikilisiyle: her tipin
-//! tanımsız işlemleri (`volt_difftest::reject::UNDEFINED`) beklenen tanı
-//! koduyla reddedilmeli. Verilator gerekmez. Yayımlanmış eski bir sürümü
-//! sınamak için (v0.1.3'te #434: `~t` kabul ediliyordu):
+//! tanımsız işlemleri (`volt_difftest::reject::UNDEFINED`) ve durumun
+//! tanımsız biçimleri (`STATE_UNDEFINED`) beklenen tanı koduyla
+//! reddedilmeli. Verilator gerekmez. Yayımlanmış eski bir sürümü sınamak
+//! için (v0.1.3'te #434: `~t` kabul ediliyordu; v0.1.7'de #209: portu
+//! okuyan reset değeri E2021'siz kabul ediliyordu):
 //!
 //! ```text
 //! cargo run -p volt-difftest --example volt-difftest-reject -- --volt <volt.exe> [--seed N] [--per-row N] [--work DIR]

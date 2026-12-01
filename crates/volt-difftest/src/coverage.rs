@@ -1,12 +1,15 @@
 //! Kapsam raporu (#458, aşama 0): üretecin bir koşuda ürettiği tipler,
-//! işlemler, literal yazımları ve biçimler.
+//! işlemler, literal yazımları, durum biçimleri ve biçimler.
 //!
 //! Dilin ifade düzeyindeki tip ve işlem listesi tek tablodadır:
 //! [`LANGUAGE`]. Kaynağı `docs/spec/grammar-full.ebnf` §12–§14 (tipler,
 //! ifadeler, literaller) ve `docs/spec/type-inference.md` §1, §3 (`Ty`,
-//! sentez). Her satır üretecin onu bugün üretip üretmediğini söyler
-//! (`generated`); `tests/coverage_tests.rs` sabit tohumla iki yönü de
-//! sınar: üretilen her satır en az bir kez çıkar, üretilmeyen hiç çıkmaz.
+//! sentez); durum satırları (aşama 2: register, `on` bloğu, `prev()`'li
+//! değişmez) grammar §10–§11, `sv-mapping.md` §3–§4 ve
+//! `type-inference.md` §3.10. Her satır üretecin onu bugün üretip
+//! üretmediğini söyler (`generated`); `tests/coverage_tests.rs` sabit
+//! tohumla iki yönü de sınar: üretilen her satır en az bir kez çıkar,
+//! üretilmeyen hiç çıkmaz.
 //! Üretilmeyen satır raporda "never generated" ile ve sonraki adımıyla
 //! görünür. Biçimler (satır içi, `let`, karşılaştırma, `ensures`, fn)
 //! `harness::Variant::ALL`'dan okunur; burada ikinci bir listeleri yoktur.
@@ -17,6 +20,7 @@ use std::fmt::Write as _;
 use crate::ast::{BinOp, Expr, LitFmt, PortTy, UnOp};
 use crate::harness::{Case, Variant};
 use crate::model::{Model, Ty};
+use crate::state::Update;
 
 /// Tablonun bölümü.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -24,6 +28,8 @@ pub enum Area {
     Type,
     Op,
     Literal,
+    /// Durum (#458, aşama 2): register, `on` bloğu, `prev()`'li değişmez.
+    State,
 }
 
 impl Area {
@@ -32,6 +38,7 @@ impl Area {
             Area::Type => "type",
             Area::Op => "operation",
             Area::Literal => "literal",
+            Area::State => "state",
         }
     }
 }
@@ -68,6 +75,9 @@ const fn item(
 
 const G: &str = "grammar-full.ebnf";
 const T: &str = "type-inference.md";
+const REG: &str = "sv-mapping.md §3; type-inference.md §6";
+const ON: &str = "sv-mapping.md §4, §19.2";
+const PREV: &str = "type-inference.md §3.10; ADR-0040, ADR-0141";
 
 /// Dilin ifade düzeyindeki tipleri, işlemleri ve literal yazımları.
 pub const LANGUAGE: &[Item] = &[
@@ -151,13 +161,8 @@ pub const LANGUAGE: &[Item] = &[
         false,
         "tuple literals are E0003",
     ),
-    item(
-        Area::Op,
-        "prev(x)",
-        "type-inference.md §3.10",
-        false,
-        "stage 2 (#458)",
-    ),
+    item(Area::Op, "prev(x)", PREV, true, ""),
+    item(Area::Op, "prev(x, N)", PREV, true, ""),
     item(Area::Op, "todo!", G, false, "not a value"),
     item(
         Area::Op,
@@ -179,6 +184,57 @@ pub const LANGUAGE: &[Item] = &[
         "not generated yet",
     ),
     item(Area::Literal, "true / false", G, false, "not generated yet"),
+    // ── Durum (#458, aşama 2; grammar §10–§11, sv-mapping §3–§4)
+    item(Area::State, "reg : uN/iN", REG, true, ""),
+    item(Area::State, "reg : bits<N>", REG, true, ""),
+    item(
+        Area::State,
+        "reg : bool/Trit",
+        REG,
+        false,
+        "not generated yet (bool has no literal in the generator)",
+    ),
+    item(
+        Area::State,
+        "reg of a struct or an array",
+        "sv-mapping.md §3 (ADR-0077)",
+        false,
+        "after stage 1b (#458)",
+    ),
+    item(Area::State, "reset value 0", REG, true, ""),
+    item(Area::State, "reset value not 0", REG, true, ""),
+    item(Area::State, "r <= e", ON, true, ""),
+    item(Area::State, "if c { r <= e }", ON, true, ""),
+    item(Area::State, "if c { r <= e } else { r <= f }", ON, true, ""),
+    item(Area::State, "register read", ON, true, ""),
+    item(
+        Area::State,
+        "register read in its own assignment",
+        ON,
+        true,
+        "",
+    ),
+    item(
+        Area::State,
+        "invariant: prev(..)",
+        "grammar-full.ebnf §5; ADR-0040",
+        true,
+        "",
+    ),
+    item(
+        Area::State,
+        "match / for in an on block",
+        G,
+        false,
+        "stage 3 (#458)",
+    ),
+    item(
+        Area::State,
+        "several clock domains, sync()",
+        "domain-inference.md",
+        false,
+        "stage 4 (#458)",
+    ),
 ];
 
 /// Bir koşunun sayımları.
@@ -293,6 +349,69 @@ impl Coverage {
             self.bump("f(args) (call)");
         }
         self.add_expr(&c.expr, ports);
+        self.add_state(c, ports);
+    }
+
+    /// Register'lar ve `prev()`'li değişmez (#458, aşama 2). `prev()`'in
+    /// işleneninin tipi ayrıca sayılır: #413'ün alanı (dar/geniş,
+    /// işaretli/işaretsiz, esnek aralık).
+    fn add_state(&mut self, c: &Case, ports: &[PortTy]) {
+        let mut read = Vec::new();
+        c.expr.ports(&mut read);
+        for r in &c.regs {
+            self.bump(match r.ty {
+                PortTy::Bits(_) => "reg : bits<N>",
+                _ => "reg : uN/iN",
+            });
+            let zero = match &r.reset {
+                Expr::Lit(v, _) => *v == 0,
+                Expr::Cast(x, _) => matches!(&**x, Expr::WideLit(0, _)),
+                _ => false,
+            };
+            self.bump(if zero {
+                "reset value 0"
+            } else {
+                "reset value not 0"
+            });
+            self.bump(match &r.update {
+                Update::Set(_) => "r <= e",
+                Update::If(_, _, None) => "if c { r <= e }",
+                Update::If(_, _, Some(_)) => "if c { r <= e } else { r <= f }",
+            });
+            if read.contains(&r.slot) {
+                self.bump("register read");
+            }
+            let mut own = Vec::new();
+            r.update.reads(&mut own);
+            if own.contains(&r.slot) {
+                self.bump("register read in its own assignment");
+            }
+        }
+        let (Some(f), true) = (&c.prev, c.variants.contains(&Variant::P)) else {
+            return;
+        };
+        self.bump("invariant: prev(..)");
+        let op = if f.depth == 1 && !f.explicit {
+            "prev(x)"
+        } else {
+            "prev(x, N)"
+        };
+        self.bump(op);
+        let model = Model { ports };
+        if let Ok(t) = model.synth(&c.expr) {
+            *self
+                .op_types
+                .entry(format!("{op} on {}", ty_key(t.ty)))
+                .or_default() += 1;
+            if let Ty::Int { lo, hi, .. } = t.ty {
+                if lo != hi {
+                    *self
+                        .op_types
+                        .entry(format!("{op} on a flex range"))
+                        .or_default() += 1;
+                }
+            }
+        }
     }
 
     fn add_expr(&mut self, e: &Expr, ports: &[PortTy]) {
@@ -350,7 +469,7 @@ impl Coverage {
             LANGUAGE.len() - missing.len(),
             missing.len()
         );
-        for area in [Area::Type, Area::Op, Area::Literal] {
+        for area in [Area::Type, Area::Op, Area::Literal, Area::State] {
             for i in LANGUAGE.iter().filter(|i| i.area == area) {
                 let n = self.count(i.key);
                 if n == 0 {

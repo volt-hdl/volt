@@ -12,11 +12,12 @@ use std::process::Command;
 use crate::ast::{Expr, PortTy};
 use crate::gen::{Gen, Pool};
 use crate::harness::{
-    build, ensures_order, parse_sim, shape, sv_owners, testbench, vec_hex, vectors, Built, Case,
-    Kind, Variant,
+    build_with, cycle_times, ensures_order, parse_sim, shape, sv_owners_with, testbench, vec_hex,
+    vectors, Built, Case, Kind, Variant,
 };
 use crate::model::{tag_ids, Model};
 use crate::rng::Rng;
+use crate::state::Reg;
 use crate::value::mask;
 
 pub struct Tools {
@@ -82,6 +83,10 @@ pub struct Config {
     pub vectors: usize,
     /// Küçültülecek en çok fark grubu.
     pub minimize: usize,
+    /// Üretilmeyen biçimler (`VOLT_DIFFTEST_SKIP=t,r`): biçimden eski bir
+    /// sürümü sınamak için (v0.1.3 generic Trit sabitini, t, ayrıştıramaz;
+    /// #458 aşama 2'nin #413'ü yeniden bulması). Varsayılan boş.
+    pub skip: Vec<Variant>,
 }
 
 impl Config {
@@ -105,7 +110,27 @@ impl Config {
             batch: var("VOLT_DIFFTEST_BATCH", 250),
             vectors: 16,
             minimize: var("VOLT_DIFFTEST_MINIMIZE", 6),
+            skip: std::env::var("VOLT_DIFFTEST_SKIP")
+                .map(|v| Self::parse_skip(&v).unwrap_or_else(|e| panic!("VOLT_DIFFTEST_SKIP: {e}")))
+                .unwrap_or_default(),
         }
+    }
+
+    /// `t,r` → biçimler; bilinmeyen harf hata.
+    pub fn parse_skip(text: &str) -> Result<Vec<Variant>, String> {
+        text.split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                let mut cs = s.chars();
+                match (cs.next().and_then(Variant::from_letter), cs.next()) {
+                    // Register satırları ifadenin okuduğu adları bildirir.
+                    (Some(Variant::S), None) => Err(format!("{s}: registers cannot be skipped")),
+                    (Some(v), None) => Ok(v),
+                    _ => Err(format!("{s}: not a variant letter")),
+                }
+            })
+            .collect()
     }
 }
 
@@ -139,6 +164,9 @@ pub enum Class {
     /// a biçiminde derleyicinin W2015'i (bölmenin işleneni kesiliyor) ile
     /// modelin `tag::DIV_CUT`'u farklı (ADR-0112, #173).
     DivCutWarning,
+    /// `prev()`'li değişmez (P) modelin yanlış dediği bir çevrimde
+    /// simülasyonda düşmedi (#458, aşama 2).
+    ContractMissed,
 }
 
 impl Class {
@@ -164,6 +192,9 @@ impl Class {
             Class::DivCutWarning => {
                 "W2015 (division operand cut) differs from the model's cut operands"
             }
+            Class::ContractMissed => {
+                "contract did not fire in a cycle where the model says it is false"
+            }
         }
     }
 }
@@ -179,6 +210,29 @@ pub struct Finding {
     pub variant: Option<Variant>,
     pub ports: Vec<PortTy>,
     pub vec: Vec<u128>,
+    /// İfadenin register'ları (küçültmede adayların hepsi okur).
+    pub regs: Vec<Reg>,
+    /// Toplu koşunun vektör dizisi (register'lı ifadenin küçültmesinde
+    /// çevrimler aynı kalır).
+    pub seq: std::sync::Arc<Vec<Vec<u128>>>,
+    /// P bulgusunun değişmezi (küçültmede adaylar aynı biçimi taşır).
+    pub prev: Option<crate::state::PrevForm>,
+}
+
+/// Durumun sayımları (#458, aşama 2).
+#[derive(Clone, Debug, Default)]
+pub struct StateCounts {
+    /// Modüle giren register'lar.
+    pub registers: usize,
+    /// Register okuyan (S biçimli) ifadeler.
+    pub cases: usize,
+    /// `prev()`'li değişmezler (P).
+    pub invariants: usize,
+    /// Karşılaştırılan (çevrim, değişmez) çiftleri: modele göre doğru, yanlış.
+    pub held: usize,
+    pub failed: usize,
+    /// Karşılaştırılmayan çiftler (ilk N çevrim, x).
+    pub skipped: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -211,6 +265,7 @@ pub struct Report {
     pub minimized: Vec<String>,
     /// Rastgele toplu koşuların kapsamı (#458; regresyon ve küçültme hariç).
     pub coverage: crate::coverage::Coverage,
+    pub state: StateCounts,
 }
 
 impl Report {
@@ -254,6 +309,12 @@ impl Report {
             s,
             "difftest: division operand cut (W2015, variant a): model={} compiler={} mismatches={}",
             self.div_cut.0, self.div_cut.1, self.div_cut.2
+        );
+        let st = &self.state;
+        let _ = writeln!(
+            s,
+            "difftest: state: registers={} expressions-with-registers={} prev-invariants={} cycles-held={} cycles-failed={} cycles-skipped={}",
+            st.registers, st.cases, st.invariants, st.held, st.failed, st.skipped
         );
         let mut by_class: BTreeMap<Class, Vec<&Finding>> = BTreeMap::new();
         for f in &self.findings {
@@ -450,16 +511,60 @@ pub struct Batch {
     /// çıkışında, öteki değer a–e ve t biçimlerinin çıkışında (doğal tipte)
     /// karşılaştırılır. Yalnız regresyon toplu koşusunda.
     pub pins: Vec<(usize, usize, u128, bool)>,
+    /// Çevrimlerin değerleri (`state::simulate`): giriş yuvası vektörün,
+    /// register yuvası durumun değeri; `None` x.
+    pub envs: Vec<Vec<Option<u128>>>,
+    /// Hiçbir ifadenin olmayan register'lar (küçültme, `build_with`).
+    pub shared: Vec<Reg>,
+}
+
+impl Batch {
+    /// Register'sız toplu koşu (regresyon, testler): çevrimlerin değerleri
+    /// vektörlerdir.
+    pub fn plain(cases: Vec<Case>, ports: Vec<PortTy>, vecs: Vec<Vec<u128>>) -> Batch {
+        Batch::with_regs(cases, ports, vecs, Vec::new())
+    }
+
+    /// Çevrimleri register'larla (ifadelerinkiler ve `shared`) hesaplar;
+    /// x'li sözleşmeyi (g) düşürür.
+    pub fn with_regs(
+        mut cases: Vec<Case>,
+        ports: Vec<PortTy>,
+        vecs: Vec<Vec<u128>>,
+        shared: Vec<Reg>,
+    ) -> Batch {
+        let regs: Vec<Reg> = cases
+            .iter()
+            .flat_map(|c| c.regs.iter().cloned())
+            .chain(shared.iter().cloned())
+            .collect();
+        let envs = crate::state::simulate(&ports, &regs, &vecs);
+        for c in &mut cases {
+            c.drop_x_contract(&ports, &envs);
+        }
+        Batch {
+            cases,
+            ports,
+            vecs,
+            pins: Vec::new(),
+            envs,
+            shared,
+        }
+    }
 }
 
 /// Rastgele toplu koşu: `size` ifade (%5 geçersiz, %0,5 `concat`, gerisi
 /// geçerli olması amaçlanan), modelle sınıflandırılmış, `nvec` vektörle.
 /// Koşucunun ve kapsam testinin (`tests/coverage_tests.rs`, Verilator'suz)
 /// ortak yolu: aynı tohum aynı ifadeleri verir.
+///
+/// Geçerli olması amaçlanan ifadenin yaprakları register olabilir (#458,
+/// aşama 2): register'lar ifadenindir (`Pool::owner`); ifade modelde
+/// geçersiz çıkarsa yuvaları giriş portu kalır.
 pub fn generate_batch(rng: &mut Rng, size: usize, nvec: usize) -> Batch {
     let mut pool = Pool::default();
     let mut exprs = Vec::new();
-    for _ in 0..size {
+    for i in 0..size {
         let mut g = Gen {
             rng: &mut *rng,
             pool: &mut pool,
@@ -470,26 +575,41 @@ pub fn generate_batch(rng: &mut Rng, size: usize, nvec: usize) -> Batch {
         } else if roll < 55 {
             g.concat()
         } else {
-            g.expr()
+            g.pool.owner = Some(i);
+            let e = g.expr();
+            g.finish_regs();
+            g.pool.owner = None;
+            e
         };
         exprs.push(e);
     }
-    let cases = exprs
+    let mut cases: Vec<Case> = exprs
         .into_iter()
         .enumerate()
         .map(|(i, e)| Case::new(i, e, &pool.ports, rng))
         .collect();
-    let vecs = vectors(&pool.ports, nvec, rng);
-    let mut cases: Vec<Case> = cases;
     for c in &mut cases {
-        c.drop_x_contract(&pool.ports, &vecs);
+        if !c.is_valid() {
+            pool.drop_regs_of(c.id);
+            continue;
+        }
+        let mine: Vec<Reg> = pool
+            .regs
+            .iter()
+            .filter(|r| r.owner == c.id)
+            .cloned()
+            .collect();
+        // Register'ı model geçersiz sayıyorsa (üreteç geçerli üretir) ifade
+        // register'sız kalmaz: koşu düşer.
+        for r in &mine {
+            if let Err(e) = r.check(&pool.ports) {
+                panic!("üretilen register modelde geçersiz: {r:?}: {e:?}");
+            }
+        }
+        c.set_regs(mine);
     }
-    Batch {
-        cases,
-        ports: pool.ports,
-        vecs,
-        pins: Vec::new(),
-    }
+    let vecs = vectors(&pool.ports, nvec, rng);
+    Batch::with_regs(cases, pool.ports, vecs, Vec::new())
 }
 
 /// Bir toplu koşunun sonucu (rapora eklenir).
@@ -554,9 +674,16 @@ impl<'a> Runner<'a> {
         case.expr.ports(&mut ps);
         ps.sort_unstable();
         ps.dedup();
+        let is_reg = |k: usize| case.regs.iter().any(|r| r.slot == k);
         let decl: Vec<String> = ps
             .iter()
-            .map(|k| format!("p{k} : {}", b.ports[*k].volt()))
+            .map(|k| {
+                format!(
+                    "p{k} : {}{}",
+                    b.ports[*k].volt(),
+                    if is_reg(*k) { " (register)" } else { "" }
+                )
+            })
             .collect();
         let _ = writeln!(text, "ports: {}", decl.join(", "));
         if let Some(v) = v {
@@ -568,7 +695,18 @@ impl<'a> Runner<'a> {
                 crate::print::print(&case.expr, crate::print::Style::Min)
             );
         }
+        // Register'lı ifadenin register'ları (S biçiminin kendi metni hariç).
+        if !case.regs.is_empty() && v != Some(Variant::S) {
+            for l in case.reg_lines() {
+                let _ = writeln!(text, "{l}");
+            }
+        }
         let _ = write!(text, "{detail}");
+        let seq = if case.regs.is_empty() {
+            std::sync::Arc::default()
+        } else {
+            std::sync::Arc::new(b.vecs.clone())
+        };
         Finding {
             class,
             key,
@@ -578,6 +716,16 @@ impl<'a> Runner<'a> {
             variant: v,
             ports: b.ports.clone(),
             vec,
+            regs: case.regs.clone(),
+            seq,
+            prev: (v == Some(Variant::P)).then(|| case.prev.clone()).flatten(),
+        }
+    }
+
+    /// `Config::skip`'teki biçimleri ifadelerden çıkarır.
+    fn skip_variants(&self, b: &mut Batch) {
+        for c in &mut b.cases {
+            c.variants.retain(|v| !self.cfg.skip.contains(v));
         }
     }
 
@@ -587,8 +735,14 @@ impl<'a> Runner<'a> {
         let mut rng = Rng::new(self.cfg.seed);
         let max_generated = self.cfg.count * 3 + 1000;
         while self.report.accepted < self.cfg.count && self.report.generated < max_generated {
-            let batch = generate_batch(&mut rng, self.cfg.batch, self.cfg.vectors);
+            let mut batch = generate_batch(&mut rng, self.cfg.batch, self.cfg.vectors);
+            self.skip_variants(&mut batch);
             self.report.coverage.add_cases(&batch.cases, &batch.ports);
+            for c in &batch.cases {
+                self.report.state.registers += c.regs.len();
+                self.report.state.cases += usize::from(!c.regs.is_empty());
+                self.report.state.invariants += usize::from(c.variants.contains(&Variant::P));
+            }
             self.report.generated += batch.cases.len();
             self.report.batches += 1;
             let out = self.run_batch(&batch, true);
@@ -660,16 +814,9 @@ impl<'a> Runner<'a> {
             off += r.ports.len();
         }
         self.report.pinned.0 = pins.len();
-        let mut cases = cases;
-        for c in &mut cases {
-            c.drop_x_contract(&ports, &vecs);
-        }
-        let batch = Batch {
-            cases,
-            ports,
-            vecs,
-            pins,
-        };
+        let mut batch = Batch::plain(cases, ports, vecs);
+        self.skip_variants(&mut batch);
+        batch.pins = pins;
         let out = self.run_batch(&batch, false);
         let mut failed = BTreeSet::new();
         for mut f in out.findings {
@@ -708,7 +855,7 @@ impl<'a> Runner<'a> {
         // Tanılar: (ifade kimliği → biçim → kodlar)
         loop {
             let cases: Vec<Case> = active.iter().map(|i| b.cases[*i].clone()).collect();
-            let built = build(&cases, &b.ports);
+            let built = build_with(&cases, &b.ports, &b.shared);
             std::fs::write(dir.join("dt.volt"), &built.text).expect("dt.volt");
             // Sınırsız tanı: W2015 karşılaştırması (ADR-0112) her uyarıyı
             // görmeli; varsayılan üst sınır (1000, ADR-0068) toplu dosyanın
@@ -1042,7 +1189,7 @@ impl<'a> Runner<'a> {
         let sv = std::fs::read_to_string(&sv_path)
             .unwrap_or_else(|e| panic!("{}: {e}", sv_path.display()));
         let ens = ensures_order(built);
-        let owners = sv_owners(&sv, &ens);
+        let owners = sv_owners_with(&sv, &ens, &built.invariants, &built.reg_owner);
         std::fs::write(
             dir.join("tb.sv"),
             testbench(built, &b.ports, self.cfg.vectors),
@@ -1186,7 +1333,7 @@ impl<'a> Runner<'a> {
             }
             for (vi, row) in vals.iter().enumerate() {
                 let got = row[j] & mask(o.ty.width());
-                match c.expected(o.variant, model, &b.vecs[vi]) {
+                match c.expected_env(o.variant, model, &b.envs[vi]) {
                     None => {
                         if account {
                             self.report.x_skipped += 1;
@@ -1202,10 +1349,7 @@ impl<'a> Runner<'a> {
                             c.expr.ports(&mut ps);
                             ps.sort_unstable();
                             ps.dedup();
-                            let inputs: Vec<String> = ps
-                                .iter()
-                                .map(|k| format!("p{k}={:#x}", b.vecs[vi][*k]))
-                                .collect();
+                            let inputs = env_text(&ps, &b.envs[vi], c);
                             let sv_text: Vec<&str> = sv
                                 .lines()
                                 .zip(&owners)
@@ -1223,7 +1367,7 @@ impl<'a> Runner<'a> {
                                 Some(o.variant),
                                 format!(
                                     "inputs: {}\nmodel: {want:#x}, Verilator: {got:#x} ({})\nSV: {}",
-                                    inputs.join(" "),
+                                    inputs,
                                     o.ty.volt(),
                                     sv_text.join("\n    ")
                                 ),
@@ -1288,31 +1432,124 @@ impl<'a> Runner<'a> {
         if account {
             self.report.contracts_checked += ens.len() * self.cfg.vectors;
         }
+        let times = cycle_times(&sout);
+        // `prev()`'li değişmezlerin (P) düştüğü çevrimler.
+        let mut fired: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
         for line in format!("{sout}{serr}").lines() {
-            if !(line.contains("Assertion failed") || line.contains("'assert' failed")) {
-                continue;
-            }
-            let Some(l) = line
-                .split(&format!("{}.sv:", crate::harness::MODULE))
-                .nth(1)
-                .and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next())
-                .and_then(|n| n.parse::<usize>().ok())
-            else {
+            let Some((l, time)) = assertion_failure(line) else {
                 continue;
             };
-            if let Some((id, _)) = owners.get(l - 1).copied().flatten() {
-                if let Some(i) = by_id(id) {
-                    if diffed.insert((i, Variant::G)) {
-                        findings.push(self.finding(
-                            Class::ContractFired,
+            let Some((id, v)) = owners.get(l - 1).copied().flatten() else {
+                continue;
+            };
+            let Some(i) = by_id(id) else {
+                continue;
+            };
+            if v == Variant::P {
+                // Çevrimi bilinmeyen ileti: çevrim çevrim karşılaştırma
+                // yapılamaz, sınamanın kendisi bozuk.
+                match time.and_then(|t| times.get(&t).copied()) {
+                    Some(cy) => {
+                        fired.entry(i).or_default().insert(cy);
+                    }
+                    None => {
+                        let mut f = self.finding(
+                            Class::Harness,
                             &b.cases[i],
                             b,
-                            Some(Variant::G),
-                            format!("Verilator: {}", line.trim()),
+                            Some(Variant::P),
+                            format!("contract message without a known cycle: {}", line.trim()),
                             vec![],
-                        ));
+                        );
+                        f.key = "contract message cycle".into();
+                        findings.push(f);
                     }
                 }
+                continue;
+            }
+            if diffed.insert((i, Variant::G)) {
+                findings.push(self.finding(
+                    Class::ContractFired,
+                    &b.cases[i],
+                    b,
+                    Some(Variant::G),
+                    format!("Verilator: {}", line.trim()),
+                    vec![],
+                ));
+            }
+        }
+        // P: model her çevrimde kontratın değerini verir; kontrat tam modelin
+        // yanlış dediği çevrimlerde düşmeli (#458, aşama 2).
+        for &i in active {
+            let c = &b.cases[i];
+            if !c.variants.contains(&Variant::P) || !accepted.contains(&i) {
+                continue;
+            }
+            let truth = c.prev_truth(&b.ports, &b.envs);
+            let none = BTreeSet::new();
+            let got = fired.get(&i).unwrap_or(&none);
+            let mut wrong_fire = None;
+            let mut missed = None;
+            for (cy, t) in truth.iter().enumerate() {
+                match t {
+                    None => {
+                        if account {
+                            self.report.state.skipped += 1;
+                        }
+                    }
+                    Some(true) => {
+                        if account {
+                            self.report.state.held += 1;
+                        }
+                        if got.contains(&cy) && wrong_fire.is_none() {
+                            wrong_fire = Some(cy);
+                        }
+                    }
+                    Some(false) => {
+                        if account {
+                            self.report.state.failed += 1;
+                        }
+                        if !got.contains(&cy) && missed.is_none() {
+                            missed = Some(cy);
+                        }
+                    }
+                }
+            }
+            let fired_list: Vec<String> = got.iter().map(usize::to_string).collect();
+            let model_false: Vec<String> = truth
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| **t == Some(false))
+                .map(|(cy, _)| cy.to_string())
+                .collect();
+            for (cy, class) in [
+                (wrong_fire, Class::ContractFired),
+                (missed, Class::ContractMissed),
+            ] {
+                let Some(cy) = cy else {
+                    continue;
+                };
+                let mut ps = Vec::new();
+                c.expr.ports(&mut ps);
+                ps.sort_unstable();
+                ps.dedup();
+                let depth = c.prev.as_ref().map_or(1, |f| f.depth as usize);
+                let past = cy.checked_sub(depth).map_or(String::new(), |p| {
+                    format!("\ncycle {p} (prev): {}", env_text(&ps, &b.envs[p], c))
+                });
+                findings.push(self.finding(
+                    class,
+                    c,
+                    b,
+                    Some(Variant::P),
+                    format!(
+                        "cycle {cy}: {}{past}\nmodel false in cycles [{}], fired in cycles [{}]",
+                        env_text(&ps, &b.envs[cy], c),
+                        model_false.join(" "),
+                        fired_list.join(" ")
+                    ),
+                    b.vecs[cy].clone(),
+                ));
             }
         }
         Ok(Outcome {
@@ -1391,25 +1628,33 @@ impl<'a> Runner<'a> {
             }
             let mut vr = Rng::new(rng.next_u64());
             let mut vecs = vectors(&ports, self.cfg.vectors, &mut vr);
-            if !f.vec.is_empty() {
+            if !f.seq.is_empty() {
+                // Register'lı ifade: değer çevrimlerin dizisine bağlı, özgün
+                // dizinin bütün çevrimleri korunur.
+                for (row, orig) in vecs.iter_mut().zip(f.seq.iter()) {
+                    for (k, v) in orig.iter().enumerate() {
+                        row[k] = *v;
+                    }
+                }
+            } else if !f.vec.is_empty() {
                 for (k, v) in f.vec.iter().enumerate() {
                     vecs[5][k] = *v;
                 }
             }
-            let mut cases: Vec<Case> = cands
+            let cases: Vec<Case> = cands
                 .iter()
                 .enumerate()
-                .map(|(i, e)| Case::new(i, e.clone(), &ports, &mut rng))
+                .map(|(i, e)| {
+                    let mut c = Case::new(i, e.clone(), &ports, &mut rng);
+                    // P bulgusu: adaylar özgün değişmezin biçimini taşır.
+                    if let Some(p) = &f.prev {
+                        c.set_prev(p.clone(), &ports);
+                    }
+                    c
+                })
                 .collect();
-            for c in &mut cases {
-                c.drop_x_contract(&ports, &vecs);
-            }
-            let batch = Batch {
-                cases,
-                ports: ports.clone(),
-                vecs,
-                pins: Vec::new(),
-            };
+            let mut batch = Batch::with_regs(cases, ports.clone(), vecs, f.regs.clone());
+            self.skip_variants(&mut batch);
             let out = self.run_batch(&batch, false);
             let hit = out
                 .findings
@@ -1424,8 +1669,53 @@ impl<'a> Runner<'a> {
                 None => break,
             }
         }
+        // Register'lı ifadede adayların okuduğu register'lar özgün ifadeninkilerdir.
+        let regs = crate::harness::reg_block(&f.regs);
+        if !regs.is_empty() {
+            last.push_str("\nregisters of the original expression:\n");
+            last.push_str(&regs.join("\n"));
+        }
         format!("  [{}] {}\n{}", f.class.name(), f.key, indent(&last))
     }
+}
+
+/// Bir çevrimde ifadenin okuduğu yuvaların değerleri (`(reg)` register,
+/// `x` bilinmeyen).
+fn env_text(ps: &[usize], env: &[Option<u128>], c: &Case) -> String {
+    ps.iter()
+        .map(|k| {
+            let reg = if c.regs.iter().any(|r| r.slot == *k) {
+                "(reg)"
+            } else {
+                ""
+            };
+            match env[*k] {
+                Some(v) => format!("p{k}{reg}={v:#x}"),
+                None => format!("p{k}{reg}=x"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Verilator'ın kontrat iletisi: (SV satırı, iletinin zamanı). İleti
+/// `[<zaman>] %Error: Dt.sv:<satır>: Assertion failed in ...` biçimindedir;
+/// zaman yoksa `None`.
+pub fn assertion_failure(line: &str) -> Option<(usize, Option<String>)> {
+    if !(line.contains("Assertion failed") || line.contains("'assert' failed")) {
+        return None;
+    }
+    let l = line
+        .split(&format!("{}.sv:", crate::harness::MODULE))
+        .nth(1)
+        .and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|n| n.parse::<usize>().ok())?;
+    let t = line.trim_start();
+    let time = t
+        .strip_prefix('[')
+        .and_then(|r| r.split_once(']'))
+        .map(|(x, _)| x.trim().to_string());
+    Some((l, time))
 }
 
 fn indent(s: &str) -> String {

@@ -15,7 +15,7 @@
 //! model aynı kuralı iki yerde yazmaz: tablo hangi birleşimlerin
 //! deneneceğini ve kaynağını, model kodun kuralını taşır.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
@@ -445,50 +445,61 @@ pub struct RejectReport {
     pub per_row: usize,
     /// `UNDEFINED` sırasıyla.
     pub rows: Vec<RowResult>,
+    /// `STATE_UNDEFINED` sırasıyla (#458, aşama 2); yalnız `run_reject`'te
+    /// dolu, `classify` boş bırakır.
+    pub state_rows: Vec<RowResult>,
     /// Her fark: satırın metni, beklenen kod, derleyicinin cevabı.
     pub findings: Vec<String>,
 }
 
 impl RejectReport {
+    fn all_rows(&self) -> impl Iterator<Item = &RowResult> {
+        self.rows.iter().chain(&self.state_rows)
+    }
+
     pub fn cases(&self) -> usize {
-        self.rows.iter().map(|r| r.cases).sum()
+        self.all_rows().map(|r| r.cases).sum()
     }
 
     pub fn diffs(&self) -> usize {
-        self.rows
-            .iter()
+        self.all_rows()
             .map(|r| r.accepted + r.other.values().sum::<usize>())
             .sum()
     }
 
     pub fn ok(&self) -> bool {
-        self.diffs() == 0 && self.rows.iter().all(|r| r.cases > 0)
+        self.diffs() == 0 && self.all_rows().all(|r| r.cases > 0)
     }
 
     pub fn render(&self) -> String {
         let mut s = String::new();
-        let accepted: usize = self.rows.iter().map(|r| r.accepted).sum();
-        let as_expected: usize = self.rows.iter().map(|r| r.as_expected).sum();
+        let accepted: usize = self.all_rows().map(|r| r.accepted).sum();
+        let as_expected: usize = self.all_rows().map(|r| r.as_expected).sum();
         let _ = writeln!(
             s,
             "difftest-reject: seed={} rows={} cases={} rejected-as-expected={} accepted={} other-code={} diffs={}",
             self.seed,
-            self.rows.len(),
+            self.rows.len() + self.state_rows.len(),
             self.cases(),
             as_expected,
             accepted,
             self.diffs() - accepted,
             self.diffs()
         );
-        for (u, r) in UNDEFINED.iter().zip(&self.rows) {
+        let texts = UNDEFINED
+            .iter()
+            .map(|u| (u.text(), u.code, u.source))
+            .zip(&self.rows)
+            .chain(
+                STATE_UNDEFINED
+                    .iter()
+                    .map(|u| (u.text(), u.code, u.source))
+                    .zip(&self.state_rows),
+            );
+        for ((text, code, source), r) in texts {
             let mut line = format!(
-                "  {} — expected {} ({}): {} cases, {} {}",
-                u.text(),
-                u.code,
-                u.source,
-                r.cases,
-                u.code,
-                r.as_expected
+                "  {text} — expected {code} ({source}): {} cases, {code} {}",
+                r.cases, r.as_expected
             );
             if r.accepted > 0 {
                 let _ = write!(line, ", ACCEPTED {}", r.accepted);
@@ -555,6 +566,7 @@ pub fn classify(
         seed,
         per_row,
         rows: vec![RowResult::default(); UNDEFINED.len()],
+        state_rows: Vec::new(),
         findings: Vec::new(),
     };
     for (k, c) in cases.iter().enumerate() {
@@ -585,8 +597,378 @@ pub fn classify(
     Ok(rep)
 }
 
+// ── Durum (#458, aşama 2) ───────────────────────────────────────────
+
+/// Durumun tanımsız biçimi: register'ın reset değeri ve `prev()`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateOp {
+    /// `reg r : T = e`, e bir portu okur (#209'un biçimi).
+    ResetReadsPort,
+    /// `let s = e; reg r : T = s`.
+    ResetReadsLet,
+    /// `reg q : T = 0; reg r : T = q`.
+    ResetReadsReg,
+    /// `invariant: prev(x, n) == x`, n bir port.
+    PrevDepthNotLiteral,
+    /// `invariant: prev(x, 0) == x`.
+    PrevDepthZero,
+    /// `let r = prev(x)`: RTL bağlamında `prev()`.
+    PrevInRtl,
+}
+
+impl StateOp {
+    pub fn text(self) -> &'static str {
+        match self {
+            StateOp::ResetReadsPort => "reg r : T = e (e reads a port)",
+            StateOp::ResetReadsLet => "reg r : T = s (s a let)",
+            StateOp::ResetReadsReg => "reg r : T = q (q a register)",
+            StateOp::PrevDepthNotLiteral => "prev(x, n) (n a port)",
+            StateOp::PrevDepthZero => "prev(x, 0)",
+            StateOp::PrevInRtl => "let r = prev(x) (outside a contract)",
+        }
+    }
+
+    /// Ad çözümlemenin tanısı (E5017) tip denetimininkileri gizler: bu
+    /// satırlar ayrı bir `volt check` koşusundadır (`state_modules`).
+    pub fn resolver(self) -> bool {
+        matches!(
+            self,
+            StateOp::PrevDepthNotLiteral | StateOp::PrevDepthZero | StateOp::PrevInRtl
+        )
+    }
+}
+
+/// Durum tablosunun bir satırı.
+#[derive(Clone, Copy, Debug)]
+pub struct StateUndefined {
+    pub on: Operand,
+    pub op: StateOp,
+    pub code: &'static str,
+    pub source: &'static str,
+}
+
+impl StateUndefined {
+    pub fn text(&self) -> String {
+        format!("{}: {}", self.on.name(), self.op.text())
+    }
+}
+
+const fn srow(
+    on: Operand,
+    op: StateOp,
+    code: &'static str,
+    source: &'static str,
+) -> StateUndefined {
+    StateUndefined {
+        on,
+        op,
+        code,
+        source,
+    }
+}
+
+const RESET: &str = "sv-mapping.md §3, ADR-0151";
+const PREV_ARGS: &str = "ADR-0040 §2, type-inference.md §3.10";
+
+/// Durumun tanımsız biçimleri (#458, aşama 2): reset değeri bir çalışma
+/// zamanı değeri okur (E2021; #209 v0.1.7'ye kadar kabul ediliyordu), ve
+/// `prev()`'in derinliği pozitif bir literal değildir ya da `prev()` RTL'de
+/// kullanılır (E5017).
+pub const STATE_UNDEFINED: &[StateUndefined] = &[
+    srow(Operand::UInt, StateOp::ResetReadsPort, "E2021", RESET),
+    srow(Operand::SInt, StateOp::ResetReadsPort, "E2021", RESET),
+    srow(Operand::Bits, StateOp::ResetReadsPort, "E2021", RESET),
+    srow(Operand::UInt, StateOp::ResetReadsLet, "E2021", RESET),
+    srow(Operand::SInt, StateOp::ResetReadsReg, "E2021", RESET),
+    srow(
+        Operand::UInt,
+        StateOp::PrevDepthNotLiteral,
+        "E5017",
+        PREV_ARGS,
+    ),
+    srow(Operand::SInt, StateOp::PrevDepthZero, "E5017", PREV_ARGS),
+    srow(Operand::Bits, StateOp::PrevInRtl, "E5017", PREV_ARGS),
+];
+
+/// Durum satırının bir örneği. `x`: reset değeri (`ResetReads*`) ya da
+/// `prev()`'in argümanı; `ty`: register'ın ya da `x`'in tipi; `depth`:
+/// `prev()`'in derinliği; `aux`: `let`'in ya da öteki register'ın yuvası.
+#[derive(Clone, Debug)]
+pub struct StateCase {
+    pub row: usize,
+    pub ty: PortTy,
+    pub x: Expr,
+    pub depth: Option<Expr>,
+    /// `ResetReadsReg`: reset değeri 0 olan öteki register'ın yuvası.
+    pub aux_reg: Option<usize>,
+}
+
+impl StateCase {
+    fn op(&self) -> StateOp {
+        STATE_UNDEFINED[self.row].op
+    }
+
+    /// Kontrat satırı (girintisiz), varsa.
+    pub fn contract(&self) -> Option<String> {
+        let d = self.depth.as_ref()?;
+        if self.op() == StateOp::PrevInRtl {
+            return None;
+        }
+        let x = print(&self.x, Style::Min);
+        Some(format!(
+            "invariant: prev({x}, {}) == {x}",
+            print(d, Style::Min)
+        ))
+    }
+
+    /// Deyim satırları (girintisiz); sahibi bu örnektir.
+    pub fn stmts(&self, k: usize) -> Vec<String> {
+        let t = self.ty.volt();
+        match self.op() {
+            StateOp::ResetReadsPort => {
+                vec![format!("reg r{k} : {t} = {}", print(&self.x, Style::Min))]
+            }
+            StateOp::ResetReadsLet => {
+                let Expr::Name(n, e) = &self.x else {
+                    unreachable!("let'i okuyan reset değeri")
+                };
+                vec![
+                    format!("let {n} = {}", print(e, Style::Min)),
+                    format!("reg r{k} : {t} = {n}"),
+                ]
+            }
+            StateOp::ResetReadsReg => {
+                let q = self.aux_reg.expect("öteki register");
+                vec![
+                    format!("reg {} : {t} = 0", port_name(q)),
+                    format!("reg r{k} : {t} = {}", port_name(q)),
+                ]
+            }
+            StateOp::PrevInRtl => vec![format!("let r{k} = prev({})", print(&self.x, Style::Min))],
+            StateOp::PrevDepthNotLiteral | StateOp::PrevDepthZero => Vec::new(),
+        }
+    }
+
+    /// Modelin kodu (`state`): tablonun koduyla aynı olmalı.
+    pub fn model_code(&self, ports: &[PortTy]) -> Option<&'static str> {
+        let m = Model { ports };
+        match self.op() {
+            StateOp::ResetReadsPort | StateOp::ResetReadsLet | StateOp::ResetReadsReg => {
+                crate::state::reset_code(&m, &self.x, self.ty)
+            }
+            StateOp::PrevDepthNotLiteral | StateOp::PrevDepthZero => {
+                crate::state::prev_depth_code(self.depth.as_ref()?)
+            }
+            StateOp::PrevInRtl => Some(crate::state::PREV_IN_RTL),
+        }
+    }
+}
+
+/// Durum satırının bir örneği; işlenenler üretecten.
+fn state_instance(g: &mut Gen, row: usize, k: usize) -> StateCase {
+    let u = &STATE_UNDEFINED[row];
+    let w = g.rng.range(2, 24);
+    let ty = match u.on {
+        Operand::UInt => PortTy::UInt(w),
+        Operand::SInt => PortTy::SInt(w),
+        Operand::Bits => PortTy::Bits(w),
+        _ => unreachable!("durum satırları uN, iN ve bits<N>"),
+    };
+    let leaf = |g: &mut Gen| g.pool.leaf(g.rng, ty);
+    let mut c = StateCase {
+        row,
+        ty,
+        x: Expr::Lit(0, LitFmt::Dec),
+        depth: None,
+        aux_reg: None,
+    };
+    match u.op {
+        StateOp::ResetReadsPort => {
+            // Port, ya da portu okuyan tipi doğru bir ifade: ilk tanı E2021.
+            let p = leaf(g);
+            c.x = match (ty, g.rng.range(0, 2)) {
+                (_, 0) => p,
+                (PortTy::Bits(_), _) => Expr::un(UnOp::BitNot, p),
+                (_, 1) => Expr::bin(BinOp::Xor, p, Expr::Lit(1, LitFmt::Dec)),
+                _ => Expr::bin(BinOp::Add, p, Expr::Lit(1, LitFmt::Dec)),
+            };
+        }
+        StateOp::ResetReadsLet => {
+            let p = leaf(g);
+            c.x = Expr::Name(format!("s{k}"), Box::new(p));
+        }
+        StateOp::ResetReadsReg => {
+            g.pool.ports.push(ty);
+            let q = g.pool.ports.len() - 1;
+            c.aux_reg = Some(q);
+            c.x = Expr::Port(q);
+        }
+        StateOp::PrevDepthNotLiteral => {
+            c.x = leaf(g);
+            let dw = g.rng.range(1, 3);
+            c.depth = Some(g.pool.leaf(g.rng, PortTy::UInt(dw)));
+        }
+        StateOp::PrevDepthZero => {
+            c.x = leaf(g);
+            c.depth = Some(Expr::Lit(0, LitFmt::Dec));
+        }
+        StateOp::PrevInRtl => {
+            c.x = leaf(g);
+            c.depth = Some(Expr::Lit(1, LitFmt::Dec));
+        }
+    }
+    c
+}
+
+/// Durum satırlarının örnekleri ve yuvaları: her satırdan `per_row`.
+pub fn generate_state(seed: u64, per_row: usize) -> (Vec<StateCase>, Vec<PortTy>) {
+    let mut rng = Rng::new(seed);
+    let mut pool = Pool::default();
+    let mut cases = Vec::new();
+    for row in 0..STATE_UNDEFINED.len() {
+        for _ in 0..per_row {
+            let mut g = Gen {
+                rng: &mut rng,
+                pool: &mut pool,
+            };
+            let k = cases.len();
+            cases.push(state_instance(&mut g, row, k));
+        }
+    }
+    (cases, pool.ports)
+}
+
+pub const STATE_MODULES: [&str; 2] = ["Rs", "Rp"];
+
+/// Durum satırlarının iki modülü: tip denetimi aşamasının satırları (`Rs`,
+/// reset değeri) ve ad çözümlemenin satırları (`Rp`, `prev()`). Her biri
+/// (metin, satır sahipleri: `cases` indeksi).
+pub fn state_modules(cases: &[StateCase], ports: &[PortTy]) -> [(String, Vec<Option<usize>>); 2] {
+    let make = |resolver: bool, name: &str| {
+        let mine: Vec<usize> = (0..cases.len())
+            .filter(|k| cases[*k].op().resolver() == resolver)
+            .collect();
+        let regs: Vec<usize> = mine.iter().filter_map(|k| cases[*k].aux_reg).collect();
+        let mut used = Vec::new();
+        for k in &mine {
+            let c = &cases[*k];
+            c.x.ports(&mut used);
+            if let Some(d) = &c.depth {
+                d.ports(&mut used);
+            }
+        }
+        used.sort_unstable();
+        used.dedup();
+        used.retain(|k| !regs.contains(k));
+        let mut lines: Vec<(String, Option<usize>)> = vec![
+            (format!("module {name} {{"), None),
+            ("    in clk : clock".into(), None),
+        ];
+        for k in used {
+            lines.push((
+                format!("    in {} : {}", port_name(k), ports[k].volt()),
+                None,
+            ));
+        }
+        for k in &mine {
+            if let Some(l) = cases[*k].contract() {
+                lines.push((format!("    {l}"), Some(*k)));
+            }
+        }
+        for k in &mine {
+            for l in cases[*k].stmts(*k) {
+                lines.push((format!("    {l}"), Some(*k)));
+            }
+        }
+        lines.push(("}".into(), None));
+        let mut text = String::new();
+        let mut owner = Vec::new();
+        for (l, o) in lines {
+            text.push_str(&l);
+            text.push('\n');
+            owner.push(o);
+        }
+        (text, owner)
+    };
+    [make(false, STATE_MODULES[0]), make(true, STATE_MODULES[1])]
+}
+
+/// `volt check` çıktısını durum tablosuyla karşılaştırır (bir örneğin ilk
+/// kodu); `rows` ve `findings`'e ekler. Sahipsiz satırda hata koşunun
+/// bozuk olduğunu söyler (`Err`).
+pub fn classify_state(
+    cases: &[StateCase],
+    owner: &[Option<usize>],
+    file: &str,
+    module_text: &str,
+    check_output: &str,
+    rows: &mut [RowResult],
+    findings: &mut Vec<String>,
+) -> Result<(), String> {
+    let mut code_of: BTreeMap<usize, String> = BTreeMap::new();
+    for (l, code) in errors(check_output, file) {
+        match owner.get(l.wrapping_sub(1)).copied().flatten() {
+            Some(k) => {
+                code_of.entry(k).or_insert(code);
+            }
+            None => {
+                let head = format!("error on line {l}, which no case owns:\n{check_output}");
+                return Err(format!("{head}\n--- {file}\n{module_text}"));
+            }
+        }
+    }
+    let owned: BTreeSet<usize> = owner.iter().flatten().copied().collect();
+    for k in owned {
+        let c = &cases[k];
+        let u = &STATE_UNDEFINED[c.row];
+        let r = &mut rows[c.row];
+        r.cases += 1;
+        let mut lines: Vec<String> = c.contract().into_iter().collect();
+        lines.extend(c.stmts(k));
+        let text = lines.join("; ");
+        match code_of.get(&k) {
+            Some(code) if code == u.code => r.as_expected += 1,
+            Some(code) => {
+                *r.other.entry(code.clone()).or_default() += 1;
+                findings.push(format!(
+                    "{} — expected {}, compiler {code}: {text}",
+                    u.text(),
+                    u.code
+                ));
+            }
+            None => {
+                r.accepted += 1;
+                findings.push(format!(
+                    "{} — expected {}, compiler accepted: {text}",
+                    u.text(),
+                    u.code
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn volt_check(volt: &Path, work: &Path, file: &str) -> String {
+    let out = Command::new(volt)
+        .env("VOLT_TOOL_BACKEND", "local")
+        .env("VOLT_LANG", "en")
+        .env("NO_COLOR", "1")
+        .current_dir(work)
+        .args(["check", "--format=short", "--max-diagnostics=0", file])
+        .output()
+        .unwrap_or_else(|e| panic!("{} çalıştırılamadı: {e}", volt.display()));
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
 /// Ret modu: `volt` ikilisiyle (yolu çağıran verir; v0.1.3 gibi bir sürüm
-/// de olabilir) tek `volt check`. `work` dizini koşunun dosyasını tutar.
+/// de olabilir) üç `volt check`: ifade tablosu (`rj.volt`) ve durum
+/// tablosunun iki aşaması (`rs.volt`, `rp.volt`). `work` dizini koşunun
+/// dosyalarını tutar.
 pub fn run_reject(volt: &Path, seed: u64, per_row: usize, work: &Path) -> RejectReport {
     let (cases, ports) = generate(seed, per_row);
     for c in &cases {
@@ -602,18 +984,35 @@ pub fn run_reject(volt: &Path, seed: u64, per_row: usize, work: &Path) -> Reject
     let (text, owner) = module(&cases, &ports);
     std::fs::create_dir_all(work).expect("çalışma dizini");
     std::fs::write(work.join("rj.volt"), &text).expect("rj.volt");
-    let out = Command::new(volt)
-        .env("VOLT_TOOL_BACKEND", "local")
-        .env("VOLT_LANG", "en")
-        .env("NO_COLOR", "1")
-        .current_dir(work)
-        .args(["check", "--format=short", "--max-diagnostics=0", "rj.volt"])
-        .output()
-        .unwrap_or_else(|e| panic!("{} çalıştırılamadı: {e}", volt.display()));
-    let output = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    classify(seed, per_row, &cases, &owner, &text, &output).unwrap_or_else(|e| panic!("{e}"))
+    let output = volt_check(volt, work, "rj.volt");
+    let mut rep =
+        classify(seed, per_row, &cases, &owner, &text, &output).unwrap_or_else(|e| panic!("{e}"));
+    let (scases, sports) = generate_state(seed, per_row);
+    for c in &scases {
+        let u = &STATE_UNDEFINED[c.row];
+        assert_eq!(
+            c.model_code(&sports),
+            Some(u.code),
+            "durum tablosu ile model ayrışıyor: {} — {:?}",
+            u.text(),
+            c
+        );
+    }
+    rep.state_rows = vec![RowResult::default(); STATE_UNDEFINED.len()];
+    for (name, (text, owner)) in STATE_MODULES.iter().zip(state_modules(&scases, &sports)) {
+        let file = format!("{}.volt", name.to_lowercase());
+        std::fs::write(work.join(&file), &text).expect("durum modülü");
+        let output = volt_check(volt, work, &file);
+        classify_state(
+            &scases,
+            &owner,
+            &file,
+            &text,
+            &output,
+            &mut rep.state_rows,
+            &mut rep.findings,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+    rep
 }
