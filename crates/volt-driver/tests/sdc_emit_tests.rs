@@ -302,8 +302,33 @@ fn cell_patterns(text: &str) -> Vec<String> {
     out
 }
 
+/// Modül SV'sinde `<=` ile atanan sinyaller (`ad <=`, `ad[...] <=`):
+/// modülün flop'ları.
+fn registers(sv: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in sv.lines() {
+        let t = line.trim_start();
+        let end = t
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(t.len());
+        let (name, rest) = t.split_at(end);
+        let rest = rest.trim_start();
+        let rest = match rest.strip_prefix('[') {
+            Some(_) => rest.rfind(']').map_or("", |i| &rest[i + 1..]),
+            None => rest,
+        };
+        if !name.is_empty() && rest.trim_start().starts_with("<=") && !out.iter().any(|n| n == name)
+        {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
 /// Bir desenin (`u/sync_a_stage0_reg*`) üst modülden başlayarak
-/// hiyerarşide çözülüp son modülde register olduğu.
+/// hiyerarşide çözülüp son modülde register olduğu ve o modülün başka
+/// hiçbir register'ının hücresini (`<öteki>_reg…`) seçmediği (#219,
+/// ADR-0154).
 fn pattern_matches_register(rtl: &Path, top: &str, pattern: &str) -> Result<(), String> {
     let path = pattern
         .strip_suffix("_reg*")
@@ -316,10 +341,21 @@ fn pattern_matches_register(rtl: &Path, top: &str, pattern: &str) -> Result<(), 
         module = instance_module(&sv, inst)
             .ok_or_else(|| format!("'{module}' içinde '{inst}' örneği yok"))?;
     }
-    if declares_register(&sv_module(rtl, &module), reg) {
+    let sv = sv_module(rtl, &module);
+    if !declares_register(&sv, reg) {
+        return Err(format!("'{module}.sv' içinde '{reg}' register'ı yok"));
+    }
+    let prefix = format!("{reg}_reg");
+    let others: Vec<String> = registers(&sv)
+        .into_iter()
+        .filter(|r| r != reg && format!("{r}_reg").starts_with(&prefix))
+        .collect();
+    if others.is_empty() {
         Ok(())
     } else {
-        Err(format!("'{module}.sv' içinde '{reg}' register'ı yok"))
+        Err(format!(
+            "'{module}.sv' içinde desen başka register'ları da seçiyor: {others:?}"
+        ))
     }
 }
 
@@ -338,6 +374,15 @@ fn every_generated_cell_pattern_names_a_register_in_the_generated_sv() {
         // register'ı (`sync_d_src`) ve kaynak saati alan çıkarımından
         // okunan köprüler (ADR-0153).
         ui("pass/172_sync_source_clock_forms.volt"),
+        // #511: struct register'daki nitelikler alan hücrelerini adlandırır
+        // (iç içe struct, dizi alanı); `_reg` olmadan uzayan komşu adlar
+        // hiçbir desene girmez (#219, ADR-0154).
+        ui("pass/173_struct_register_timing_targets.volt"),
+        // #511'in geçici çözümü kalktı: Scaler'ın struct register'ları
+        // (`a_r : Sample`, `o_r : Scaled`) nitelik taşır, üst modülde
+        // `fab/sc/` önekiyle.
+        root().join("examples/sample_link/scaler.volt"),
+        root().join("examples/sample_link/clocked_top.volt"),
         root().join("examples/vga/vga_top.volt"),
         root().join("examples/hybrid_accel/hybrid_top.volt"),
     ];
@@ -570,6 +615,30 @@ fn cell_name_check_rejects_a_misnamed_pattern() {
         );
     }
     let _ = std::fs::remove_dir_all(&target);
+}
+
+#[test]
+fn cell_name_check_rejects_a_pattern_that_selects_another_register() {
+    // Testin kendisi için negatif (#219): `slow_reg*` `slow`'u adlandırır
+    // ama `slow_reg`'in hücrelerini (slow_reg_reg*) de seçer; `slower`
+    // seçilmez.
+    let dir = temp_dir("names-219");
+    let rtl = dir.join("rtl");
+    std::fs::create_dir_all(&rtl).unwrap();
+    std::fs::write(
+        rtl.join("M.sv"),
+        "module M (\n    input logic clk\n);\n    logic [7:0] slow;\n    logic [7:0] slow_reg;\n    \
+         logic [7:0] slower;\n    logic [7:0] mem [4];\n    always_ff @(posedge clk) begin\n        \
+         slow <= slow_reg;\n        slow_reg <= slower;\n        slower <= slow;\n        \
+         mem[slow[1:0]] <= slow;\n    end\nendmodule\n",
+    )
+    .unwrap();
+    let err = pattern_matches_register(&rtl, "M", "slow_reg*").expect_err("slow_reg seçilmeli");
+    assert!(err.contains("slow_reg"), "{err}");
+    assert!(pattern_matches_register(&rtl, "M", "slow_reg_reg*").is_ok());
+    assert!(pattern_matches_register(&rtl, "M", "slower_reg*").is_ok());
+    assert!(pattern_matches_register(&rtl, "M", "mem_reg*").is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

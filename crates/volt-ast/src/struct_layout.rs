@@ -64,6 +64,11 @@ impl Leaf {
         self.path.join("_")
     }
 
+    /// Yaprağın `base` tabanlı SV sinyal adı (`p` → `p_i_x`), [`leaf_signal`].
+    pub fn signal(&self, base: &str) -> String {
+        leaf_signal(base, &self.path)
+    }
+
     /// En yüksek bit.
     pub fn msb(&self) -> u32 {
         self.lsb + self.width - 1
@@ -77,6 +82,14 @@ impl Leaf {
             format!("[{}:{}]", self.msb(), self.lsb)
         }
     }
+}
+
+/// Struct tipli bir sinyalin bir yaprağının SV sinyal adı: taban ve alan
+/// yolu `_` ile (`p`, `[i, x]` → `p_i_x`; ADR-0077 Karar 5, ADR-0039 §14).
+/// Kural tek yerde: sv-emit'in struct indirgemesi yaprak sinyallerini, kısıt
+/// modelinin hücre tablosu `get_cells` desenlerini bu adla yazar (ADR-0154).
+pub fn leaf_signal(base: &str, path: &[String]) -> String {
+    format!("{base}_{}", path.join("_"))
 }
 
 /// Geçerli bir struct'ın bit düzeni.

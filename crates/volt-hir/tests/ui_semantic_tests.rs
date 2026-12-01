@@ -629,7 +629,9 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #209 (ADR-0151): 170 reset değerinin sabit biçimleri, 171 `as` ve `~`.
     // #372, #421 (ADR-0153): 172 alan çıkarımının bildiği her sync()
     // kaynağı biçimi (9 let, örnek çıkışı, wire + comb, `@saat_portu`).
-    assert_eq!(checked, 157);
+    // #219, #511 (ADR-0154): 173 struct register'daki zamanlama nitelikleri
+    // (iç içe struct, dizi alanı, `_reg`'siz komşu adlar).
+    assert_eq!(checked, 158);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

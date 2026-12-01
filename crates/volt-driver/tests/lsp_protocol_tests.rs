@@ -238,6 +238,23 @@ fn lsp_reports_the_emitter_child_reset_chain_check() {
     );
 }
 
+/// Başka bir register'ı seçen kısıt deseni (#219, ADR-0154) editörde de
+/// E0017'dir: kısıt modeli `volt check`'te ve dil sunucusunda aynı koşar.
+#[test]
+fn lsp_reports_e0017_for_a_constraint_pattern_that_selects_another_register() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/ui/fail/387_constraint_pattern_catches_register.volt");
+    let src = std::fs::read_to_string(path).expect("fikstür");
+    let mut lsp = Lsp::start();
+    let items = lsp.diagnostics(&uri("lsp_constraint_pattern.volt"), &src);
+    assert_eq!(codes(&items), ["E0017"], "{items:#?}");
+    let message = items[0]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("'cfg_reg*' of 'cfg' also selects the cells of register 'cfg_reg_x'"),
+        "{message}"
+    );
+}
+
 /// ADR-0068 fuzz regresyon girdisi editörde de açılım notunu taşır. §6'dan
 /// beri kurtarma düğümlü gövde bir kez açılır: kopya kalmaz, not tekil
 /// yineleme notudur ("in the unrolled 'for' iteration i = 0, …"); katlama

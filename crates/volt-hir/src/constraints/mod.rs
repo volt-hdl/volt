@@ -5,7 +5,8 @@
 //! modül yalnız ANLAM taşır ve iki tanı üretir:
 //!
 //! * **E0017** — desteklenmeyen ya da tutarsız kısıt biçimi (bilinmeyen
-//!   sinyal, birimsiz gecikme, domain frekansıyla çelişen `@timing`).
+//!   sinyal, birimsiz gecikme, domain frekansıyla çelişen `@timing`, başka
+//!   bir flop'u da seçen hücre deseni — ADR-0154).
 //!   Her zaman koşar (`volt check`, LSP, `analyze`): yanlış yazılmış bir
 //!   kısıt sessizce yok sayılamaz (UX Anayasası).
 //! * **W0022** — saat portunun alanında `frequency` yok, `create_clock`
@@ -18,7 +19,12 @@
 //! `sync()` kaynağının saati alan çıkarımından okunur (`DomainResult`,
 //! ADR-0153): kaynağın alanı → modülün o alandaki ilk saat portu. Kural
 //! tek yerdedir (ADR-0137); kısıt modeli onu yeniden hesaplamaz.
+//!
+//! Bir register'ın hücre adları (struct register'da alan başına bir ad)
+//! ve modülün flop tablosu `cells`'tedir (ADR-0154): nitelik uçları ve
+//! `sync()` köprüleri adları oradan alır, çakışan desen E0017'dir.
 
+mod cells;
 mod parse;
 mod walk;
 
@@ -44,8 +50,11 @@ pub const PS_PER_SECOND: u64 = 1_000_000_000_000;
 pub enum Target {
     /// Modül portu (`get_ports`).
     Port(String),
-    /// Register (`get_cells {ad_reg*}` — Vivado/DC `_reg` adlandırması).
-    Cells(String),
+    /// Register'ın SV sinyalleri (`get_cells {ad_reg*}` — Vivado/DC `_reg`
+    /// adlandırması): düz register'da bir ad, struct register'da alan başına
+    /// bir ad (`p_a`, `p_b`; ADR-0154). Adlar hücre adı tablosundan gelir
+    /// (`cells::signal_cells`).
+    Cells(Vec<String>),
     /// Alt modül örneğinin portu (`get_pins {örnek/port}`).
     Pin(String),
     /// Adlı saat (`get_clocks`).
@@ -53,9 +62,12 @@ pub enum Target {
 }
 
 impl Target {
-    pub fn name(&self) -> &str {
+    /// Uç noktanın SV adı; struct register'da alan adları boşlukla
+    /// (`p_a p_b`).
+    pub fn name(&self) -> String {
         match self {
-            Target::Port(n) | Target::Cells(n) | Target::Pin(n) | Target::Clock(n) => n,
+            Target::Port(n) | Target::Pin(n) | Target::Clock(n) => n.clone(),
+            Target::Cells(names) => names.join(" "),
         }
     }
 }

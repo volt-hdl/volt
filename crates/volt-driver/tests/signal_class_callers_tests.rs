@@ -20,6 +20,13 @@
 //! volt-hir'de alan çıkarımından okunur (kısıt modeli ve E3016), sv-emit
 //! açıklama zincirinden (`sync_capture::sync_capture_clock`); kopyanın
 //! çağıranları [`ALLOWED_CAPTURE`]'ta, onu kaldıracak adımla (A2b) durur.
+//!
+//! Kısıt modelinin hücre adları da (ADR-0154): bir register'ın adları tek
+//! fonksiyondan (`constraints::cells::signal_cells`, struct yaprak adı
+//! sv-emit'le ortak `volt_ast::struct_layout::leaf_signal`), ama sv-emit'in
+//! ürettiği senkronizör, reset zinciri ve primitif register'larının adları
+//! kısıt modelinde ikinci kez yazılır (`cells::generated_flop`); kopyanın
+//! çağıranları [`ALLOWED_CELLS`]'te, onu kaldıracak adımla (B2) durur.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -108,6 +115,34 @@ const ALLOWED_CAPTURE: [Allowed; 2] = [
     },
 ];
 
+/// sv-emit'in flop adlandırmasının kısıt modelindeki kopyasını çağıranlar
+/// (#219, #511, ADR-0154).
+const ALLOWED_CELLS: [Allowed; 3] = [
+    Allowed {
+        file: "crates/volt-hir/src/constraints/walk.rs",
+        function: "sync_bridge",
+        reason: "`sync()` köprüsünün aşama ve yakalama register'ları (`sync_<x>_stage<i>`, \
+                 `sync_<x>_src`): sv-emit volt-hir'e bağlı değil (ADR-0136), kısıt modeli \
+                 sv-emit'in ürettiği adları okuyamaz; ayrışmayı `sdc_emit_tests` hücre adı \
+                 testi yakalar",
+        until: "B2: kısıt modeli hücre adlarını RTL IR'den okur (v0.2.0)",
+    },
+    Allowed {
+        file: "crates/volt-hir/src/constraints/walk.rs",
+        function: "builtin_bridge",
+        reason: "yerleşik CDC primitifinin geçiş register'ları (`<örnek>_<ad>`): sv-emit \
+                 `builtin_prim` adlandırmasının kopyası, aynı nedenle",
+        until: "B2: kısıt modeli hücre adlarını RTL IR'den okur (v0.2.0)",
+    },
+    Allowed {
+        file: "crates/volt-hir/src/constraints/walk.rs",
+        function: "reset_chains",
+        reason: "ham reset bırakma zinciri (`rst_sync_<saat>_stage<i>`): sv-emit `reset_sync` \
+                 adlandırmasının kopyası, aynı nedenle",
+        until: "B2: kısıt modeli hücre adlarını RTL IR'den okur (v0.2.0)",
+    },
+];
+
 /// İzlenen bir sözdizimsel kural: adı, tanımının dosyası (taranmaz), izin
 /// listesi, çağrıyı gizleyen joker içe aktarma ve hata metninin parçaları.
 struct Tracked {
@@ -161,6 +196,23 @@ const SYNC_CAPTURE: Tracked = Tracked {
     what: "`sync()` yakalama saati kuralının sv-emit kopyasının            (`sync_capture::sync_capture_clock`) çağıranları izin listesiyle uyuşmuyor",
     why: "bir `sync()` kaynağının alanı alan çıkarımında bellidir; kısıt modeli ve E3016 onu           oradan okur (ADR-0153). sv-emit'teki kopya ondan ayrışırsa kısıt dosyası olmayan bir           yakalama register'ını hedef alır ya da port kaynağı yakalanmadan senkronize edilir           (#421).",
     how: "yeni kod kopyayı çağırmasın; çağırması gerekiyorsa nedenini ve onu kaldıracak adımı           (A2b, RTL IR) yazarak `ALLOWED_CAPTURE`'a ekle. Artık çağırmayan girdiyi sil; içe           aktarmayı adıyla yaz.",
+};
+
+const GENERATED_FLOPS: Tracked = Tracked {
+    name: "generated_flop",
+    definition: "crates/volt-hir/src/constraints/cells.rs",
+    allowed: &ALLOWED_CELLS,
+    glob: "cells::*",
+    what: "sv-emit'in flop adlandırmasının kısıt modelindeki kopyasının \
+           (`constraints::cells::generated_flop`) çağıranları izin listesiyle uyuşmuyor",
+    why: "kısıt dosyası bir flop'u üretilen SV'deki adıyla seçer (`get_cells {<ad>_reg*}`); \
+          senkronizör, reset zinciri ve primitif register'larının adını sv-emit koyar, kısıt \
+          modelindeki kopya ondan ayrışırsa desen hiçbir hücreyi bulmaz ya da başka bir \
+          flop'u seçer (#219, #511, ADR-0154).",
+    how: "yeni kod kopyayı çağırmasın; register'ın kendi adları `cells::signal_cells`'ten \
+          gelir. Üretilen bir flop'u adlandırmak gerekiyorsa nedenini ve onu kaldıracak adımı \
+          (B2, RTL IR) yazarak `ALLOWED_CELLS`'e ekle. Artık çağırmayan girdiyi sil; içe \
+          aktarmayı adıyla yaz.",
 };
 
 fn repo_root() -> PathBuf {
@@ -328,6 +380,11 @@ fn every_caller_of_the_emitter_reset_sampler_rule_is_on_the_allowlist() {
 #[test]
 fn every_caller_of_the_emitter_sync_capture_rule_is_on_the_allowlist() {
     check_tracked(&SYNC_CAPTURE);
+}
+
+#[test]
+fn every_caller_of_the_constraint_flop_name_copy_is_on_the_allowlist() {
+    check_tracked(&GENERATED_FLOPS);
 }
 
 fn check_tracked(t: &Tracked) {

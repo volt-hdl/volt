@@ -166,9 +166,11 @@ impl Lowerer {
         self.types.layout(name)
     }
 
-    /// Bir yaprağın SV sinyal adı: `taban_alan_altalan`.
+    /// Bir yaprağın SV sinyal adı: `taban_alan_altalan`. Kural
+    /// `volt_ast::struct_layout::leaf_signal`'da; kısıt modelinin hücre
+    /// tablosu aynı fonksiyonu okur (ADR-0154).
     fn leaf_name(base: &str, path: &[String]) -> String {
-        format!("{base}_{}", path.join("_"))
+        volt_ast::struct_layout::leaf_signal(base, path)
     }
 
     // ═══ Modül ════════════════════════════════════════════════════
