@@ -31,53 +31,53 @@ the cut operand of `+`, `-` and `*`
 ([#266](https://github.com/volt-hdl/volt/issues/266)) are under
 [Language](#language) below.
 
-**Wrong results without a diagnostic.** These open bugs of Volt 0.1.10
+**Wrong results without a diagnostic.** These open bugs of Volt 0.1.11
 compile without an error and give a result other than the one the source
 says. "Suspected" marks a bug that was found by reading the code and has
-not been reproduced by running it yet. The paragraphs below give the
-workaround of each.
+not been reproduced by running it yet. Each entry ends with its
+workaround; the paragraphs below give more detail.
 
-- [#214](https://github.com/volt-hdl/volt/issues/214): a `const` that does not fit its type is accepted; compile time and the hardware see different values.
-- [#490](https://github.com/volt-hdl/volt/issues/490): an unsigned constant expression whose value goes below zero (`K - 4` with `const K : u8 = 3`) is written as the 32-bit -1 in a shift amount, which SystemVerilog reads as 2^32 - 1, while the type checker reads 511; on a value wider than 511 bits the shift then gives another result (measured with `volt test`).
-- [#500](https://github.com/volt-hdl/volt/issues/500): an index or part-select start written as a bit or range select of a constant (`b[K[2:0]]`, `c[K[7:4] +: 2]`) is not bounds-checked, and out of range it reads 0 (measured with `volt test`), where the same index written as a literal is `E2006`.
+- [#154](https://github.com/volt-hdl/volt/issues/154): a struct `let`'s flattened field shadows a port or signal of the same name in the generated SystemVerilog, so a read of that port in the block reads the field (measured with `volt test`); do not name a port or signal `<let>_<field>`, rename the `let`.
+- [#155](https://github.com/volt-hdl/volt/issues/155): a module-level `let` named like a bundle port or `regs` is accepted, and the name means two things; give the `let` a name of its own.
+- [#161](https://github.com/volt-hdl/volt/issues/161): a constant imported with `use … as` is written into the SystemVerilog under its alias, a name that does not exist there, and Verilator then rejects the file; import the constant without `as`.
+- [#210](https://github.com/volt-hdl/volt/issues/210): a secret passes through an unclassified input port of a submodule to a public output without `E3009`; annotate the input ports of submodules with their trust domain (`in x : u8 @Pub`), and the binding of the secret then gets `E3009`.
+- [#211](https://github.com/volt-hdl/volt/issues/211): the trust annotation of a `wire` or a `let` is not read, so a `wire w : u8 @Pub` driven by a secret gets no `E3009` in a module without a clock, and a `wire w : u8 @Sec` gets a false `E3009` in a `@Pub` module; annotate the ports instead.
+- [#214](https://github.com/volt-hdl/volt/issues/214): a `const` that does not fit its type is accepted, and compile time and the hardware see different values (`const B : u8 = A + 1` with `A = 255`: 256 at compile time, 0 in the hardware); make sure every constant computed from other constants fits its declared type.
+- [#217](https://github.com/volt-hdl/volt/issues/217): `E5010` is missed when values of different delays meet in a `comb` block; write the choice as a `let` (`let w = if x[0] { a } else { b }`), which gets `E5010`.
+- [#220](https://github.com/volt-hdl/volt/issues/220): an `@mmio` module accepts an unaligned base address and a repeated argument, and a `*/` in a `///` comment ends the C comment of the generated header; use a base address that is a multiple of 4, each argument once, and no `*/` in the comments of an `@mmio` module.
+- [#222](https://github.com/volt-hdl/volt/issues/222): a malformed `Volt.toml` is ignored, and `volt build` exits with 0; if a setting seems to have no effect, check the syntax of the file.
+- [#229](https://github.com/volt-hdl/volt/issues/229): a port bound twice in one instance takes the last binding, and `@false_path` or `@multicycle` on a struct port constrains nothing; bind each port once, and declare such inputs as plain ports.
+- [#231](https://github.com/volt-hdl/volt/issues/231): `@false_path` and `@multicycle` are written to the SDC file without a check, and the timing tool then leaves the path untimed; `volt explain E6003` and `E6004` say that Volt proves them ([#345](https://github.com/volt-hdl/volt/issues/345)). Treat both attributes as your own claim and check every path you mark.
+- [#311](https://github.com/volt-hdl/volt/issues/311): in `volt test` with Verilator 5.054, a signed `>>` of a sum wider than 64 bits, whose width is one more than a multiple of 32, by a port that an instance ties to a constant gives `...0001` instead of all ones for a negative value; this is a Verilator bug ([verilator#9256](https://github.com/verilator/verilator/issues/9256)), and synthesis and `volt verify` give all ones. Make the amount a `const` or a generic parameter of the module that shifts; the details are under [Simulation and tests](#simulation-and-tests).
+- [#382](https://github.com/volt-hdl/volt/issues/382): a `$finish` in the SystemVerilog body of an `extern` module does not end a `volt test` run, so a test can pass after the check in it failed; write the check in Volt, as a contract (`invariant: a <= 100`) or an `assert_eq` in the test.
+- [#467](https://github.com/volt-hdl/volt/issues/467): the SystemVerilog generator recognizes a `Trit` by the form of the expression, and it does not recognize a `Trit` output of an instance (`c.t`): in an untyped `let`, `-(c.t * x)` with `x : i8` gets 8 bits where the same expression on a `Trit` port gets 9, so with t = -1 and x = -128 it gives -128 instead of +128 (measured with `volt test`); give such a `let` its type, `let n : i9 = -(c.t * x)`.
+- [#484](https://github.com/volt-hdl/volt/issues/484): a generic `const S : W` whose type is an alias of `Trit` (`type W = Trit`) is still typed as an integer literal, the bug that 0.1.7 fixed for `const S : Trit`: `(-S * x) as i12` gives +2 where a `Trit` signal gives -2, and `x[S]` compiles without `E2003` (measured with `volt test`); declare the parameter with `Trit` itself, `const S : Trit`.
+- [#490](https://github.com/volt-hdl/volt/issues/490): an unsigned constant expression whose value goes below zero (`K - 4` with `const K : u8 = 3`) is written as the 32-bit -1 in a shift amount, which SystemVerilog reads as 2^32 - 1, while the type checker reads 511; on a value wider than 511 bits the shift then gives another result (measured with `volt test`); give the amount its width, `x >> ((K - 4) as u9)`.
+- [#500](https://github.com/volt-hdl/volt/issues/500): an index or part-select start written as a bit or range select of a constant (`b[K[2:0]]`, `c[K[7:4] +: 2]`) is not bounds-checked, and out of range it reads 0 (measured with `volt test`), where the same index written as a literal is `E2006`; write the index as a literal or as a `const` of its own (`const I : u3 = 5`, then `b[I]`), which an index out of range turns into `E2006`.
 - [#527](https://github.com/volt-hdl/volt/issues/527) (suspected): the cell patterns of a built-in primitive's registers (`fifo_wgray_reg*` of an `AsyncFifo` instance `fifo`) and of a reset synchronizer (`rst_sync_clk_stage0_reg*`) are not checked against the module's registers, and the pattern of a register is not checked against instance names: a register named `fifo_wgray_regx`, or an instance named `slow_reg_u` next to a constrained register `slow` (`get_cells {slow_reg*}`), would get the other constraint too, without `E0017`. This was found by reading the patterns, not measured in a timing tool. Do not start a register name with such a generated name, and do not start an instance name with `<register>_reg` (`slow_u`, not `slow_reg_u`).
-- [#217](https://github.com/volt-hdl/volt/issues/217): `E5010` is missed when values of different delays meet in a `comb` block.
-- [#231](https://github.com/volt-hdl/volt/issues/231): `@false_path` and `@multicycle` are written to the SDC file without a check, and the timing tool then leaves the path untimed; `volt explain E6003` and `E6004` say that Volt proves them ([#345](https://github.com/volt-hdl/volt/issues/345)).
-- [#210](https://github.com/volt-hdl/volt/issues/210): a secret passes through an unclassified input port of a submodule to a public output without `E3009`.
-- [#211](https://github.com/volt-hdl/volt/issues/211): the trust annotation of a `wire` or a `let` is not read.
-- [#154](https://github.com/volt-hdl/volt/issues/154): a struct `let`'s flattened field shadows a port or signal of the same name in the generated SystemVerilog.
-- [#155](https://github.com/volt-hdl/volt/issues/155): a module-level `let` named like a bundle port or `regs` is accepted, and the name means two things.
-- [#161](https://github.com/volt-hdl/volt/issues/161): a constant imported with `use … as` is written into the SystemVerilog under its alias, a name that does not exist there.
-- [#162](https://github.com/volt-hdl/volt/issues/162): a test block reads a private constant of another file.
-- [#229](https://github.com/volt-hdl/volt/issues/229): a port bound twice in one instance takes the last binding, and `@false_path` or `@multicycle` on a struct port constrains nothing.
-- [#220](https://github.com/volt-hdl/volt/issues/220): an `@mmio` module accepts an unaligned base address and a repeated argument, and a `*/` in a `///` comment ends the C comment of the generated header.
-- [#222](https://github.com/volt-hdl/volt/issues/222): a malformed `Volt.toml` is ignored, and `volt build` exits with 0.
-- [#382](https://github.com/volt-hdl/volt/issues/382): a `$finish` in the SystemVerilog body of an `extern` module does not end a `volt test` run, so a test can pass after the check in it failed.
-- [#311](https://github.com/volt-hdl/volt/issues/311): in `volt test` with Verilator 5.054, a signed `>>` of a sum wider than 64 bits, whose width is one more than a multiple of 32, by a port that an instance ties to a constant gives `...0001` instead of all ones for a negative value; this is a Verilator bug ([verilator#9256](https://github.com/verilator/verilator/issues/9256)), and synthesis and `volt verify` give all ones. The workaround is under [Simulation and tests](#simulation-and-tests).
-- [#484](https://github.com/volt-hdl/volt/issues/484): a generic `const S : W` whose type is an alias of `Trit` (`type W = Trit`) is still typed as an integer literal, the bug that 0.1.7 fixed for `const S : Trit`: `(-S * x) as i12` gives +2 where a `Trit` signal gives -2, and `x[S]` compiles without `E2003` (measured with `volt test`).
-- [#467](https://github.com/volt-hdl/volt/issues/467) (suspected): the SystemVerilog generator recognizes a `Trit` by the form of the expression; a `Trit` product or `-t` in a form it does not recognize would get the width of a two-bit integer in an untyped `let`. No such form is known.
+- [#538](https://github.com/volt-hdl/volt/issues/538): `volt test` runs no test, prints `ok` and exits with 0 when `[test] paths` in `Volt.toml` is written with single quotes (`paths = ['tests']`) or names a directory that does not exist, or when the test files are not named `*_test.volt`, so a test that fails is reported as passing (measured with `volt test`); write the paths with double quotes (`paths = ["tests"]`), name the test files `*_test.volt`, and check that the `running N tests` line of `volt test` shows an N greater than 0.
 
-**Errors, false warnings and failures.** These open bugs of Volt 0.1.10
+**Errors, false warnings and failures.** These open bugs of Volt 0.1.11
 do not give a wrong result: Volt stops with an error or warns where
 nothing is wrong, or a step fails. The paragraphs below describe more
 bugs of this kind, each with its workaround.
 
+- [#124](https://github.com/volt-hdl/volt/issues/124): a variable part-select whose start always folds to a constant out of range (`s[(p | 31) +: 20]` on a 20-bit `s`) compiles, and `volt test` stops with Verilator's `SELRANGE` warning; such a select reads nothing inside the value, so remove it or write the start you mean.
+- [#141](https://github.com/volt-hdl/volt/issues/141): a struct of your own named `Counter` is taken for the built-in counter, and `Counter { a: x, b: true }` gets `E0003` ("'Counter' without its generic arguments"); give the struct another name.
+- [#251](https://github.com/volt-hdl/volt/issues/251): two generic modules with the same name in two packages get a misleading `E1001` ("undefined name: 'M_8'") instead of `E1003`; give one of them another name.
 - [#306](https://github.com/volt-hdl/volt/issues/306): the one-line install failed on Ubuntu 26.04 in the project's tests, because of a dangling symbolic link; if it fails for you, use the [manual install](tour/install.md#manual-install).
 - [#342](https://github.com/volt-hdl/volt/issues/342): binding a reset port with a spec to a child's `in rst : reset` (no spec) gets a false `E2003` ("expected 'reset', found 'reset'"); write the same spec on the child's port, `reset(sync, active_high)`.
 - [#344](https://github.com/volt-hdl/volt/issues/344): a module without registers that instantiates an `extern` and a Volt child with its own raw reset port gets a false `W3011`, whose label names a synchronizer that is not generated; the warning can be ignored there.
 - [#362](https://github.com/volt-hdl/volt/issues/362): `delay<K>` inside a `fn` body has no effect on the timing check, and nothing says so; write `delay<K>` at the call site.
+- [#390](https://github.com/volt-hdl/volt/issues/390): a chain of constants in which each one names the one before twice (`const A2 : u64 = A1 + A1`) takes time that doubles with each link, so `volt check`, `volt build` and the editor stop responding on a short file; name the earlier constant once (`const A2 : u64 = 2 * A1`).
+- [#415](https://github.com/volt-hdl/volt/issues/415): a type alias for a clock (`type Clk = clock`) declared below the `pipeline` that uses it is not seen there, and `volt check` reports `E5011` ("a pipeline needs exactly one clock port (found 0)"); declare the alias above the pipeline.
 - [#422](https://github.com/volt-hdl/volt/issues/422): a constant written with `as` is checked with its uncut value (a false `W2013` for `x << (9 as u3)`, a false `E2006` for an index `const K : u32 = 5 as u2`, and for `x[K as u3]` with `const K : i8 = -1`, the code that the help of `E2003` gives for a signed index), and a width constant that uses `clog2` or `~` stops `volt build` with an `E2005` that calls it not constant; write the value itself (`1`, `4`).
+- [#435](https://github.com/volt-hdl/volt/issues/435): the clock port of a `clock = none` domain that has a `frequency` gets a `create_clock` line in the SDC and XDC files; no register can be clocked by that port (`E3016`) and it cannot be read as data, so the line times no path; leave the `frequency` out of such a domain (`W0022` then says that no `create_clock` is written).
 - [#442](https://github.com/volt-hdl/volt/issues/442): `prev()` of a named constant (`invariant: prev(M) == 9`) passes `volt check`, but `volt test` and `volt verify` stop with a Verilator syntax error, because the helper register is named after the constant's value (`past_8'd9_1`); write the constant without `prev()` (`invariant: M == 9`): the earlier value of a constant is the constant.
 - [#443](https://github.com/volt-hdl/volt/issues/443): when an array register is assigned from a packed port or wire, or assigned to one, as a whole (`r <= arr`, `all = r`), `volt check` and `volt build` pass, but Verilator rejects the generated SystemVerilog (`SEL is not an unpacked array`, `CASTSIZE`); assign the elements one by one (`r[0] <= arr[0]`, …; `all[0] = r[0]`, …), for example `on clk { for i in 0..4 { r[i] <= arr[i] } }` and `for i in 0..4 { all[i] = r[i] }`.
-- [#124](https://github.com/volt-hdl/volt/issues/124): a variable part-select whose start always folds to a constant out of range (`s[(p | 31) +: 20]` on a 20-bit `s`) compiles, and `volt test` stops with Verilator's `SELRANGE` warning; such a select reads nothing inside the value, so remove it or write the start you mean.
-- [#251](https://github.com/volt-hdl/volt/issues/251): two generic modules with the same name in two packages get a misleading `E1001` ("undefined name: 'M_8'") instead of `E1003`; give one of them another name.
-- [#390](https://github.com/volt-hdl/volt/issues/390): a chain of constants in which each one names the one before twice (`const A2 : u64 = A1 + A1`) takes time that doubles with each link, so `volt check`, `volt build` and the editor stop responding on a short file; name the earlier constant once (`const A2 : u64 = 2 * A1`).
-- [#448](https://github.com/volt-hdl/volt/issues/448): when a name used in a module-level `for` with thousands of iterations is undefined, `volt check`, `volt build` and the editor take seconds to report the `E1001`, even on a file of a few lines; the delay goes away once the name is declared, so fix the `E1001` it reports (or lower the loop bound while you do).
-- [#141](https://github.com/volt-hdl/volt/issues/141): a struct of your own named `Counter` is taken for the built-in counter, and `Counter { a: x, b: true }` gets `E0003` ("'Counter' without its generic arguments"); give the struct another name.
-- [#415](https://github.com/volt-hdl/volt/issues/415): a type alias for a clock (`type Clk = clock`) declared below the `pipeline` that uses it is not seen there, and `volt check` reports `E5011` ("a pipeline needs exactly one clock port (found 0)"); declare the alias above the pipeline.
 - [#445](https://github.com/volt-hdl/volt/issues/445): `prev()` of a literal (`invariant: prev(5) == a`) passes `volt check`, but `volt test` and `volt verify` stop with `E2005` ("cannot determine the width of the prev() argument"); give the literal its width: `prev(5 as u8)`.
+- [#448](https://github.com/volt-hdl/volt/issues/448): when a name used in a module-level `for` with thousands of iterations is undefined, `volt check`, `volt build` and the editor take seconds to report the `E1001`, even on a file of a few lines; the delay goes away once the name is declared, so fix the `E1001` it reports (or lower the loop bound while you do).
 - [#474](https://github.com/volt-hdl/volt/issues/474): a variable index narrower or wider than the address of its base (`r[i] <= true` with `r : u8` and `i : u2`; `TABLE[i]` with `TABLE : [u8; 4]` and `i : u3`) passes `volt check`, and `volt test` stops with Verilator's `WIDTHEXPAND` or `WIDTHTRUNC`; declare the index at the address width of the base (`i : u3` for a `u8`, `i : u2` for a 4-element array) or convert it, `r[i as u3]` and `TABLE[i as u2]` (the `W2010` of `as u2` says that the upper bit is cut). The help of `E2003` for a `Trit` index writes `as u3`, the address width of a `u8`: on a 4-element array write `TABLE[(t as i3 + 1) as u2]`.
-- [#435](https://github.com/volt-hdl/volt/issues/435): the clock port of a `clock = none` domain that has a `frequency` gets a `create_clock` line in the SDC and XDC files; no register can be clocked by that port (`E3016`) and it cannot be read as data, so the line times no path; leave the `frequency` out of such a domain (`W0022` then says that no `create_clock` is written).
 - [#478](https://github.com/volt-hdl/volt/issues/478): a clock port that clocks nothing but the capture register of a `sync()` (`z = sync(e, b_clk)` with `in e : bool @A` and no `on a_clk` block) gets a false `W1001` ("unused input port: 'a_clk'"); the generated SystemVerilog uses the port, so ignore the warning and do not rename the port as its help says.
 - [#485](https://github.com/volt-hdl/volt/issues/485): a generic `Trit` parameter that the module does not use accepts an argument other than -1, 0 or +1 (`G<2>`) without `E2011`, and a negative generic argument beyond the range of a 128-bit integer gets `E2008` ("must be a compile-time constant") instead of `E2010`; give a `Trit` parameter -1, 0 or +1, and every parameter a value that fits its type.
 - [#498](https://github.com/volt-hdl/volt/issues/498): an enum variant value written with `as`, `clog2` or `~` (`enum E : u8 { A = 5 as u8, B = 9 }`) passes `volt check` and `volt build` with exit code 0, but the generated SystemVerilog declares the enum port one bit wide and uses `E_A` and `E_B` without declaring them, so Verilator rejects it; write the value itself (`A = 5`).
@@ -86,6 +86,9 @@ bugs of this kind, each with its workaround.
 - [#517](https://github.com/volt-hdl/volt/issues/517): a `[bool; 1]` port or signal (also a generic `[bool; CH]` with `CH = 1`) is declared without a range (`output logic q`) and selected as `q[0 +: 1]`, so `volt check` and `volt build` pass and Verilator stops `volt test` ("Illegal bit or array select"); declare one bit as `bool`, or use two or more elements.
 - [#518](https://github.com/volt-hdl/volt/issues/518): in a test block, an index into a DUT array output (`assert_true(dut.led[2])` with `out led : [bool; 4]`) gets `E8505` ("'assert_true' expects 1 argument(s), got 2"); read the whole output as one number, element i in bit i: `assert_eq(dut.led, 4)`.
 - [#534](https://github.com/volt-hdl/volt/issues/534): in a module with automatic resets in two clock domains, the `sync()` fix that `E3001` and `E3012` suggest adds a capture register on the source's clock (`sync_a_src`); when that clock drives no other flip-flop, the capture register and the synchronizer stages share the automatic reset, and the fixed module gets `W3010` (synchronous resets) or `E3003` (asynchronous resets); declare the reset as a raw input port, `in ext_rst : reset(sync, active_high)` (`reset(async, active_high)` in asynchronous domains): each clock then gets its own release chain.
+- [#542](https://github.com/volt-hdl/volt/issues/542): a shift by 128 or more in a `const` whose result is 0 (`const C : u8 = 5 >> 200`) gets `E2024` with the reason "the result exceeds the i128 range", where the same shift in an expression gets `W2013`; and a negative signed constant as a shift amount in a `const` (`1 << K` with `const K : i8 = -2`) gets `E2024` next to `E2003`, two errors for one mistake; write the result itself (`const C : u8 = 0`), and use an unsigned amount with the other operator (`const K : u8 = 2`, then `1 >> K`).
+- [#549](https://github.com/volt-hdl/volt/issues/549): when the clock output of an instance in a declared domain (`p.c0` of an `extern` PLL, `out c0 : clock @Core`) drives a child and a clock port of the same domain (`in cclk : clock @Core`) drives a register too, the help and the machine suggestion of `E3003` and `W3010` say to declare the reset as a raw input port, and applied, that gives `E4011` ("instance 'k' needs the reset port 'rst' but module 'Top' has no clock domain with that reset"); also give the child clocked by `p.c0` a raw reset port of the same kind and bind it (`rst: rst`): the child then adds the reset synchronizer on its own clock, and the module compiles.
+- [#550](https://github.com/volt-hdl/volt/issues/550): when the clock output of an instance has no domain annotation (`out c0 : clock` of an `extern` PLL, a domain of its own with a synchronous reset) and shares the automatic reset with an asynchronous domain, the help of `E3003` gives the child clocked by it a raw reset port of the same kind as `rst`, which then gets `E3003` ("raw reset 'rst' is reset(async, active_high) but the domain of 'clk' expects reset(sync, active_high)"), and a `reset(sync, active_high)` port gets `E2003` ("expected 'reset', found 'reset'"); declare the PLL output in a domain with the reset kind of the parent's reset (`out c0 : clock @Core` with `domain Core { clock = posedge, reset = async active_high }`, and `in clk : clock @Core` in the child), then follow the help.
 
 **A struct `let` whose flattened field name equals another name.** A
 struct `let` in a block becomes one signal per field in the generated
@@ -108,9 +111,14 @@ there, without a diagnostic; an aliased type, function, domain or module
 is rejected. Import such items without `as`. Tracked in
 [issue #161](https://github.com/volt-hdl/volt/issues/161).
 
-**A test block can read a private constant of another file**, without
-error `E1001`. Make the constant `pub` and import it with `use` in the
-test file, as the visibility rules require. Tracked in
+**A test block can read a private constant of a file that is not its
+sibling**, without error `E1001`: `top_test.volt` with
+`use core::Dut;` reads the private `const K` of `core.volt`. The value it
+reads is the constant's own, so the test result is right, but the
+visibility rules do not allow the read, and a fix will reject it. Make
+the constant `pub` and import it with `use` in the test file
+(`use core::{Dut, K};`). A test file reads the top-level constants of
+its sibling (`m_test.volt` those of `m.volt`) by design. Tracked in
 [issue #162](https://github.com/volt-hdl/volt/issues/162).
 
 **Constant evaluation stops at depth 64 in `for` bounds and bundle
@@ -127,19 +135,22 @@ parameter (runtime value)"), also in a file loaded with `use`. Instantiate
 the module once, for example `Fir<8> { ... }`. Tracked in
 [issue #172](https://github.com/volt-hdl/volt/issues/172).
 
-**A `Trit` in a form the generator does not recognize (suspected).** The
+**A `Trit` output of an instance is not recognized as a `Trit`.** The
 SystemVerilog generator decides whether a value is a `Trit` from the form
-of the expression, not from its type. A `Trit` product or `-t` in a form
-it does not recognize would get the width of a two-bit integer in an
-untyped `let`, the bug that 0.1.5 fixed. No such form is known: a `Trit`
-port, signal, struct field, array element, function parameter and a
-`let` in a `comb` or `on` block are recognized, and so is a generic
-`const S : Trit` parameter, whose type the generator reads from the type
-checker (a parameter declared through an alias of `Trit` is the case
-below). This was found by reading the code. To rule
-it out, give a `let` that holds a `Trit` product or `-t` its type:
-`let s : i8 = t * x`. Tracked in
-[issue #467](https://github.com/volt-hdl/volt/issues/467).
+of the expression, not from its type, and a `Trit` product or `-t` in a
+form it does not recognize gets the width of a two-bit integer in an
+untyped `let`, the bug that 0.1.5 fixed for the other forms. A `Trit`
+read from an instance output is such a form: with `let c = Child { a: t }`
+and `out t : Trit` in `Child`, `let n1 = -(c.t * x)` with `x : i8` is
+declared 8 bits wide, where `let n0 = -(t * x)` on the `Trit` port is 9
+bits wide; with t = -1 and x = -128, `n0` is +128 and `n1` is -128
+(measured with `volt test`). A `Trit` port, signal, struct field, array
+element, function parameter and a `let` in a `comb` or `on` block are
+recognized, and so is a generic `const S : Trit` parameter, whose type
+the generator reads from the type checker (a parameter declared through
+an alias of `Trit` is the case below). Give a `let` that holds a `Trit`
+product or `-t` its type: `let n1 : i9 = -(c.t * x)` gives +128. Tracked
+in [issue #467](https://github.com/volt-hdl/volt/issues/467).
 
 **A generic `Trit` parameter declared through a type alias is typed as
 a literal.** With `type W = Trit` and `module M<const S : W>`, the type
@@ -675,6 +686,26 @@ assertion passes without proving anything; the solver can also hold
 reset for the whole run. Check that a `cover` of the behaviour you care
 about is reached with `--mode cover`. Roadmap:
 [Vacuity check](https://github.com/volt-hdl/volt/blob/main/docs/roadmap.md#vacuity-check-for-formal-proofs).
+
+**In cover mode, a cover that is not reached is reported as a violated
+contract.** `volt verify --mode cover` reports a `cover` that no input
+sequence reaches within `--depth` as `E5001` "contract violated", with
+"violated at cycle 19" (the last cycle it searched, at depth 20), "does
+not hold for every reachable state" and a help that says to open the
+counterexample. No counterexample file is written, since there is none.
+In this mode, read the error as "not reached within the depth": check
+the `requires` and `assume` contracts, which may rule out the behaviour,
+or try a larger `--depth`. Tracked in
+[issue #107](https://github.com/volt-hdl/volt/issues/107).
+
+**A counterexample of an earlier run stays in `build/formal`.** When
+`volt verify` finds a counterexample, it writes it to
+`build/formal/<module>_cex.vcd` (`occupancy_cex.vcd`). A later run that
+passes does not remove the file, so the folder can hold a waveform of a
+design you have fixed since. Before you open a counterexample, check
+that the latest run printed a `counterexample:` line that names it, or
+delete `build/formal` before you verify. Tracked in
+[issue #108](https://github.com/volt-hdl/volt/issues/108).
 
 **A submodule's reset assumption stays an assumption in its parent's
 proof.** Each module with a reset assumes that reset is asserted when

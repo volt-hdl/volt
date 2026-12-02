@@ -87,18 +87,18 @@ exclude_globs = [
 exclude_re = [
     # A1. `Some(s) if vstage == s` is the arm before `vstage < s`, so at
     # vstage == s the `<=` mutant never reaches its arm (#137 targeted run).
-    # expect: crates/volt-syntax/src/parser/desugar.rs:549:43: replace < with <= in Parser<'_>::rw_expr
+    # expect: crates/volt-syntax/src/parser/desugar.rs:550:43: replace < with <= in Parser<'_>::rw_expr
     "parser/desugar\\.rs:\\d+:\\d+: replace < with <= in Parser<'_>::rw_expr$",
     # A2, assumes a module-level `=` to a register is always E0019
     # (register_assign.rs, ADR-0098): without this arm the register gets a
     # counter contract, but the build stops at E0019 and the diagnostics are
     # the same (parser_rewrite_scope_diag_tests::
     # a_counter_assigned_at_module_level_is_only_e0019; #138 targeted run).
-    # expect: crates/volt-syntax/src/parser/auto_contract/scan.rs:198:13: delete match arm StmtKind::Assign(a) in scan_module
+    # expect: crates/volt-syntax/src/parser/auto_contract/scan.rs:199:13: delete match arm StmtKind::Assign(a) in scan_module
     "parser/auto_contract/scan\\.rs:\\d+:\\d+: delete match arm StmtKind::Assign\\(a\\) in scan_module$",
     # A1. `a == b || (a < b && ...)`: with `<=`, a == b is already true from
     # the first disjunct.
-    # expect: crates/volt-hir/src/typeck/check.rs:363:33: replace < with <= in TypeChecker<'_, '_>::expect_assignable
+    # expect: crates/volt-hir/src/typeck/check.rs:381:33: replace < with <= in TypeChecker<'_, '_>::expect_assignable
     "typeck/check\\.rs:\\d+:\\d+: replace < with <= in TypeChecker<'_, '_>::expect_assignable$",
     # A1. `lhi > rhi`: lhi == rhi returns on the line before, so `>=` and `>`
     # agree wherever this line runs.
@@ -107,21 +107,21 @@ exclude_re = [
     # A1. `v >= min && (v < 0 || v.unsigned_abs() <= max)`: `<=` differs
     # only at v == 0, where `0 <= max` holds for every max (a u128) and
     # `0 >= min` is the same in both forms (#272, targeted run 43227504453).
-    # expect: crates/volt-hir/src/typeck/literal_fold.rs:253:35: replace < with <= in TypeChecker<'_, '_>::check_literal_expr
+    # expect: crates/volt-hir/src/typeck/literal_fold.rs:256:35: replace < with <= in TypeChecker<'_, '_>::check_literal_expr
     "typeck/literal_fold\\.rs:\\d+:\\d+: replace < with <= in TypeChecker<'_, '_>::check_literal_expr$",
     # A1. Sig is {width, signed}; with equal sign and equal width, c == d, so
     # returning c instead of d returns the same value.
-    # expect: crates/volt-sv-emit/src/expr.rs:56:63: replace > with >= in widen_sig
+    # expect: crates/volt-sv-emit/src/expr.rs:100:63: replace > with >= in widen_sig
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace > with >= in widen_sig$",
     # A1. `l.hi > r.hi` runs only after the arm for l.hi == r.hi.
-    # expect: crates/volt-sv-emit/src/let_width.rs:168:64: replace > with >= in Emitter<'_>::comparison_ctx
+    # expect: crates/volt-sv-emit/src/let_width.rs:174:64: replace > with >= in Emitter<'_>::comparison_ctx
     "volt-sv-emit/src/let_width\\.rs:\\d+:\\d+: replace > with >= in Emitter<'_>::comparison_ctx$",
     # A1. demand(): at c.width == width both arms return the same number.
-    # expect: crates/volt-sv-emit/src/let_width.rs:317:28: replace < with <= in demand
+    # expect: crates/volt-sv-emit/src/let_width.rs:443:28: replace < with <= in demand
     "volt-sv-emit/src/let_width\\.rs:\\d+:\\d+: replace < with <= in demand$",
     # A2, assumes the emitter writes `'(` only after a decimal width (every
     # `{}'(` format in expr.rs): `>=` adds text that starts with a bare `'(`.
-    # expect: crates/volt-sv-emit/src/expr.rs:111:12: replace > with >= in starts_with_size_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:155:12: replace > with >= in starts_with_size_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace > with >= in starts_with_size_cast$",
     # A2, assumes is_right_operand is true only from the binary-operator
     # callers, which pass sv_prec 1..=10: then my_prec == parent_prec >= 1
@@ -129,12 +129,12 @@ exclude_re = [
     # The pins of this entry and the next two moved in #253 (#239): they
     # had matched nothing since 3135ceef (lines added above), and since
     # 63e4ffe7 1605:48 matched another mutant, `sig.width < 127` -> `<=`.
-    # expect: crates/volt-sv-emit/src/expr.rs:1118:93: replace > with >= in Emitter<'a>::emit_prec
+    # expect: crates/volt-sv-emit/src/expr.rs:1168:93: replace > with >= in Emitter<'a>::emit_prec
     "volt-sv-emit/src/expr\\.rs:\\d+:93: replace > with >= in Emitter<'a>::emit_prec$",
     # A2, assumes no caller passes a parent_prec above PREC_ATOM (the
     # highest) and a right operand's parent has 1..=10: an atom never needs
     # parentheses.
-    # expect: crates/volt-sv-emit/src/expr.rs:1119:35: replace < with <= in Emitter<'a>::emit_prec
+    # expect: crates/volt-sv-emit/src/expr.rs:1169:35: replace < with <= in Emitter<'a>::emit_prec
     "volt-sv-emit/src/expr\\.rs:\\d+:35: replace < with <= in Emitter<'a>::emit_prec$",
     # Two of the three `<` -> `<=` mutants of part_select_from_value, both
     # at column 48 (the third, `down < ...`, is another column and is not
@@ -150,8 +150,8 @@ exclude_re = [
     #   less than 128 bits does not overflow): no i128 is below it, so the
     #   guard is false, as `127 < 127` makes it. True for every `down`,
     #   whatever calls the function.
-    # expect: crates/volt-sv-emit/src/expr.rs:1409:48: replace < with <= in Emitter<'a>::part_select_from_value
-    # expect: crates/volt-sv-emit/src/expr.rs:1412:48: replace < with <= in Emitter<'a>::part_select_from_value
+    # expect: crates/volt-sv-emit/src/expr.rs:1459:48: replace < with <= in Emitter<'a>::part_select_from_value
+    # expect: crates/volt-sv-emit/src/expr.rs:1462:48: replace < with <= in Emitter<'a>::part_select_from_value
     "volt-sv-emit/src/expr\\.rs:\\d+:48: replace < with <= in Emitter<'a>::part_select_from_value$",
     # A2 (#302, ADR-0120), assumes the referee Verilator simulates a signed
     # `a >>> w` correctly. `w - 1` -> `w / 1` writes the amount w instead of
@@ -169,7 +169,7 @@ exclude_re = [
     # difftest_tests 1) and the SV (`a >>> 63`, `65'(e) + 65'(f) >>> 65`)
     # is lint-clean: K = w stays below cppw in the residual class too.
     # Re-check when the referee changes (ISSUE_302_MEASURED in the canary).
-    # expect: crates/volt-sv-emit/src/expr.rs:1219:40: replace - with / in Emitter<'a>::clamped_signed_shift
+    # expect: crates/volt-sv-emit/src/expr.rs:1269:40: replace - with / in Emitter<'a>::clamped_signed_shift
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace - with / in Emitter<'a>::clamped_signed_shift$",
     # A2 (#303). Assumption: widen_if_narrow, through is_bare_cast, wraps the
     # bare text of a same-width cast chain in `$signed`/`$unsigned` before it
@@ -184,7 +184,7 @@ exclude_re = [
     # output net pass. Test of the assumption: with is_bare_cast looking
     # through one cast only, cast_chain_sim_tests fails (WIDTHEXPAND), the
     # signed same-width chains included. Pinned: emit_cast has several `>`.
-    # expect: crates/volt-sv-emit/src/expr.rs:1634:26: replace > with >= in Emitter<'a>::emit_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:1684:26: replace > with >= in Emitter<'a>::emit_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:26: replace > with >= in Emitter<'a>::emit_cast$",
     # A2 (#303). Assumption: widen_if_narrow, through is_bare_cast, wraps the
     # bare text of a same-width cast chain in `$signed`/`$unsigned` before it
@@ -205,31 +205,31 @@ exclude_re = [
     # mutant makes width_dependent_operands_under_same_width_chains_keep_their_width
     # fail on its values (`(~a) as u8 as u8` in u14 computed at 14 bits).
     # Pinned: emit_cast has several `==`.
-    # expect: crates/volt-sv-emit/src/expr.rs:1638:38: replace == with != in Emitter<'a>::emit_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:1688:38: replace == with != in Emitter<'a>::emit_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:38: replace == with != in Emitter<'a>::emit_cast$",
     # A2, assumes demand()'s two readers (flex_demand in let_width.rs,
     # Local::read in match_expr.rs) compare its result with `>= width` or
     # `< width` alone: returning c.width >= width instead of width for a
     # context at least as wide as the wire decides the same.
-    # expect: crates/volt-sv-emit/src/let_width.rs:317:20: replace match guard c.width < width with true in demand
+    # expect: crates/volt-sv-emit/src/let_width.rs:443:20: replace match guard c.width < width with true in demand
     "volt-sv-emit/src/let_width\\.rs:\\d+:\\d+: replace match guard c\\.width < width with true in demand$",
     # Source: targeted run 42034192061 (#130; parser/mono, 276 mutants).
     # A1. fold_binary: `BinOp::Div if r != 0 => l.checked_div(r)` (and Rem):
     # with the guard `true`, r == 0 gives checked_div/checked_rem -> None,
     # the same as the `_ => None` arm the guard falls through to.
-    # expect: crates/volt-syntax/src/parser/mono/clone.rs:325:27: replace match guard r != 0 with true in Cloner<'a>::fold_binary
-    # expect: crates/volt-syntax/src/parser/mono/clone.rs:326:27: replace match guard r != 0 with true in Cloner<'a>::fold_binary
+    # expect: crates/volt-syntax/src/parser/mono/clone.rs:364:27: replace match guard r != 0 with true in Cloner<'a>::fold_binary
+    # expect: crates/volt-syntax/src/parser/mono/clone.rs:365:27: replace match guard r != 0 with true in Cloner<'a>::fold_binary
     "parser/mono/clone\\.rs:\\d+:\\d+: replace match guard r != 0 with true in Cloner<'a>::fold_binary$",
     # A2, assumes the parser never builds ExprKind::Concat: only the SV
     # emitter's struct lowering does (ADR-0077 Karar 5; volt-ast doc).
-    # expect: crates/volt-syntax/src/parser/mono/clone.rs:765:13: delete match arm ExprKind::Concat(parts) in Cloner<'a>::clone_aggregate_expr
+    # expect: crates/volt-syntax/src/parser/mono/clone.rs:811:13: delete match arm ExprKind::Concat(parts) in Cloner<'a>::clone_aggregate_expr
     "parser/mono/clone\\.rs:\\d+:\\d+: delete match arm ExprKind::Concat\\(parts\\) in Cloner<'a>::clone_aggregate_expr$",
     # A2, assumes enums with data-carrying variants stay unsupported (E0003):
     # a struct-pattern shorthand (`Msg::Data { x }`) never reaches the SV, and
     # without the binding the arm body's diagnostics are the same
     # (parser_scope_diag_tests::enum_patterns_in_a_clone_keep_their_arguments_and_bindings).
     # Review when payload enums are implemented.
-    # expect: crates/volt-syntax/src/parser/mono/clone.rs:276:9: replace Cloner<'a>::declare_pattern_binding with ()
+    # expect: crates/volt-syntax/src/parser/mono/clone.rs:291:9: replace Cloner<'a>::declare_pattern_binding with ()
     "parser/mono/clone\\.rs:\\d+:\\d+: replace Cloner<'a>::declare_pattern_binding with \\(\\)$",
     # A2 (reachable, same SV), assumes `t` has passed is_trit (a Trit atom,
     # negation, Trit * Trit or `if`: SV precedence 12, 11, 10 or 0) and
@@ -238,9 +238,9 @@ exclude_re = [
     # With either mutant the SV of parser_scope_sim_tests::
     # trit_products_of_every_precedence_class_have_their_value is byte
     # identical, the simulation passes and verilator -Wall is clean.
-    # expect: crates/volt-sv-emit/src/trit.rs:127:62: replace + with * in Emitter<'_>::try_emit_trit_mul
+    # expect: crates/volt-sv-emit/src/trit.rs:159:62: replace + with * in Emitter<'_>::try_emit_trit_mul
     "volt-sv-emit/src/trit\\.rs:\\d+:\\d+: replace \\+ with \\* in Emitter<'_>::try_emit_trit_mul$",
-    # expect: crates/volt-sv-emit/src/trit.rs:127:62: replace + with - in Emitter<'_>::try_emit_trit_mul
+    # expect: crates/volt-sv-emit/src/trit.rs:159:62: replace + with - in Emitter<'_>::try_emit_trit_mul
     "volt-sv-emit/src/trit\\.rs:\\d+:\\d+: replace \\+ with - in Emitter<'_>::try_emit_trit_mul$",
     # A2 (unreachable), assumes every Path has at least one segment: the
     # grammar starts a path with an identifier (parse_path) and every
@@ -264,7 +264,7 @@ exclude_re = [
     # a_match_expression_never_has_a_block_arm; module_summary_tests::
     # a_value_through_a_block_of_a_clockless_child_carries_its_domain passes
     # with the mutant. Review when match expressions get block arms.
-    # expect: crates/volt-hir/src/summary.rs:727:9: replace Walker<'_>::block_reads with ()
+    # expect: crates/volt-hir/src/summary.rs:723:9: replace Walker<'_>::block_reads with ()
     "volt-hir/src/summary\\.rs:\\d+:\\d+: replace Walker<'_>::block_reads with \\(\\)$",
     # Source: run 42888144192 (the five files of the module summary in full,
     # 228 mutants; ADR-0109 appendix "#189, #193").
@@ -285,8 +285,8 @@ exclude_re = [
     # still holds: a field-init shorthand binding is now `x: x`, a one-segment
     # path to a local, and reading an instance output is always a field
     # access (`p.y`), so the shorthand never reaches instance_output.
-    # expect: crates/volt-hir/src/summary.rs:584:43: replace + with - in Walker<'_>::instance_output
-    # expect: crates/volt-hir/src/summary.rs:584:43: replace + with * in Walker<'_>::instance_output
+    # expect: crates/volt-hir/src/summary.rs:580:43: replace + with - in Walker<'_>::instance_output
+    # expect: crates/volt-hir/src/summary.rs:580:43: replace + with * in Walker<'_>::instance_output
     "volt-hir/src/summary\\.rs:\\d+:43: replace \\+ with [-*] in Walker<'_>::instance_output$",
     # A2 (unreachable), assumes a binding to a port the target lacks is E1009
     # in name resolution (Volt module and built-in primitive) and the
@@ -294,12 +294,12 @@ exclude_re = [
     # (pipeline.rs): propagate_binding then runs only through the ungated
     # volt_hir::analyze, which the tests alone call.
     # domain::instance::tests::a_binding_to_a_missing_port_is_e1009_in_name_resolution.
-    # expect: crates/volt-hir/src/domain/instance.rs:642:9: replace Inferencer<'a>::propagate_binding with ()
+    # expect: crates/volt-hir/src/domain/instance.rs:686:9: replace Inferencer<'a>::propagate_binding with ()
     "volt-hir/src/domain/instance\\.rs:\\d+:\\d+: replace Inferencer<'a>::propagate_binding with \\(\\)$",
     # A1. `FieldTy::Bits(8)` is the arm before `Bits(w) if w > 8`, so the
     # `>=` mutant differs only at w == 8, which never reaches its guard
     # (#206 targeted run 43021294446).
-    # expect: crates/volt-syntax/src/parser/mmio.rs:128:35: replace > with >= in FieldTy::zero
+    # expect: crates/volt-syntax/src/parser/mmio.rs:129:35: replace > with >= in FieldTy::zero
     "parser/mmio\\.rs:\\d+:\\d+: replace > with >= in FieldTy::zero$",
     # A2, assumes the generated Volt text casts a widening zero without a
     # warning: with `==` a `bits<N>` field with N > 8 gets the `N < 8` form
@@ -309,11 +309,11 @@ exclude_re = [
     # value is 0 (desugar_blind_spot_tests::
     # hardware_bits_fields_reset_to_zero_at_every_width; #206 targeted run).
     # Review when the cast rules or the zero forms change.
-    # expect: crates/volt-syntax/src/parser/mmio.rs:128:35: replace > with == in FieldTy::zero
+    # expect: crates/volt-syntax/src/parser/mmio.rs:129:35: replace > with == in FieldTy::zero
     "parser/mmio\\.rs:\\d+:\\d+: replace > with == in FieldTy::zero$",
     # A2, the same assumption and the same test: with the guard `false` every
     # N > 8 field takes the `N < 8` form, as with `==` above.
-    # expect: crates/volt-syntax/src/parser/mmio.rs:128:33: replace match guard w > 8 with false in FieldTy::zero
+    # expect: crates/volt-syntax/src/parser/mmio.rs:129:33: replace match guard w > 8 with false in FieldTy::zero
     "parser/mmio\\.rs:\\d+:\\d+: replace match guard w > 8 with false in FieldTy::zero$",
     # A2, assumes the driver and the LSP register the generated @mmio text
     # that was parsed (ParseResult.generated) and that the text is never
@@ -324,7 +324,7 @@ exclude_re = [
     # a_diagnostic_in_the_generated_mmio_source_shows_the_name_it_reports;
     # a registered text one line off fails it). Review when the generated
     # text is dumped to disk (an `--emit-mmio`) or registered separately.
-    # expect: crates/volt-syntax/src/parser/mmio.rs:1508:8: delete ! in render_contracts
+    # expect: crates/volt-syntax/src/parser/mmio.rs:1509:8: delete ! in render_contracts
     "parser/mmio\\.rs:\\d+:\\d+: delete ! in render_contracts$",
     # A2, assumes a parse error stops the build before name resolution: after
     # E5015 the mutant drops the cyclic lets instead of the placeholders, which
@@ -334,36 +334,36 @@ exclude_re = [
     # change at 899 and 905 in order_lets is caught (#206 targeted run;
     # lines of 63e4ffe7). Pin moved from 899:20 in #253 (#239): it had
     # matched nothing since 63e4ffe7, which added 16 lines above it.
-    # expect: crates/volt-syntax/src/parser/desugar.rs:915:20: delete ! in Parser<'_>::order_lets
+    # expect: crates/volt-syntax/src/parser/desugar.rs:916:20: delete ! in Parser<'_>::order_lets
     "parser/desugar\\.rs:\\d+:20: delete ! in Parser<'_>::order_lets$",
     # A2 (unreachable), assumes stall_name holds stage indices 0..N-1 only
     # (desugar_pipeline builds it from 0..nstages): at b + 1 == N the `<=`
     # mutant looks up stage N, which is never there.
-    # expect: crates/volt-syntax/src/parser/desugar.rs:1089:39: replace < with <= in Parser<'_>::build_on_block
+    # expect: crates/volt-syntax/src/parser/desugar.rs:1090:39: replace < with <= in Parser<'_>::build_on_block
     "parser/desugar\\.rs:\\d+:\\d+: replace < with <= in Parser<'_>::build_on_block$",
     # A2 (unreachable), the same assumption: `b * 1 < N` lets b = N - 1
     # through, and stall_name has no stage N. Pinned: the same change in
     # `stall_name.get(&(b + 1))` one line below is caught. Pin moved from
     # 1073:35 in #253 (#239), as 899:20 above.
-    # expect: crates/volt-syntax/src/parser/desugar.rs:1089:35: replace + with * in Parser<'_>::build_on_block
+    # expect: crates/volt-syntax/src/parser/desugar.rs:1090:35: replace + with * in Parser<'_>::build_on_block
     "parser/desugar\\.rs:\\d+:35: replace \\+ with \\* in Parser<'_>::build_on_block$",
     # A2, assumes the fields of a register take disjoint bit ranges (laid out
     # in order from bit 0, ADR-0044 section 2): OR and XOR of disjoint masks
     # are equal. desugar_blind_spot_tests::mmio_fields_have_disjoint_bit_ranges
     # (fails with an overlapping layout).
-    # expect: crates/volt-syntax/src/parser/mmio.rs:194:39: replace | with ^ in RegInfo::read_mask
+    # expect: crates/volt-syntax/src/parser/mmio.rs:195:39: replace | with ^ in RegInfo::read_mask
     "parser/mmio\\.rs:\\d+:\\d+: replace \\| with \\^ in RegInfo::read_mask$",
     # A2, assumes the generated text declares every reg and let before its
     # first other statement (ADR-0044 section 2): the guard then never sees a
     # declaration after an `on` or an assignment. desugar_blind_spot_tests::
     # generated_mmio_declarations_come_before_every_other_statement (fails
     # when render puts a let after the logic).
-    # expect: crates/volt-syntax/src/parser/mmio.rs:945:56: replace match guard tail.is_empty() with true in Parser<'_>::parse_generated
+    # expect: crates/volt-syntax/src/parser/mmio.rs:946:56: replace match guard tail.is_empty() with true in Parser<'_>::parse_generated
     "parser/mmio\\.rs:\\d+:\\d+: replace match guard tail\\.is_empty\\(\\) with true in Parser<'_>::parse_generated$",
     # A2 (unreachable), assumes every if_else caller passes a non-empty else
     # (a boundary without registers is skipped in build_on_block); an empty
     # `else begin end` would be a no-op anyway.
-    # expect: crates/volt-syntax/src/parser/desugar.rs:1190:13: delete match arm 0 in Parser<'_>::if_else
+    # expect: crates/volt-syntax/src/parser/desugar.rs:1191:13: delete match arm 0 in Parser<'_>::if_else
     "parser/desugar\\.rs:\\d+:\\d+: delete match arm 0 in Parser<'_>::if_else$",
     # A2, two SV forms of the same register update, assuming build_on_block
     # tests the bubble only after the next stage's hold:
@@ -375,9 +375,9 @@ exclude_re = [
     # hand-computed ones and P.sv, Q.sv pass `verilator --lint-only -Wall`
     # (desugar_blind_spot_tests::pipeline_stall_bubble_and_flush_have_their_values;
     # #206 targeted run).
-    # expect: crates/volt-syntax/src/parser/desugar.rs:1170:23: replace == with != in Parser<'_>::bubble_cond
+    # expect: crates/volt-syntax/src/parser/desugar.rs:1171:23: replace == with != in Parser<'_>::bubble_cond
     "parser/desugar\\.rs:\\d+:\\d+: replace == with != in Parser<'_>::bubble_cond$",
-    # expect: crates/volt-syntax/src/parser/desugar.rs:1191:18: replace match guard matches!(else_stmts[0], BlockStmt::If(_)) with false in Parser<'_>::if_else
+    # expect: crates/volt-syntax/src/parser/desugar.rs:1192:18: replace match guard matches!(else_stmts[0], BlockStmt::If(_)) with false in Parser<'_>::if_else
     "parser/desugar\\.rs:\\d+:\\d+: replace match guard matches!\\(else_stmts\\[0\\], BlockStmt::If\\(_\\)\\) with false in Parser<'_>::if_else$",
     # A2, assumes ConstEvaluator::const_eval gives ConstValue::Int for a path
     # only when it names a `const` (DefKind::Const): an enum variant gives
@@ -391,7 +391,7 @@ exclude_re = [
     # A1. `if x > y` runs only in the arm after `if x == y` (the same
     # Exact/Exact pattern), so x != y there and `>=` picks the same side
     # (#232, gate run 44597750883).
-    # expect: crates/volt-hir/src/timing.rs:716:55: replace > with >= in ModuleTiming<'a>::combine_operands
+    # expect: crates/volt-hir/src/timing.rs:703:55: replace > with >= in ModuleTiming<'a>::combine_operands
     "volt-hir/src/timing\\.rs:\\d+:\\d+: replace > with >= in ModuleTiming<'a>::combine_operands$",
     # A2, assumes register_write_help is called only for a register whose
     # source does not match its declaration (`n.saturating_add(1) != want`
@@ -400,7 +400,7 @@ exclude_re = [
     # a register written from a value one cycle younger than its
     # declaration gets no E5010 (timing_tests::annotated_reg_chain_clean;
     # #232, gate run 44597750883).
-    # expect: crates/volt-hir/src/timing.rs:796:18: replace < with <= in ModuleTiming<'a>::register_write_help
+    # expect: crates/volt-hir/src/timing.rs:783:18: replace < with <= in ModuleTiming<'a>::register_write_help
     "volt-hir/src/timing\\.rs:\\d+:\\d+: replace < with <= in ModuleTiming<'a>::register_write_help$",
     # A2, assumes the only caller, ModuleTiming::check_declared, calls
     # declared_mismatch only when got != want (`if got != want`), so
@@ -410,7 +410,7 @@ exclude_re = [
     # wire_declared_with_the_right_count_passes,
     # output_port_declared_with_the_right_count_passes; #354 gate run
     # 44580231247).
-    # expect: crates/volt-hir/src/timing.rs:951:24: replace > with >= in declared_mismatch
+    # expect: crates/volt-hir/src/timing.rs:938:24: replace > with >= in declared_mismatch
     "volt-hir/src/timing\\.rs:\\d+:\\d+: replace > with >= in declared_mismatch$",
     # A2, assumes lowering a module that has no struct-typed signal, no
     # instance of a module with struct ports and no struct value (ADR-0077
@@ -423,11 +423,11 @@ exclude_re = [
     # (a struct-free module with an instance field read, ==, `as`, `if` and
     # a contract, in a unit with a struct declaration) stayed green with
     # each mutant applied by hand (#373, gate run 44990131975).
-    # expect: crates/volt-sv-emit/src/structs/mod.rs:213:9: replace Lowerer::touches_struct_ports -> bool with true
+    # expect: crates/volt-sv-emit/src/structs/mod.rs:220:9: replace Lowerer::touches_struct_ports -> bool with true
     "volt-sv-emit/src/structs/mod\\.rs:\\d+:\\d+: replace Lowerer::touches_struct_ports -> bool with true$",
-    # expect: crates/volt-sv-emit/src/structs/mod.rs:223:9: replace Lowerer::mentions_struct_values -> bool with true
+    # expect: crates/volt-sv-emit/src/structs/mod.rs:230:9: replace Lowerer::mentions_struct_values -> bool with true
     "volt-sv-emit/src/structs/mod\\.rs:\\d+:\\d+: replace Lowerer::mentions_struct_values -> bool with true$",
-    # expect: crates/volt-sv-emit/src/structs/mod.rs:225:34: replace match guard p.segments.len() == 1 with true in Lowerer::mentions_struct_values
+    # expect: crates/volt-sv-emit/src/structs/mod.rs:232:34: replace match guard p.segments.len() == 1 with true in Lowerer::mentions_struct_values
     "volt-sv-emit/src/structs/mod\\.rs:\\d+:\\d+: replace match guard p\\.segments\\.len\\(\\) == 1 with true in Lowerer::mentions_struct_values$",
     # A2, assumes the gate runs on Linux, where Docker mounts every host
     # directory at the same path (docker_paths::container_path_str is the
