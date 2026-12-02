@@ -341,7 +341,13 @@ git commit -m "chore(release): Volt 0.1.3"
 git status --short
 ```
 
-Add every other book page you recorded again to the `git add` line.
+Add every other book page you recorded again to the `git add` line, and
+the other files the release commit changes: the inventories in
+`docs/design/` whose rows of the issues the release closes you marked,
+and `.cargo/mutants.toml` when `just check` printed that `expect:` lines
+name an old line number (`python scripts/ci/mutants_exclusions.py check
+--offline --fix-lines` writes today's numbers into those lines and
+changes nothing else; write them that way, not by hand).
 `git status --short` prints nothing: no change is left out of the
 commit. Then write the pull request's description into a file (it says
 which ADR allows each behavior change), push and wait for CI:
@@ -385,6 +391,14 @@ Four `Smoke test <target>: volt 0.1.3 (<commit>)` lines, one per
 platform, where `<commit>` is the short hash of `$head`, and the run's
 summary page says "Skipped: the publish job". Report the run ID in the
 pull request.
+
+A job on `macos-latest` (`Build aarch64-apple-darwin`, `Install scripts
+aarch64-apple-darwin`) can fail before it starts, with "The job was not
+acquired by Runner of type hosted even after multiple attempts": GitHub
+had no macOS arm64 runner free. That is not a fault of the code. An
+agent stops and reports it; the maintainer runs the failed jobs again
+with `gh run rerun <run> --failed` and checks the smoke test lines of
+the new attempt.
 
 ## 2. A dry run of the merged commit
 
