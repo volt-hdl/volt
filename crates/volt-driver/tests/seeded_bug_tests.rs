@@ -113,6 +113,21 @@ const HAND: &[(&str, Hand, &str)] = &[
         "name-resolution.md: the instance binds `rst`, which the child no longer declares; an unknown port is E1009",
     ),
     (
+        "rdc.drop-raw-reset | tests/ui/pass/174_raw_reset_to_child_pll_clock.volt | Top.rst",
+        Hand::Expect(&["E1001"]),
+        "name-resolution.md: the binding `rst: rst` names the removed port; an unresolved name is E1001",
+    ),
+    (
+        "rdc.drop-raw-reset | tests/ui/pass/174_raw_reset_to_child_pll_clock.volt | PllCnt.rst",
+        Hand::Expect(&["E1001", "E1009"]),
+        "name-resolution.md: Top binds `rst`, which PllCnt no longer declares (E1009), and PllCnt's binding `rst: rst` names the removed port (E1001)",
+    ),
+    (
+        "rdc.drop-raw-reset | tests/ui/pass/174_raw_reset_to_child_pll_clock.volt | CoreCnt.rst",
+        Hand::Expect(&["E1009"]),
+        "name-resolution.md: the instance binds `rst`, which the child no longer declares; an unknown port is E1009",
+    ),
+    (
         "rdc.drop-raw-reset | examples/sample_link/clocked_top.volt | ClockedTop.rst_n",
         Hand::Expect(&["E1001"]),
         "name-resolution.md: the binding `rst_n: rst_n` names the removed port; an unresolved name is E1001",
@@ -136,6 +151,12 @@ const HAND: &[(&str, Hand, &str)] = &[
     ("rdc.reset-polarity-flip | tests/ui/pass/168_extern_pll_clock_domains.volt | Top.rst: active_high -> active_low", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
     ("rdc.reset-kind-flip | tests/ui/pass/168_extern_pll_clock_domains.volt | Sink.rst: sync -> async", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
     ("rdc.reset-kind-flip | tests/ui/pass/168_extern_pll_clock_domains.volt | Top.rst: sync -> async", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
+    ("rdc.reset-polarity-flip | tests/ui/pass/174_raw_reset_to_child_pll_clock.volt | Top.rst: active_high -> active_low", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
+    ("rdc.reset-polarity-flip | tests/ui/pass/174_raw_reset_to_child_pll_clock.volt | PllCnt.rst: active_high -> active_low", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
+    ("rdc.reset-polarity-flip | tests/ui/pass/174_raw_reset_to_child_pll_clock.volt | CoreCnt.rst: active_high -> active_low", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
+    ("rdc.reset-kind-flip | tests/ui/pass/174_raw_reset_to_child_pll_clock.volt | Top.rst: async -> sync", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
+    ("rdc.reset-kind-flip | tests/ui/pass/174_raw_reset_to_child_pll_clock.volt | PllCnt.rst: async -> sync", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
+    ("rdc.reset-kind-flip | tests/ui/pass/174_raw_reset_to_child_pll_clock.volt | CoreCnt.rst: async -> sync", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
     ("rdc.reset-polarity-flip | examples/sample_link/clocked_top.volt | Fabric.rst_n: active_low -> active_high", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
     ("rdc.reset-polarity-flip | examples/sample_link/clocked_top.volt | ClockedTop.rst_n: active_low -> active_high", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
     ("rdc.reset-kind-flip | examples/sample_link/clocked_top.volt | Fabric.rst_n: sync -> async", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
@@ -147,6 +168,16 @@ const HAND: &[(&str, Hand, &str)] = &[
         "near.extern-domain-rename | tests/ui/pass/168_extern_pll_clock_domains.volt | Pll: @Fast -> @FastSide",
         Hand::Expect(&["E3001"]),
         "ADR-0150 rule 1: @FastSide is declared nowhere, a symbolic domain; on a clock output nothing binds it, so p.c0 is a new domain; s.q follows Sink's dst_clk (bound to p.c0) and y is @Fast: E3001 (K6)",
+    ),
+    (
+        "near.extern-domain-rename | tests/ui/pass/174_raw_reset_to_child_pll_clock.volt | Pll: @Core -> @CoreSide",
+        Hand::Expect(&["E3001"]),
+        "ADR-0150 rule 1: @CoreSide is declared nowhere, a symbolic domain; on a clock output nothing binds it, so p.c0 is a new domain; c.q follows CoreCnt's clk (bound to p.c0) and PllCnt's q is @Core: E3001 (K6)",
+    ),
+    (
+        "near.extern-domain-rename | tests/ui/pass/175_child_pll_clock_only_reset_sampler.volt | Pll: @Core -> @CoreSide",
+        Hand::Expect(&["E3001"]),
+        "ADR-0150 rule 1: @CoreSide is declared nowhere, a symbolic domain; on a clock output nothing binds it, so p.c0 is a new domain; c.q follows CoreCnt's clk (bound to p.c0) and PllCnt's q is @Core: E3001 (K6)",
     ),
     // ── trust.port-downgrade: the output moves to the public domain ──
     ("trust.port-downgrade | examples/crypto/key_store.volt | KeyStore.key: @SecureCore -> @Debug", Hand::Expect(&["E3009"]), "K11: key = key_r, a secret register (K2/K4: written in the SecureCore clock's block)"),
@@ -160,6 +191,11 @@ const HAND: &[(&str, Hand, &str)] = &[
     ("timing.drop-retiming | tests/ui/pass/160_delayed_declared_counts.volt | let f: Delayed annotation removed", Hand::Expect(&["E5010"]), "ADR-0037: the arms a (1) and b (2) are combined without the retiming assertion"),
     ("cdc.extern-domain-merge | tests/ui/pass/62_extern_domains.volt | ExtAsyncFifo: @Dst -> @Src", Hand::Expect(&["E3014"]), "K8a: the instance binds wr_clk to sys_clk and rd_clk to pix_clk, now the same symbolic domain"),
     ("cdc.extern-domain-merge | tests/ui/pass/168_extern_pll_clock_domains.volt | Pll: @Fast -> @Osc", Hand::Expect(&["E3001"]), "K1/K8a: c0 is declared @Osc now, the input clock's domain; Sink's dst_clk is bound to an @Osc clock, so s.q is @Osc and y is @Fast: E3001 (K6)"),
+    ("cdc.extern-domain-merge | tests/ui/pass/174_raw_reset_to_child_pll_clock.volt | Pll: @Core -> @Osc", Hand::Expect(&["E3001"]), "K1/K8a: c0 is declared @Osc now, the input clock's domain; CoreCnt's clk is bound to an @Osc clock, so c.q is @Osc and PllCnt's q is @Core: E3001 (K6)"),
+    ("cdc.extern-domain-merge | tests/ui/pass/175_child_pll_clock_only_reset_sampler.volt | Pll: @Core -> @Osc", Hand::Expect(&["E3001"]), "K1/K8a: c0 is declared @Osc now, the input clock's domain; CoreCnt's clk is bound to an @Osc clock, so c.q is @Osc and PllCnt's q is @Core: E3001 (K6)"),
+    // The site rule counts osc as clocked because it is bound to a Volt
+    // child; inside PllCnt it reaches the extern PLL's reference input only.
+    ("domain.edge-removed | tests/ui/pass/175_child_pll_clock_only_reset_sampler.volt | domain Osc: posedge -> none", Hand::Safe(&[]), "ADR-0098: E3016 is a flop clocked by a domain without an edge; no register runs on an Osc clock (osc feeds the extern PLL's refclk only), and an edgeless clock samples no reset (ADR-0156): nothing to report"),
     (
         "cdc.extern-domain-merge | examples/sample_link/clocked_top.volt | ClkWiz: @Core -> @Board",
         Hand::Expect(&["E0017"]),
@@ -272,6 +308,21 @@ const KNOWN_FALSE_ALARMS: &[(&str, u32, &str)] = &[
     ),
     (
         "near.raw-reset-spec-dropped | tests/ui/pass/168_extern_pll_clock_domains.volt | Top.rst: reset(sync, active_high) -> reset",
+        342,
+        "E2003",
+    ),
+    (
+        "near.raw-reset-spec-dropped | tests/ui/pass/174_raw_reset_to_child_pll_clock.volt | CoreCnt.rst: reset(async, active_high) -> reset",
+        342,
+        "E2003",
+    ),
+    (
+        "near.raw-reset-spec-dropped | tests/ui/pass/174_raw_reset_to_child_pll_clock.volt | PllCnt.rst: reset(async, active_high) -> reset",
+        342,
+        "E2003",
+    ),
+    (
+        "near.raw-reset-spec-dropped | tests/ui/pass/174_raw_reset_to_child_pll_clock.volt | Top.rst: reset(async, active_high) -> reset",
         342,
         "E2003",
     ),

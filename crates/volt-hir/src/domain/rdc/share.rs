@@ -9,27 +9,39 @@ use volt_diagnostics::{
     lstr, Applicability, Diagnostic, ErrorCode, LabeledSpan, NoteKind, Suggestion,
 };
 
-use super::facts::{auto_port_name, reset_samplers, spec_text, ClockFact, ModuleFacts, Sampler};
+use super::facts::{auto_port_name, spec_text, ClockFact, ModuleFacts, Sampler};
 use super::Rdc;
 
 impl Rdc<'_> {
     /// Otomatik port adına göre gruplanan, reset örnekleyen saatler
     /// (`reset_samplers`: alan başına bir üye); iki ya da daha çok saatli
-    /// grup paylaşımdır. E3003 üretildiyse `true` (kök uyarısı
-    /// gereksizleşir).
-    pub(super) fn check_shared_ports(&mut self, m: usize, feeds: &[Option<usize>]) -> bool {
+    /// grup paylaşımdır. Grubun bütün saatleri özeti kullanılan tek bir
+    /// çocuğun örnekleyicileriyse paylaşım o çocukta bildirilmiştir
+    /// (ADR-0158). E3003 üretildiyse `true` (kök uyarısı gereksizleşir).
+    pub(super) fn check_shared_ports(&mut self, m: usize) -> bool {
         let facts = self.facts;
         let module = &facts.modules[m];
+        let samplers = &facts.samplers[m];
         let mut groups: Vec<(&'static str, Vec<Sampler>)> = Vec::new();
-        for clock in reset_samplers(facts, m, feeds) {
+        for clock in &samplers.members {
             let name = auto_port_name(clock.reset);
             match groups.iter_mut().find(|(n, _)| *n == name) {
-                Some((_, members)) => members.push(clock),
-                None => groups.push((name, vec![clock])),
+                Some((_, members)) => members.push(clock.clone()),
+                None => groups.push((name, vec![clock.clone()])),
             }
         }
+        let in_one_child = |port: &str, members: &[Sampler]| {
+            samplers.covered.iter().any(|child| {
+                members
+                    .iter()
+                    .all(|s| child.iter().any(|(p, k)| *p == port && *k == s.key))
+            })
+        };
         let mut error = false;
-        for (port, members) in groups.iter().filter(|(_, g)| g.len() > 1) {
+        for (port, members) in groups
+            .iter()
+            .filter(|(p, g)| g.len() > 1 && !in_one_child(p, g))
+        {
             let async_member = members.iter().find(|c| c.reset.sync == ResetSync::Async);
             match async_member {
                 Some(first) => {
@@ -185,12 +197,21 @@ fn shared_fix(
     spec: ResetSpec,
     members: &[Sampler],
 ) -> (String, Option<Suggestion>) {
-    let Some((clk, inst)) = members.iter().find_map(|m| m.child.map(|c| (m.name, c))) else {
+    // Bir çocuğun içindeki saat (ADR-0158) önce: help yolun hepsini söyler.
+    let inner = members
+        .iter()
+        .find(|m| m.route.len() > 1)
+        .or_else(|| members.iter().find(|m| !m.route.is_empty()));
+    let Some(member) = inner else {
         // suggestion: e3003_shared_async_reset, w3010_shared_sync_reset
         let fix = raw_port_fix(decl, port, spec);
         return (raw_port_help(port, spec), Some(fix));
     };
+    let (clk, inst) = (&member.name, &member.route[0].0);
     let kind = spec_text(spec);
+    if member.route.len() > 1 {
+        return (route_help(port, &kind, clk, &member.route), None);
+    }
     let help = lstr!(
         en: "'{clk}' is the clock of an instance output, so this module cannot add a reset \
              synchronizer for it: declare the reset as a raw input port here (in {port} : {kind}), \
@@ -204,6 +225,36 @@ fn shared_fix(
              böyle çocuk)"
     );
     (help, None)
+}
+
+/// Bir çocuğun içindeki saat (`w.p.c0`, ADR-0158): ham reset bu modülde
+/// bildirilir ve o saate bağlı çocuğa kadar yoldaki her modüle aynı türde
+/// ham port olarak geçirilir; senkronizörü sonuncusu kendi saatinde ekler.
+fn route_help(port: &str, kind: &str, clk: &str, route: &[(String, String)]) -> String {
+    let inst = &route[0].0;
+    let mut path = String::new();
+    let mut list = Vec::new();
+    for (name, module) in route {
+        if !path.is_empty() {
+            path.push('.');
+        }
+        path.push_str(name);
+        list.push(lstr!(en: "module '{module}' (instance '{path}')";
+                        tr: "'{module}' modülü ('{path}' örneği)"));
+    }
+    let list = list.join(", ");
+    lstr!(
+        en: "'{clk}' is a clock inside instance '{inst}', so this module cannot add a reset \
+             synchronizer for it: declare the reset as a raw input port here (in {port} : {kind}) \
+             and give every module on the way down to the one clocked by '{clk}' a raw reset port \
+             of the same kind, bound at each level ({port}: {port}): {list}; the last of them adds \
+             the synchronizer on its own clock";
+        tr: "'{clk}' '{inst}' örneğinin içindeki bir saattir, bu modül ona reset senkronizörü \
+             ekleyemez: reset'i burada ham giriş portu olarak bildirin (in {port} : {kind}) ve \
+             '{clk}' saatiyle çalışan modüle kadar yoldaki her modüle aynı türde bir ham reset \
+             portu verip her seviyede bağlayın ({port}: {port}): {list}; senkronizörü sonuncusu \
+             kendi saatinde ekler"
+    )
 }
 
 /// Ham reset portunu modülün ilk portunun üstüne ekleyen öneri

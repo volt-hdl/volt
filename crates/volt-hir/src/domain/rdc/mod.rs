@@ -108,7 +108,7 @@ impl Rdc<'_> {
         let ambiguous = self.diagnostics[reported..]
             .iter()
             .any(|d| d.code == ErrorCode::E3010);
-        if !ambiguous && !self.check_shared_ports(m, &feeds) {
+        if !ambiguous && !self.check_shared_ports(m) {
             self.check_root_contract(m, &feeds);
         }
         if !ambiguous {

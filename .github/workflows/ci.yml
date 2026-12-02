@@ -380,7 +380,7 @@ jobs:
       - name: Output net - every .sdc through OpenSTA read_sdc (ADR-0079)
         env:
           VOLT_STA_STA: docker run --rm -v {work}:/work -w /work --entrypoint /OpenSTA/build/sta opensta:pinned
-        run: python3 scripts/sta/sweep.py --expect-excluded 6
+        run: python3 scripts/sta/sweep.py --expect-excluded 8
       - name: Upload OpenSTA reports
         if: always()
         uses: actions/upload-artifact@v7

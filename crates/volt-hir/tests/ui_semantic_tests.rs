@@ -631,7 +631,9 @@ fn ui_pass_files_have_no_semantic_errors() {
     // kaynağı biçimi (9 let, örnek çıkışı, wire + comb, `@saat_portu`).
     // #219, #511 (ADR-0154): 173 struct register'daki zamanlama nitelikleri
     // (iç içe struct, dizi alanı, `_reg`'siz komşu adlar).
-    assert_eq!(checked, 158);
+    // #539 (ADR-0158): 174 çocuğun PLL saatine her seviyede ham reset, 175
+    // reset'i yalnız çocuğun PLL saatinde örneklenen tasarım.
+    assert_eq!(checked, 160);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

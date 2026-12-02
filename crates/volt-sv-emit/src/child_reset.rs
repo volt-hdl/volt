@@ -18,7 +18,7 @@
 //! E3003); burası yalnız zincirin hiçbir flop'un saatine ait olmadığı
 //! durumu reddeder.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use volt_ast::{ResetPolarity, ResetSync};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
@@ -86,10 +86,22 @@ pub(crate) fn check(records: &[ChildReset], bodies: &HashMap<&str, &str>) -> Vec
                 continue;
             };
             let flops = reset_flop_clocks(records, bodies, &r.child, &conn.port, 0);
+            // Çocuğun içindeki saat (örnek saat çıkışı, ADR-0158): ebeveyn
+            // ona reset senkronlayamaz; zincir hangi saatin olursa olsun
+            // o flop'lar ona asenkron bırakılır. Düz biçimde aynı bağlantı
+            // E4011'dir (sv-mapping.md §7.1 adım 3).
+            let inner: Vec<&Flop> = flops
+                .iter()
+                .filter(|(k, _)| !r.clocks.iter().any(|c| c.port == **k))
+                .map(|(_, f)| f)
+                .collect();
+            if let Some(first) = inner.first() {
+                out.push(inner_diagnostic(r, conn, chain, first));
+            }
             let bound: Vec<&ClockConn> = r
                 .clocks
                 .iter()
-                .filter(|c| flops.contains(&c.port))
+                .filter(|c| flops.contains_key(&c.port))
                 .collect();
             if bound.is_empty() || bound.iter().any(|c| c.id.as_ref() == Some(&chain.id)) {
                 continue;
@@ -104,32 +116,76 @@ pub(crate) fn check(records: &[ChildReset], bodies: &HashMap<&str, &str>) -> Vec
 /// bozuk girdiye karşı).
 const MAX_DEPTH: usize = 64;
 
-/// `module`'ün `rst` portunu okuyan flop'larının saat portları: kendi
-/// `always_ff` blokları ve portu bir çocuğun otomatik reset portuna
-/// geçirdiği örneklerin flop saatlerine bağladığı saatler.
+/// Bir modülün reset'i okuyan flop'larının bir saati.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Flop {
+    /// Kaynaktaki biçimi, modülden yoluyla (`p.c0`, `w.p.c0`).
+    shown: String,
+    /// Saat bir alt örneğin içindeyse ya da bir alt örneğin saat portuna
+    /// bağlıysa: o örneğe kadar örnekler (adı, modülü), modülden aşağı.
+    route: Vec<(String, String)>,
+}
+
+/// `module`'ün `rst` portunu okuyan flop'larının saatleri, modülün ad
+/// uzayında: kendi `always_ff` bloklarınınkiler ve portu bir çocuğun
+/// otomatik reset portuna geçirdiği örneklerin flop saatleri. Çocuğun saat
+/// portundaki flop, o porta bağlanan değerle (`p_c0`) sayılır; çocuğun
+/// içindeki saat (portlarından birine eşlenemeyen) örnek adıyla öneklenir
+/// (`w.p_c0`): bir port adıyla eşleşemez (ADR-0158).
 fn reset_flop_clocks(
     records: &[ChildReset],
     bodies: &HashMap<&str, &str>,
     module: &str,
     rst: &str,
     depth: usize,
-) -> BTreeSet<String> {
-    let mut out = bodies
+) -> BTreeMap<String, Flop> {
+    let mut out: BTreeMap<String, Flop> = bodies
         .get(module)
         .map(|b| flop_clocks_reading(b, rst))
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| {
+            let flop = Flop {
+                shown: c.clone(),
+                route: Vec::new(),
+            };
+            (c, flop)
+        })
+        .collect();
     if depth == MAX_DEPTH {
         return out;
     }
     for r in records.iter().filter(|r| r.parent == module) {
+        let step = (r.shown.clone(), r.child.clone());
         for conn in r.resets.iter().filter(|c| c.value == rst) {
             let inner = reset_flop_clocks(records, bodies, &r.child, &conn.port, depth + 1);
-            out.extend(
-                r.clocks
-                    .iter()
-                    .filter(|c| inner.contains(&c.port))
-                    .map(|c| c.value.clone()),
-            );
+            for (k, f) in inner {
+                let (key, flop) = match r.clocks.iter().find(|c| c.port == k) {
+                    Some(c) => (
+                        c.value.clone(),
+                        Flop {
+                            shown: if c.source.is_empty() {
+                                c.value.clone()
+                            } else {
+                                c.source.clone()
+                            },
+                            route: vec![step.clone()],
+                        },
+                    ),
+                    None => {
+                        let mut route = vec![step.clone()];
+                        route.extend(f.route);
+                        (
+                            format!("{}.{k}", r.shown),
+                            Flop {
+                                shown: format!("{}.{}", r.shown, f.shown),
+                                route,
+                            },
+                        )
+                    }
+                };
+                out.entry(key).or_insert(flop);
+            }
         }
     }
     out
@@ -243,6 +299,72 @@ fn tokens(text: &str) -> Vec<&str> {
     out
 }
 
+/// E4011 (ADR-0158): çocuğun reset'i, çocuğun içindeki bir saatte (örnek
+/// saat çıkışı) çalışan flop'ları da bırakıyor; ebeveyn o saate zincir
+/// kuramaz. Düz biçimdeki bağlantının kodu (sv-mapping.md §7.1 adım 3).
+/// Help, ham reset'in o saatle çalışan modüle kadar her seviyede ham port
+/// olarak geçirildiği biçimi tarif eder.
+fn inner_diagnostic(r: &ChildReset, conn: &ResetConn, chain: &Chain, flop: &Flop) -> Diagnostic {
+    let (shown, rst, clk, raw) = (&r.shown, &conn.port, &chain.clock, &chain.raw);
+    let inner = format!("{shown}.{}", flop.shown);
+    let parent = &r.parent;
+    let kind = kind_text(chain);
+    let mut route = vec![(r.shown.clone(), r.child.clone())];
+    route.extend(flop.route.iter().cloned());
+    let mut path = String::new();
+    let mut lines = Vec::new();
+    for (i, (name, module)) in route.iter().enumerate() {
+        if !path.is_empty() {
+            path.push('.');
+        }
+        path.push_str(name);
+        let value = if i == 0 { raw } else { rst };
+        lines.push(lstr!(
+            en: "    in {rst} : {kind}    (in module '{module}')\n    {rst}: {value}    (in the binding of '{path}')";
+            tr: "    in {rst} : {kind}    ('{module}' modülünde)\n    {rst}: {value}    ('{path}' bağlamasında)"
+        ));
+    }
+    let lines = lines.join("\n");
+    Diagnostic::error(
+        ErrorCode::E4011,
+        lstr!(
+            en: "instance '{shown}' needs the reset port '{rst}' on '{inner}', a clock inside it, but module '{parent}' cannot release a reset synchronously to that clock";
+            tr: "'{shown}' örneği '{rst}' reset portunu içindeki '{inner}' saatinde ister ama '{parent}' modülü o saate senkron reset bırakamaz"
+        ),
+        LabeledSpan::primary(
+            r.span,
+            lstr!(
+                en: "'{rst}' is connected to the reset synchronizer of '{clk}'";
+                tr: "'{rst}' '{clk}' saatinin reset senkronizörüne bağlı"
+            ),
+        ),
+        lstr!(
+            en: "give every module on the way down to the one clocked by '{inner}' a raw reset port and bind the raw reset at each level; the last of them adds a reset synchronizer on its own clock:\n{lines}";
+            tr: "'{inner}' saatiyle çalışan modüle kadar yoldaki her modüle ham bir reset portu verip ham reset'i her seviyede bağlayın; senkronizörü sonuncusu kendi saatinde ekler:\n{lines}"
+        ),
+    )
+    .with_note(
+        NoteKind::Reason,
+        lstr!(
+            en: "'{inner}' is the clock of an instance output inside '{shown}'; no reset synchronizer of '{parent}' runs on it, so the registers on it would leave reset asynchronously to their clock (recovery/removal violation). The SystemVerilog generator does not generate this connection";
+            tr: "'{inner}' '{shown}' içindeki bir örnek çıkışının saatidir; '{parent}' modülünün hiçbir reset senkronizörü onda çalışmaz, o saatteki register'lar reset'ten saatlerine asenkron çıkar (recovery/removal ihlali). SystemVerilog üreticisi bu bağlantıyı üretmez"
+        ),
+    )
+}
+
+/// Help satırlarındaki ham port türü: `reset(async, active_high)`.
+fn kind_text(chain: &Chain) -> String {
+    let sync = match chain.sync {
+        ResetSync::Async => "async",
+        ResetSync::Sync | ResetSync::None => "sync",
+    };
+    let polarity = match chain.polarity {
+        ResetPolarity::ActiveHigh => "active_high",
+        ResetPolarity::ActiveLow => "active_low",
+    };
+    format!("reset({sync}, {polarity})")
+}
+
 /// E3003 (zincir biçimi): çocuğun reset'i flop'larından hiçbirinin
 /// saatine ait olmayan bir zincirle bırakılıyor.
 fn diagnostic(r: &ChildReset, conn: &ResetConn, chain: &Chain, bound: &[&ClockConn]) -> Diagnostic {
@@ -252,15 +374,7 @@ fn diagnostic(r: &ChildReset, conn: &ResetConn, chain: &Chain, bound: &[&ClockCo
         .collect::<Vec<_>>()
         .join(", ");
     let (shown, child, rst, clk, raw) = (&r.shown, &r.child, &conn.port, &chain.clock, &chain.raw);
-    let sync = match chain.sync {
-        ResetSync::Async => "async",
-        ResetSync::Sync | ResetSync::None => "sync",
-    };
-    let polarity = match chain.polarity {
-        ResetPolarity::ActiveHigh => "active_high",
-        ResetPolarity::ActiveLow => "active_low",
-    };
-    let kind = format!("reset({sync}, {polarity})");
+    let kind = kind_text(chain);
     Diagnostic::error(
         ErrorCode::E3003,
         lstr!(
