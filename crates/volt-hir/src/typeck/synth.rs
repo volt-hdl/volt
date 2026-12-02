@@ -33,10 +33,46 @@ impl TypeChecker<'_, '_> {
             self.arith_demand = None;
             self.arith_chain = None;
         }
+        // #170: yazılı hedef yalnız genişliği sonuca taşıyan işlemlerden
+        // içeri geçer; başka her biçim (karşılaştırma, seçim, çağrı...)
+        // işlenenlerini hedeften bağımsız tipler.
+        let outer_target = self.width_target;
+        if !self.passes_width_target(expr) {
+            self.width_target = None;
+        }
         let ty = self.synth_uncached(expr);
         (self.arith_demand, self.arith_chain) = outer;
+        self.width_target = outer_target;
         self.expr_types.insert(expr, ty);
         ty
+    }
+
+    /// Yazılı hedef (`width_target`) bu ifadeden içeri geçer mi: sonucun
+    /// genişliği işlenenlerinin genişliğinden gelir ve değer hedefe girer
+    /// (aritmetik ve bit işlemleri, kaydırmanın sol işleneni, `-x`, `~x`,
+    /// `if`'in kolları). Kaydırma miktarı `synth_shift`'te, koşul `check`
+    /// ile ayrıca sıfırlanır.
+    fn passes_width_target(&self, expr: Idx<Expr>) -> bool {
+        let kind = &self.ast.exprs[expr].kind;
+        if let ExprKind::Binary { op, .. } = kind {
+            return matches!(
+                op,
+                BinOp::Add
+                    | BinOp::Sub
+                    | BinOp::Mul
+                    | BinOp::Div
+                    | BinOp::Rem
+                    | BinOp::BitAnd
+                    | BinOp::BitOr
+                    | BinOp::BitXor
+                    | BinOp::Shl
+                    | BinOp::Shr
+            );
+        }
+        if let ExprKind::Unary { op, .. } = kind {
+            return matches!(op, UnOp::Neg | UnOp::BitNot);
+        }
+        matches!(kind, ExprKind::If { .. })
     }
 
     /// Bağlamın okuduğu genişlik (`arith_demand`) bu ifadenin işlenenlerine

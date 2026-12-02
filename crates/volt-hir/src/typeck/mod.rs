@@ -134,6 +134,7 @@ pub fn typecheck<'a>(
         arith_demand: None,
         arith_chain: None,
         arith_cuts: Vec::new(),
+        width_target: None,
     };
     checker.run();
     TypeckResult {
@@ -195,6 +196,14 @@ struct TypeChecker<'a, 'ev> {
     /// Verilen W2016'lar: zincirin kökünün yalnız alt bitlerini okuyan bir
     /// ebeveyn (W2015'li bölme, daraltan `as`) onları geri alabilir.
     arith_cuts: Vec<arith_cut::ArithCut>,
+    /// E2001 operand uyumsuzluğunun önerisi (#170): sentezlenen ifadenin
+    /// değeri yazılı bir `uN`/`iN` hedefe giriyor (bir `check`'in beklenen
+    /// tipi: atama, `let`, register, port bağlama) ve aradaki her işlem
+    /// işlenenin genişliğini sonuca taşıyor: hedefin genişliği. Hedef geniş
+    /// işlenenden darsa dar işleneni genişletmek hedefte ikinci bir E2001
+    /// verir; o zaman makine önerisi verilmez, help iki yolu yazar (bakımcı
+    /// kararı, 2026-12-02).
+    width_target: Option<u16>,
 }
 
 impl TypeChecker<'_, '_> {

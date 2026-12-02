@@ -9,6 +9,22 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
+- **Davranış değişikliği.** E2001'in operand uyumsuzluğu önerisi, değer
+  geniş operanddan dar yazılı bir hedefe girdiğinde verilmez (#170;
+  bakımcı kararı 2026-12-02, ADR-0099 §2 gidiş-dönüş kuralı). 0.1.10'da
+  `out o : u9` ile `o = p + d` (p : u16, d : u8) `(d as u16)` öneriyordu;
+  uygulanınca ikinci bir E2001 geliyordu ("a 16-bit value does not fit in
+  a 9-bit target"). Aynısı hedefe genişliği taşıyan her zincirde oluyordu
+  (`o = (p + d) + 1`, `o = (p + d) << 1`, `o = ~(p + d)`, `if`'in kolu,
+  `let s : u9`, register ataması). Şimdi bu tanının makine önerisi (JSON
+  `suggestions`, editörde hızlı düzeltme) yoktur ve help iki yolu yazar:
+  `widen the narrow operand, (expr as u16), and either keep the low 9 bits
+  of the value explicitly, (value)[8:0] as u9, or make the 9-bit target at
+  least 16 bits wide`. Hedef geniş operand kadar genişse (`out o : u16` ile
+  `o = p & d`) öneri ve help değişmez. Hangi girdinin kabul edildiği,
+  tanı kodları ve üretilen SV değişmez. #170'te açık kalan iki bağlam
+  (kitabın "Known bugs" listesinde): `(p + d) as u9`'da öneri uygulanınca
+  `W2010`, `(p + d) == q`'da (q : u8) `E2003` gelir.
 - **Davranış değişikliği.** Bir Volt çocuğunun içindeki saatte (çocuğun
   örneklediği bir `extern` PLL'in çıkışı `p.c0`, ya da bir torununki)
   örneklenen otomatik reset artık ebeveynin reset paylaşımı denetimine
@@ -36,6 +52,20 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   kadar yol üstündeki her modüle aynı türde bir ham reset portu verin ve
   her seviyede bağlayın (`rst: rst`); o modül senkronizörü kendi saatinde
   ekler. Tanıların help'i bu yolu modül ve örnek adlarıyla listeler.
+
+### Diagnostics
+
+- **E2024, üst düzey bir `const`'taki negatif kaydırma miktarında
+  ifadedekiyle aynı tanıyı verir** (#491, ADR-0149 Karar 6). 0.1.10'da
+  `const C : u8 = 1 << -1` etiket olarak `shift must be in the range
+  0..128`, neden olarak `the result exceeds the i128 range`, help olarak
+  `use a smaller shift amount` alıyordu; miktar negatif olduğu için ikisi
+  de yanlıştı. Şimdi etiket miktarın üstündedir (`this amount is -1 at
+  compile time`), neden SystemVerilog'un miktarı işaretsiz okumasıdır,
+  help öteki işleci ve mutlak değeri gösterir (`x >> 1 for x << -1`);
+  metin tip denetiminin `y = x << -1` için verdiğiyle aynıdır ve tek
+  yerden gelir. İleti (`invalid shift amount: -1`), tanı kodu ve 128 ve
+  üstü pozitif miktarın tanısı değişmez.
 
 ## [0.1.10] - 2026-12-01
 

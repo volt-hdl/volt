@@ -16,6 +16,19 @@ use crate::ty::{Ty, TypeId};
 
 impl TypeChecker<'_, '_> {
     pub(super) fn check(&mut self, expr: Idx<Expr>, expected: TypeId) {
+        // #170: beklenen somut uN/iN, ifadenin değerinin girdiği yazılı
+        // hedeftir (`width_target`).
+        let target = if let Ty::UInt { width } | Ty::SInt { width } = *self.types.ty(expected) {
+            Some(width)
+        } else {
+            None
+        };
+        let outer = std::mem::replace(&mut self.width_target, target);
+        self.check_inner(expr, expected);
+        self.width_target = outer;
+    }
+
+    fn check_inner(&mut self, expr: Idx<Expr>, expected: TypeId) {
         // Error her tiple uyumlu — ama alt ifadeler yine denetlenir.
         if self.types.is_error(expected) {
             self.synth(expr);

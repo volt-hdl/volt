@@ -13,6 +13,7 @@ use volt_span::Span;
 use super::reset_binding::ResetRead;
 use super::width::{clamp_width, IntMeet};
 use super::TypeChecker;
+use crate::consteval::negative_shift_amount;
 use crate::ty::{Ty, TypeId};
 
 impl TypeChecker<'_, '_> {
@@ -298,7 +299,10 @@ impl TypeChecker<'_, '_> {
     /// (ADR-0120): işaretli `>>` işaret bitiyle dolar, gerisi 0.
     fn synth_shift(&mut self, op: BinOp, lhs: Idx<Expr>, rhs: Idx<Expr>, span: Span) -> TypeId {
         let lt = self.synth(lhs);
+        // #170: miktarın değeri hedefe girmez (`width_target`).
+        let outer = self.width_target.take();
         let rt = self.synth(rhs);
+        self.width_target = outer;
         if self.types.is_error(lt) {
             return self.types.error();
         }
@@ -380,38 +384,15 @@ impl TypeChecker<'_, '_> {
         }
         match self.try_const_eval(rhs) {
             Some(value) if value < 0 => {
-                self.negative_shift_amount_error(op, rhs, value);
+                // Negatif sabit miktarın E2024'ü (#488, ADR-0149 Karar 6);
+                // metin sabit değerlendirmeyle ortak, tek yerde (#491).
+                let amount = self.ast.exprs[rhs].span;
+                self.diagnostics
+                    .push(negative_shift_amount(op, value, amount));
                 true
             }
             _ => false,
         }
-    }
-
-    /// Negatif sabit miktarın E2024'ü (#488, ADR-0149 Karar 6). İleti sabit
-    /// değerlendirmedeki negatif miktar tanısının biçimidir; yardım negatif
-    /// olmayan bir miktarı ya da öteki yönün işlecini gösterir (`x >> -1`
-    /// için `x << 1`).
-    fn negative_shift_amount_error(&mut self, op: BinOp, rhs: Idx<Expr>, value: i128) {
-        let sym = op.symbol();
-        let other = if op == BinOp::Shl { ">>" } else { "<<" };
-        let abs = value.unsigned_abs();
-        self.diagnostics.push(
-            Diagnostic::error(
-                ErrorCode::E2024,
-                lstr!(en: "invalid shift amount: {value}"; tr: "geçersiz kaydırma miktarı: {value}"),
-                LabeledSpan::primary(
-                    self.ast.exprs[rhs].span,
-                    lstr!(en: "this amount is {value} at compile time"; tr: "bu miktar derleme zamanında {value}"),
-                ),
-                lstr!(en: "write a non-negative amount, or the other shift operator for the other direction (x {other} {abs} for x {sym} {value})";
-                      tr: "negatif olmayan bir miktar yazın ya da öteki yön için öteki kaydırma işlecini kullanın (x {sym} {value} için x {other} {abs})"),
-            )
-            .with_note(
-                NoteKind::Reason,
-                lstr!(en: "SystemVerilog reads a shift amount as an unsigned number, so a negative amount shifts by a large amount";
-                      tr: "SystemVerilog kaydırma miktarını işaretsiz bir sayı olarak okur; bu yüzden negatif bir miktar büyük bir miktar kadar kaydırır"),
-            ),
-        );
     }
 
     /// İşaretli miktarın E2003'ü (#480, ADR-0149). Yardım miktarı aynı

@@ -352,7 +352,8 @@ impl<'a> ConstEvaluator<'a> {
                 let (op, lhs, rhs) = (*op, *lhs, *rhs);
                 let l = self.const_eval(lhs);
                 let r = self.const_eval(rhs);
-                self.eval_binop(op, l, r, span)
+                let amount_span = self.ast.exprs[rhs].span;
+                self.eval_binop(op, l, r, span, amount_span)
             }
 
             ExprKind::Unary { op, operand } => {
@@ -643,7 +644,15 @@ impl<'a> ConstEvaluator<'a> {
 
     // ═══ İkili işlemler (§4: taşma kuralları) ═════════════════════
 
-    fn eval_binop(&mut self, op: BinOp, l: ConstValue, r: ConstValue, span: Span) -> ConstValue {
+    /// `amount_span` sağ işlenenin (kaydırmada miktarın) konumudur.
+    fn eval_binop(
+        &mut self,
+        op: BinOp,
+        l: ConstValue,
+        r: ConstValue,
+        span: Span,
+        amount_span: Span,
+    ) -> ConstValue {
         use ConstValue::{Bool, Error, Int};
         match (l, r) {
             (Error, _) | (_, Error) => Error,
@@ -669,15 +678,20 @@ impl<'a> ConstEvaluator<'a> {
                         a.checked_rem(b)
                     }
 
+                    BinOp::Shl | BinOp::Shr if b < 0 => {
+                        self.diagnostics
+                            .push(negative_shift_amount(op, b, amount_span));
+                        return Error;
+                    }
                     BinOp::Shl => {
-                        if !(0..128).contains(&b) {
+                        if b >= 128 {
                             self.shift_overflow(span, b);
                             return Error;
                         }
                         a.checked_shl(b as u32)
                     }
                     BinOp::Shr => {
-                        if !(0..128).contains(&b) {
+                        if b >= 128 {
                             self.shift_overflow(span, b);
                             return Error;
                         }
@@ -977,6 +991,8 @@ impl<'a> ConstEvaluator<'a> {
         ));
     }
 
+    /// i128 aritmetiğinin kaydıramayacağı miktar (128 ve üstü). Negatif
+    /// miktar buraya gelmez: `negative_shift_amount` (#491).
     fn shift_overflow(&mut self, span: Span, amount: i128) {
         self.diagnostics.push(
             Diagnostic::error(
@@ -1003,6 +1019,34 @@ impl<'a> ConstEvaluator<'a> {
             ),
         );
     }
+}
+
+/// Değeri derleme zamanında bilinen negatif kaydırma miktarının E2024'ü
+/// (ADR-0149 Karar 6). Tanının tek kaynağı: tip denetimi ifadedeki
+/// miktarı (`reject_shift_amount`), sabit değerlendirme üst düzey bir
+/// `const` bildirimindeki miktarı bununla bildirir; iki yol aynı metni
+/// verir (#491). Etiket miktarın (`amount`) üstündedir; yardım negatif
+/// olmayan bir miktarı ya da öteki yönün işlecini gösterir (`x >> -1` için
+/// `x << 1`).
+pub(crate) fn negative_shift_amount(op: BinOp, value: i128, amount: Span) -> Diagnostic {
+    let sym = op.symbol();
+    let other = if op == BinOp::Shl { ">>" } else { "<<" };
+    let abs = value.unsigned_abs();
+    Diagnostic::error(
+        ErrorCode::E2024,
+        lstr!(en: "invalid shift amount: {value}"; tr: "geçersiz kaydırma miktarı: {value}"),
+        LabeledSpan::primary(
+            amount,
+            lstr!(en: "this amount is {value} at compile time"; tr: "bu miktar derleme zamanında {value}"),
+        ),
+        lstr!(en: "write a non-negative amount, or the other shift operator for the other direction (x {other} {abs} for x {sym} {value})";
+              tr: "negatif olmayan bir miktar yazın ya da öteki yön için öteki kaydırma işlecini kullanın (x {sym} {value} için x {other} {abs})"),
+    )
+    .with_note(
+        NoteKind::Reason,
+        lstr!(en: "SystemVerilog reads a shift amount as an unsigned number, so a negative amount shifts by a large amount";
+              tr: "SystemVerilog kaydırma miktarını işaretsiz bir sayı olarak okur; bu yüzden negatif bir miktar büyük bir miktar kadar kaydırır"),
+    )
 }
 
 fn describe_def_kind(kind: DefKind) -> String {
