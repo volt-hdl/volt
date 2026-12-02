@@ -633,7 +633,9 @@ fn ui_pass_files_have_no_semantic_errors() {
     // (iç içe struct, dizi alanı, `_reg`'siz komşu adlar).
     // #539 (ADR-0158): 174 çocuğun PLL saatine her seviyede ham reset, 175
     // reset'i yalnız çocuğun PLL saatinde örneklenen tasarım.
-    assert_eq!(checked, 160);
+    // #495 (ADR-0159): 176 Volt modülünün saat çıkışı (`co = ci`, `on co`),
+    // 177 PLL sarmalayıcısının saat çıkışı, iki seviye.
+    assert_eq!(checked, 162);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

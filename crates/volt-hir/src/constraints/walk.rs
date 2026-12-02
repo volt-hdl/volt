@@ -67,7 +67,8 @@ struct DomainDecl {
 
 /// Bir modülün ad tabloları — gövdeden toplanır; portun saat olup
 /// olmadığı tip denetiminden (`DefTypes`, takma ad dahil, #234), saat
-/// portlarının alanı alan çıkarımından (ADR-0153).
+/// portlarının alanı alan çıkarımından (ADR-0153). "Saat portu" burada
+/// giriş saatidir: saat çıkışı veri portu gibi durur (ADR-0159).
 struct Scope<'a> {
     module: &'a ModuleDecl,
     /// port adı → (yön, saat mi)
@@ -78,6 +79,8 @@ struct Scope<'a> {
     insts: HashSet<&'a str>,
     /// Saat portları kaynak sırasıyla ve çıkarılan alanları.
     clock_domains: Vec<(&'a str, Option<DomainId>)>,
+    /// Saat çıkış portları ve çıkarılan alanları (ADR-0159).
+    out_clocks: Vec<(&'a str, Option<DomainId>)>,
     /// Struct tipli sinyaller (`StructTypes::module_signals`): hücre adı
     /// tablosunun girdisi (ADR-0154).
     signals: ModuleSignals,
@@ -92,17 +95,24 @@ impl<'a> Scope<'a> {
             nets: HashSet::new(),
             insts: HashSet::new(),
             clock_domains: Vec::new(),
+            out_clocks: Vec::new(),
             signals: c.types.module_signals(c.ast, module),
         };
         for p in &module.ports {
-            let is_clock = c.classes.is_clock_port(c.res, p);
+            // ADR-0159: modülün sürdüğü saat çıkışı (`co = ci`, `c0 = p.c0`)
+            // kendi dosyasında saat kaynağı değildir: `create_clock` almaz,
+            // modülün içinde alanının saatidir (`clock_named`). Ebeveyn onu
+            // örneğin saat çıkışı olarak okur (`bound_clock`, ADR-0157).
+            let dir = c.classes.clock_port_dir(c.res, p);
+            let is_clock = dir.is_some_and(|d| d != PortDir::Out);
             scope
                 .ports
                 .insert(p.name.text.as_str(), (p.direction, is_clock));
-            if is_clock {
-                scope
-                    .clock_domains
-                    .push((p.name.text.as_str(), c.port_domain(p)));
+            let entry = (p.name.text.as_str(), c.port_domain(p));
+            match dir {
+                Some(PortDir::Out) => scope.out_clocks.push(entry),
+                Some(_) => scope.clock_domains.push(entry),
+                None => {}
             }
         }
         for &stmt in &module.body {
@@ -141,6 +151,18 @@ impl<'a> Scope<'a> {
 
     fn is_clock_port(&self, name: &str) -> bool {
         self.ports.get(name).is_some_and(|e| e.1)
+    }
+
+    /// Bir saat adının modüldeki saati: giriş saat portu kendisidir; saat
+    /// çıkışı (ADR-0159) alanının saatidir (`co = ci` → `ci`), ebeveynin
+    /// `w.co` okumasıyla aynı kural (`clock_of`, `bound_clock`). Alanı bir
+    /// giriş saatinin değilse ya da ad saat değilse `None`.
+    fn clock_named(&self, name: &str) -> Option<&'a str> {
+        if let Some((&port, _)) = self.ports.get_key_value(name).filter(|(_, e)| e.1) {
+            return Some(port);
+        }
+        let &(_, dom) = self.out_clocks.iter().find(|(n, _)| *n == name)?;
+        self.clock_of(dom)
     }
 
     /// Ad modülde bir port, register, tel, `let` ya da örnek mi.
@@ -993,10 +1015,7 @@ impl<'a> Collector<'a> {
             return None;
         }
         let src = single(self.ast, args[0])?;
-        let dst_clk = single(self.ast, args[1])?;
-        if !scope.is_clock_port(dst_clk) {
-            return None;
-        }
+        let dst_clk = scope.clock_named(single(self.ast, args[1])?)?;
         // Kaynağın saati alan çıkarımından (ADR-0153): kaynağın alanının
         // modüldeki ilk saat portu. sv-emit'in yakalama kuralı aynı saati
         // seçer (`sync_capture_clock`).
@@ -1216,7 +1235,8 @@ impl<'a> Collector<'a> {
 
     /// Bir saat portuna bağlanan değerin üst modüldeki saati: çocuk modülün
     /// (`user_instance`) ve yerleşik köprünün (`builtin_bridge`) saat
-    /// eşlemesinin tek kuralı (ADR-0157). Modülün saat portu adıyla eşlenir.
+    /// eşlemesinin tek kuralı (ADR-0157). Modülün saat portu adıyla, saat
+    /// çıkışı alanının saatiyle eşlenir (`clock_named`, ADR-0159).
     /// Bir örneğin saat çıkışının (`p.c0`) alanı alan çıkarımından okunur
     /// (`DomainResult::instance_clocks`, ADR-0150, ADR-0137): alan modülün
     /// bir saat portunun alanıysa saat o porttur (saat tamponu, `@refclk`);
@@ -1231,10 +1251,7 @@ impl<'a> Collector<'a> {
         child: &str,
     ) -> Option<String> {
         if let Some(local) = single(self.ast, value) {
-            return scope
-                .is_clock_port(local)
-                .then(|| ctx.map_clock(local))
-                .flatten();
+            return scope.clock_named(local).and_then(|c| ctx.map_clock(c));
         }
         let ExprKind::Field { base, field } = &self.ast.exprs[value].kind else {
             return None;

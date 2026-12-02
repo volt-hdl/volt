@@ -12,7 +12,6 @@ use std::collections::HashMap;
 use volt_ast::builtin::BuiltinPrim;
 use volt_ast::{
     Expr, ExprKind, ExternDecl, Idx, InstanceDecl, ItemKind, ModuleDecl, Port, PortDir, StmtKind,
-    TypeRefKind,
 };
 use volt_diagnostics::{lstr, ErrorCode};
 use volt_span::Span;
@@ -20,7 +19,7 @@ use volt_span::Span;
 use crate::alias;
 use crate::child_reset::{Chain, ChildReset, ClockConn, ResetConn};
 use crate::reset_sync::{self, ClockId};
-use crate::{reset_port_set, ClockPort, Emitter, Sig};
+use crate::{clock_port_dir, reset_port_set, ClockPort, Emitter, Sig};
 
 /// Doğrulanmış kullanıcı modülü örneği.
 #[derive(Debug, Clone)]
@@ -177,12 +176,7 @@ impl<'a> Emitter<'a> {
             }
         };
         let ast = self.ast;
-        let is_clock = |p: &Port| {
-            matches!(
-                ast.types[crate::alias::resolve(ast, p.ty)].kind,
-                TypeRefKind::Clock
-            )
-        };
+        let is_clock = |p: &Port| clock_port_dir(ast, p).is_some();
 
         let mut conns: Vec<(String, String)> = Vec::new();
         let mut record = ChildReset {
@@ -193,20 +187,30 @@ impl<'a> Emitter<'a> {
             resets: Vec::new(),
             clocks: Vec::new(),
         };
-        for p in target.ports.iter().filter(|p| is_clock(p)) {
-            let one = Sig {
-                width: 1,
-                signed: false,
+        for p in &target.ports {
+            let conn = match clock_port_dir(ast, p) {
+                // #495: çocuğun sürdüğü saat, veri çıkışı gibi ön bildirilen
+                // tele bağlanır; kimliği ebeveynin `cp.co` okumasıyla aynı
+                // kuraldan (ADR-0150 Karar 2).
+                Some(PortDir::Out) => ClockConn {
+                    port: p.name.text.clone(),
+                    value: self.output_binding(&name, &shown, p, &bindings, span),
+                    source: format!("{shown}.{}", p.name.text),
+                    id: self.instance_clock_id(parent, parent_clocks, inst, &p.name.text, 0),
+                },
+                Some(_) => {
+                    let bound = bindings.get(p.name.text.as_str()).copied();
+                    ClockConn {
+                        port: p.name.text.clone(),
+                        value: self.input_binding(&shown, p, &bindings, Sig::BIT, span),
+                        source: bound.map_or_else(String::new, |e| self.clock_source_text(e)),
+                        id: bound.and_then(|e| self.parent_clock_id(parent, parent_clocks, e, 0)),
+                    }
+                }
+                None => continue,
             };
-            let value = self.input_binding(&shown, p, &bindings, one, span);
-            let bound = bindings.get(p.name.text.as_str()).copied();
-            record.clocks.push(ClockConn {
-                port: p.name.text.clone(),
-                value: value.clone(),
-                source: bound.map_or_else(String::new, |e| self.clock_source_text(e)),
-                id: bound.and_then(|e| self.parent_clock_id(parent, parent_clocks, e, 0)),
-            });
-            conns.push((p.name.text.clone(), value));
+            conns.push((conn.port.clone(), conn.value.clone()));
+            record.clocks.push(conn);
         }
         let parent_resets = reset_port_set(parent_clocks);
         let target_clocks = self.collect_clock_ports(target);
@@ -328,11 +332,25 @@ impl<'a> Emitter<'a> {
                 None
             }
         })?;
+        self.instance_clock_id(parent, parent_clocks, inst, &field.text, depth)
+    }
+
+    /// `inst`'in `port` saat çıkışının ebeveyndeki kimliği: `parent_clock_id`
+    /// kuralı (`extern` ya da Volt modülü, ADR-0150 Karar 2). Saat çıkışı
+    /// olmayan port `None`.
+    fn instance_clock_id(
+        &self,
+        parent: &ModuleDecl,
+        parent_clocks: &[ClockPort],
+        inst: &InstanceDecl,
+        port: &str,
+        depth: usize,
+    ) -> Option<ClockId> {
         let target = self.inst_target_named(user_instance_target(inst)?)?;
         let port = target
             .ports()
             .iter()
-            .find(|p| p.name.text == field.text && p.direction == PortDir::Out)?;
+            .find(|p| p.name.text == port && clock_port_dir(self.ast, p) == Some(PortDir::Out))?;
         let ann = port.domain.as_ref()?;
         if self.domains.contains_key(&ann.text) {
             return Some(ClockId::Domain(ann.text.clone()));

@@ -20,6 +20,12 @@
 //!
 //! Before the fix: 01-04 got W3009 (async) or nothing (sync), the flat
 //! forms E3003/W3010; 06r1 got nothing, the flat form E4011.
+//!
+//! #495 (ADR-0159): 09, 09r and 09w put the PLL behind a Volt wrapper with
+//! a clock output (`out c0 : clock @Core`, `c0 = p.c0`). The clock output
+//! of a Volt child samples a reset in its parent as the clock output of an
+//! extern does (`w.c0`, ADR-0150 rule 2). Before the fix the wrapper could
+//! not be instantiated (E4011, an unbound "input" `c0`).
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -453,6 +459,51 @@ fn d06r1_flat(k: &str) -> String {
     domains(k, "", "") + PLL + CORE_CNT + OSC_CHILD + &flat_top(Some(k), FLAT_PLL_CNT, "c.q")
 }
 
+/// 09 (#495, ADR-0159): the PLL wrapper passes the PLL clock out
+/// (`c0 = p.c0`) and runs its counter on its own clock output.
+const PLL_OUT: &str = "
+module PllOut {
+    in  refclk : clock @Osc
+    out c0     : clock @Core
+    out q      : u8 @Core
+    let p = Pll { refclk: refclk }
+    c0 = p.c0
+    reg r : u8 = 0
+    on c0 { r <= r + 1 }
+    q = r
+}
+";
+
+fn d09(k: &str) -> String {
+    domains(k, "", "") + PLL + OSC_CHILD + PLL_OUT + &top("PllOut", None, "")
+}
+
+/// 09r: 09 with a raw reset in Top; the flat form is 06r1's.
+fn d09r(k: &str) -> String {
+    domains(k, "", "") + PLL + OSC_CHILD + PLL_OUT + &top("PllOut", Some(k), "")
+}
+
+/// 09w: the wrapper passes the PLL clock out and nothing else; Top runs the
+/// counter on the wrapper's clock output `w.c0`.
+fn d09w(k: &str) -> String {
+    domains(k, "", "")
+        + PLL
+        + CORE_CNT
+        + OSC_CHILD
+        + "
+module PllWrap {
+    in  refclk : clock @Osc
+    out c0     : clock @Core
+    let p = Pll { refclk: refclk }
+    c0 = p.c0
+}
+" + &flat_top(
+        None,
+        "    let w = PllWrap { refclk: osc }\n    let c = CoreCnt { clk: w.c0 }\n",
+        "c.q",
+    )
+}
+
 /// 06r3: the measured way out: a raw reset port at every level down to
 /// the module clocked by the PLL output.
 fn core_cnt_raw(k: &str) -> String {
@@ -660,6 +711,30 @@ const PAIRS: &[Pair] = &[
         extra_sync: &[],
         reason: "",
     },
+    Pair {
+        name: "09 the wrapper runs its counter on its own clock output (#495)",
+        hier: d09,
+        flat: d00,
+        extra_async: &[],
+        extra_sync: &[],
+        reason: "",
+    },
+    Pair {
+        name: "09r 09 with a raw reset in Top (#495)",
+        hier: d09r,
+        flat: d06r1_flat,
+        extra_async: &[],
+        extra_sync: &[],
+        reason: "",
+    },
+    Pair {
+        name: "09w the wrapper passes the PLL clock out to Top (#495)",
+        hier: d09w,
+        flat: d00,
+        extra_async: &[],
+        extra_sync: &[],
+        reason: "",
+    },
 ];
 
 #[test]
@@ -721,6 +796,58 @@ fn issue_forms_get_the_flat_diagnostic_by_hand() {
             "{}",
             d[0].message
         );
+    }
+}
+
+#[test]
+fn a_clock_output_of_a_volt_child_samples_like_an_extern_one() {
+    // #495 (ADR-0159, ADR-0150 rule 2): the clock output `c0` of instance
+    // `w` is `w.c0` in Top, of domain Core, as `p.c0` of an extern PLL is.
+    // 09: the counter inside the wrapper runs on c0; 09w: Top's counter
+    // runs on w.c0. With `osc` (OscChild) both are two domains on `rst`:
+    // E3003 async (R5), W3010 sync (R5').
+    for (tag, src) in [("09", d09 as Form), ("09w", d09w)] {
+        let a = check(&format!("{tag}a"), &src("async"));
+        assert_eq!(codes(&a), ["E3003"], "{tag} async: {a:?}");
+        let s = check(&format!("{tag}s"), &src("sync"));
+        assert_eq!(codes(&s), ["W3010"], "{tag} sync: {s:?}");
+        assert!(
+            s[0].message.contains("('osc', 'w.c0')"),
+            "{tag}: {}",
+            s[0].message
+        );
+    }
+    // `co @ci` (a clock buffer): the output is the clock bound to `ci`, one
+    // clock with `osc`; nothing is shared.
+    for kind in ["async", "sync"] {
+        // W3009 (async): the root contract of Top on its one clock (R1).
+        let src = format!(
+            "domain Osc {{ clock = posedge, reset = {kind} active_high, frequency = 50.mhz }}\n"
+        ) + OSC_CHILD
+            + "
+module OscBuf {
+    in  ci : clock @Osc
+    out co : clock @ci
+    out q  : u8 @Osc
+    co = ci
+    reg r : u8 = 0
+    on co { r <= r + 1 }
+    q = r
+}
+pub module Top {
+    in  osc : clock @Osc
+    in  d   : u8 @Osc
+    out q   : u8 @Osc
+    out z   : u8 @Osc
+    let b = OscBuf { ci: osc }
+    let o = OscChild { clk: osc, d: d }
+    q = b.q
+    z = o.q
+}
+";
+        let d = check(&format!("09b{kind}"), &src);
+        let want: &[&str] = if kind == "async" { &["W3009"] } else { &[] };
+        assert_eq!(codes(&d), want, "{kind}: {d:?}");
     }
 }
 

@@ -67,6 +67,17 @@ impl<'a> DefTypes<'a> {
         self.port(res, port) == SignalClass::Clock
     }
 
+    /// Saat portunun yönü; saat olmayan portta `None`. volt-hir saat
+    /// portunun yönünü yalnız buradan okur: kısıt modeli (modülün kendi
+    /// dosyasında çıkış saati `create_clock` almaz) ve RDC olguları (çocuğun
+    /// çıkış saati ebeveynde örneğin saat çıkışıdır, `w.c0`). `out` saat
+    /// portu modülün sürdüğü saattir; alanı extern'in saat çıkışıyla aynı
+    /// kuraldan gelir (ADR-0150 Karar 2, ADR-0159). sv-emit volt-hir'e bağlı
+    /// değildir (ADR-0136); aynı yönü kendi `clock_port_dir`'inden okur.
+    pub fn clock_port_dir(self, res: &ResolveResult, port: &Port) -> Option<PortDir> {
+        self.is_clock_port(res, port).then_some(port.direction)
+    }
+
     /// Ham reset portu (ADR-0065 §1): reset tipli giriş portu. Çıkış ve
     /// çift yönlü reset portu sv-emit'te E0003 kalır.
     pub fn is_raw_reset(self, res: &ResolveResult, port: &Port) -> bool {
