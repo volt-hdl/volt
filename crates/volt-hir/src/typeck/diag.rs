@@ -11,7 +11,7 @@ use volt_diagnostics::{
 };
 use volt_span::Span;
 
-use super::TypeChecker;
+use super::{TypeChecker, WidthTarget};
 use crate::ty::{Ty, TypeId};
 
 impl TypeChecker<'_, '_> {
@@ -165,14 +165,21 @@ impl TypeChecker<'_, '_> {
 
     /// E2001 — operand genişlikleri örtük birleştirilemez (§3.3, §8).
     /// Öneri: dar operand açıkça genişletilir (genişleme uyarı vermez).
-    /// Değer geniş operanddan dar yazılı bir hedefe giriyorsa
-    /// (`width_target`, #170) genişletilen ifade hedefte ikinci bir E2001
-    /// alır: makine önerisi verilmez, help iki yolu yazar,
-    /// değerin alt bitlerini açıkça seçmek ya da hedefi genişletmek
-    /// (bakımcı kararı, 2026-12-02; ADR-0099 §2'nin iki E2001 biçimi).
+    /// Öneri yalnız uygulanınca derlendiği bilinen bağlamda verilir
+    /// (`width_target`, #170; ADR-0099 §2'nin gidiş-dönüşü); başka
+    /// bağlamda help yolları yazar (bakımcı kararları, 2026-12-02):
+    /// - değer geniş operanddan dar yazılı bir hedefe giriyor (C):
+    ///   genişletilen ifade hedefte ikinci bir E2001 alır; help değerin alt
+    ///   bitlerini açıkça seçmeyi ya da hedefi genişletmeyi yazar (ADR-0099
+    ///   §2'nin iki E2001 biçimi);
+    /// - değer bir `as`'ın işleneni (A1): genişletilen ifadenin doğal
+    ///   genişliği dönüşüm hedefinden genişse W2010 alır; help alt bitleri
+    ///   açıkça seçmeyi yazar;
+    /// - değer bir karşılaştırmanın işleneni (B1): karşı yan başka
+    ///   genişlikteyse E2003 ya da E2031 alır; help iki yanı aynı genişliğe
+    ///   getirmeyi yazar.
     pub(super) fn operand_width_mismatch(&mut self, a: u16, b: u16, prefix: &str, span: Span) {
         let wide = a.max(b);
-        let narrow_target = self.width_target.filter(|&target| target < wide);
         let narrow = self.expr_at(span).and_then(|e| {
             if let ExprKind::Binary { lhs, rhs, .. } = e.kind {
                 Some(self.ast.exprs[if a < b { lhs } else { rhs }].span)
@@ -180,15 +187,39 @@ impl TypeChecker<'_, '_> {
                 None
             }
         });
-        let help = match narrow_target {
-            None => {
-                lstr!(en: "widen the narrow operand: (expr as {prefix}{wide})"; tr: "dar operandı genişletin: (ifade as {prefix}{wide})")
-            }
-            Some(target) => {
+        let widen = || lstr!(en: "widen the narrow operand: (expr as {prefix}{wide})"; tr: "dar operandı genişletin: (ifade as {prefix}{wide})");
+        // (help, makine önerisi verilir mi)
+        let (help, suggest) = match self.width_target {
+            Some(WidthTarget::Written(target)) if target < wide => {
                 let hi = target - 1;
-                lstr!(en: "widen the narrow operand, (expr as {prefix}{wide}), and either keep the low {target} bits of the value explicitly, (value)[{hi}:0] as {prefix}{target}, or make the {target}-bit target at least {wide} bits wide";
-                      tr: "dar operandı genişletin, (ifade as {prefix}{wide}); sonra ya değerin alt {target} bitini açıkça seçin, (değer)[{hi}:0] as {prefix}{target}, ya da {target} bitlik hedefi en az {wide} bit yapın")
+                (
+                    lstr!(en: "widen the narrow operand, (expr as {prefix}{wide}), and either keep the low {target} bits of the value explicitly, (value)[{hi}:0] as {prefix}{target}, or make the {target}-bit target at least {wide} bits wide";
+                          tr: "dar operandı genişletin, (ifade as {prefix}{wide}); sonra ya değerin alt {target} bitini açıkça seçin, (değer)[{hi}:0] as {prefix}{target}, ya da {target} bitlik hedefi en az {wide} bit yapın"),
+                    false,
+                )
             }
+            None | Some(WidthTarget::Written(_)) => (widen(), true),
+            Some(WidthTarget::Cast(ty)) => {
+                let dst = self.resolve_type_ref(ty);
+                let help = if let Ty::UInt { width } | Ty::SInt { width } | Ty::Bits { width } =
+                    *self.types.ty(dst)
+                {
+                    let hi = width.saturating_sub(1);
+                    let shown = self.show(dst);
+                    lstr!(en: "widen the narrow operand, (expr as {prefix}{wide}); if the value is wider than {width} bits, keep its low {width} bits explicitly: (value)[{hi}:0] as {shown}";
+                          tr: "dar operandı genişletin, (ifade as {prefix}{wide}); değer {width} bitten genişse alt {width} bitini açıkça seçin: (değer)[{hi}:0] as {shown}")
+                } else {
+                    // Genişliği olmayan hedef (bool, enum, hata...): dönüşümün
+                    // kendi kuralı ayrıca denetlenir.
+                    widen()
+                };
+                (help, false)
+            }
+            Some(WidthTarget::Comparison) => (
+                lstr!(en: "widen the narrow operand, (expr as {prefix}{wide}), and bring both sides of the comparison to the same width with as";
+                      tr: "dar operandı genişletin, (ifade as {prefix}{wide}), ve karşılaştırmanın iki yanını as ile aynı genişliğe getirin"),
+                false,
+            ),
         };
         let mut diag = Diagnostic::error(
             ErrorCode::E2001,
@@ -200,7 +231,7 @@ impl TypeChecker<'_, '_> {
             NoteKind::Reason,
             lstr!(en: "different widths cannot be combined implicitly; widening requires extra wires and logic in hardware"; tr: "farklı genişlikler örtük birleştirilemez; genişletme donanımda ek tel ve mantık gerektirir"),
         );
-        if let (Some(narrow), None) = (narrow, narrow_target) {
+        if let (Some(narrow), true) = (narrow, suggest) {
             // suggestion: e2001_operand_widths, e2001_operand_widths_in_chain
             diag = diag.with_suggestion(self.cast_fix(narrow, &format!("{prefix}{wide}")));
         }

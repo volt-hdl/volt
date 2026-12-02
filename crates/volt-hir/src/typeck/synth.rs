@@ -12,7 +12,7 @@ use volt_span::Span;
 
 use super::reset_binding::ResetRead;
 use super::width::IntMeet;
-use super::TypeChecker;
+use super::{TypeChecker, WidthTarget};
 use crate::consteval::MAX_ARRAY_LEN;
 use crate::resolve::{BuiltinKind, DefKind};
 use crate::ty::{StructId, Ty, TypeId};
@@ -33,13 +33,9 @@ impl TypeChecker<'_, '_> {
             self.arith_demand = None;
             self.arith_chain = None;
         }
-        // #170: yazılı hedef yalnız genişliği sonuca taşıyan işlemlerden
-        // içeri geçer; başka her biçim (karşılaştırma, seçim, çağrı...)
-        // işlenenlerini hedeften bağımsız tipler.
+        // #170: işlenenlerin değerinin girdiği bağlam (`width_target_inside`).
         let outer_target = self.width_target;
-        if !self.passes_width_target(expr) {
-            self.width_target = None;
-        }
+        self.width_target = self.width_target_inside(expr);
         let ty = self.synth_uncached(expr);
         (self.arith_demand, self.arith_chain) = outer;
         self.width_target = outer_target;
@@ -47,32 +43,48 @@ impl TypeChecker<'_, '_> {
         ty
     }
 
-    /// Yazılı hedef (`width_target`) bu ifadeden içeri geçer mi: sonucun
-    /// genişliği işlenenlerinin genişliğinden gelir ve değer hedefe girer
-    /// (aritmetik ve bit işlemleri, kaydırmanın sol işleneni, `-x`, `~x`,
-    /// `if`'in kolları). Kaydırma miktarı `synth_shift`'te, koşul `check`
-    /// ile ayrıca sıfırlanır.
-    fn passes_width_target(&self, expr: Idx<Expr>) -> bool {
+    /// Bu ifadenin işlenenlerinin değerinin girdiği bağlam (`width_target`).
+    /// Sonucun genişliği işlenenlerinin genişliğinden geliyorsa (aritmetik
+    /// ve bit işlemleri, kaydırmanın sol işleneni, `-x`, `~x`, `if`'in
+    /// kolları) dıştaki bağlam içeri geçer; `as` ve karşılaştırma kendi
+    /// bağlamını başlatır; başka her biçim (seçim, çağrı...) işlenenlerini
+    /// bağlamdan bağımsız tipler. Kaydırma miktarı `synth_shift`'te, koşul
+    /// `check` ile ayrıca sıfırlanır.
+    fn width_target_inside(&self, expr: Idx<Expr>) -> Option<WidthTarget> {
         let kind = &self.ast.exprs[expr].kind;
         if let ExprKind::Binary { op, .. } = kind {
-            return matches!(
-                op,
+            return match op {
                 BinOp::Add
-                    | BinOp::Sub
-                    | BinOp::Mul
-                    | BinOp::Div
-                    | BinOp::Rem
-                    | BinOp::BitAnd
-                    | BinOp::BitOr
-                    | BinOp::BitXor
-                    | BinOp::Shl
-                    | BinOp::Shr
-            );
+                | BinOp::Sub
+                | BinOp::Mul
+                | BinOp::Div
+                | BinOp::Rem
+                | BinOp::BitAnd
+                | BinOp::BitOr
+                | BinOp::BitXor
+                | BinOp::Shl
+                | BinOp::Shr => self.width_target,
+                BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                    Some(WidthTarget::Comparison)
+                }
+                BinOp::And | BinOp::Or | BinOp::Imp => None,
+            };
         }
-        if let ExprKind::Unary { op, .. } = kind {
-            return matches!(op, UnOp::Neg | UnOp::BitNot);
+        if let ExprKind::Cast { ty, .. } = kind {
+            return Some(WidthTarget::Cast(*ty));
         }
-        matches!(kind, ExprKind::If { .. })
+        let passes = matches!(
+            kind,
+            ExprKind::Unary {
+                op: UnOp::Neg | UnOp::BitNot,
+                ..
+            } | ExprKind::If { .. }
+        );
+        if passes {
+            self.width_target
+        } else {
+            None
+        }
     }
 
     /// Bağlamın okuduğu genişlik (`arith_demand`) bu ifadenin işlenenlerine

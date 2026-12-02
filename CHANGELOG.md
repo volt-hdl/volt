@@ -22,9 +22,29 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   of the value explicitly, (value)[8:0] as u9, or make the 9-bit target at
   least 16 bits wide`. Hedef geniş operand kadar genişse (`out o : u16` ile
   `o = p & d`) öneri ve help değişmez. Hangi girdinin kabul edildiği,
-  tanı kodları ve üretilen SV değişmez. #170'te açık kalan iki bağlam
-  (kitabın "Known bugs" listesinde): `(p + d) as u9`'da öneri uygulanınca
-  `W2010`, `(p + d) == q`'da (q : u8) `E2003` gelir.
+  tanı kodları ve üretilen SV değişmez. #170'in öteki iki bağlamı (`as` ve
+  karşılaştırma) bir sonraki maddededir.
+- **Davranış değişikliği.** E2001'in operand uyumsuzluğu önerisi bir
+  `as`'ın ya da bir karşılaştırmanın işleneninde verilmez (#170; bakımcı
+  kararı 2026-12-02, ADR-0099 §2 gidiş-dönüş kuralı). 0.1.10'da
+  `(p + d) as u9` (p : u16, d : u8) `(d as u16)` öneriyordu; uygulanınca
+  `W2010` geliyordu ("17-bit → 9-bit narrowing"). `(p + d) == q` aynı
+  öneriyle q : u8 iken `E2003`, q : u16 iken `E2031` alıyordu. Aynısı altı
+  karşılaştırma işlecinde, `if` koşulunda, match korumasında ve kolunda,
+  iç içe `as`'ta ve `as`'ın içindeki zincirde (`((p + d) + 1) as u17`)
+  oluyordu. Genişletilen ifadenin doğal genişliği tanının verildiği yerde
+  bilinmediğinden bu iki bağlamda makine önerisi (JSON `suggestions`,
+  editörde hızlı düzeltme) yoktur; önerinin bugün derlendiği
+  genişliklerde de (`(p + d) as u17`, `p + d > 3`, q : u17) yoktur. Help
+  yolları yazar: `as`'ta `widen the narrow operand, (expr as u16); if the
+  value is wider than 9 bits, keep its low 9 bits explicitly: (value)[8:0]
+  as u9`, karşılaştırmada `widen the narrow operand, (expr as u16), and
+  bring both sides of the comparison to the same width with as`. Başka
+  bağlamda öneri ve help değişmez. Hangi girdinin kabul edildiği, tanı
+  kodları ve üretilen SV değişmez; depodaki 923 girdide (örnekler,
+  şablonlar, `tests/ui`, `tests/fixtures`, `tests/real_bugs`, kitabın volt
+  blokları) çıktı aynıdır. #170 kapanır; kitabın "Known bugs" listesindeki
+  satırı kaldırıldı.
 - **Davranış değişikliği.** Bir Volt çocuğunun içindeki saatte (çocuğun
   örneklediği bir `extern` PLL'in çıkışı `p.c0`, ya da bir torununki)
   örneklenen otomatik reset artık ebeveynin reset paylaşımı denetimine

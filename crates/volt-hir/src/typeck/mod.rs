@@ -197,13 +197,31 @@ struct TypeChecker<'a, 'ev> {
     /// ebeveyn (W2015'li bölme, daraltan `as`) onları geri alabilir.
     arith_cuts: Vec<arith_cut::ArithCut>,
     /// E2001 operand uyumsuzluğunun önerisi (#170): sentezlenen ifadenin
-    /// değeri yazılı bir `uN`/`iN` hedefe giriyor (bir `check`'in beklenen
-    /// tipi: atama, `let`, register, port bağlama) ve aradaki her işlem
-    /// işlenenin genişliğini sonuca taşıyor: hedefin genişliği. Hedef geniş
-    /// işlenenden darsa dar işleneni genişletmek hedefte ikinci bir E2001
-    /// verir; o zaman makine önerisi verilmez, help iki yolu yazar (bakımcı
-    /// kararı, 2026-12-02).
-    width_target: Option<u16>,
+    /// değerinin, aradaki her işlem işlenenin genişliğini sonuca taşıyarak
+    /// girdiği bağlam (`WidthTarget`); `None`: değer bağlamdan bağımsız
+    /// tiplenir. Önerinin verilip verilmeyeceğine `operand_width_mismatch`
+    /// bu bağlamla karar verir.
+    width_target: Option<WidthTarget>,
+}
+
+/// E2001 operand uyumsuzluğunun bağlamı (#170, `TypeChecker::width_target`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WidthTarget {
+    /// Değer yazılı bir `uN`/`iN` hedefe giriyor (bir `check`'in beklenen
+    /// tipi: atama, `let`, register, port bağlama): hedefin genişliği. Hedef
+    /// geniş işlenenden darsa dar işleneni genişletmek hedefte ikinci bir
+    /// E2001 verir; o zaman makine önerisi verilmez, help iki yolu yazar
+    /// (bakımcı kararı C, 2026-12-02).
+    Written(u16),
+    /// Değer bir `as`'ın işleneni: dönüşümün hedef tipi. Dönüşüm işlenenin
+    /// doğal genişliğini okur (§3.6), genişletilen ifade hedeften genişse
+    /// W2010 alır; doğal genişlik burada bilinmez, makine önerisi verilmez
+    /// (bakımcı kararı A1, 2026-12-02).
+    Cast(Idx<TypeRef>),
+    /// Değer bir karşılaştırmanın işleneni: genişletilen ifadenin doğal
+    /// genişliği karşı yanınkinden farklıysa E2003 ya da E2031 alır; makine
+    /// önerisi verilmez (bakımcı kararı B1, 2026-12-02).
+    Comparison,
 }
 
 impl TypeChecker<'_, '_> {

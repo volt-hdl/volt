@@ -3,7 +3,11 @@
 //! önerisi yok, help iki yolu yazar: dar operandı genişletip ya değerin
 //! alt bitlerini açıkça seçmek (ADR-0099 §2'nin daraltma biçimi) ya da
 //! hedefi en az geniş operand kadar yapmak. Hedef yeterince genişken help
-//! bugünkü gibidir. İki yolun derlendiği `operand_width_suggestion_tests`
+//! bugünkü gibidir. Uyumsuzluk bir `as`'ın ya da bir karşılaştırmanın
+//! işleneninde ise (bakımcı kararı 2026-12-02, A1 ve B1) yine makine
+//! önerisi yok: `as uT`'de help değer T bitten genişse alt T bitinin açıkça
+//! seçilmesini, karşılaştırmada iki yanın `as` ile aynı genişliğe
+//! getirilmesini yazar. Yolların derlendiği `operand_width_suggestion_tests`
 //! dosyasında sınanır.
 //!
 //! Dil süreç genelinde bir ayardır (`set_lang`): iki dil tek test
@@ -44,6 +48,23 @@ fn the_help_names_both_ways_when_the_target_is_narrower_than_the_wider_operand()
     let wide_u16 = module(
         "    in  p : u16\n    in  d : u8\n    out o : u16",
         "o = p & d",
+    );
+    // #170, A1 ve B1: `as` ve karşılaştırma işleneni.
+    let cast_u9 = module(
+        "    in  p : u16\n    in  d : u8\n    out o : u9",
+        "o = (p + d) as u9",
+    );
+    let cast_i9 = module(
+        "    in  p : i16\n    in  d : i8\n    out o : i9",
+        "o = (p + d) as i9",
+    );
+    let cast_bits = module(
+        "    in  p : u16\n    in  d : u8\n    out o : bits<16>",
+        "o = (p & d) as bits<16>",
+    );
+    let compare = module(
+        "    in  p : u16\n    in  d : u8\n    in  q : u8\n    out o : bool",
+        "o = (p + d) == q",
     );
     // (dil, kaynak, beklenen help)
     let cases = [
@@ -86,6 +107,42 @@ fn the_help_names_both_ways_when_the_target_is_narrower_than_the_wider_operand()
             Lang::Tr,
             &wide_u16,
             "dar operandı genişletin: (ifade as u16)",
+        ),
+        (
+            Lang::En,
+            &cast_u9,
+            "widen the narrow operand, (expr as u16); if the value is wider than 9 bits, keep \
+             its low 9 bits explicitly: (value)[8:0] as u9",
+        ),
+        (
+            Lang::En,
+            &cast_i9,
+            "widen the narrow operand, (expr as i16); if the value is wider than 9 bits, keep \
+             its low 9 bits explicitly: (value)[8:0] as i9",
+        ),
+        (
+            Lang::En,
+            &cast_bits,
+            "widen the narrow operand, (expr as u16); if the value is wider than 16 bits, keep \
+             its low 16 bits explicitly: (value)[15:0] as bits<16>",
+        ),
+        (
+            Lang::En,
+            &compare,
+            "widen the narrow operand, (expr as u16), and bring both sides of the comparison \
+             to the same width with as",
+        ),
+        (
+            Lang::Tr,
+            &cast_u9,
+            "dar operandı genişletin, (ifade as u16); değer 9 bitten genişse alt 9 bitini \
+             açıkça seçin: (değer)[8:0] as u9",
+        ),
+        (
+            Lang::Tr,
+            &compare,
+            "dar operandı genişletin, (ifade as u16), ve karşılaştırmanın iki yanını as ile \
+             aynı genişliğe getirin",
         ),
     ];
     for (lang, src, help) in cases {
