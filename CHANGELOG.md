@@ -92,6 +92,23 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   metin tip denetiminin `y = x << -1` için verdiğiyle aynıdır ve tek
   yerden gelir. İleti (`invalid shift amount: -1`), tanı kodu ve 128 ve
   üstü pozitif miktarın tanısı değişmez.
+- **E3003 ve W3010'un help'i, bir örneğin saat çıkışında (`p.c0`) reset
+  paylaşan biçimlerde, yazıldığı gibi uygulanınca derlenen biçimi
+  söyler** (#515; #541'in karışık grubu). 0.1.10'da iki çocuk ham reset
+  portuyla aynı PLL saatinde ebeveynin ham reset'ini aldığında (`raw reset
+  'rst' is synchronized twice on 'p.c0'`) help çocuğun ham reset portunu
+  kaldırmayı söylüyordu; uygulanınca `E4011` geliyordu. Şimdi help o
+  saatteki örnekleri ham reset'i alan yeni bir modülün çocukları yapar:
+  `instances 'a' and 'b' run on 'p.c0': put them in one new module that
+  has a clock port bound to 'p.c0' and a raw reset port of the same kind
+  as 'rst'`. Otomatik reset'in paylaşımında da (`E3003`, `W3010`) aynı
+  saatte birden çok çocuk, aynı alanda iki PLL saati (`p.c0`, `s.c0`) ya
+  da ebeveynin bir örnek saatiyle bir çocuğun içindeki saat (`p.c0`,
+  `w.p.c0`) birlikte reset örnekliyorsa help her saat için bir çocuk
+  yazar; 0.1.10'da birini yazıyordu ve uygulanınca öteki çocuk `E4011`
+  alıyordu. Tek çocuklu biçimlerin help'i, tanı kodları, makine önerileri
+  ve üretilen SV değişmez; `volt explain E3003` ve `W3010` bu biçimi
+  anlatır.
 
 ## [0.1.10] - 2026-12-01
 

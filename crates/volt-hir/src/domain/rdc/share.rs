@@ -186,45 +186,240 @@ fn raw_port_help(port: &str, spec: ResetSpec) -> String {
 }
 
 /// E3003/W3010 help'i ve önerisi. Paylaşan saatlerden biri bir örneğin
-/// saat çıkışıysa (`p.c0`, ADR-0150) bu modül o saate reset senkronizörü
-/// koyamaz: ham port önerisi uygulanınca o saatle çalışan çocuğun otomatik
-/// reset'i bağlanamaz (E4011). O zaman öneri yoktur; help ham reset'i o
-/// saatle çalışan çocuğa da verir, senkronizörü çocuk kendi saatinde
-/// ekler.
+/// saat çıkışıysa (`p.c0`, ADR-0150) ya da bir çocuğun içindeki saatse
+/// (`w.p.c0`, ADR-0158) bu modül o saate reset senkronizörü koyamaz: ham
+/// port önerisi uygulanınca o saatle çalışan çocuğun otomatik reset'i
+/// bağlanamaz (E4011). O zaman öneri yoktur; help her böyle saat için bir
+/// çocuğa ham reset'i verir, senkronizörü o çocuk kendi saatinde ekler
+/// (#515). Bir saatte birden çok çocuk varsa onları ham reset'i alan tek
+/// bir modülün çocukları yapar: iki çocuk aynı saatte senkronlarsa R6.
 fn shared_fix(
     decl: &ModuleDecl,
     port: &str,
     spec: ResetSpec,
     members: &[Sampler],
 ) -> (String, Option<Suggestion>) {
-    // Bir çocuğun içindeki saat (ADR-0158) önce: help yolun hepsini söyler.
-    let inner = members
-        .iter()
-        .find(|m| m.route.len() > 1)
-        .or_else(|| members.iter().find(|m| !m.route.is_empty()));
-    let Some(member) = inner else {
+    let clocks = inner_clocks(members);
+    if clocks.is_empty() {
         // suggestion: e3003_shared_async_reset, w3010_shared_sync_reset
         let fix = raw_port_fix(decl, port, spec);
         return (raw_port_help(port, spec), Some(fix));
-    };
-    let (clk, inst) = (&member.name, &member.route[0].0);
-    let kind = spec_text(spec);
-    if member.route.len() > 1 {
-        return (route_help(port, &kind, clk, &member.route), None);
     }
-    let help = lstr!(
-        en: "'{clk}' is the clock of an instance output, so this module cannot add a reset \
-             synchronizer for it: declare the reset as a raw input port here (in {port} : {kind}), \
-             give the child clocked by '{clk}' (instance '{inst}') a raw reset port of the same \
-             kind and bind it ({port}: {port}); that child adds the synchronizer on its own clock \
-             (one such child per clock)";
-        tr: "'{clk}' bir örnek çıkışının saatidir, bu modül ona reset senkronizörü ekleyemez: \
-             reset'i burada ham giriş portu olarak bildirin (in {port} : {kind}), '{clk}' saatiyle \
-             çalışan çocuğa ('{inst}' örneği) aynı türde bir ham reset portu verip bağlayın \
-             ({port}: {port}); senkronizörü o çocuk kendi saatinde ekler (her saat için bir \
-             böyle çocuk)"
-    );
+    let kind = spec_text(spec);
+    let help = match clocks.as_slice() {
+        [one] => one_clock_help(port, &kind, one),
+        many => many_clocks_help(port, &kind, many),
+    };
     (help, None)
+}
+
+/// Bir iç saat ağı ve onunla çalışan çocuklar: ağa giden yoldaki
+/// modüller (`prefix`, bu modülün çocuğundan başlar), ağın o modüldeki
+/// adı ve ağa bağlı örnekler.
+struct InnerClock<'a> {
+    prefix: &'a [(String, String)],
+    net: &'a str,
+    children: Vec<&'a (String, String)>,
+}
+
+impl InnerClock<'_> {
+    /// Tanıdaki ad: yol ve ağ (`w.p.c0`).
+    fn name(&self) -> String {
+        let mut name = path_of(self.prefix);
+        if !name.is_empty() {
+            name.push('.');
+        }
+        name.push_str(self.net);
+        name
+    }
+}
+
+/// İç saat üyelerinin çocukları, ağa göre gruplanmış (üye sırasıyla).
+/// Bir saat portunun üyesine katılan (aynı alandaki) iç saat sayılmaz:
+/// help ve öneri o portun alanı içindir.
+fn inner_clocks(members: &[Sampler]) -> Vec<InnerClock<'_>> {
+    let mut clocks: Vec<InnerClock> = Vec::new();
+    let inner = members.iter().filter(|m| m.port.is_none());
+    for reach in inner.flat_map(|m| &m.reach) {
+        let Some((child, prefix)) = reach.route.split_last() else {
+            continue;
+        };
+        let net = reach.net.as_str();
+        match clocks
+            .iter_mut()
+            .find(|c| c.prefix == prefix && c.net == net)
+        {
+            Some(c) => {
+                if !c.children.contains(&child) {
+                    c.children.push(child);
+                }
+            }
+            None => clocks.push(InnerClock {
+                prefix,
+                net,
+                children: vec![child],
+            }),
+        }
+    }
+    clocks
+}
+
+/// Tek iç saat: tek çocuk ve tek seviye (örnek çıkışı) ya da yol
+/// (ADR-0158) önceki metinle; birden çok çocuk tek modülde toplanır.
+fn one_clock_help(port: &str, kind: &str, clock: &InnerClock) -> String {
+    let clk = clock.name();
+    if let [child] = clock.children.as_slice() {
+        if clock.prefix.is_empty() {
+            let inst = &child.0;
+            return lstr!(
+                en: "'{clk}' is the clock of an instance output, so this module cannot add a reset \
+                     synchronizer for it: declare the reset as a raw input port here (in {port} : {kind}), \
+                     give the child clocked by '{clk}' (instance '{inst}') a raw reset port of the same \
+                     kind and bind it ({port}: {port}); that child adds the synchronizer on its own clock \
+                     (one such child per clock)";
+                tr: "'{clk}' bir örnek çıkışının saatidir, bu modül ona reset senkronizörü ekleyemez: \
+                     reset'i burada ham giriş portu olarak bildirin (in {port} : {kind}), '{clk}' saatiyle \
+                     çalışan çocuğa ('{inst}' örneği) aynı türde bir ham reset portu verip bağlayın \
+                     ({port}: {port}); senkronizörü o çocuk kendi saatinde ekler (her saat için bir \
+                     böyle çocuk)"
+            );
+        }
+        let mut route = clock.prefix.to_vec();
+        route.push((*child).clone());
+        return route_help(port, kind, &clk, &route);
+    }
+    let todo = clock_todo(port, clock);
+    match clock.prefix.first() {
+        None => lstr!(
+            en: "'{clk}' is the clock of an instance output, so this module cannot add a reset \
+                 synchronizer for it: declare the reset as a raw input port here (in {port} : {kind}); \
+                 {todo}";
+            tr: "'{clk}' bir örnek çıkışının saatidir, bu modül ona reset senkronizörü ekleyemez: \
+                 reset'i burada ham giriş portu olarak bildirin (in {port} : {kind}); {todo}"
+        ),
+        Some((inst, _)) => lstr!(
+            en: "'{clk}' is a clock inside instance '{inst}', so this module cannot add a reset \
+                 synchronizer for it: declare the reset as a raw input port here (in {port} : {kind}); \
+                 {todo}";
+            tr: "'{clk}' '{inst}' örneğinin içindeki bir saattir, bu modül ona reset senkronizörü \
+                 ekleyemez: reset'i burada ham giriş portu olarak bildirin (in {port} : {kind}); {todo}"
+        ),
+    }
+}
+
+/// Birden çok iç saat (#541'in karışık grubu, aynı alanda iki PLL saati):
+/// her saat için bir satır.
+fn many_clocks_help(port: &str, kind: &str, clocks: &[InnerClock]) -> String {
+    let names: Vec<String> = clocks.iter().map(InnerClock::name).collect();
+    let lines: String = clocks
+        .iter()
+        .zip(&names)
+        .map(|(c, name)| format!("\n    '{name}': {}", clock_todo(port, c)))
+        .collect();
+    let names = list_text(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    lstr!(
+        en: "{names} are clocks of instance outputs or inside instances, so this module cannot add \
+             a reset synchronizer for them: declare the reset as a raw input port here \
+             (in {port} : {kind}) and give each of these clocks its own child that takes the raw \
+             reset and adds the synchronizer on it:{lines}";
+        tr: "{names} örnek çıkışlarının ya da örneklerin içindeki saatlerdir, bu modül onlara reset \
+             senkronizörü ekleyemez: reset'i burada ham giriş portu olarak bildirin \
+             (in {port} : {kind}) ve bu saatlerin her birine ham reset'i alıp senkronizörü o saatte \
+             ekleyen kendi çocuğunu verin:{lines}"
+    )
+}
+
+/// Bir iç saat için yapılacak: yoldaki modüllere ham port; sonda tek
+/// çocuğa ham port ya da çocukları tek modülde toplamak.
+fn clock_todo(port: &str, clock: &InnerClock) -> String {
+    let at_end = match clock.children.as_slice() {
+        [child] => {
+            let (inst, module) = (&child.0, &child.1);
+            if clock.prefix.is_empty() {
+                return lstr!(
+                    en: "give module '{module}' (instance '{inst}') a raw reset port of the same kind \
+                         and bind it ({port}: {port})";
+                    tr: "'{module}' modülüne ('{inst}' örneği) aynı türde bir ham reset portu verip \
+                         bağlayın ({port}: {port})"
+                );
+            }
+            let mut route = clock.prefix.to_vec();
+            route.push((*child).clone());
+            let list = route_list(&route);
+            return lstr!(
+                en: "give every module on the way down a raw reset port of the same kind, bound at \
+                     each level ({port}: {port}): {list}";
+                tr: "yoldaki her modüle aynı türde bir ham reset portu verip her seviyede bağlayın \
+                     ({port}: {port}): {list}"
+            );
+        }
+        children => {
+            let insts: Vec<&str> = children.iter().map(|c| c.0.as_str()).collect();
+            group_help(port, clock.net, &insts)
+        }
+    };
+    let Some((last, _)) = clock.prefix.split_last() else {
+        return at_end;
+    };
+    let (path, list, module) = (path_of(clock.prefix), route_list(clock.prefix), &last.1);
+    lstr!(
+        en: "give every module on the way down to instance '{path}' a raw reset port of the same \
+             kind, bound at each level ({port}: {port}): {list}; in module '{module}', {at_end}";
+        tr: "'{path}' örneğine kadar yoldaki her modüle aynı türde bir ham reset portu verip her \
+             seviyede bağlayın ({port}: {port}): {list}; '{module}' modülünde {at_end}"
+    )
+}
+
+/// Bir örnek saatinde birden çok çocuk (#515): ham reset'i o saatte tek
+/// bir modül alır, çocuklar onun çocukları olur ve senkronlanmış reset'i
+/// otomatik reset portlarından alır. Yakınsama (R6, `converge.rs`) da bu
+/// metni kullanır.
+pub(super) fn group_help(port: &str, net: &str, insts: &[&str]) -> String {
+    let insts = list_text(insts);
+    lstr!(
+        en: "instances {insts} run on '{net}': put them in one new module that has a clock port \
+             bound to '{net}' and a raw reset port of the same kind as '{port}', bound to it \
+             ({port}: {port}), and make them its children without a raw reset port; that module adds \
+             one synchronizer on '{net}' and they take its reset through their automatic reset ports";
+        tr: "{insts} örnekleri '{net}' saatiyle çalışıyor: onları saat portu '{net}' saatine bağlı ve \
+             '{port}' ile aynı türde bir ham reset portu olan yeni bir modüle koyun, bu portu bağlayın \
+             ({port}: {port}) ve onları ham reset portu olmadan o modülün çocukları yapın; o modül \
+             '{net}' üzerinde tek bir senkronizör ekler, onlar da reset'i otomatik reset portlarından \
+             alır"
+    )
+}
+
+/// `'a' and 'b'`, `'a', 'b' and 'c'`.
+fn list_text(items: &[&str]) -> String {
+    let mut quoted: Vec<String> = items.iter().map(|i| format!("'{i}'")).collect();
+    let last = quoted.pop().unwrap_or_default();
+    if quoted.is_empty() {
+        return last;
+    }
+    let rest = quoted.join(", ");
+    lstr!(en: "{rest} and {last}"; tr: "{rest} ve {last}")
+}
+
+/// Örnek yolu: `w.c`.
+fn path_of(route: &[(String, String)]) -> String {
+    route
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+/// Yoldaki modüller: `module 'PllCnt' (instance 'w'), module 'CoreCnt'
+/// (instance 'w.c')`.
+fn route_list(route: &[(String, String)]) -> String {
+    (1..=route.len())
+        .map(|n| {
+            let (path, module) = (path_of(&route[..n]), &route[n - 1].1);
+            lstr!(en: "module '{module}' (instance '{path}')";
+                  tr: "'{module}' modülü ('{path}' örneği)")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Bir çocuğun içindeki saat (`w.p.c0`, ADR-0158): ham reset bu modülde
@@ -232,17 +427,7 @@ fn shared_fix(
 /// ham port olarak geçirilir; senkronizörü sonuncusu kendi saatinde ekler.
 fn route_help(port: &str, kind: &str, clk: &str, route: &[(String, String)]) -> String {
     let inst = &route[0].0;
-    let mut path = String::new();
-    let mut list = Vec::new();
-    for (name, module) in route {
-        if !path.is_empty() {
-            path.push('.');
-        }
-        path.push_str(name);
-        list.push(lstr!(en: "module '{module}' (instance '{path}')";
-                        tr: "'{module}' modülü ('{path}' örneği)"));
-    }
-    let list = list.join(", ");
+    let list = route_list(route);
     lstr!(
         en: "'{clk}' is a clock inside instance '{inst}', so this module cannot add a reset \
              synchronizer for it: declare the reset as a raw input port here (in {port} : {kind}) \

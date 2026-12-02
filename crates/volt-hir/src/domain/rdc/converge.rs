@@ -18,6 +18,7 @@ use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::Span;
 
 use super::facts::{contains, feeds_of, reset_free_bindings, ModuleFacts};
+use super::share::group_help;
 use super::Rdc;
 use crate::resolve::{DefId, DefKind};
 
@@ -238,6 +239,16 @@ impl<'a> Rdc<'a> {
             Site::Instance(_, span) => span,
             Site::Local => module.decl.name.span,
         };
+        let help = match clock {
+            ClockNet::Output(..) => output_help(&clk, top, &raw_name, at),
+            ClockNet::Port(_) => None,
+        }
+        .unwrap_or_else(|| {
+            lstr!(en: "remove the child's raw reset port and its binding; the parent's synchronized \
+                       reset then reaches the child through its automatic reset port";
+                  tr: "çocuğun ham reset portunu ve bağlamasını kaldırın; ebeveynin senkronlanmış \
+                       reset'i çocuğa otomatik reset portundan ulaşır")
+        });
         let mut diag = Diagnostic::error(
             ErrorCode::E3003,
             lstr!(en: "raw reset '{raw_name}' is synchronized twice on '{clk}': {first} and {second}";
@@ -247,10 +258,7 @@ impl<'a> Rdc<'a> {
                 lstr!(en: "second synchronizer of '{raw_name}' on '{clk}'";
                       tr: "'{clk}' üzerinde '{raw_name}' için ikinci senkronizör"),
             ),
-            lstr!(en: "remove the child's raw reset port and its binding; the parent's synchronized \
-                       reset then reaches the child through its automatic reset port";
-                  tr: "çocuğun ham reset portunu ve bağlamasını kaldırın; ebeveynin senkronlanmış \
-                       reset'i çocuğa otomatik reset portundan ulaşır"),
+            help,
         )
         .with_note(
             NoteKind::Reason,
@@ -278,6 +286,33 @@ impl<'a> Rdc<'a> {
         }
         self.diagnostics.push(diag);
     }
+}
+
+/// Bir örnek çıkışı saatinde yakınsama (#515): modül o saate reset
+/// senkronlayamaz, ham portu kaldırılan çocuk otomatik reset'ini alamaz
+/// (E4011). Help o saatteki örnekleri ham reset'i alan tek bir modülün
+/// çocukları yapar (`share::group_help`). Tek örnekse (bir çocuğun iki
+/// saat portu aynı ağda) `None`: genel help kalır.
+fn output_help(clk: &str, top: &str, raw: &str, at: &[Site]) -> Option<String> {
+    let mut insts: Vec<&str> = Vec::new();
+    for site in at {
+        if let Site::Instance(inst, _) = site {
+            let name = inst.name.text.as_str();
+            if !insts.contains(&name) {
+                insts.push(name);
+            }
+        }
+    }
+    if insts.len() < 2 {
+        return None;
+    }
+    let group = group_help(raw, clk, &insts);
+    Some(lstr!(
+        en: "'{clk}' is the clock of an instance output, so '{top}' cannot synchronize '{raw}' to \
+             it, and a child on it without a raw reset port gets no synchronized reset: {group}";
+        tr: "'{clk}' bir örnek çıkışının saatidir; '{top}' '{raw}' reset'ini ona senkronlayamaz, \
+             ham reset portu olmayan bir çocuk da o saatte senkronlanmış reset almaz: {group}"
+    ))
 }
 
 /// Modül gövdesinin (üst seviye; `for` parser'da açılır) örnekleri.
