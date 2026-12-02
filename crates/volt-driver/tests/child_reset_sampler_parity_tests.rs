@@ -51,6 +51,8 @@ struct Diag {
     message: String,
     help: String,
     line: u64,
+    /// The secondary spans: (line, label).
+    labels: Vec<(u64, String)>,
 }
 
 /// `volt check --format json` on `src`.
@@ -87,6 +89,19 @@ fn check(tag: &str, src: &str) -> Vec<Diag> {
                 .and_then(|s| s.iter().find(|s| s["primary"] == true))
                 .and_then(|s| s["start"]["line"].as_u64())
                 .unwrap_or(0),
+            labels: d["spans"]
+                .as_array()
+                .map(|a| a.as_slice())
+                .unwrap_or_default()
+                .iter()
+                .filter(|s| s["primary"] == false)
+                .map(|s| {
+                    (
+                        s["start"]["line"].as_u64().unwrap_or(0),
+                        s["label"].as_str().unwrap_or_default().to_string(),
+                    )
+                })
+                .collect(),
         })
         .collect()
 }
@@ -233,21 +248,18 @@ module PllMid {
 " + &top("PllMid", None, "")
 }
 
-/// 03: the PLL in a grandchild (Top -> Outer -> PllCnt -> CoreCnt).
-fn d03(k: &str) -> String {
-    domains(k, "", "")
-        + PLL
-        + CORE_CNT
-        + OSC_CHILD
-        + PLL_CNT
-        + "
+const OUTER: &str = "
 module Outer {
     in  refclk : clock @Osc
     out q      : u8 @Core
     let w = PllCnt { refclk: refclk }
     q = w.q
 }
-" + &top("Outer", None, "")
+";
+
+/// 03: the PLL in a grandchild (Top -> Outer -> PllCnt -> CoreCnt).
+fn d03(k: &str) -> String {
+    domains(k, "", "") + PLL + CORE_CNT + OSC_CHILD + PLL_CNT + OUTER + &top("Outer", None, "")
 }
 
 /// 04: two PLLs of one declared domain (Core) in the child.
@@ -1030,4 +1042,207 @@ pub module Top {{
     let f: Vec<Diag> = f.into_iter().filter(|d| d.code != "W1001").collect();
     assert_eq!(codes(&f), ["E3003"], "{f:?}");
     assert!(f[0].message.contains("2 clock domains"), "{}", f[0].message);
+}
+
+#[test]
+fn the_order_of_the_module_declarations_does_not_change_the_codes() {
+    // A module's samplers are computed after its children's (ADR-0158),
+    // whatever order the source declares them in: 01 and 03 with Top
+    // declared first and every child after its parent get the codes of
+    // the child-first order (E3003 async, W3010 sync).
+    for kind in ["async", "sync"] {
+        let want = if kind == "async" { "E3003" } else { "W3010" };
+        let d01r =
+            domains(kind, "", "") + &top("PllCnt", None, "") + PLL_CNT + OSC_CHILD + CORE_CNT + PLL;
+        let d = check(&format!("o01{kind}"), &d01r);
+        assert_eq!(codes(&d), [want], "{kind}: {d:?}");
+        let d03r = domains(kind, "", "")
+            + &top("Outer", None, "")
+            + OUTER
+            + PLL_CNT
+            + OSC_CHILD
+            + CORE_CNT
+            + PLL;
+        let d = check(&format!("o03{kind}"), &d03r);
+        assert_eq!(codes(&d), [want], "{kind}: {d:?}");
+    }
+}
+
+/// A clock buffer: its output is annotated with its input clock, so the
+/// two are one clock (ADR-0150: the clock's identity is its domain).
+const BUF_CNT: &str = "
+extern module Buf {
+    in  refclk : clock
+    out c0     : clock @refclk
+}
+module Cnt {
+    in  clk : clock
+    out q   : u8
+    reg r : u8 = 0
+    on clk { r <= r + 1 }
+    q = r
+}
+";
+
+#[test]
+fn a_child_clock_buffered_from_its_clock_port_is_the_clock_bound_to_that_port() {
+    // The child's p.c0 is in the implicit domain of its clock port clk
+    // (`@refclk`), so in Top it is the clock Top binds to clk, the clock
+    // Top's own register runs on: one clock samples `rst`, no sharing, as
+    // in one module. Counted as a clock of its own, p.c0 would share
+    // `rst` with clk (W3010: the implicit domain's reset is sync).
+    let hier = BUF_CNT.to_string()
+        + "
+module W {
+    in  clk : clock
+    out q   : u8
+    let p = Buf { refclk: clk }
+    let c = Cnt { clk: p.c0 }
+    q = c.q
+}
+pub module Top {
+    in  clk : clock
+    out q   : u8
+    out z   : u8
+    reg r : u8 = 0
+    on clk { r <= r + 1 }
+    let w = W { clk: clk }
+    q = w.q
+    z = r
+}
+";
+    let flat = BUF_CNT.to_string()
+        + "
+pub module Top {
+    in  clk : clock
+    out q   : u8
+    out z   : u8
+    reg r : u8 = 0
+    on clk { r <= r + 1 }
+    let p = Buf { refclk: clk }
+    let c = Cnt { clk: p.c0 }
+    q = c.q
+    z = r
+}
+";
+    for (tag, src) in [("bufh", &hier), ("buff", &flat)] {
+        let d = check(tag, src);
+        assert!(d.is_empty(), "{tag}: {d:?}");
+    }
+    // Without the buffer annotation p.c0 is a clock of its own: W3010 in
+    // both forms (the check sees the samplers at all; the output q of p.c0
+    // now crosses into clk, E3001, beside it).
+    for (tag, src) in [("bufuh", &hier), ("bufuf", &flat)] {
+        let src = src.replace("out c0     : clock @refclk", "out c0     : clock");
+        let d = check(tag, &src);
+        assert!(code_set(&d).contains("W3010"), "{tag}: {d:?}");
+    }
+}
+
+#[test]
+fn a_parent_clock_known_through_the_child_keeps_its_reset_label() {
+    // 05f: osc is bound to w only; Top counts it through w's samplers.
+    // The E3003 of Top labels the reset of each domain that samples `rst`,
+    // as the one-module form does: Osc's (line 1) and Fast's (line 2).
+    let src = "domain Osc  { clock = posedge, reset = async active_high, frequency = 50.mhz }\n\
+               domain Fast { clock = posedge, reset = async active_high }\n\
+               domain Core { clock = posedge, reset = async active_high, frequency = 100.mhz }\n"
+        .to_string()
+        + PLL
+        + CORE_CNT
+        + PLL_MIX
+        + "
+pub module Top {
+    in  osc  : clock @Osc
+    in  fclk : clock @Fast
+    in  d    : u8 @Osc
+    out q    : u8 @Core
+    out z    : u8 @Osc
+    out y    : u8 @Fast
+    let w = PllMix { refclk: osc, d: d }
+    reg f : u8 @Fast = 0
+    on fclk { f <= f + 1 }
+    q = w.q
+    z = w.z
+    y = f
+}
+";
+    let d = check("label", &src);
+    assert_eq!(codes(&d), ["E3003", "E3003"], "{d:?}");
+    let top = d
+        .iter()
+        .find(|d| d.message.contains("3 clock domains"))
+        .unwrap_or_else(|| panic!("{d:?}"));
+    for line in [1, 2] {
+        assert!(
+            top.labels
+                .iter()
+                .any(|(l, text)| *l == line && text.contains("'rst'")),
+            "line {line}: {:?}",
+            top.labels
+        );
+    }
+}
+
+/// PllU and Cnt of 04u in Top, PllCnt of 01 as Top's child.
+fn mixed(k: &str, child: bool) -> String {
+    let w = if child {
+        "    let w = PllCnt { refclk: osc }\n    q = w.q\n"
+    } else {
+        "    let o = OscChild { clk: osc, d: d }\n    q = o.q\n"
+    };
+    domains(k, "", "")
+        + PLL
+        + CORE_CNT
+        + OSC_CHILD
+        + PLL_CNT
+        + PLLU_CNT
+        + &format!(
+            "
+pub module Top {{
+    in  osc : clock @Osc
+    in  d   : u8 @Osc
+    out q   : u8
+    out z   : u8
+    let p = PllU {{ refclk: osc }}
+    let c = Cnt {{ clk: p.c0 }}
+{w}    z = c.q
+}}
+"
+        )
+}
+
+#[test]
+fn the_help_of_a_sharing_names_the_route_into_the_child_first() {
+    // Top's `rst` is sampled by p.c0 of its own PLL (on instance c) and by
+    // w.p.c0 inside w. The help names the route into w (the clock this
+    // module can reach by raw ports at each level), whatever the order of
+    // the members.
+    // Only the sharing diagnostic is asked about here.
+    let shared = |tag: &str, src: &str, want: &str| -> String {
+        let d = check(tag, src);
+        let hits: Vec<&Diag> = d.iter().filter(|d| d.code == want).collect();
+        assert_eq!(hits.len(), 1, "{tag}: {d:?}");
+        hits[0].help.clone()
+    };
+    for kind in ["async", "sync"] {
+        let want = if kind == "async" { "E3003" } else { "W3010" };
+        let help = &shared(&format!("mix{kind}"), &mixed(kind, true), want);
+        assert!(
+            help.contains("'w.p.c0' is a clock inside instance 'w'"),
+            "{help}"
+        );
+        assert!(
+            help.contains("module 'PllCnt' (instance 'w'), module 'CoreCnt' (instance 'w.c')"),
+            "{help}"
+        );
+        // With no clock inside a child, the help is the one of the
+        // instance output (#515): p.c0 on c, osc on OscChild.
+        let help = &shared(&format!("out{kind}"), &mixed(kind, false), want);
+        assert!(
+            help.contains("'p.c0' is the clock of an instance output")
+                && help.contains("(instance 'c')"),
+            "{help}"
+        );
+    }
 }
