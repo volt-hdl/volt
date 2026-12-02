@@ -165,8 +165,14 @@ impl TypeChecker<'_, '_> {
 
     /// E2001 — operand genişlikleri örtük birleştirilemez (§3.3, §8).
     /// Öneri: dar operand açıkça genişletilir (genişleme uyarı vermez).
+    /// Değer geniş operanddan dar yazılı bir hedefe giriyorsa
+    /// (`width_target`, #170) genişletilen ifade hedefte ikinci bir E2001
+    /// alır: makine önerisi verilmez, help iki yolu yazar,
+    /// değerin alt bitlerini açıkça seçmek ya da hedefi genişletmek
+    /// (bakımcı kararı, 2026-12-02; ADR-0099 §2'nin iki E2001 biçimi).
     pub(super) fn operand_width_mismatch(&mut self, a: u16, b: u16, prefix: &str, span: Span) {
         let wide = a.max(b);
+        let narrow_target = self.width_target.filter(|&target| target < wide);
         let narrow = self.expr_at(span).and_then(|e| {
             if let ExprKind::Binary { lhs, rhs, .. } = e.kind {
                 Some(self.ast.exprs[if a < b { lhs } else { rhs }].span)
@@ -174,18 +180,28 @@ impl TypeChecker<'_, '_> {
                 None
             }
         });
+        let help = match narrow_target {
+            None => {
+                lstr!(en: "widen the narrow operand: (expr as {prefix}{wide})"; tr: "dar operandı genişletin: (ifade as {prefix}{wide})")
+            }
+            Some(target) => {
+                let hi = target - 1;
+                lstr!(en: "widen the narrow operand, (expr as {prefix}{wide}), and either keep the low {target} bits of the value explicitly, (value)[{hi}:0] as {prefix}{target}, or make the {target}-bit target at least {wide} bits wide";
+                      tr: "dar operandı genişletin, (ifade as {prefix}{wide}); sonra ya değerin alt {target} bitini açıkça seçin, (değer)[{hi}:0] as {prefix}{target}, ya da {target} bitlik hedefi en az {wide} bit yapın")
+            }
+        };
         let mut diag = Diagnostic::error(
             ErrorCode::E2001,
             lstr!(en: "bit width mismatch: {prefix}{a} and {prefix}{b}"; tr: "bit genişliği uyumsuzluğu: {prefix}{a} ve {prefix}{b}"),
             LabeledSpan::primary(span, lstr!(en: "operand widths differ"; tr: "operand genişlikleri farklı")),
-            lstr!(en: "widen the narrow operand: (expr as {prefix}{wide})"; tr: "dar operandı genişletin: (ifade as {prefix}{wide})"),
+            help,
         )
         .with_note(
             NoteKind::Reason,
             lstr!(en: "different widths cannot be combined implicitly; widening requires extra wires and logic in hardware"; tr: "farklı genişlikler örtük birleştirilemez; genişletme donanımda ek tel ve mantık gerektirir"),
         );
-        if let Some(narrow) = narrow {
-            // suggestion: e2001_operand_widths
+        if let (Some(narrow), None) = (narrow, narrow_target) {
+            // suggestion: e2001_operand_widths, e2001_operand_widths_in_chain
             diag = diag.with_suggestion(self.cast_fix(narrow, &format!("{prefix}{wide}")));
         }
         self.diagnostics.push(diag);
