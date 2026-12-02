@@ -1340,11 +1340,13 @@ pub module Top {{
 }
 
 #[test]
-fn the_help_of_a_sharing_names_the_route_into_the_child_first() {
+fn the_help_of_a_sharing_names_the_route_to_every_clock() {
     // Top's `rst` is sampled by p.c0 of its own PLL (on instance c) and by
-    // w.p.c0 inside w. The help names the route into w (the clock this
-    // module can reach by raw ports at each level), whatever the order of
-    // the members.
+    // w.p.c0 inside w. Neither can get a synchronizer in Top: each gets
+    // its own child with the raw reset (ADR-0150 decision 5, one such
+    // child per clock), so the help names both routes: c on p.c0, and the
+    // route into w. Before #515 it named the route into w alone; applied,
+    // c got E4011 (the round trip is in instance_clock_reset_help_tests).
     // Only the sharing diagnostic is asked about here.
     let shared = |tag: &str, src: &str, want: &str| -> String {
         let d = check(tag, src);
@@ -1356,13 +1358,20 @@ fn the_help_of_a_sharing_names_the_route_into_the_child_first() {
         let want = if kind == "async" { "E3003" } else { "W3010" };
         let help = &shared(&format!("mix{kind}"), &mixed(kind, true), want);
         assert!(
-            help.contains("'w.p.c0' is a clock inside instance 'w'"),
+            help.starts_with(
+                "'p.c0' and 'w.p.c0' are clocks of instance outputs or inside instances"
+            ),
             "{help}"
         );
-        assert!(
-            help.contains("module 'PllCnt' (instance 'w'), module 'CoreCnt' (instance 'w.c')"),
-            "{help}"
-        );
+        for line in [
+            "    'p.c0': give module 'Cnt' (instance 'c') a raw reset port of the same kind and \
+             bind it (rst: rst)",
+            "    'w.p.c0': give every module on the way down a raw reset port of the same kind, \
+             bound at each level (rst: rst): module 'PllCnt' (instance 'w'), module 'CoreCnt' \
+             (instance 'w.c')",
+        ] {
+            assert!(help.lines().any(|l| l == line), "{line:?}\n{help}");
+        }
         // With no clock inside a child, the help is the one of the
         // instance output (#515): p.c0 on c, osc on OscChild.
         let help = &shared(&format!("out{kind}"), &mixed(kind, false), want);

@@ -134,9 +134,21 @@ pub(super) struct Sampler {
     /// Bu modülün saat portuysa onun indeksi (`ModuleFacts::clocks`);
     /// `None`: modülün içindeki bir saat (örnek çıkışı, çocuğun iç saati).
     pub(super) port: Option<usize>,
-    /// İç saatte, bu modülden o saate bağlı çocuğa kadar örnekler:
-    /// (örnek adı, modül adı). `p.c0`'a bağlı `b0`: `[(b0, B)]`; `w`'nin
-    /// içindeki `p.c0`'a bağlı `c`: `[(w, PllCnt), (c, CoreCnt)]`.
+    /// İç saatte, o saatle çalışan her çocuk (#515): aynı kimlikli iç
+    /// saatler tek üyedir (ADR-0150), çocukları birleşir. Saat portunda
+    /// boş.
+    pub(super) reach: Vec<Reach>,
+}
+
+/// Bir iç saatle çalışan çocuk örneği (#515).
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Reach {
+    /// Saatin, yolun sondan bir önceki modülündeki adı (`p.c0`); yol tek
+    /// seviyeyse bu modüldeki adı.
+    pub(super) net: String,
+    /// Bu modülden o saate bağlı çocuğa kadar örnekler: (örnek adı, modül
+    /// adı). `p.c0`'a bağlı `b0`: `[(b0, B)]`; `w`'nin içindeki `p.c0`'a
+    /// bağlı `c`: `[(w, PllCnt), (c, CoreCnt)]`.
     pub(super) route: Vec<(String, String)>,
 }
 
@@ -531,7 +543,10 @@ fn reset_samplers(
                 reset,
                 reset_label: None,
                 port: None,
-                route: vec![(ic.inst.to_string(), child.decl.name.text.clone())],
+                reach: vec![Reach {
+                    net: ic.name.clone(),
+                    route: vec![(ic.inst.to_string(), child.decl.name.text.clone())],
+                }],
             })
         });
     let mut out = ModuleSamplers::default();
@@ -553,12 +568,21 @@ fn reset_samplers(
     }
     for s in members {
         let port = auto_port_name(s.reset);
-        if !out
+        match out
             .members
-            .iter()
-            .any(|o| o.key == s.key && auto_port_name(o.reset) == port)
+            .iter_mut()
+            .find(|o| o.key == s.key && auto_port_name(o.reset) == port)
         {
-            out.members.push(s);
+            // Aynı saat bir kez sayılır; iç saatlerin çocukları birleşir:
+            // help her birini söyler (#515).
+            Some(o) => {
+                for r in s.reach {
+                    if !o.reach.contains(&r) {
+                        o.reach.push(r);
+                    }
+                }
+            }
+            None => out.members.push(s),
         }
     }
     out
@@ -576,7 +600,7 @@ fn port_sampler(c: &ClockFact, i: usize, reset: ResetSpec) -> Sampler {
         reset,
         reset_label: (c.reset_span != c.port.name.span).then_some(c.reset_span),
         port: Some(i),
-        route: Vec::new(),
+        reach: Vec::new(),
     }
 }
 
@@ -640,7 +664,10 @@ fn translate(
                 reset: s.reset,
                 reset_label: None,
                 port: None,
-                route: vec![(c.name.to_string(), c.module.clone())],
+                reach: vec![Reach {
+                    net: name.clone(),
+                    route: vec![(c.name.to_string(), c.module.clone())],
+                }],
             }),
         };
     }
@@ -649,8 +676,18 @@ fn translate(
         (_, None) => Some(c.name.to_string()),
         (_, Some(p)) => Some(format!("{}.{p}", c.name)),
     };
-    let mut route = vec![(c.name.to_string(), c.module.clone())];
-    route.extend(s.route.iter().cloned());
+    let reach = s
+        .reach
+        .iter()
+        .map(|r| {
+            let mut route = vec![(c.name.to_string(), c.module.clone())];
+            route.extend(r.route.iter().cloned());
+            Reach {
+                net: r.net.clone(),
+                route,
+            }
+        })
+        .collect();
     Some(Sampler {
         name: format!("{}.{}", c.name, s.name),
         span: c.span,
@@ -661,7 +698,7 @@ fn translate(
         reset: s.reset,
         reset_label: None,
         port: None,
-        route,
+        reach,
     })
 }
 
@@ -690,7 +727,10 @@ fn output_sampler(
         reset,
         reset_label: None,
         port: None,
-        route: vec![(c.name.to_string(), c.module.clone())],
+        reach: vec![Reach {
+            net: format!("{}.{port}", c.name),
+            route: vec![(c.name.to_string(), c.module.clone())],
+        }],
     })
 }
 

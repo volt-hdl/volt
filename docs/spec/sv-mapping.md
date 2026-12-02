@@ -57,7 +57,11 @@ endmodule
 ```
 
 **Kurallar:**
-- `clock` tipi → `input logic clk`
+- `clock` tipi → `input logic clk`; saat çıkış portu (`out co : clock`,
+  modülün sürdüğü saat: `co = ci`, `c0 = p.c0`) → `output logic co`,
+  saat portlarının yerinde (ADR-0159). Çıkış saatinin alanı ve reset
+  kuralı bir `extern` modülün saat çıkışınınkiyle aynıdır
+  (domain-inference.md K8c)
 - Reset portu **otomatik eklenir** (bkz. §7)
 - Port sırası: clock → reset → diğer inputlar → inout/opendrain → outputlar
 - `inout` / `opendrain` portu `inout wire` (IEEE 1800 23.2.2.3: inout bir
@@ -426,7 +430,10 @@ assign busy = u_busy;
 
 **Kurallar:**
 - İsimli port bağlama (positional asla kullanılmaz)
-- Çıkış sinyalleri için `<örnek>_<port>` wire üretilir
+- Çıkış sinyalleri için `<örnek>_<port>` wire üretilir; bir Volt
+  modülünün saat çıkış portu da bir çıkıştır (`logic cp_co;`,
+  `.co (cp_co)`, okuması `cp.co`), örnek literalinde ona değer yazmak
+  E4011'dir (ADR-0159)
 - Clock ve reset otomatik bağlanır
 - Reset tipli bir porta yalnız ebeveynin reset giriş portunun adı
   bağlanır (`rst: rst` ya da kısayol `rst`); `let`, `if`, `match` ya da
