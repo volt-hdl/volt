@@ -11,7 +11,7 @@ use volt_span::Span;
 
 use super::reset_binding::ResetRead;
 use super::width::{sign_prefix, sint_fits, uint_fits};
-use super::TypeChecker;
+use super::{TypeChecker, WidthTarget};
 use crate::ty::{Ty, TypeId};
 
 impl TypeChecker<'_, '_> {
@@ -19,7 +19,7 @@ impl TypeChecker<'_, '_> {
         // #170: beklenen somut uN/iN, ifadenin değerinin girdiği yazılı
         // hedeftir (`width_target`).
         let target = if let Ty::UInt { width } | Ty::SInt { width } = *self.types.ty(expected) {
-            Some(width)
+            Some(WidthTarget::Written(width))
         } else {
             None
         };
