@@ -52,6 +52,32 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   kadar yol üstündeki her modüle aynı türde bir ham reset portu verin ve
   her seviyede bağlayın (`rst: rst`); o modül senkronizörü kendi saatinde
   ekler. Tanıların help'i bu yolu modül ve örnek adlarıyla listeler.
+- **Davranış değişikliği.** Saat çıkış portu olan bir Volt modülü
+  örneklenebilir (#495, ADR-0159): saati dışarı veren modül
+  (`out co : clock @ci`, `co = ci`) ve bir `extern` PLL'in saatini dışarı
+  veren sarmalayıcı (`out c0 : clock @Core`, `c0 = p.c0`), iç içe de.
+  0.1.10'da örnek yanlış bir `E4011` alıyordu ("input port 'co' of instance
+  'cp' is not bound") ve tasarım derlenmiyordu. Şimdi çıkış saati extern
+  modülün saat çıkışıyla aynı kuralı alır: alanı açıklamasından (`@ci`
+  ebeveynin `ci`'ye bağladığı saatin alanıdır), ebeveynin `.sdc`/`.xdc`
+  dosyası extern biçimininkiyle aynıdır, ve sarmalayıcının kendi çıkış
+  saatinde çalışan register'ları ebeveynin otomatik reset'ini örnekler:
+  ebeveyn aynı reset'i başka bir alana da verirse async'te `E3003`,
+  sync'te `W3010` (saatler `'osc'` ve `'w.c0'`), extern biçimindeki gibi.
+  Kök olarak derlenen saat çıkışlı modülde üç şey değişir: SystemVerilog
+  başlığı çıkış saatini `output logic co` yazar (0.1.10'da `input logic co`
+  ile `assign co = ci;`, bir girişe atama), modülün kendi kısıt dosyası
+  çıkış saati için `create_clock` yazmaz (saat onu süren saattir; modülün
+  içinde `sync(x, co)` `ci`'ye eşlenir), `@timing(co = 100.mhz)` artık
+  `E0017` alır (bir giriş saati portu ister). Örnek literalinde çıkış
+  saatine değer yazmak (`ClkPass { ci: a, co: b }`) veri çıkışındaki gibi
+  `E4011`'dir. Depoda saat çıkış portlu Volt modülü yoktu; var olan hiçbir
+  girdinin tanısı, SystemVerilog'u ya da kısıt dosyası değişmez. Bilinen
+  sınır: sarmalayıcı, çıkış saatinin alanının reset'i için otomatik bir
+  reset portu taşır; ebeveyn ham reset'liyse ve o alanda saat portu yoksa
+  `E4011` alır (extern biçimi almaz). Osc'nin reset'i varken ebeveynin
+  `osc`'yi sarmalayıcıya bağlaması da reset örnekleyicisi sayılır; bu
+  yüzden sarmalayıcı biçimi `W3010` alabilir, extern biçimi almaz.
 
 ### Diagnostics
 

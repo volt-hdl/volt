@@ -29,6 +29,7 @@ const UI107: &str = "tests/ui/pass/107_struct_sync_contracts.volt";
 const UI130: &str = "tests/ui/pass/130_domain_annotations.volt";
 const UI168: &str = "tests/ui/pass/168_extern_pll_clock_domains.volt";
 const UI174: &str = "tests/ui/pass/174_raw_reset_to_child_pll_clock.volt";
+const UI177: &str = "tests/ui/pass/177_volt_pll_wrapper_clock_output.volt";
 /// UI174's raw reset ports of PllCnt and CoreCnt and their bindings.
 const UI174_CHILD_RAW: [(&str, &str); 3] = [
     (
@@ -197,6 +198,45 @@ pub const SPECIALS: &[Special] = &[
         codes: &["E4011"],
         near_miss: false,
         spec: "sv-mapping.md sec. 7.1 step 3 (ADR-0158, #539): the registers of w run on w.p.c0, the output of a PLL inside it; Top has no reset synchronizer for that clock, as in the same design in one module: E4011",
+    },
+    // ── a reset sampled on the clock output of a Volt child (#495,
+    //    ADR-0159) ────────────────────────────────────────────────────
+    Special {
+        kind: "rdc.reset-on-child-clock-output",
+        design: UI177,
+        site: "Osc and Core async; PllWrap counts on its clock output c0, Top on osc",
+        edits: &[
+            (
+                "domain Osc  { clock = posedge, reset = sync active_high",
+                "domain Osc  { clock = posedge, reset = async active_high",
+            ),
+            (
+                "reset = none, frequency = 100.mhz",
+                "reset = async active_high, frequency = 100.mhz",
+            ),
+            (
+                "    c0 = p.c0
+}",
+                "    c0 = p.c0
+    reg t : u8 = 0
+    on c0 { t <= t + 1 }
+}",
+            ),
+            (
+                "    out q   : u8 @Core
+    let g = ClockGen { refclk: osc }
+    let c = Ticker { clk: g.core }
+    q = c.q",
+                "    out q   : u8 @Osc
+    let g = ClockGen { refclk: osc }
+    reg z : u8 = 0
+    on osc { z <= z + 1 }
+    q = z",
+            ),
+        ],
+        codes: &["E3003"],
+        near_miss: false,
+        spec: "ADR-0065 R5 + ADR-0150 rule 2 + domain-inference.md K8c (ADR-0159, #495): PllWrap runs a register on its clock output c0 (Core), two levels below Top; Top runs one on osc (Osc); two async domains sample Top's automatic `rst`, as with the extern PLL and both registers in one module: E3003",
     },
     Special {
         kind: "cdc.sync-multibit",

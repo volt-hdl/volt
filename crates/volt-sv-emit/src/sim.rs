@@ -6,7 +6,7 @@
 //! satırları cargo biçimli rapora çevirir). Üretilen kod İngilizcedir
 //! (ADR-0026).
 
-use volt_ast::{ItemKind, ModuleDecl, PortDir, ResetPolarity, SourceFile, TestBinOp, TypeRefKind};
+use volt_ast::{ItemKind, ModuleDecl, PortDir, ResetPolarity, SourceFile, TestBinOp};
 
 use crate::sim_contract::{CONTRACT_INCLUDES, CONTRACT_PRELUDE};
 use crate::sim_script::{
@@ -67,10 +67,7 @@ pub fn collect_sim_ports(src: &SourceFile, module: &ModuleDecl) -> Vec<SimPort> 
         .map(|p| SimPort {
             name: p.name.text.clone(),
             is_input: p.direction == PortDir::In,
-            is_clock: matches!(
-                src.types[crate::alias::resolve(src, p.ty)].kind,
-                TypeRefKind::Clock
-            ),
+            is_clock: crate::clock_port_dir(src, p).is_some(),
             reset: None,
             // Port genişliği tip denetimiyle aynı kuraldan (#419).
             bits: volt_ast::bit_width::type_ref_bits(src, p.ty),
@@ -275,14 +272,15 @@ pub struct TbTest {
     pub steps: Vec<TbStep>,
 }
 
-/// Saat portlarını bir tam çevrim sürer: posedge + eval, negedge + eval.
+/// Giriş saat portlarını bir tam çevrim sürer: posedge + eval, negedge +
+/// eval. Çıkış saat portunu (#495) modelin kendisi sürer.
 /// (`eval()` Verilator modelinin devre değerlendirme API'sidir — kod
 /// yürütme değildir.) İzleyiciler açıksa çevrim sayacı posedge'den
 /// ÖNCE artar: N. çevrimin kenarında yakalanan ihlal `cycle=N`'dir.
 fn cycle_fn(ports: &[SimPort], trace: Trace, contracts: bool) -> String {
     let mut set_high = String::new();
     let mut set_low = String::new();
-    for p in ports.iter().filter(|p| p.is_clock) {
+    for p in ports.iter().filter(|p| p.is_clock && p.is_input) {
         set_high.push_str(&format!("    dut->{} = 1;\n", cpp_port(&p.name)));
         set_low.push_str(&format!("    dut->{} = 0;\n", cpp_port(&p.name)));
     }

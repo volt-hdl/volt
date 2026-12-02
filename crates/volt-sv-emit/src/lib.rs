@@ -827,6 +827,21 @@ fn collect_consts(ast: &SourceFile) -> HashMap<String, (Idx<TypeRef>, Idx<Expr>)
     map
 }
 
+/// Saat portunun yönü; saat olmayan portta `None`. sv-emit saat portunun
+/// yönünü yalnız buradan okur: modül başlığı (`emit_ports`), örnek
+/// bağlaması (`emit_user_instance`) ve testbench (`sim`). Volt modülünün
+/// `out` saat portu (`co = ci`, bir PLL'in saatini dışarı veren
+/// sarmalayıcı) modülün sürdüğü bir saattir: SV'de `output`, örnekte veri
+/// çıkışı gibi ön bildirilen `<örnek>_<port>` teline bağlanır (#495). Alanı
+/// extern'in saat çıkışıyla aynı kuraldan gelir (ADR-0150 Karar 2).
+pub(crate) fn clock_port_dir(ast: &SourceFile, p: &volt_ast::Port) -> Option<PortDir> {
+    matches!(
+        ast.types[crate::alias::resolve(ast, p.ty)].kind,
+        TypeRefKind::Clock
+    )
+    .then_some(p.direction)
+}
+
 /// Modülün saat portları, alan bilgisi ve besleyen ham reset portuyla
 /// (ADR-0065 §1): beslenen alanın reset'i zincir çıkışıdır.
 pub(crate) fn clock_ports_of(
@@ -1375,19 +1390,20 @@ impl<'a> Emitter<'a> {
             .collect()
     }
 
-    /// Port sırası (§1): clock'lar → reset'ler → in → inout → out.
+    /// Port sırası (§1): clock'lar → reset'ler → in → inout → out. Çıkış
+    /// saat portu (#495) saatlerin yerinde kalır, yönü `output`tur.
     fn emit_ports(&mut self, module: &'a ModuleDecl, resets: &[ResetCfg]) -> String {
         let ast = self.ast;
-        let is_clock = |p: &volt_ast::Port| {
-            matches!(
-                ast.types[crate::alias::resolve(ast, p.ty)].kind,
-                TypeRefKind::Clock
-            )
-        };
+        let is_clock = |p: &volt_ast::Port| clock_port_dir(ast, p).is_some();
 
         let mut lines: Vec<(&'static str, String, String)> = Vec::new();
-        for port in module.ports.iter().filter(|p| is_clock(p)) {
-            lines.push(("input", "logic".into(), port.name.text.clone()));
+        for port in &module.ports {
+            let dir = match clock_port_dir(ast, port) {
+                Some(PortDir::Out) => "output",
+                Some(_) => "input",
+                None => continue,
+            };
+            lines.push((dir, "logic".into(), port.name.text.clone()));
         }
         for cfg in resets {
             lines.push(("input", "logic".into(), cfg.port_name().into()));

@@ -126,8 +126,10 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // çıkarımının bildiği her sync() kaynağı biçimi. #219, #511
     // (ADR-0154): 173 struct register'daki zamanlama nitelikleri. #539
     // (ADR-0158): 174 çocuğun PLL saatine her seviyede ham reset, 175
-    // reset'i yalnız çocuğun PLL saatinde örneklenen tasarım.
-    assert_eq!((built, check_only), (160, 0));
+    // reset'i yalnız çocuğun PLL saatinde örneklenen tasarım. #495
+    // (ADR-0159): 176 Volt modülünün saat çıkışı, 177 PLL sarmalayıcısının
+    // saat çıkışı (iki seviye, `@source` ile extern PLL).
+    assert_eq!((built, check_only), (162, 0));
 }
 
 #[test]

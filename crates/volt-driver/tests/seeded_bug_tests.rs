@@ -196,6 +196,20 @@ const HAND: &[(&str, Hand, &str)] = &[
     // The site rule counts osc as clocked because it is bound to a Volt
     // child; inside PllCnt it reaches the extern PLL's reference input only.
     ("domain.edge-removed | tests/ui/pass/175_child_pll_clock_only_reset_sampler.volt | domain Osc: posedge -> none", Hand::Safe(&[]), "ADR-0098: E3016 is a flop clocked by a domain without an edge; no register runs on an Osc clock (osc feeds the extern PLL's refclk only), and an edgeless clock samples no reset (ADR-0156): nothing to report"),
+    // ── the clock output of a Volt module (#495, ADR-0159): a PLL wrapper
+    //    two levels deep (177) and a module passing its clock on (176) ──
+    ("domain.edge-removed | tests/ui/pass/177_volt_pll_wrapper_clock_output.volt | domain Osc: posedge -> none", Hand::Safe(&[]), "ADR-0098: E3016 is a flop clocked by a domain without an edge; no register runs on an Osc clock (osc reaches the extern PLL's refclk only, through ClockGen and PllWrap), and an edgeless clock samples no reset (ADR-0156): nothing to report"),
+    ("cdc.extern-domain-merge | tests/ui/pass/177_volt_pll_wrapper_clock_output.volt | Pll: @Core -> @Osc", Hand::Expect(&["E3001"]), "K1/K8a: c0 of the PLL is declared @Osc now, the input clock's domain; PllWrap assigns p.c0 (@Osc) to its clock output c0 @Core: E3001 (K6), as `c0 = p.c0` in one module"),
+    (
+        "near.extern-domain-rename | tests/ui/pass/177_volt_pll_wrapper_clock_output.volt | Pll: @Core -> @CoreSide",
+        Hand::Expect(&["E3001"]),
+        "ADR-0150 rule 1: @CoreSide is declared nowhere, a symbolic domain; on a clock output nothing binds it, so p.c0 is a new domain; PllWrap assigns it to its clock output c0 @Core: E3001 (K6)",
+    ),
+    ("cdc.instance-clock-swap | tests/ui/pass/177_volt_pll_wrapper_clock_output.volt | PllWrap: p.refclk: refclk -> c0", Hand::Safe(&[]), CLOCK_OUT_LOOP),
+    ("cdc.instance-clock-swap | tests/ui/pass/177_volt_pll_wrapper_clock_output.volt | ClockGen: w.refclk: refclk -> core", Hand::Safe(&[]), CLOCK_OUT_LOOP),
+    ("cdc.on-clock-swap | tests/ui/pass/176_volt_clock_output.volt | ClkPass: on co -> ci", Hand::Safe(&[]), CLOCK_OUT_SAME),
+    ("cdc.port-domain-swap | tests/ui/pass/176_volt_clock_output.volt | ClkPass.d: @A -> @ci", Hand::Safe(&[]), CLOCK_OUT_SAME),
+    ("cdc.port-domain-swap | tests/ui/pass/176_volt_clock_output.volt | ClkPass.q: @A -> @ci", Hand::Safe(&[]), CLOCK_OUT_SAME),
     (
         "cdc.extern-domain-merge | examples/sample_link/clocked_top.volt | ClkWiz: @Core -> @Board",
         Hand::Expect(&["E0017"]),
@@ -252,7 +266,11 @@ const SAME_DOMAIN: &str = "domain-inference.md K1/K4: c0 and c1 are both @Core, 
 
 const CLOCK_PORT_NAME: &str = "domain-inference.md K1 + ADR-0150: an annotation naming a clock port (`@a_clk`) puts the signal, or the clock port (`c1 : clock @a_clk`), in that clock's domain; a_clk is @A, so @a_clk, @A, c1 and a_clk are one domain and the mutant moves nothing across domains";
 
-const SYNC_CHILD: &str = "K9 + K8b (ADR-0114): the port reaches only a clockless child whose output goes into sync(); with the port in the destination domain the child's output is there too, the sync is redundant (W3002)";
+const CLOCK_OUT_SAME: &str = "domain-inference.md K1 + ADR-0150 rule 2: ci is @A and co is @ci, so @A, @ci, ci and co are one domain (co = ci); the mutant moves nothing across domains";
+
+const CLOCK_OUT_LOOP: &str = "K8/K8a: the reference input is bound to the module's own clock output (@Core), so the PLL's Osc maps to Core at this instance, as ClkWiz's Board in sample_link; its output stays Core and nothing crosses domains. A clock fed back through an extern module is no clock-domain rule of the spec; the input refclk is left unread (W1001)";
+
+const SYNC_CHILD: &str ="K9 + K8b (ADR-0114): the port reaches only a clockless child whose output goes into sync(); with the port in the destination domain the child's output is there too, the sync is redundant (W3002)";
 
 const R5: &str =
     "ADR-0065 R5: two async domains of one polarity share the automatic `rst_n`: E3003";
