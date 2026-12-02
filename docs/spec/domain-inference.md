@@ -640,7 +640,15 @@ beyanıdır.
 Reset paylaşımında bir otomatik reset portunu örnekleyen saatler: ham
 reset portuyla beslenmeyen, reset'li ve flop sürebilen saat portları ve
 otomatik reset'li bir çocuk saat portuna bağlanan örnek çıkışı saatleri
-(reset'i çocuğun o saatinin reset'idir). Bir saat portu `on saat` /
+(reset'i çocuğun o saatinin reset'idir). Bir Volt çocuğu otomatik reset
+portunu kendi içindeki bir saatte (bir örnek çıkışı saati; torunlarınınki
+dahil) örnekliyorsa ebeveyn o porta bağladığı reset'in örnekleyicilerini
+çocuğun örnekleyicilerinden alır (ADR-0158): çocuğun saat portu ebeveynin
+ona bağladığı saattir (ham reset portuyla beslenen saat sayılmaz), iç saat
+örnek yoluyla adlanır (`w.p.c0`) ve bildirilmiş alanı varsa o alandır,
+yoksa örnek yoluyla ayrı bir saattir. Böyle bir çocuğa bağlanan saat yalnız
+çocukta reset örnekliyorsa sayılır. Aynı tasarımın tek modüllü ve
+hiyerarşik biçimi aynı tanıyı alır. Bir saat portu `on saat` /
 `on saat.reset`, `reg(saat)`, reset taşıyan bir örnek bağlaması,
 `sync(_, saat)` ya da modülün bir `sync()` kaynağını yakalayan saat
 olarak (yakalama register'ı `sync_<x>_src`: kaynak açıklamalı bir port
@@ -651,7 +659,8 @@ flop sürmez. Kenarsız alanın saati (`clock = none`) hiçbir flop süremez ve
 reset örneklemez (ADR-0156). Aynı alandaki ikinci saat ayrı sayılmaz:
 `in c1 : clock @c0` ile c0 ve c1 tek saattir. Modül bir örnek çıkışı
 saatine reset senkronize edemez; o saatle çalışan çocuk ham reset portunu
-alır ve senkronizörü kendi saatinde ekler. Yakınsamada (R6) iki ağ, aynı
+alır ve senkronizörü kendi saatinde ekler. Saat bir çocuğun içindeyse
+yol üstündeki her modül ham reset portu alır ve onu bağlar (`rst: rst`). Yakınsamada (R6) iki ağ, aynı
 alanda olsalar da iki ayrı senkronizör zinciridir.
 
 ### K9 — `sync()` Köprüsü
