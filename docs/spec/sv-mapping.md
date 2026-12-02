@@ -352,6 +352,12 @@ hiçbiriyle aynı alanda değilse bağlantı üretilmez, E3003. Böyle bir çocu
 reset'i kendisi senkronlar: ham bir reset portu alır ve ebeveynin ham
 reset'i ona bağlanır (`in rst : reset(async, active_high)`,
 `rst: ext_rst`).
+Register'lardan biri çocuğun bir saat portunda değil de içindeki bir
+saatte (bir örnek çıkışı saati; torunlarınınki dahil) çalışıyorsa ebeveyn
+ona reset senkronlayamaz: bağlantı üretilmez, E4011 (aynı tasarımın tek
+modüllü biçimindeki adım 3 gibi; ADR-0158). Yol üstündeki her modül ham
+reset portu alır ve onu bağlar; o saatle çalışan modül senkronizörü kendi
+saatinde ekler.
 
 ---
 

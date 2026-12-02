@@ -1,6 +1,6 @@
 # ADR-0158: Çocuğun İçindeki Saatte Örneklenen Reset Ebeveynin Paylaşım Denetimine Ulaşır — Hiyerarşik ve Tek Modüllü Biçim Aynı Tanıyı Alır
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-02
 > İlgili: ADR-0065 (R5/R5' ve §7.1'in adım 3'ü hiyerarşide de uygulanır: bir çocuğun içindeki saat ebeveynin otomatik reset'ini örnekler), ADR-0150 (Karar 3'ün örnekleyici listesine bir Volt çocuğunun iç örnekleyicileri eklenir, yollu ad ve kimlikle; iç saatin alanı `DomainResult::instance_clocks`'tan okunur), ADR-0152 ("Sınırlar"daki "çocuğun portunu bir örnek saat çıkışıyla çalışan torununa geçirmesi izlenmez" satırı kapanır: C2 o flop'u görür, ebeveynin bağladığı zincir ona senkron olamaz, E4011), ADR-0156 (Karar 1'in "Volt modülüne bağlama, çocuk saati kullanmasa da" kolu, iç örnekleyicisi olan çocukta çocuğun özetiyle okunur: saat yalnız çocukta reset örnekliyorsa sayılır; onayda ADR-0156'nın statüsü bu kol için ADR-0158'i adlandırır), ADR-0137 (kural volt-hir'de tek fonksiyonda; özet çocuğun kendi sonucudur, yeniden hesaplanmaz)
 > Issue: #539
 > Tarih: 2026-12-02
