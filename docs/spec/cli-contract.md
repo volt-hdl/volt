@@ -295,7 +295,8 @@ Kurallar:
 | Kaynak | Üretilen satır (`targeted`) |
 |---|---|
 | `domain D { frequency = 100.mhz }` + `in clk : clock @D` | `create_clock -name clk -period 10.000 [get_ports clk]` |
-| bir çocuğun saat portuna bağlı örnek saat çıkışı `p.c0` (alanı `D`, frekanslı) | `create_clock` YOK; yorum `# p.c0: domain 'D', <Hz> Hz -- instance clock output p/c0, no create_clock here (W0022)`; periyodu `p.c0` ile çalışan köprülerin `T_kaynak`'ıdır |
+| modülün saat çıkış portu `out co : clock` (ADR-0159) | `create_clock` YOK: saat onu süren saattir; modülün içinde `co` alanının giriş saatine eşlenir (`co = ci` için `ci`); `@timing(co = F)` E0017 |
+| bir çocuğun saat portuna bağlı örnek saat çıkışı `p.c0` (alanı `D`, frekanslı; çocuk `extern` ya da Volt modülü) | `create_clock` YOK; yorum `# p.c0: domain 'D', <Hz> Hz -- instance clock output p/c0, no create_clock here (W0022)`; periyodu `p.c0` ile çalışan köprülerin `T_kaynak`'ıdır |
 | iki+ farklı alan | `set_clock_groups` YOK; açıklayıcı yorum (`clock-groups` stilinde `set_clock_groups -asynchronous -group [get_clocks {a}] -group [get_clocks {b}]`) |
 | `sync()` / `sync3()`, `HandshakeSync` req/ack, `PulseSync` toggle | `.sdc`: `set_false_path -from ... -to [get_cells {<ilk aşama>_reg*}]`; `.xdc`: `set_max_delay -datapath_only <T_kaynak> -from ... -to ...` |
 | `AsyncFifo` gray işaretçiler | `.sdc`: `set_max_delay -ignore_clock_latency <T_kaynak>`; `.xdc`: `set_max_delay -datapath_only <T_kaynak>` + `set_bus_skew <T_kaynak>` |

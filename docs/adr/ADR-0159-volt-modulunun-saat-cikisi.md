@@ -1,6 +1,6 @@
 # ADR-0159: Volt Modülünün Saat Çıkış Portu — SV'de `output logic`, Örnekte Ön Bildirilen Tel, Kendi Kısıt Dosyasında `create_clock` Yok
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-02
 > İlgili: ADR-0150 (Karar 2'nin "kural Volt modülü örneklerinin saat çıkışlarına da uygulanır" cümlesi üretimde de geçer: Volt modülünün saat çıkışı örneklenebilir, alanı extern'inkiyle aynı kuraldan), ADR-0157 (ebeveynin kısıt dosyasında Volt modülünün saat çıkışı extern'inki gibi bir örnek saat çıkışıdır; modülün kendi dosyası için kural eklenir), ADR-0158 ("Sınırlar"daki #495 satırı kapanır: çocuğun flop süren saat çıkışı ebeveyne `w.c0` olarak, extern'in `p.c0`'ı gibi geçer)
 > Issue: #495
 > Tarih: 2026-12-02
