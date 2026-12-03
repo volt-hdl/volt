@@ -23,17 +23,19 @@
 
 # Part III — Cookbook
 
+- [Using Volt in an existing project](cookbook/existing-project.md)
+- [Wrapping SystemVerilog with extern (planned)](cookbook/extern-sv.md)
 - [FIFOs (planned)](cookbook/fifo.md)
 - [CDC patterns (planned)](cookbook/cdc-patterns.md)
 - [Reset synchronizers](cookbook/reset-sync.md)
 - [Register maps with @mmio, and C and Rust drivers (planned)](cookbook/mmio.md)
 - [Pipelines (planned)](cookbook/pipeline.md)
-- [Using Volt in an existing project](cookbook/existing-project.md)
-- [Wrapping SystemVerilog with extern (planned)](cookbook/extern-sv.md)
 
 ---
 
 [Glossary](glossary.md)
 [Where to go next](where-next.md)
 [Known limitations](limitations.md)
+[Proposing Volt to your team](team.md)
+[If you stop using Volt](exit.md)
 [Install Volt](tour/install.md)

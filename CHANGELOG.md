@@ -5,6 +5,38 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+None.
+
+### Belgeler — benimseme: mevcut projede başlamak, çıkış kapısı, ekibe önerirken (2026-12-03)
+
+- Kitapta iki yeni sayfa, sondaki ek bölümlerde "Known limitations"ın
+  ardından. **Proposing Volt to your team** (`book/src/team.md`): lisans,
+  yönetişim, güvenlik bildirimi, sürüm politikası ve davranış
+  değişikliklerinin yazıldığı yer, bilinen hatalar, sürümün doğrulanması
+  (`SHA256SUMS`, `gh attestation verify`; gerçek çıktılarla), `main`'in
+  dokuz zorunlu denetiminin ne koştuğu ve sayıları (0.1.12 commit'inin CI
+  koşusundan), bugün yapılmayanlar; her yanıt kaynağına bağlı. **If you
+  stop using Volt** (`book/src/exit.md`): `cdc` şablonunun üretilen SV'si
+  tam hâliyle; adların korunması; çıktı ağı derleminin 209 tasarımında
+  bütün `--emit` çıktılarının dışa başvuruları ölçüldü (SV'de
+  `` `include ``, `import`, `package` yok; yerleşik kütüphane modülleri
+  üst modülün içine yazılır); CI'da hangi aracın hangi çıktıyı okuduğu;
+  üretilen dosyaların lisansı hakkında depoda yazılı bir şey olmadığı;
+  projeyi Volt'tan çıkarma adımları, Docker'daki Verilator 5.054 ile lint
+  ve elle yazılmış bir SystemVerilog testbench'iyle denendi.
+- "Using Volt in an existing project" Cookbook'un başına alındı; dosyası
+  ve adresi aynı (`cookbook/existing-project.html`). Giriş sayfası,
+  Tur'un özeti ve "Where to go next" ona ve iki yeni sayfaya bağlanır.
+- README'nin ilk ekranında bir cümle: var olan bir SystemVerilog projesine
+  tek bir modülle başlanabilir, Volt bırakılırsa üretilen SystemVerilog
+  projede kalır. "Existing SystemVerilog, in both directions" bölümü ve
+  "Documentation" listesi yeni sayfalara `/dev/` adresiyle bağlanır
+  (ADR-0100 §6). Derleyici kodu değişmedi.
+
 ## [0.1.12] - 2026-12-03
 
 ### Behavior changes

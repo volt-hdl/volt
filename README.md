@@ -6,6 +6,12 @@ An HDL where clock domain crossing bugs won't compile.
 > latest release; it makes no stability promise. Not used in production.
 > No silicon. See [Limitations](#limitations).
 
+**Already have a SystemVerilog project?** You can start with one module:
+a Volt module compiles to a SystemVerilog module that drops into your
+design, and if you stop using Volt, the generated SystemVerilog stays in
+your project ([how to start](https://volthdl.org/cookbook/existing-project.html),
+[what you keep](#existing-systemverilog-in-both-directions)).
+
 ![A terminal: volt check reports error E3001 on crossing.volt, the sync() line from its help line is added in nano, and volt check reports 0 errors](demo/cdc-demo.gif)
 
 The recording above, as text. `crossing.volt` passes a register from the
@@ -168,6 +174,9 @@ defaults, or behind a small wrapper), no reset port is added to an
 SystemVerilog module with such a name goes behind a wrapper). A worked
 example, checked, tested and built:
 [Using Volt in an existing project](https://volthdl.org/cookbook/existing-project.html).
+What the generated files need, which tools read them in CI, and the steps
+to go on with the SystemVerilog alone:
+[If you stop using Volt](https://volthdl.org/dev/exit.html).
 
 ## What Volt checks at compile time
 
@@ -533,6 +542,9 @@ verified in CI.
   verification results
 - [docs/roadmap.md](docs/roadmap.md): planned work, with the status of
   each item
+- [Proposing Volt to your team](https://volthdl.org/dev/team.html): the
+  license, who decides, the release policy, the known bugs, how releases
+  are verified and how the compiler is tested, each with its source
 - [docs/README.md](docs/README.md): full document index
 
 ## Contributing
