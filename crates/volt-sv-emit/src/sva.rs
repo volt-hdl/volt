@@ -22,6 +22,7 @@ use volt_ast::{BinOp, Contract, ContractKind, Expr, ExprKind, Idx, ItemKind, Mod
 
 use crate::expr::Sig;
 use crate::reach::{instance_children, instance_subtree};
+use crate::reset_sync::{self, RESET_SYNC_STAGES};
 use crate::SourceText;
 use crate::{header, ClockPort, Emitter};
 use volt_span::{FileId, Span};
@@ -136,6 +137,26 @@ pub enum CoverReach {
 /// harcar — değer yine alt sınırdır.
 pub const COVER_HARNESS_STEPS: u32 = 3;
 
+/// Kontratın saatinde formal başlangıcın sby adımı (ADR-0086); reset'siz
+/// alanda başlangıç serbesttir, alt sınır bilinmez (`None`). `held`: bu
+/// saatin ham reset'i düzenekte ilk kenara dek basılı varsayılıyor
+/// (ADR-0163); o zaman ham port zinciri de basar ve register'lar zincirin
+/// aşamaları kadar geç bırakılır (ölçüm: ilk ulaşılan adım 7 → 9).
+pub(crate) fn harness_steps(clock: &ClockPort, held: bool) -> Option<u32> {
+    if clock.info.reset.is_none() {
+        return None;
+    }
+    let chain = if held { RESET_SYNC_STAGES as u32 } else { 0 };
+    Some(COVER_HARNESS_STEPS + chain)
+}
+
+/// Düzeneğin ham reset blokları ve tuttuğu saatler (ADR-0163).
+#[derive(Default)]
+struct RawResetHold {
+    blocks: Vec<String>,
+    clocks: Vec<String>,
+}
+
 /// `1'b0/1'b1` bağlamı: kontrat ifadeleri 1-bit boolean'dır.
 pub(crate) const ONE_BIT: Option<Sig> = Some(Sig {
     width: 1,
@@ -186,7 +207,7 @@ impl<'a> Emitter<'a> {
             let name = format!("{prefix}_{}", counters[slot]);
             counters[slot] += 1;
             // F4b: property adı → kontrat eşlemesi (sby FAIL yorumu).
-            let prop = self.contract_prop(module, &name, c, !clock.info.reset.is_none());
+            let prop = self.contract_prop(module, &name, c, harness_steps(&clock, false));
             self.sva_props.push(prop);
             let comment = self.contract_comment(c, &ind);
             let expr = self.sva_expr(c);
@@ -251,6 +272,10 @@ impl<'a> Emitter<'a> {
                 clock.info.reset.condition()
             ));
         }
+        // ADR-0163 (#563): bir örneğe olduğu gibi giden ham reset.
+        let held = self.raw_reset_hold(module, clocks, &ind);
+        blocks.extend(held.blocks);
+        let steps = harness_steps(&clock, held.clocks.contains(&clock.name));
         // ADR-0040: prev() yardımcı register zincirleri (Yosys $past bilmez).
         if let Some(block) = self.past_reg_block(module, &clock, indent) {
             blocks.push(block);
@@ -260,7 +285,7 @@ impl<'a> Emitter<'a> {
             let slot = kind_slot(c.kind);
             let name = format!("{prefix}_{}", counters[slot]);
             counters[slot] += 1;
-            let prop = self.contract_prop(module, &name, c, !clock.info.reset.is_none());
+            let prop = self.contract_prop(module, &name, c, steps);
             self.sva_props.push(prop);
             let comment = self.contract_comment(c, &ind);
             let expr = self.emit_expr(c.expr, ONE_BIT);
@@ -299,6 +324,67 @@ impl<'a> Emitter<'a> {
             ));
         }
         Some(blocks.join("\n\n"))
+    }
+
+    /// ADR-0163 (#563): bir örneğe (extern ya da Volt modülü) olduğu gibi
+    /// giden ham reset portu, beslediği her saatin ilk kenarına dek basılı
+    /// varsayılır. F4b'nin varsayımı zincirin çıkışı içindir; zincirin
+    /// flop'ları serbest başlar, ham port hiç basılmadan bırakılabilir ve
+    /// ham portu alan örnek sıfırlanmamış bir durumdan başlar. Basılı ham
+    /// port zinciri de asenkron basar. Tek saatli koşumda (her adım bir
+    /// kenar) tutma bayrağı yalnız 0. adımda birdir, `initial assume` ile
+    /// aynıdır; `multiclock on` altında saatler serbest girdidir ve reset
+    /// senkron reset'li örneğin saati bir kenar görene dek tutulur.
+    fn raw_reset_hold(
+        &mut self,
+        module: &ModuleDecl,
+        clocks: &[ClockPort],
+        ind: &str,
+    ) -> RawResetHold {
+        let mut raws: Vec<(&reset_sync::RawReset, Vec<&ClockPort>)> = Vec::new();
+        for clock in clocks {
+            let Some(raw) = reset_sync::chain_raw(clock) else {
+                continue;
+            };
+            match raws.iter_mut().find(|(r, _)| r.name == raw.name) {
+                Some((_, fed)) => fed.push(clock),
+                None => raws.push((raw, vec![clock])),
+            }
+        }
+        let mut hold = RawResetHold::default();
+        for (raw, fed) in raws {
+            if !reset_sync::reaches_instance(self.ast, module, &raw.name) {
+                continue;
+            }
+            let flags: Vec<String> = fed
+                .iter()
+                .map(|c| self.fresh_helper(&format!("volt_reset_hold_{}", c.name)))
+                .collect();
+            let edges: Vec<String> = fed.iter().map(|c| format!("'{}'", c.name)).collect();
+            let mut out = format!(
+                "{ind}// formal: '{}' reaches an instance without the reset synchronizer;\n\
+                 {ind}// hold it asserted until the first edge of {}\n",
+                raw.name,
+                edges.join(" and ")
+            );
+            for (clock, flag) in fed.iter().zip(&flags) {
+                out.push_str(&format!(
+                    "{ind}logic {flag};\n\
+                     {ind}initial {flag} = 1'b1;\n\
+                     {ind}always @({} {}) {flag} <= 1'b0;\n",
+                    clock.info.flop_edge(),
+                    clock.name
+                ));
+            }
+            out.push_str(&format!(
+                "{ind}always @* if ({}) assume ({});",
+                flags.join(" || "),
+                reset_sync::raw_asserted(raw)
+            ));
+            hold.blocks.push(out);
+            hold.clocks.extend(fed.iter().map(|c| c.name.clone()));
+        }
+        hold
     }
 
     /// ADR-0097: saat portu olmayan modülün kontratları formal koşuda
@@ -508,14 +594,14 @@ impl Emitter<'_> {
     }
 
     /// Kontratın `SvaProp` kaydı (sby FAIL / sim izleyici eşlemesi).
-    /// `has_reset`: kontratın saat alanında reset var mı? Yoksa formal
-    /// başlangıç durumu serbesttir, cover derinlik alt sınırı bilinmez.
+    /// `steps`: formal başlangıcın sby adımı ([`harness_steps`]); `None`
+    /// ise başlangıç serbesttir, cover derinlik alt sınırı bilinmez.
     pub(crate) fn contract_prop(
         &self,
         module: &ModuleDecl,
         name: &str,
         c: &Contract,
-        has_reset: bool,
+        steps: Option<u32>,
     ) -> SvaProp {
         SvaProp {
             module_name: module.name.text.clone(),
@@ -528,13 +614,12 @@ impl Emitter<'_> {
                 text: a.text.clone(),
                 subject: a.subject.clone(),
                 from: a.from,
-                reach: match a.reach {
-                    _ if !has_reset => CoverReach::Unknown,
-                    volt_ast::AutoReach::Unknown => CoverReach::Unknown,
-                    volt_ast::AutoReach::AtLeast(n) => {
-                        CoverReach::MinDepth(n.saturating_add(COVER_HARNESS_STEPS))
+                reach: match (a.reach, steps) {
+                    (_, None) | (volt_ast::AutoReach::Unknown, _) => CoverReach::Unknown,
+                    (volt_ast::AutoReach::AtLeast(n), Some(steps)) => {
+                        CoverReach::MinDepth(n.saturating_add(steps))
                     }
-                    volt_ast::AutoReach::Never => CoverReach::Never,
+                    (volt_ast::AutoReach::Never, Some(_)) => CoverReach::Never,
                 },
             }),
         }

@@ -5,16 +5,15 @@
 //! farklı çevrimde ve saate hizasız reset'ten çıkar. Davranış değişmez;
 //! yalnız uyarı.
 
-use volt_ast::StmtKind;
+use volt_ast::{InstanceDecl, PortBinding, StmtKind};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 
-use super::facts::{contains, is_extern_instance};
+use super::facts::{contains, is_extern_instance, ModuleFacts, RawFact};
 use super::Rdc;
 
-impl Rdc<'_> {
+impl<'a> Rdc<'a> {
     pub(super) fn check_extern_raw_reset(&mut self, m: usize, feeds: &[Option<usize>]) {
         let module = &self.facts.modules[m];
-        let ast = self.facts.ast;
         for (ri, raw) in module.raws.iter().enumerate() {
             let synced: Vec<&str> = module
                 .clocks
@@ -26,32 +25,48 @@ impl Rdc<'_> {
             if synced.is_empty() {
                 continue;
             }
-            for &s in &module.decl.body {
-                let StmtKind::Instance(inst) = &ast.stmts[s].kind else {
-                    continue;
-                };
-                if !is_extern_instance(ast, self.res, inst) {
-                    continue;
-                }
-                for b in &inst.bindings {
-                    let reads_raw = self
-                        .res
-                        .use_spans
-                        .iter()
-                        .any(|(span, def)| *def == raw.def && contains(&b.span, span));
-                    if reads_raw {
-                        let diag = warning(
-                            &raw.port.name.text,
-                            &inst.name.text,
-                            &synced.join("', '"),
-                            b.span,
-                            raw.port.name.span,
-                        );
-                        self.diagnostics.push(diag);
-                    }
+            for (inst, b) in self.extern_bindings_reading(module, raw) {
+                let diag = warning(
+                    &raw.port.name.text,
+                    &inst.name.text,
+                    &synced.join("', '"),
+                    b.span,
+                    raw.port.name.span,
+                );
+                self.diagnostics.push(diag);
+            }
+        }
+    }
+
+    /// Ham portu okuyan extern örneği bağlamaları, kaynak sırasıyla
+    /// (`rst: rst`, `rst` kısayolu ya da portu okuyan bir ifade). W3011 ve
+    /// E3003'ün help'i (ADR-0163, #570) aynı kuralı okur.
+    pub(super) fn extern_bindings_reading(
+        &self,
+        module: &ModuleFacts<'a>,
+        raw: &RawFact,
+    ) -> Vec<(&'a InstanceDecl, &'a PortBinding)> {
+        let ast = self.facts.ast;
+        let mut out = Vec::new();
+        for &s in &module.decl.body {
+            let StmtKind::Instance(inst) = &ast.stmts[s].kind else {
+                continue;
+            };
+            if !is_extern_instance(ast, self.res, inst) {
+                continue;
+            }
+            for b in &inst.bindings {
+                let reads_raw = self
+                    .res
+                    .use_spans
+                    .iter()
+                    .any(|(span, def)| *def == raw.def && contains(&b.span, span));
+                if reads_raw {
+                    out.push((inst, b));
                 }
             }
         }
+        out
     }
 }
 
