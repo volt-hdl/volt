@@ -1,6 +1,6 @@
 # ADR-0162: Tasarımın `$finish`'i Testi Düşürür — Testbench `gotFinish()`'e Bakar, Testin Kalanı Koşmaz, Sonraki Testler Koşar (#382)
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-03
 > İlgili: ADR-0130 (beklenmedik bitişin uzlaştırması genişler: "Kapsam dışı"ndaki `$finish` maddesi kapanır; `$finish`'li koşu olağan biter, kural uzlaştırmanın girdisi olan ayrıştırmadadır), ADR-0117 (gerçek hata derleminin biçimi `//~ FAILS <test>` satırıyla genişler: doğru sonucu düşen bir test olan sorun derleme girer)
 > Issue: #382
 > Tarih: 2026-12-03
