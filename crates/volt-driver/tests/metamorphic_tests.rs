@@ -58,17 +58,23 @@ fn verdict(report: &mut String, unlisted: &[String], stale: &[String]) {
 
 // ═══ Real-bug corpus ════════════════════════════════════════════════════
 
-/// The expected outcome of a reproduction, at the top of the file:
-/// `//~ CODE` lines (a set), `//~ PASS` (none), or `//~ EXIT <n>`: `volt
-/// check` stops with exit code `n` and reports no diagnostic code (a
+/// The expected outcome of a reproduction, from the `//~` lines at the top
+/// of the file: `//~ CODE` lines (the set of `volt check` codes) or
+/// `//~ PASS` (none), and `//~ FAILS <test>` lines, one per test that
+/// `volt test` must report `FAILED` (ADR-0162: a reproduction whose right
+/// result is a failing test, #382); or one `//~ EXIT <n>` line alone:
+/// `volt check` stops with exit code `n` and reports no diagnostic code (a
 /// Volt.toml it cannot read, ADR-0160, ADR-0161).
-struct Expect {
+#[derive(Debug, PartialEq, Eq)]
+struct Expected {
     codes: BTreeSet<String>,
+    fails: BTreeSet<String>,
     exit: Option<i32>,
 }
 
-fn expected(text: &str) -> Result<Expect, String> {
+fn expected(text: &str) -> Result<Expected, String> {
     let mut codes = BTreeSet::new();
+    let mut fails = BTreeSet::new();
     let mut pass = false;
     let mut exit = None;
     for l in text.lines() {
@@ -78,6 +84,14 @@ fn expected(text: &str) -> Result<Expect, String> {
         let v = v.trim();
         if v == "PASS" {
             pass = true;
+        } else if let Some(test) = v.strip_prefix("FAILS ") {
+            let test = test.trim();
+            if test.is_empty() || test.contains(char::is_whitespace) {
+                return Err(format!(
+                    "`//~ {v}`: FAILS names one test as `volt test` prints it"
+                ));
+            }
+            fails.insert(test.to_string());
         } else if let Some(n) = v.strip_prefix("EXIT ") {
             let n: i32 = n
                 .parse()
@@ -93,17 +107,109 @@ fn expected(text: &str) -> Result<Expect, String> {
         {
             codes.insert(v.to_string());
         } else {
-            return Err(format!("`//~ {v}` is neither a code nor PASS"));
+            return Err(format!(
+                "`//~ {v}` is neither a code, PASS, FAILS <test> nor EXIT <n>"
+            ));
         }
     }
     match (pass, codes.is_empty(), exit) {
-        (false, true, Some(_)) | (true, true, None) | (false, false, None) => {
-            Ok(Expect { codes, exit })
-        }
-        (_, _, Some(_)) => Err("`//~ EXIT` with codes or PASS".into()),
+        (false, true, Some(_)) if fails.is_empty() => Ok(Expected { codes, fails, exit }),
+        (_, _, Some(_)) => Err("`//~ EXIT` with codes, PASS or FAILS".into()),
+        (true, true, None) | (false, false, None) => Ok(Expected { codes, fails, exit }),
         (true, false, None) => Err("`//~ PASS` with codes".into()),
-        (false, true, None) => Err("no `//~` line at the top".into()),
+        (false, true, None) => Err("no `//~` code or PASS line at the top".into()),
     }
+}
+
+/// Did `volt test` give the expected result? Without `FAILS`: every test
+/// passed. With it: exactly the named tests failed, every other test
+/// passed and every test ran (exit code 5).
+fn test_result_ok(tests: usize, fails: &BTreeSet<String>, code: Option<i32>, text: &str) -> bool {
+    if fails.is_empty() {
+        return code == Some(0) && text.contains(&format!("{tests} passed; 0 failed"));
+    }
+    let passed = tests.saturating_sub(fails.len());
+    code == Some(5)
+        && text.contains(&format!(
+            "test result: FAILED. {passed} passed; {} failed\n",
+            fails.len()
+        ))
+        && fails
+            .iter()
+            .all(|t| text.contains(&format!("test {t} ... FAILED\n")))
+        && !text.contains(" ... not run")
+}
+
+#[test]
+fn expected_reads_codes_pass_and_failing_tests() {
+    let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+    assert_eq!(
+        expected("//~ E2001\n//~ W1004\nmodule M {}\n"),
+        Ok(Expected {
+            codes: set(&["E2001", "W1004"]),
+            fails: set(&[]),
+            exit: None,
+        })
+    );
+    assert_eq!(
+        expected("//~ PASS\n//~ FAILS trips_checker\n// #382: x\n//~ E2001\n"),
+        Ok(Expected {
+            codes: set(&[]),
+            fails: set(&["trips_checker"]),
+            exit: None,
+        })
+    );
+    for bad in [
+        "//~ FAILS\n//~ PASS\n",
+        "//~ PASS\n//~ FAILS trips checker\n",
+        "//~ FAILS a\n",
+        "//~ PASS\n//~ E2001\n",
+        "//~ OK\n",
+    ] {
+        assert!(expected(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn expected_reads_one_exit_line_alone() {
+    assert_eq!(
+        expected("//~ EXIT 4\n// #222: x\nmodule M {}\n"),
+        Ok(Expected {
+            codes: BTreeSet::new(),
+            fails: BTreeSet::new(),
+            exit: Some(4),
+        })
+    );
+    for bad in [
+        "//~ EXIT 0\n",
+        "//~ EXIT four\n",
+        "//~ EXIT 4\n//~ EXIT 2\n",
+        "//~ EXIT 4\n//~ PASS\n",
+        "//~ EXIT 4\n//~ E2001\n",
+        "//~ EXIT 4\n//~ FAILS a\n",
+    ] {
+        assert!(expected(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_failing_test_is_expected_only_when_named_and_with_every_other_test_run() {
+    let fails: BTreeSet<String> = ["b".to_string()].into();
+    let none = BTreeSet::new();
+    let ran = "test a ... ok\ntest b ... FAILED\n\ntest result: FAILED. 1 passed; 1 failed\n";
+    assert!(test_result_ok(2, &fails, Some(5), ran));
+    assert!(!test_result_ok(2, &none, Some(5), ran));
+    assert!(!test_result_ok(2, &fails, Some(0), ran));
+    // The named test passed: the silent wrong result of #382.
+    let all_ok = "test a ... ok\ntest b ... ok\n\ntest result: ok. 2 passed; 0 failed\n";
+    assert!(!test_result_ok(2, &fails, Some(0), all_ok));
+    assert!(test_result_ok(2, &none, Some(0), all_ok));
+    // Another test failed instead, or a test did not run.
+    let other = "test a ... FAILED\ntest b ... ok\n\ntest result: FAILED. 1 passed; 1 failed\n";
+    assert!(!test_result_ok(2, &fails, Some(5), other));
+    let not_run = "test a ... ok\ntest b ... FAILED\ntest c ... not run\n\n\
+                   test result: FAILED. 1 passed; 1 failed; 1 not run\n";
+    assert!(!test_result_ok(3, &fails, Some(5), not_run));
 }
 
 /// The issue number in the corpus id: `tests/real_bugs/216_x.volt`.
@@ -140,8 +246,11 @@ fn real_bugs() {
         let issue = issue_of(&d.id)
             .unwrap_or_else(|| panic!("{}: the name must start with `<issue>_`", d.id));
         assert!(seen_issues.insert(issue), "#{issue} has two reproductions");
-        let expect = expected(d.text()).unwrap_or_else(|e| panic!("{}: {e}", d.id));
-        let want = expect.codes;
+        let Expected {
+            codes: want,
+            fails,
+            exit: want_exit,
+        } = expected(d.text()).unwrap_or_else(|e| panic!("{}: {e}", d.id));
         assert!(
             d.text().contains(&format!("// #{issue}")),
             "{}: the comment after the `//~` lines names the issue: `// #{issue}: ...`",
@@ -151,7 +260,7 @@ fn real_bugs() {
         let work = Work::new(&dir.join("src"), d, d.text());
         // `//~ EXIT n`: the exit code is compared too; a run without JSON
         // reports no code (the Volt.toml error is text on stderr).
-        let (got, exit): (BTreeSet<String>, Option<i32>) = match expect.exit {
+        let (got, exit): (BTreeSet<String>, Option<i32>) = match want_exit {
             Some(_) => {
                 let (codes, exit) = work.check_exit();
                 (codes.into_iter().collect(), exit)
@@ -170,7 +279,7 @@ fn real_bugs() {
                 s.iter().cloned().collect::<Vec<_>>().join(" ")
             }
         };
-        let (want_shown, got_shown) = match expect.exit {
+        let (want_shown, got_shown) = match want_exit {
             Some(n) => (
                 format!("EXIT {n}"),
                 format!(
@@ -185,7 +294,7 @@ fn real_bugs() {
             "  #{issue:<4} {:<58} expect {:<12} got {}\n",
             d.id, want_shown, got_shown
         ));
-        if got != want || exit != expect.exit {
+        if got != want || exit != want_exit {
             failures.push((
                 Key {
                     check: "real-bug".into(),
@@ -196,6 +305,11 @@ fn real_bugs() {
             ));
         }
         let tests = d.text().matches("\ntest \"").count();
+        assert!(
+            fails.len() <= tests,
+            "{}: `//~ FAILS` names more tests than the file has",
+            d.id
+        );
         if tests == 0 {
             continue;
         }
@@ -229,7 +343,7 @@ fn real_bugs() {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
-        let ok = out.status.success() && text.contains(&format!("{tests} passed; 0 failed"));
+        let ok = test_result_ok(tests, &fails, out.status.code(), &text);
         report.push_str(&format!(
             "         volt test: {}\n",
             text.lines()

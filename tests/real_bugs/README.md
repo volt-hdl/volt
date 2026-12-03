@@ -16,7 +16,12 @@ ADR-0117).
   specification, never copied from the compiler:
   - `//~ E2001`, one line per code: the set of error and warning codes
     `volt check` must report, exactly (no other code);
-  - `//~ PASS`: no error and no warning;
+  - `//~ PASS`: no error and no warning.
+  - `//~ FAILS <test>`, one line per test, after the code or `PASS`
+    lines: `volt test` must report this test `FAILED`, as it prints its
+    name (`trips_checker` for `test "trips checker"`), every other test
+    passes and every test runs. It is for an issue whose right result is
+    a failing test (#382, ADR-0162); without it every test must pass.
   - `//~ EXIT 4` (one line, alone): `volt check` stops with this exit
     code before it reports any diagnostic code, as for a `Volt.toml` it
     cannot read (cli-contract §2, ADR-0161). The directory then carries

@@ -9,6 +9,27 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
+- **Davranış değişikliği.** Bir `extern` modülünün SystemVerilog gövdesi
+  (`@source`) bir testin içinde `$finish` çağırırsa `volt test` o testi
+  `FAILED` sayar (#382; sessiz yanlış düzeltmesi, ADR-0100; ADR-0162,
+  ADR-0130'u genişletir). 0.1.11'de Verilator `Verilog $finish` satırını
+  yazıyor, test kalan adımlarıyla sürüyor ve onaylarını geçerse `ok`
+  oluyordu: gövdedeki denetim bir hata bulmuşken koşu `test result: ok`
+  ve 0 çıkış koduyla bitiyordu. Şimdi testin `$finish`'ten sonraki
+  adımları koşmaz; rapor sebebi yazar (`the design called $finish during
+  this test (extern Chk, rtl/chk.sv:2), so the rest of the test did not
+  run`, simülatörün satırı, `reason:` ve `help:`), sonraki testler kendi
+  bağlamlarında koşar, koşu 5 ile çıkar. Modülün `initial` bloğundaki bir
+  `$finish` her testi ilk adımından önce düşürür. Etkilenen: gövdesinde
+  `$finish` çalışan bir extern'i test eden herkes; bu testler bugüne kadar
+  geçiyor görünüyordu. Yapılacak: denetimi Volt'ta yazın (kontrat ya da
+  `assert_eq`) ya da gövdeden hatayı `$error` veya `$fatal` ile bildirin.
+  `$finish` hiç çalışmayan girdilerde çıktı aynıdır: depodaki 466 girdide
+  (örnekler, şablonlar, `tests/ui/pass`, `tests/fixtures`,
+  `tests/real_bugs`) ve kitabın 31 volt bloğunda `volt test`'in sonucu
+  ve çıkış kodu değişmez, tek fark #382'nin yeni örneğidir. `volt run`
+  değişmez.
+  Kitabın "Known bugs" listesindeki #382 satırı kaldırıldı.
 - **Davranış değişikliği.** Hiç test koşmayan `volt test` artık başarı
   demez, çıkış kodu 2 ile durur (#538; sessiz yanlış düzeltmesi,
   ADR-0100; ADR-0160). 0.1.11'de test dosyası bulunamadığında, bulunan

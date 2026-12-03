@@ -71,9 +71,12 @@ static bool volt_port_fits_type(const T&, unsigned long long v) {
 }
 
 static void run_cycle(TOP* dut, VerilatedContext* ctx) {
+    // $finish ended the simulation: do not evaluate the model again (ADR-0162)
+    if (ctx->gotFinish()) return;
     dut->clk = 1;
     dut->eval();
     ctx->timeInc(1);
+    if (ctx->gotFinish()) return;
     dut->clk = 0;
     dut->eval();
     ctx->timeInc(1);
@@ -97,6 +100,11 @@ static bool test_0() {
     dut.sv = 0;
     dut.we = 0;
     apply_reset(&dut, ctx);
+    if (ctx->gotFinish()) {
+        std::printf("VOLT-FINISH\n");
+        dut.final();
+        return false;
+    }
     static const unsigned long long v_image[] = {
         0x3ULL, 0x1ULL, 0x4ULL, 0x1ULL, 0x5ULL, 0x9ULL, 0x2ULL, 0x6ULL,
     };
@@ -105,6 +113,11 @@ static bool test_0() {
     dut.eval();
     if (volt_fault) {
         std::printf("VOLT-ASSERT-FAIL %s table_test.volt:32 left=%llu right=%llu\n", volt_fault_name(), volt_fault_a, volt_fault_b);
+        dut.final();
+        return false;
+    }
+    if (ctx->gotFinish()) {
+        std::printf("VOLT-FINISH\n");
         dut.final();
         return false;
     }
@@ -119,6 +132,11 @@ static bool test_0() {
         }
         dut.addr = volt_port_bits(volt_pv, 3U); }
         for (unsigned long long s = 0; s < 1ULL; ++s) run_cycle(&dut, ctx);
+        if (ctx->gotFinish()) {
+            std::printf("VOLT-FINISH\n");
+            dut.final();
+            return false;
+        }
         { const unsigned long long volt_al = (unsigned long long)dut.data, volt_ar = volt_at(v_image, n_image, v_i);
         if (volt_fault) {
             std::printf("VOLT-ASSERT-FAIL %s table_test.volt:37 left=%llu right=%llu loop=i=%llu\n", volt_fault_name(), volt_fault_a, volt_fault_b, v_i);
@@ -145,9 +163,19 @@ static bool test_1() {
     dut.sv = 0;
     dut.we = 0;
     apply_reset(&dut, ctx);
+    if (ctx->gotFinish()) {
+        std::printf("VOLT-FINISH\n");
+        dut.final();
+        return false;
+    }
     dut.sv = 254ULL;
     dut.we = 1ULL;
     for (unsigned long long s = 0; s < 2ULL; ++s) run_cycle(&dut, ctx);
+    if (ctx->gotFinish()) {
+        std::printf("VOLT-FINISH\n");
+        dut.final();
+        return false;
+    }
     if (!(((unsigned long long)dut.secho) != (0ULL))) {
         std::printf("VOLT-ASSERT-FAIL assert_ne table_test.volt:46 left=%llu right=%llu\n", (unsigned long long)dut.secho, 0ULL);
         dut.final();

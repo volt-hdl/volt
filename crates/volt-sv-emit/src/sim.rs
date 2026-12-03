@@ -277,7 +277,12 @@ pub struct TbTest {
 /// (`eval()` Verilator modelinin devre değerlendirme API'sidir — kod
 /// yürütme değildir.) İzleyiciler açıksa çevrim sayacı posedge'den
 /// ÖNCE artar: N. çevrimin kenarında yakalanan ihlal `cycle=N`'dir.
-fn cycle_fn(ports: &[SimPort], trace: Trace, contracts: bool) -> String {
+/// `halt` (`volt test`, ADR-0162): tasarım `$finish` çağırdıysa benzetim
+/// bitmiştir ve model bir daha değerlendirilmez (iki `eval`'ın her birinden
+/// önce bakılır): `$finish`'ten sonra yeni çıktı, ihlal ya da dalga formu
+/// çevrimi oluşmaz. `volt run` testbench'i bunu taşımaz (bayt bayt aynı
+/// kalır).
+fn cycle_fn(ports: &[SimPort], trace: Trace, contracts: bool, halt: bool) -> String {
     let mut set_high = String::new();
     let mut set_low = String::new();
     for p in ports.iter().filter(|p| p.is_clock && p.is_input) {
@@ -295,10 +300,19 @@ fn cycle_fn(ports: &[SimPort], trace: Trace, contracts: bool) -> String {
         ""
     };
     let count = if contracts { "    ++volt_cycle;\n" } else { "" };
+    let (halt_first, halt_again) = if halt {
+        (
+            "    // $finish ended the simulation: do not evaluate the model again (ADR-0162)\n\
+             \x20   if (ctx->gotFinish()) return;\n",
+            "    if (ctx->gotFinish()) return;\n",
+        )
+    } else {
+        ("", "")
+    };
     format!(
         "static void run_cycle(TOP* dut, VerilatedContext* ctx{tfp_param}) {{\n\
-         {count}{set_high}    dut->eval();\n{dump}\
-         {set_low}    dut->eval();\n{dump}}}\n"
+         {halt_first}{count}{set_high}    dut->eval();\n{dump}\
+         {halt_again}{set_low}    dut->eval();\n{dump}}}\n"
     )
 }
 
@@ -426,7 +440,7 @@ pub fn run_testbench_cpp_with(
         out.push('\n');
     }
     let cycle_trace = if trace { Trace::Param } else { Trace::Off };
-    out.push_str(&cycle_fn(ports, cycle_trace, contracts));
+    out.push_str(&cycle_fn(ports, cycle_trace, contracts, false));
     out.push('\n');
     out.push_str(&reset_fn(ports, trace));
     out.push('\n');
@@ -514,7 +528,9 @@ pub fn run_testbench_cpp_with(
 
 /// `volt test` testbench'i: her test taze DUT örneğiyle koşar, sonuç
 /// `VOLT-TEST-BEGIN/END` ve ilk hata `VOLT-ASSERT-FAIL` satırlarıyla
-/// stdout'a yazılır. Çıkış kodu: kalan test sayısı 0 ise 0, değilse 1.
+/// stdout'a yazılır. Tasarım `$finish` çağırırsa test, modeli
+/// değerlendiren adımdan sonra `VOLT-FINISH` satırıyla orada düşer
+/// (ADR-0162). Çıkış kodu: kalan test sayısı 0 ise 0, değilse 1.
 pub fn test_testbench_cpp(module: &str, ports: &[SimPort], tests: &[TbTest]) -> String {
     test_testbench_cpp_with(module, ports, tests, false)
 }
@@ -586,7 +602,7 @@ fn test_testbench(
     } else {
         Trace::Off
     };
-    out.push_str(&cycle_fn(ports, cycle_trace, contracts));
+    out.push_str(&cycle_fn(ports, cycle_trace, contracts, true));
     out.push('\n');
     out.push_str(&reset_fn(ports, false));
     out.push('\n');
@@ -617,6 +633,8 @@ fn test_testbench(
             out.push_str("    volt_contracts_begin();\n");
         }
         let mut emitter = ScriptEmitter::new(test_loads).with_contracts(contracts);
+        // `initial $finish` ends the simulation in the reset above.
+        emitter.finish_check();
         emitter.emit_steps(&test.steps);
         out.push_str(&emitter.finish());
         out.push_str("    dut.final();\n");

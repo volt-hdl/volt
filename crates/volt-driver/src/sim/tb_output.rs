@@ -19,6 +19,25 @@ pub(super) struct TestOutcome {
     /// `parse_tb_output` yalnız yarıda kaldığını bilir (kod `None`, ileti
     /// yok); çıkış kodunu ve simülatör iletilerini `reconcile` doldurur.
     pub stop: Option<SimStop>,
+    /// Tasarım bu testte `$finish` çağırdı (ADR-0162): testbench testi
+    /// orada `VOLT-FINISH` ile bitirdi; testin geri kalanı koşmadı, test
+    /// kalmış sayılır.
+    pub finish: Option<Finish>,
+}
+
+/// Tasarımın `$finish`'i (ADR-0162).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Finish {
+    /// Simülatörün bu testteki son satırları (`VOLT-FINISH`'e kadar):
+    /// Verilator'ın `- <dosya>:<satır>: Verilog $finish` satırı ve
+    /// tasarımın kendi çıktısı, en çok `MAX_SIM_MESSAGES` satır.
+    pub messages: Vec<String>,
+    /// Verilator'ın `$finish` satırındaki konum: benzetim dizinine
+    /// yerleştirilen dosyanın adı (`extern_chk.sv`) ve satır.
+    pub at: Option<(String, u32)>,
+    /// O dosya bir extern'in kaynağıysa extern'in adı ve kullanıcının
+    /// dosyasının yolu (`Chk`, `rtl/chk.sv`); `locate_finish` doldurur.
+    pub source: Option<(String, String)>,
 }
 
 /// Benzetim sürecinin beklenmedik bitişi (ADR-0130).
@@ -62,6 +81,9 @@ const MAX_SIM_MESSAGES: usize = 20;
 /// kalır, başlamayanlar "not run" olur, teste bağlanamayan bitiş grubun
 /// duruşudur (ADR-0130). Verilator koşuyu keserken de 1 ile çıkar; bu
 /// yüzden çıkış kodu tek başına yetmez, eksik `VOLT-TEST-END` de bakılır.
+/// `$finish` süreci bitirmez: testbench o testi bitirir, test kalır ve
+/// sonraki testler koşar (ADR-0162); kural `parse_tb_output`'tadır, olağan
+/// bitişin parçasıdır.
 pub(super) fn reconcile(
     module: &str,
     tests: &[String],
@@ -146,32 +168,45 @@ pub(super) struct AssertFailure {
 /// Testbench stdout'unu sonuçlara çevirir (sv-emit VOLT-* protokolü).
 /// `VOLT-TEST-BEGIN`'i basılıp `VOLT-TEST-END`'i basılmayan test (süreç
 /// testin ortasında bitti) kalmış bir sonuç olarak en sona eklenir.
+/// `VOLT-FINISH`'li test (tasarım `$finish` çağırdı, ADR-0162) geçmez:
+/// testin bütün adımları koşmadı.
 pub(super) fn parse_tb_output(out: &str) -> Vec<TestOutcome> {
     let mut results = Vec::new();
     let mut pending_fail: Option<AssertFailure> = None;
     let mut pending_contract: Option<ContractViolation> = None;
+    let mut pending_finish: Option<Finish> = None;
     let mut begun: Option<&str> = None;
+    // Geçerli testin protokol dışı satırları (simülatörün ve tasarımın).
+    let mut section: Vec<&str> = Vec::new();
     for line in out.lines() {
         if let Some(rest) = line.strip_prefix("VOLT-ASSERT-FAIL ") {
             pending_fail = parse_assert_fail(rest);
         } else if let Some(rest) = line.strip_prefix("VOLT-CONTRACT-FAIL ") {
             pending_contract = parse_contract_fail(rest);
+        } else if line.trim_end() == "VOLT-FINISH" {
+            pending_finish = Some(finish_of(&section));
         } else if let Some(name) = line.strip_prefix("VOLT-TEST-BEGIN ") {
             begun = Some(name);
+            section.clear();
         } else if let Some(rest) = line.strip_prefix("VOLT-TEST-END ") {
             let (name, status) = match rest.rsplit_once(' ') {
                 Some(pair) => pair,
                 None => continue,
             };
             begun = None;
+            section.clear();
+            let finish = pending_finish.take();
             results.push(TestOutcome {
                 name: name.to_string(),
-                passed: status == "ok",
+                passed: status == "ok" && finish.is_none(),
                 failure: pending_fail.take(),
                 contract: pending_contract.take(),
                 waveform: None,
                 stop: None,
+                finish,
             });
+        } else if !line.starts_with("VOLT-") {
+            section.push(line);
         }
     }
     if let Some(name) = begun {
@@ -185,9 +220,63 @@ pub(super) fn parse_tb_output(out: &str) -> Vec<TestOutcome> {
                 code: None,
                 messages: Vec::new(),
             }),
+            finish: pending_finish.take(),
         });
     }
     results
+}
+
+/// `VOLT-FINISH`'ten önceki satırlardan `$finish`'in ayrıntısı: son
+/// `MAX_SIM_MESSAGES` dolu satır (Verilator'ın `$finish` satırı sonuncudur)
+/// ve o satırdaki konum.
+fn finish_of(section: &[&str]) -> Finish {
+    let lines: Vec<&str> = section
+        .iter()
+        .map(|l| l.trim_end())
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    let skip = lines.len().saturating_sub(MAX_SIM_MESSAGES);
+    Finish {
+        messages: lines[skip..].iter().map(|l| l.to_string()).collect(),
+        at: lines.iter().rev().find_map(|l| finish_site(l)),
+        source: None,
+    }
+}
+
+/// Verilator 5'in `$finish` satırı: `- extern_chk.sv:2: Verilog $finish`.
+fn finish_site(line: &str) -> Option<(String, u32)> {
+    let rest = line
+        .trim()
+        .strip_prefix("- ")?
+        .strip_suffix(": Verilog $finish")?;
+    let (file, n) = rest.rsplit_once(':')?;
+    Some((file.to_string(), n.parse().ok()?))
+}
+
+/// `$finish`'in dosyası yerleştirilen bir extern kopyasıysa (`copies[i]`,
+/// `externs[i]`'nin benzetim dizinindeki adı) extern'i ve kullanıcının
+/// dosyasını `finish.source`'a yazar. Yol `cwd`'ye göre göreli gösterilir
+/// (çözülmüş `@source` yolu kanoniktir); altında değilse olduğu gibi.
+pub(super) fn locate_finish(
+    finish: &mut Finish,
+    copies: &[String],
+    externs: &[volt_hir::ExternSourceFile],
+    cwd: Option<&std::path::Path>,
+) {
+    let Some((file, _)) = &finish.at else {
+        return;
+    };
+    let Some(src) = copies
+        .iter()
+        .position(|c| c == file)
+        .and_then(|i| externs.get(i))
+    else {
+        return;
+    };
+    let shown = cwd
+        .and_then(|dir| src.path.strip_prefix(dir).ok())
+        .unwrap_or(&src.path);
+    finish.source = Some((src.module.clone(), shown.display().to_string()));
 }
 
 /// `assert_eq dosya.volt:24 left=1 right=0` → AssertFailure.
@@ -376,6 +465,137 @@ mod tests {
             sim_messages("a\n\nVOLT-COVER x 1\n", "  \nb  \n"),
             ["a", "b"]
         );
+    }
+
+    /// Verilator 5.054'ün #382'deki çıktısı: ikinci test denetleyiciyi
+    /// tetikler, tasarım `$finish` çağırır, testbench testi `VOLT-FINISH`
+    /// ile bitirir; üçüncü test koşar.
+    const FINISH_RUN: &str = "VOLT-TEST-BEGIN ok_case\nVOLT-TEST-END ok_case ok\n\
+                              VOLT-TEST-BEGIN trips_checker\n\
+                              CHECK v=200\n\
+                              - extern_chk.sv:2: Verilog $finish\n\
+                              VOLT-FINISH\n\
+                              VOLT-TEST-END trips_checker fail\n\
+                              VOLT-TEST-BEGIN after\nVOLT-TEST-END after ok\n";
+
+    #[test]
+    fn a_test_the_design_ended_with_finish_fails_with_the_simulator_lines() {
+        let results = parse_tb_output(FINISH_RUN);
+        assert_eq!(results.len(), 3);
+        assert!(results[0].passed && results[0].finish.is_none());
+        let trips = &results[1];
+        assert!(!trips.passed);
+        assert!(trips.stop.is_none() && trips.failure.is_none());
+        let f = trips.finish.as_ref().expect("$finish");
+        assert_eq!(
+            f.messages,
+            ["CHECK v=200", "- extern_chk.sv:2: Verilog $finish"]
+        );
+        assert_eq!(f.at, Some(("extern_chk.sv".to_string(), 2)));
+        assert_eq!(f.source, None);
+        // The next test ran and has its own, clean result.
+        assert!(results[2].passed && results[2].finish.is_none());
+    }
+
+    #[test]
+    fn a_finish_fails_the_test_even_when_its_end_line_says_ok() {
+        // The rule is the driver's, not only the testbench's (ADR-0162).
+        let out = "VOLT-TEST-BEGIN a\nVOLT-FINISH\nVOLT-TEST-END a ok\n\
+                   VOLT-TEST-BEGIN b\nVOLT-TEST-END b ok\n";
+        let results = parse_tb_output(out);
+        assert!(!results[0].passed);
+        let f = results[0].finish.as_ref().expect("$finish");
+        assert!(f.messages.is_empty() && f.at.is_none());
+        assert!(results[1].passed && results[1].finish.is_none());
+    }
+
+    #[test]
+    fn the_finish_lines_are_the_last_ones_of_the_test_and_capped() {
+        let noisy: String = (0..30).map(|i| format!("line {i}\n")).collect();
+        let out = format!(
+            "VOLT-TEST-BEGIN a\nVOLT-TEST-END a ok\nVOLT-TEST-BEGIN b\n{noisy}\
+             VOLT-COVER x 1\n\n- chk.sv:9: Verilog $finish\nVOLT-FINISH\nVOLT-TEST-END b fail\n"
+        );
+        let f = parse_tb_output(&out)[1].finish.clone().expect("$finish");
+        assert_eq!(f.messages.len(), MAX_SIM_MESSAGES);
+        assert_eq!(f.messages[0], "line 11");
+        assert_eq!(
+            f.messages.last().map(String::as_str),
+            Some("- chk.sv:9: Verilog $finish")
+        );
+        assert_eq!(f.at, Some(("chk.sv".to_string(), 9)));
+    }
+
+    #[test]
+    fn finish_site_reads_verilators_line_only() {
+        assert_eq!(
+            finish_site("  - extern_1_chk.sv:12: Verilog $finish  "),
+            Some(("extern_1_chk.sv".to_string(), 12))
+        );
+        assert_eq!(
+            finish_site("- C:/x/chk.sv:3: Verilog $finish"),
+            Some(("C:/x/chk.sv".to_string(), 3))
+        );
+        for other in [
+            "extern_chk.sv:2: Verilog $finish",
+            "- extern_chk.sv:x: Verilog $finish",
+            "- extern_chk.sv: Verilog $finish",
+            "- extern_chk.sv:2: Verilog $stop",
+        ] {
+            assert_eq!(finish_site(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn reconcile_keeps_a_run_with_a_finished_test_normal() {
+        // The finished test failed, so exit code 1 is the testbench's own:
+        // nothing is "not run" and there is no stop.
+        let tests = names(&["ok_case", "trips_checker", "after"]);
+        let run = reconcile("M", &tests, (FINISH_RUN, ""), Some(1));
+        assert!(run.not_run.is_empty() && run.stop.is_none());
+        assert!(run.outcomes.iter().all(|o| o.stop.is_none()));
+        assert_eq!(run.outcomes, parse_tb_output(FINISH_RUN));
+    }
+
+    #[test]
+    fn locate_finish_names_the_extern_and_the_users_file() {
+        let externs = vec![
+            volt_hir::ExternSourceFile {
+                module: "Pll".to_string(),
+                path: std::path::PathBuf::from("/p/rtl/chk.sv"),
+            },
+            volt_hir::ExternSourceFile {
+                module: "Chk".to_string(),
+                path: std::path::PathBuf::from("/p/ip/chk.sv"),
+            },
+        ];
+        let copies = names(&["extern_chk.sv", "extern_1_chk.sv"]);
+        let at = |file: &str| Finish {
+            messages: Vec::new(),
+            at: Some((file.to_string(), 2)),
+            source: None,
+        };
+        let cwd = std::path::Path::new("/p");
+        let mut f = at("extern_1_chk.sv");
+        locate_finish(&mut f, &copies, &externs, Some(cwd));
+        assert_eq!(f.source, Some(("Chk".to_string(), "ip/chk.sv".to_string())));
+        // Not under the working directory: the path as it is.
+        let mut f = at("extern_chk.sv");
+        locate_finish(&mut f, &copies, &externs, Some(std::path::Path::new("/q")));
+        assert_eq!(
+            f.source,
+            Some(("Pll".to_string(), "/p/rtl/chk.sv".to_string()))
+        );
+        // A file that is no extern's copy, or no location at all: nothing.
+        let mut f = at("M.sv");
+        locate_finish(&mut f, &copies, &externs, Some(cwd));
+        assert_eq!(f.source, None);
+        let mut f = Finish {
+            at: None,
+            ..at("x")
+        };
+        locate_finish(&mut f, &copies, &externs, Some(cwd));
+        assert_eq!(f.source, None);
     }
 
     #[test]
