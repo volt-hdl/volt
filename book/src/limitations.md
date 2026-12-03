@@ -53,6 +53,7 @@ workaround; the paragraphs below give more detail.
 - [#490](https://github.com/volt-hdl/volt/issues/490): an unsigned constant expression whose value goes below zero (`K - 4` with `const K : u8 = 3`) is written as the 32-bit -1 in a shift amount, which SystemVerilog reads as 2^32 - 1, while the type checker reads 511; on a value wider than 511 bits the shift then gives another result (measured with `volt test`); give the amount its width, `x >> ((K - 4) as u9)`.
 - [#500](https://github.com/volt-hdl/volt/issues/500): an index or part-select start written as a bit or range select of a constant (`b[K[2:0]]`, `c[K[7:4] +: 2]`) is not bounds-checked, and out of range it reads 0 (measured with `volt test`), where the same index written as a literal is `E2006`; write the index as a literal or as a `const` of its own (`const I : u3 = 5`, then `b[I]`), which an index out of range turns into `E2006`.
 - [#527](https://github.com/volt-hdl/volt/issues/527) (suspected): the cell patterns of a built-in primitive's registers (`fifo_wgray_reg*` of an `AsyncFifo` instance `fifo`) and of a reset synchronizer (`rst_sync_clk_stage0_reg*`) are not checked against the module's registers, and the pattern of a register is not checked against instance names: a register named `fifo_wgray_regx`, or an instance named `slow_reg_u` next to a constrained register `slow` (`get_cells {slow_reg*}`), would get the other constraint too, without `E0017`. This was found by reading the patterns, not measured in a timing tool. Do not start a register name with such a generated name, and do not start an instance name with `<register>_reg` (`slow_u`, not `slow_reg_u`).
+- [#567](https://github.com/volt-hdl/volt/issues/567): in the SystemVerilog body of an `extern`, a variable whose initial value is not a constant (`logic [7:0] snap = a;`, or `initial snap = a;`) gets that value once, at time 0, and `volt test` follows SystemVerilog, but `volt verify` reads it as a continuous assignment that follows `a`, so a contract that `volt test` breaks can be reported verified (measured with Yosys 0.66, the tool that `volt verify` runs); write `assign snap = a;` for a value that follows `a`, and a constant (`logic [7:0] snap = 8'd5;`) for a value at time 0. The details are under [Formal verification](#formal-verification).
 
 **Errors, false warnings and failures.** These open bugs of Volt 0.1.12
 do not give a wrong result: Volt stops with an error or warns where
@@ -653,6 +654,22 @@ so `volt verify` stops with `E5005` on a contract in a module without a
 clock port. Give the module a clock port, or state the property in the
 clocked module that instantiates it.
 
+**In a module with several clock ports, every contract is checked on
+the clock port declared highest in the port list.** `volt test` and
+`volt verify` check all the contracts of the module on the edge of that
+clock, also a contract that reads registers of another domain. In the `cdc` template
+(`volt new events --template cdc`), `EventCounter` declares `fast_clk`
+above `slow_clk`, and its `cover: count_r == 3` reads `count_r`, a
+register of `slow_clk`, on the edge of `fast_clk`: the property that
+`volt build --emit=sva` writes for it starts with
+`@(posedge fast_clk) disable iff (rst_sync_fast_clk_stage1)`. With
+`slow_clk` declared above `fast_clk`, it starts with
+`@(posedge slow_clk)`. Declare the clock of the domain your contracts
+are about at the top of the port list; for contracts on two domains, put
+the logic of one domain and its contracts in a submodule whose one clock
+port is in that domain. Tracked in
+[issue #565](https://github.com/volt-hdl/volt/issues/565).
+
 **Array literals in contracts are not supported yet.** A contract that
 compares with an array literal (`r == [prev(a), prev(b)]`) is passed to
 the tools as an assignment pattern, and most tools reject it: `volt
@@ -682,6 +699,41 @@ failure, or contradict the parent's reset so that every assertion passes
 without proving anything. Designs whose submodules use the parent's reset
 are not affected. Roadmap:
 [Submodule reset assumptions](https://github.com/volt-hdl/volt/blob/main/docs/roadmap.md#submodule-reset-assumptions-in-parent-proofs).
+
+**`volt verify` reads an initial value that is not a constant, in the
+body of an `extern`, as a continuous assignment.** `volt verify` hands
+the SystemVerilog body of an `extern` to Yosys, which reads
+`logic [7:0] snap = a;` and `logic [7:0] snap; initial snap = a;` as
+`assign snap = a;`, without a warning. In SystemVerilog both set `snap`
+once, at time 0, and `snap` keeps that value when `a` changes; Verilator,
+and so `volt test`, follows SystemVerilog. With `assign y = snap;` in the
+body, a contract `invariant: y == a` in the Volt module that places the
+`extern` fails in `volt test` and is reported verified by `volt verify`.
+Volt does not read the body, so it cannot warn. These forms were
+measured to give the same result in both commands: `assign snap = a;`
+(or the net `wire [7:0] snap = a;`) for a value that follows `a`, and a
+constant, `logic [7:0] snap = 8'd5;` or `initial snap = 8'd5;`, for a
+value at time 0. A value at time 0 taken from an input has no form that
+`volt verify` reads as SystemVerilog does: keep it out of a body you
+verify. Tracked in
+[issue #567](https://github.com/volt-hdl/volt/issues/567).
+
+**The `assert` and `assume` statements of an `extern` body are ignored
+by `volt verify`.** `volt verify` reads the body without them, so they
+are neither proved nor assumed. `volt test` runs them: a body with
+`assert (a != 8'hFF)` stops the test that drives `a` to 255, and the
+same design passes `volt verify`. State what the body promises as a
+contract of the Volt module that places the `extern`. Tracked in
+[issue #575](https://github.com/volt-hdl/volt/issues/575).
+
+**`FORMAL` is not defined for the body of an `extern`.** `volt verify`
+reads the body with `SYNTHESIS` and `YOSYS` defined, and `volt test`
+with `VERILATOR` defined, so `` `ifdef `` branches on these macros give
+the two commands two different circuits, and code under
+`` `ifdef FORMAL `` is read by neither. [Using Volt in an existing
+project](cookbook/existing-project.md#volt-verify-and-the-systemverilog-body)
+lists the macros. Tracked in
+[issue #574](https://github.com/volt-hdl/volt/issues/574).
 
 **Information flow is checked by types, not proved formally.** `E3009`
 catches secret data that reaches a public output at compile time; no

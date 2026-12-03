@@ -37,8 +37,9 @@ You will state properties of a design with `invariant`, `requires`, `ensures` an
 </div>
 
 The output on this page was recorded with Volt 0.1.0 in PowerShell on
-Windows 11, with Docker Desktop running the tools. On macOS and Linux,
-paths are written with `/` instead of `\`.
+Windows 11, with Docker Desktop running the tools; the output with
+`requires: !push` with a development build after Volt 0.1.12. On macOS
+and Linux, paths are written with `/` instead of `\`.
 
 ## Tests try some inputs, a proof tries all
 
