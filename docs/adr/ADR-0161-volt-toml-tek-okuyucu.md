@@ -1,6 +1,6 @@
 # ADR-0161: Volt.toml'un Tek Okuyucusu — Gerçek TOML Ayrıştırıcısı, Okunamayan Dosyada Çıkış Kodu 4, Hata Şiddetinde W0025
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-03
 > Önceki karar: ADR-0042, ADR-0099 — ADR-0042'de `Volt.toml`'un satır tarayıcıyla okunması ve "TOML bağımlılığı alınmaz" cümlesi; ADR-0099 §4'te W0025'in uyarı şiddeti, "uyarı manifest başına süreçte bir kez üretilir" ve "proje kipinde kaynak bulunamayınca hata satırından önce basılır" cümleleri
 > İlgili: ADR-0160 (hataya kapalı ilke; bu ADR onun karar 2'sinin uygulaması), ADR-0061 (Volt.toml araması ve tavanı aynı kalır), ADR-0089 (test keşfi; `[test] paths` girdileri denetlenir), ADR-0125 (iletiler ne oldu, neden, ne yapabilirsin düzeninde), ADR-0137 (aynı bilgi tek yerden okunur), ADR-0117 (gerçek hata derlemine `//~ EXIT n` biçimi)
 > Issue: #222, #538
