@@ -149,6 +149,21 @@ pub struct SbyTask {
     pub sub_defines: Vec<String>,
 }
 
+/// Extern dosyalarının sby'ye verilişi (ADR-0076, ADR-0164); adlar formal
+/// dizinine göreli, `/` ayırıcılı.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SbyExterns {
+    /// `read_verilog -sv -noassert -noassume` ile, üretilen SV'den önce
+    /// okunan kaynaklar.
+    pub sources: Vec<String>,
+    /// Kaynakların include dizinleri (`read_verilog -I<dizin>`).
+    pub include_dirs: Vec<String>,
+    /// Okunmayan ama `[files]` ile görev dizinine yerleriyle kopyalanan
+    /// dosyalar: başlıklar ve veri dosyaları (`$readmemh` onları Yosys'in
+    /// çalıştığı dizinde, kendi yollarında bulur).
+    pub files: Vec<String>,
+}
+
 /// Bir birimdeki TÜM kontratlı modüller için tek `.sby` (ADR-0055).
 ///
 /// Her modül bir sby görevidir; `sby -j N -f <iş>.sby` görevleri tek
@@ -159,7 +174,7 @@ pub struct SbyTask {
 pub fn sby_config_tasks(
     tasks: &[SbyTask],
     sv_file: &str,
-    extern_files: &[String],
+    externs: &SbyExterns,
     opts: &SbyOptions,
 ) -> String {
     let mut out = String::from("[tasks]\n");
@@ -183,8 +198,15 @@ pub fn sby_config_tasks(
     // Extern gövdeleri (ADR-0076) üretilen SV'den önce okunur; içlerindeki
     // assert/assume YOK SAYILIR: bir üretici iddiası Volt kontratıymış
     // gibi raporlanır, varsayımı ise Volt kanıtlarını sessizce kısıtlardı.
-    for f in extern_files {
-        out.push_str(&format!("read_verilog -sv -noassert -noassume {f}\n"));
+    let includes: String = externs
+        .include_dirs
+        .iter()
+        .map(|d| format!("-I{d} "))
+        .collect();
+    for f in &externs.sources {
+        out.push_str(&format!(
+            "read_verilog -sv -noassert -noassume {includes}{f}\n"
+        ));
     }
     // ADR-0097: örneklerin requires/assume'u üst görevde yükümlülüktür;
     // makro `read -formal`'dan önce tanımlanmalı.
@@ -200,8 +222,17 @@ pub fn sby_config_tasks(
         out.push_str(&format!("{}: prep -top {}\n", task.name, task.top));
     }
     out.push_str("\n[files]\n");
-    for f in extern_files {
+    for f in &externs.sources {
         out.push_str(&format!("{f}\n"));
+    }
+    // Alt dizindeki dosya iki adlı satırla (`<hedef> <kaynak>`): tek adlı
+    // satır dosyayı `src/`'ye yalnız son adıyla kopyalardı.
+    for f in &externs.files {
+        if f.contains('/') {
+            out.push_str(&format!("{f} {f}\n"));
+        } else {
+            out.push_str(&format!("{f}\n"));
+        }
     }
     out.push_str(&format!("{sv_file}\n"));
     out
@@ -222,7 +253,10 @@ mod tests {
     /// üretilen SV'den ÖNCE.
     #[test]
     fn extern_sources_are_listed_and_read_first() {
-        let externs = ["extern_fifo.sv".to_string(), "extern_mem.sv".to_string()];
+        let externs = SbyExterns {
+            sources: vec!["extern_fifo.sv".to_string(), "extern_mem.sv".to_string()],
+            ..SbyExterns::default()
+        };
         let text = sby_config_tasks(
             &[task("m", "M", false)],
             "m.sv",
@@ -241,12 +275,46 @@ mod tests {
         );
     }
 
+    /// ADR-0164: include dizinleri her extern okumasında `-I`; başlık ve
+    /// veri dosyaları okunmaz, `[files]`'ta yerleriyle (alt dizindeki iki
+    /// adlı satırla) görev dizinine kopyalanır.
+    #[test]
+    fn extern_headers_and_data_are_copied_with_their_place_and_not_read() {
+        let externs = SbyExterns {
+            sources: vec!["extern_rom.sv".to_string()],
+            include_dirs: vec!["inc".to_string(), "data".to_string()],
+            files: vec![
+                "rom.hex".to_string(),
+                "data/b.mem".to_string(),
+                "inc/d.svh".to_string(),
+            ],
+        };
+        let text = sby_config_tasks(
+            &[task("m", "M", false)],
+            "m.sv",
+            &externs,
+            &SbyOptions::default(),
+        );
+        assert!(
+            text.contains(
+                "[script]\nread_verilog -sv -noassert -noassume -Iinc -Idata extern_rom.sv\nread -formal m.sv\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.ends_with(
+                "[files]\nextern_rom.sv\nrom.hex\ndata/b.mem data/b.mem\ninc/d.svh inc/d.svh\nm.sv\n"
+            ),
+            "{text}"
+        );
+    }
+
     #[test]
     fn timeout_line_only_when_requested() {
         let plain = sby_config_tasks(
             &[task("m", "M", false)],
             "m.sv",
-            &[],
+            &SbyExterns::default(),
             &SbyOptions::default(),
         );
         assert!(!plain.contains("timeout"), "{plain}");
@@ -254,7 +322,12 @@ mod tests {
             timeout: Some(30),
             ..SbyOptions::default()
         };
-        let text = sby_config_tasks(&[task("m", "M", false)], "m.sv", &[], &opts);
+        let text = sby_config_tasks(
+            &[task("m", "M", false)],
+            "m.sv",
+            &SbyExterns::default(),
+            &opts,
+        );
         assert!(text.contains("\ndepth 20\ntimeout 30\n"), "{text}");
         let single = sby_config("M", "m.sv", &opts);
         assert!(
@@ -350,7 +423,12 @@ mod tests {
         let mut parent = task("parent", "Parent", false);
         parent.sub_defines = vec!["VOLT_SUB_Child".into(), "VOLT_SUB_Leaf".into()];
         let tasks = [task("child", "Child", false), parent];
-        let text = sby_config_tasks(&tasks, "u.sv", &[], &SbyOptions::default());
+        let text = sby_config_tasks(
+            &tasks,
+            "u.sv",
+            &SbyExterns::default(),
+            &SbyOptions::default(),
+        );
         assert!(
             text.contains(
                 "[script]\nparent: read -define VOLT_SUB_Child VOLT_SUB_Leaf\n\
@@ -368,7 +446,12 @@ mod tests {
             task("gpio", "Gpio", false),
             task("timer", "Timer", false),
         ];
-        let text = sby_config_tasks(&tasks, "top.sv", &[], &SbyOptions::default());
+        let text = sby_config_tasks(
+            &tasks,
+            "top.sv",
+            &SbyExterns::default(),
+            &SbyOptions::default(),
+        );
         assert!(
             text.starts_with("[tasks]\nsoctop\ngpio\ntimer\n\n[options]\nmode bmc\ndepth 20\n"),
             "{text}"
@@ -390,7 +473,12 @@ mod tests {
             task("fifobridge", "FifoBridge", true),
             task("counter", "Counter", false),
         ];
-        let text = sby_config_tasks(&tasks, "u.sv", &[], &SbyOptions::default());
+        let text = sby_config_tasks(
+            &tasks,
+            "u.sv",
+            &SbyExterns::default(),
+            &SbyOptions::default(),
+        );
         assert!(
             text.contains("[options]\nmode bmc\ndepth 20\nfifobridge: multiclock on\n\n"),
             "{text}"
@@ -407,7 +495,12 @@ mod tests {
             multiclock: false,
             timeout: None,
         };
-        let text = sby_config_tasks(&[task("uart", "Uart", false)], "uart.sv", &[], &opts);
+        let text = sby_config_tasks(
+            &[task("uart", "Uart", false)],
+            "uart.sv",
+            &SbyExterns::default(),
+            &opts,
+        );
         assert!(text.contains("mode cover\ndepth 48\n"), "{text}");
         assert!(text.contains("smtbmc yices\n"), "{text}");
         assert!(text.contains("uart: prep -top Uart\n"), "{text}");
@@ -419,7 +512,7 @@ mod tests {
         let text = sby_config_tasks(
             &[task("boundedcounter", "BoundedCounter", false)],
             "x.sv",
-            &[],
+            &SbyExterns::default(),
             &SbyOptions::default(),
         );
         assert!(text.starts_with("[tasks]\nboundedcounter\n"), "{text}");

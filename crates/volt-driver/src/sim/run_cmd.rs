@@ -83,9 +83,11 @@ fn run_inner(file: &Path, opts: RunOptions<'_>) -> Result<ExitCode, ExitCode> {
     create_sim_dir(out, &sim_dir)?;
     write_file(out, &sim_dir.join(&sv_name), &sv)?;
     // Extern gövdeleri (ADR-0076) üretilen SV'den önce.
-    let mut inputs =
+    let staged =
         stage_extern_sources(out, &compiled.extern_sources, &sim_dir, &[sv_name.as_str()])?;
+    let mut inputs = staged.verilator_inputs();
     inputs.push(sv_name);
+    let include_dirs = staged.include_dirs();
     let contracts = uses_sim_contracts(&sv);
     // Docker'da VCD dizini de konteynere bağlanır (ADR-0094).
     let vcd_str = vcd_out
@@ -110,6 +112,7 @@ fn run_inner(file: &Path, opts: RunOptions<'_>) -> Result<ExitCode, ExitCode> {
     let job = VerilateJob {
         sim_dir: &sim_dir,
         inputs: &inputs,
+        include_dirs: &include_dirs,
         tb_file: "tb.cpp",
         module: &module_name,
         trace: vcd.is_some(),

@@ -10,12 +10,13 @@ use volt_sv_emit::{sim as tbgen, uses_sim_contracts, SimPort, SvaMode};
 use super::contracts::{covers_in, merge_covers, ContractIndex, CoverCount};
 use super::discover::Scope;
 use super::report::{print_summary, print_test_lines, Totals};
-use super::tb_output::{locate_finish, reconcile, GroupRun, TestOutcome};
+use super::tb_output::{locate_finish, locate_missing_file, reconcile, GroupRun, TestOutcome};
 use super::test_build::{collect_groups, compile_unit, test_count, TestGroup, TestUnit};
 use super::test_files::{resolve_files, Origin};
 use super::test_waves::{self, failed_tests, GroupWaves, WaveMode};
 use super::verilator::{require_verilator, run_simulation, verilate, VerilateJob};
 use super::{create_sim_dir, modules_of, write_file};
+use crate::extern_stage::StagedExterns;
 use crate::output::OutputRoot;
 use crate::tool_backend::Runner;
 use crate::Compiled;
@@ -214,7 +215,7 @@ fn dut_of<'u>(
 
 /// Grubun SV, testbench ve (varsa) `.vlt` dosyalarını yazar; Verilator
 /// girdilerini sırasıyla ve extern kaynaklarının benzetim dizinindeki
-/// adlarını (`externs` sırasıyla) döndürür. `trace_all` (`--waves`):
+/// kopyalarını (`externs` sırasıyla, ADR-0164) döndürür. `trace_all` (`--waves`):
 /// testbench her testi kendi VCD'sine izler (ADR-0095).
 fn write_group_files(
     out: &OutputRoot,
@@ -223,7 +224,7 @@ fn write_group_files(
     ports: &[SimPort],
     (sv, externs): (&str, &[volt_hir::ExternSourceFile]),
     (tb_name, trace_all): (&str, bool),
-) -> Result<(Vec<String>, Vec<String>), ExitCode> {
+) -> Result<(Vec<String>, StagedExterns), ExitCode> {
     let module = &group.module;
     create_sim_dir(out, sim_dir)?;
     let sv_name = format!("{module}.sv");
@@ -251,16 +252,17 @@ fn write_group_files(
         write_file(out, &sim_dir.join(&vlt_name), &vlt)?;
         inputs.push(vlt_name);
     }
-    // Extern gövdeleri (ADR-0076) üretilen SV'den önce.
-    let copies = crate::extern_stage::stage_extern_sources(
+    // Extern gövdeleri (ADR-0076) üretilen SV'den önce; `.vlt`'leri
+    // kaynaklarından önce, başlık ve veri dosyaları girdi değil (ADR-0164).
+    let staged = crate::extern_stage::stage_extern_sources(
         out,
         externs,
         sim_dir,
         &[sv_name.as_str(), tb_name],
     )?;
-    inputs.extend(copies.iter().cloned());
+    inputs.extend(staged.verilator_inputs());
     inputs.push(sv_name);
-    Ok((inputs, copies))
+    Ok((inputs, staged))
 }
 
 /// Tek grubu derler ve koşturur; test satırlarını basar. Kontrat
@@ -290,7 +292,7 @@ fn run_group(
     if opts.waves != WaveMode::Off {
         test_waves::prepare_dir(opts.out, &sim_dir, module);
     }
-    let (inputs, copies) = write_group_files(
+    let (inputs, staged) = write_group_files(
         opts.out,
         &sim_dir,
         group,
@@ -299,9 +301,12 @@ fn run_group(
         (&tb_name, trace_all),
     )?;
 
+    let include_dirs = staged.include_dirs();
+    let copies = staged.names();
     let job = VerilateJob {
         sim_dir: &sim_dir,
         inputs: &inputs,
+        include_dirs: &include_dirs,
         tb_file: &tb_name,
         module,
         trace: trace_all,
@@ -327,6 +332,9 @@ fn run_group(
             if let Some(f) = o.finish.as_mut() {
                 locate_finish(f, &copies, &compiled.extern_sources, cwd.as_deref());
             }
+            for m in &mut o.missing_files {
+                locate_missing_file(m, &compiled.extern_sources, cwd.as_deref());
+            }
             if let Some(f) = o.failure.as_mut() {
                 f.labels = group
                     .value_asserts
@@ -344,6 +352,7 @@ fn run_group(
         module,
         ports: &ports,
         compiled,
+        include_dirs: &include_dirs,
     };
     run.outcomes = attach_waveforms(
         run.outcomes,

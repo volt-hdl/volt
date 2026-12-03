@@ -1,0 +1,4 @@
+// A gate-level style netlist: a file extension Volt does not know.
+module Inv(input logic [7:0] a, output logic [7:0] y);
+    assign y = ~a;
+endmodule

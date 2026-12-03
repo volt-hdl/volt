@@ -49,7 +49,7 @@ fn keep_file(p: &Path) -> bool {
     }
     matches!(
         p.extension().and_then(|e| e.to_str()),
-        Some("volt" | "sv" | "svh" | "v" | "toml" | "hex" | "mem")
+        Some("volt" | "sv" | "svh" | "v" | "vlt" | "toml" | "hex" | "mem")
     )
 }
 

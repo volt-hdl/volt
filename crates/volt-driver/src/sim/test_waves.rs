@@ -89,6 +89,9 @@ pub(super) struct GroupWaves<'a> {
     pub module: &'a str,
     pub ports: &'a [SimPort],
     pub compiled: &'a Compiled,
+    /// İlk derlemenin include dizinleri (ADR-0164): izli yeniden derleme
+    /// aynı dosyaları görür.
+    pub include_dirs: &'a [String],
 }
 
 impl GroupWaves<'_> {
@@ -182,6 +185,7 @@ impl GroupWaves<'_> {
         let job = VerilateJob {
             sim_dir: self.sim_dir,
             inputs,
+            include_dirs: self.include_dirs,
             tb_file: &tb_name,
             module,
             trace: true,
@@ -247,6 +251,7 @@ mod tests {
             waveform: None,
             stop: None,
             finish: None,
+            missing_files: Vec::new(),
         }
     }
 
@@ -297,6 +302,7 @@ mod tests {
             module: "Fsm",
             ports: &ports,
             compiled: &compiled,
+            include_dirs: &[],
         };
 
         // Act + Assert: VCD yokken satır yok.

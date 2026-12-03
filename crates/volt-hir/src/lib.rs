@@ -54,7 +54,8 @@ pub use domain::{
 };
 pub use extern_source::{
     check_source_attributes, extern_source_decls, instantiated_externs, missing_sources,
-    resolve_extern_sources, ExternSourceFile, FsSourceLocator, SourceLocator,
+    placement_conflicts, resolve_extern_sources, source_kind, ExternSourceFile, FsSourceLocator,
+    SourceKind, SourceLocator, DATA_EXTENSIONS, HEADER_EXTENSIONS,
 };
 pub use handshake::check_handshakes;
 pub use manifest_search::{

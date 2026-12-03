@@ -58,6 +58,9 @@ fn print_verilator_not_found(command: &str) {
 pub(super) struct VerilateJob<'a> {
     pub sim_dir: &'a Path,
     pub inputs: &'a [String],
+    /// Include dizinleri (`-I<dizin>`), sim dizinine göreli: extern'lerin
+    /// başlık ve veri dosyalarının dizinleri (ADR-0164).
+    pub include_dirs: &'a [String],
     pub tb_file: &'a str,
     pub module: &'a str,
     pub trace: bool,
@@ -71,6 +74,11 @@ impl VerilateJob<'_> {
     /// sonra, `--trace`'ten önce gelir.
     fn args(&self) -> Vec<OsString> {
         let mut args: Vec<OsString> = vec!["--cc".into()];
+        args.extend(
+            self.include_dirs
+                .iter()
+                .map(|d| OsString::from(format!("-I{d}"))),
+        );
         args.extend(self.inputs.iter().map(OsString::from));
         args.extend(
             [
@@ -413,6 +421,7 @@ mod tests {
         VerilateJob {
             sim_dir: Path::new("build/sim/x_test"),
             inputs,
+            include_dirs: &[],
             tb_file: "tb_X.cpp",
             module: "X",
             trace,
@@ -457,6 +466,23 @@ mod tests {
             ]
         );
         assert_eq!(cmd.get_current_dir(), Some(Path::new("build/sim/x_test")));
+    }
+
+    /// ADR-0164: extern dosyalarının include dizinleri kaynaklardan önce
+    /// `-I<dizin>` olarak gelir; dizin yoksa argümanlar değişmez.
+    #[test]
+    fn include_dirs_come_before_the_inputs() {
+        let inputs = ["extern_a.sv".to_string(), "X.sv".to_string()];
+        let dirs = ["inc".to_string(), "data/sub".to_string()];
+        let j = VerilateJob {
+            include_dirs: &dirs,
+            ..job(&inputs, false)
+        };
+        let args = args_of(&j.command(Path::new("verilator")));
+        assert_eq!(
+            args[..5],
+            ["--cc", "-Iinc", "-Idata/sub", "extern_a.sv", "X.sv"]
+        );
     }
 
     /// #148: Volt'un Verilator derleme seçenekleri (`-fno-dfg`) her derleme

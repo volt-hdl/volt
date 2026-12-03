@@ -423,6 +423,37 @@ defined. A body with `` `ifdef VERILATOR `` or `` `ifdef SYNTHESIS ``
 branches is therefore a different circuit in each command, and code
 under `` `ifdef FORMAL `` is read by neither.
 
+## Headers, data files and Verilator settings
+
+`@source` can list more than SystemVerilog modules. `volt test`,
+`volt run` and `volt verify` copy every listed file into the folder where
+Verilator and Yosys run, and the extension of the file says what happens
+to it:
+
+- **`.sv`, `.v`**: compiled, by Verilator and by Yosys. A file with an
+  extension Volt does not know is compiled too.
+- **`.svh`, `.vh`** (headers) and **`.hex`, `.mem`, `.dat`, `.bin`,
+  `.txt`** (data files): not compiled. They keep their names and their
+  folders below the folder that holds all the files of the `@source`.
+  With `@source("rtl/rom.sv", "rtl/rom.hex", "rtl/data/table.mem")`, the
+  SystemVerilog in `rtl/rom.sv` reads `$readmemh("rom.hex", mem)` and
+  `$readmemb("data/table.mem", table)`, as it does without Volt. A header
+  in a folder of its own, such as `rtl/include/defs.svh`, is found by
+  `` `include "defs.svh" ``: the folders of the copies are include
+  folders for both tools.
+- **`.vlt`** (a Verilator configuration file, for example to switch off a
+  warning in the vendor's code): given to Verilator, not to Yosys. The
+  copy of `rtl/limit.sv` that Verilator reads is called
+  `extern_limit.sv`, so write the file pattern with a `*`:
+  `lint_off -rule WIDTHEXPAND -file "*limit.sv"`.
+
+A data file that is missing from `@source` fails the test that reads it:
+`volt test` names the file, the `extern` and the line of the
+`$readmemh`, because the memory stayed empty and the test result says
+nothing about the design. Two different files that would land at the
+same path, such as `a/rom.hex` and `b/rom.hex` of two externs that both
+read `"rom.hex"`, stop `volt test` with `E1012`: rename one of them.
+
 ## What extern does not do
 
 - **Volt does not read the SystemVerilog file.** The ports of the
