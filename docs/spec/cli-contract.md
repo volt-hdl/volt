@@ -654,8 +654,15 @@ ayrıntısında çıkış kodu ile simülatörün iletileri yazılır; hiç baş
 testler `test <ad> ... not run` satırıyla ve özetten önce ayrı bir listeyle
 raporlanır, geçti sayılmaz; özet `test result: FAILED. P passed; F failed;
 N not run` olur (`; N not run` yalnız N > 0 iken). Çıkış kodu 5'tir.
-Olağan koşunun raporu bu kuraldan etkilenmez. `$finish` süreci bitirmez
-(#382).
+Olağan koşunun raporu bu kuraldan etkilenmez.
+
+**`$finish` (ADR-0162).** Tasarım bir testin içinde `$finish` çağırırsa
+(`extern` gövdesi ya da `initial` blok) testbench testi o adımda
+durdurur: testin kalan adımları koşmaz, test `FAILED` olur ve
+ayrıntısında `$finish`'in yeri (extern'in adı, kullanıcının dosyası ve
+satırı) ile simülatörün iletileri yazılır. Sonraki testler kendi
+bağlamlarıyla koşar; koşu olağan biter ve 5 ile çıkar. `volt run` bu
+kuraldan etkilenmez.
 
 **Test dosyası keşfi (ADR-0089):** argümansız `volt test`, çalışma
 dizininden yukarı ilk `Volt.toml`'u (ADR-0061) bulur ve proje kökünden
