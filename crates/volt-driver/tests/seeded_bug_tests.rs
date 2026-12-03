@@ -137,6 +137,11 @@ const HAND: &[(&str, Hand, &str)] = &[
         Hand::Expect(&["E1009"]),
         "name-resolution.md: the instance binds `rst_n`, which the child no longer declares; an unknown port is E1009",
     ),
+    (
+        "rdc.drop-raw-reset | book/src/cookbook/existing-project.md#hit_monitor.volt | HitMonitor.rst_n",
+        Hand::Expect(&["E1001"]),
+        "name-resolution.md: the binding `rst_n: rst_n` of the extern instance names the removed port; an unresolved name is E1001",
+    ),
     // TwoPorts' two clock ports are one domain (ADR-0150 rule 2): no R5;
     // the root's async domain has no raw port (R1).
     ("rdc.drop-raw-reset | tests/ui/pass/169_same_domain_clock_ports_async_reset.volt | Top.rst_n", Hand::Expect(&["W3009"]), R1),
@@ -161,6 +166,8 @@ const HAND: &[(&str, Hand, &str)] = &[
     ("rdc.reset-polarity-flip | examples/sample_link/clocked_top.volt | ClockedTop.rst_n: active_low -> active_high", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
     ("rdc.reset-kind-flip | examples/sample_link/clocked_top.volt | Fabric.rst_n: sync -> async", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
     ("rdc.reset-kind-flip | examples/sample_link/clocked_top.volt | ClockedTop.rst_n: sync -> async", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
+    ("rdc.reset-polarity-flip | book/src/cookbook/existing-project.md#hit_monitor.volt | HitMonitor.rst_n: active_low -> active_high", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
+    ("rdc.reset-kind-flip | book/src/cookbook/existing-project.md#hit_monitor.volt | HitMonitor.rst_n: async -> sync", Hand::Expect(RAW_BOUND), RAW_BOUND_WHY),
     // ── a declared domain of a PLL's clock output renamed to a name declared
     //    nowhere: no longer a rename of a symbolic parameter but the
     //    symbolic form of cdc.leak-derived-clock ──
@@ -351,6 +358,11 @@ const KNOWN_FALSE_ALARMS: &[(&str, u32, &str)] = &[
     ),
     (
         "near.raw-reset-spec-dropped | examples/sample_link/clocked_top.volt | Fabric.rst_n: reset(sync, active_low) -> reset",
+        342,
+        "E2003",
+    ),
+    (
+        "near.raw-reset-spec-dropped | book/src/cookbook/existing-project.md#hit_monitor.volt | HitMonitor.rst_n: reset(async, active_low) -> reset",
         342,
         "E2003",
     ),

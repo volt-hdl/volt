@@ -37,8 +37,9 @@ You will state properties of a design with `invariant`, `requires`, `ensures` an
 </div>
 
 The output on this page was recorded with Volt 0.1.0 in PowerShell on
-Windows 11, with Docker Desktop running the tools. On macOS and Linux,
-paths are written with `/` instead of `\`.
+Windows 11, with Docker Desktop running the tools; the output with
+`requires: !push` with Volt 0.1.12. On macOS and Linux, paths are
+written with `/` instead of `\`.
 
 ## Tests try some inputs, a proof tries all
 
@@ -354,7 +355,26 @@ while the `requires` hold. With `requires: !push` in place of the upper
 **You should see (with `requires: !push`):**
 
 ```text,output
+   Verifying occupancy.volt
+note: SymbiYosys not found locally; running it in Docker (hdlc/formal:all)
+     [1/1] Occupancy (3 properties, 2 assumed) ... FAIL (0.19s)
+error[E5001]: contract violated
+   ┌─ occupancy.volt:31:12
+   │
+31 │     cover: full
+   │            ^^^^ violated at cycle 19
+   │
+   = reason: the 'cover' contract of module 'Occupancy' does not hold for every reachable state
+   = help: open the counterexample with 'gtkwave' or 'surfer'
+   = for more: volt explain E5001
 
+
+    Finished 1.17s
+        Note 2 assumption(s) about the environment, not verified: Occupancy.req_0, Occupancy.req_1
+    Failures:
+      Occupancy.cov_0  E5001 contract violated at cycle 19
+      Result 1 of 3 properties failed in 1.2s (16 jobs; cover, depth 20)
+        Next: volt explain E5001   (how to read a counterexample)
 ```
 
 In cover mode the error means "not reached within the depth": the solver
@@ -362,7 +382,7 @@ searched the 20 cycles of the depth and found no way to make `full`
 true; the cycle in the message is the last one it searched. The words
 of the message are the ones used for a broken property ("violated",
 "does not hold"), and no counterexample file is written, although the
-help line names one; `volt explain E5001` describes both modes. Run
+help line says to open one; `volt explain E5001` describes both modes. Run
 `--mode cover` whenever you add or change a `requires`.
 
 ## Twenty cycles, or every cycle
