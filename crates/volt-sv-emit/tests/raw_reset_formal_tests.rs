@@ -304,3 +304,22 @@ fn the_cover_depth_bound_counts_the_held_reset() {
         CoverReach::MinDepth(5 + COVER_HARNESS_STEPS + 2)
     );
 }
+
+#[test]
+fn an_instance_that_does_not_read_the_raw_reset_adds_nothing() {
+    // ADR-0163: varsayım ham portu okuyan bir bağlama içindir. Extern
+    // yalnız saati ve veriyi alır; ham port yalnız register'lara gider,
+    // onlar zincirle sıfırlanır (F4b'nin varsayımı yeter). Mutasyon
+    // geçidinin kaçırdığı `reaches_instance`'taki `==` → `!=` için.
+    let src = "extern module E { in clk : clock in a : u2 out q : u2 }\n\
+               module Ctr { in clk : clock in rst : reset(sync, active_high) in a : u2 \
+               out q : u3 out s : u2 let e = E { clk: clk, a: a } s = e.q \
+               cover: q == 5 reg c : u3 = 0 on clk { if c != 5 { c <= c + 1 } } q = c }";
+    let sv = formal(src);
+    assert!(
+        sv.contains("    initial assume (rst_sync_clk_stage1);\n"),
+        "{sv}"
+    );
+    assert!(!sv.contains("volt_reset_hold"), "{sv}");
+    assert!(!sv.contains("assume (rst)"), "{sv}");
+}
