@@ -105,8 +105,36 @@ struct Design {
     rel: String,
     id: String,
     markers: Markers,
-    /// `@source(...)` ile adlandırılan extern gövdeleri.
+    /// `@source(...)` ile adlandırılan, derlenen extern gövdeleri.
     externs: Vec<PathBuf>,
+    /// `@source`'taki Verilator yapılandırmaları (`.vlt`): yalnız
+    /// Verilator'a, kaynaklardan önce (ADR-0164).
+    extern_configs: Vec<PathBuf>,
+    /// `@source`'taki başlıkların dizinleri: iki araca `-I` (ADR-0164).
+    extern_includes: Vec<PathBuf>,
+}
+
+/// `@source` dosyaları türlerine göre (ADR-0164; sınıflama
+/// `volt_hir::source_kind`'ın, burada yeniden hesaplanmaz): derlenenler,
+/// `.vlt`'ler ve başlıkların dizinleri. Veri dosyası araca verilmez:
+/// Yosys `$readmem`'in dosyasını gövdenin dizininde de arar, lint okumaz.
+fn split_sources(all: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>) {
+    use volt_hir::SourceKind;
+    let (mut compiled, mut configs, mut includes) = (Vec::new(), Vec::new(), Vec::new());
+    for f in all {
+        match volt_hir::source_kind(&f) {
+            SourceKind::Compiled => compiled.push(f),
+            SourceKind::VerilatorConfig => configs.push(f),
+            SourceKind::Header => {
+                let dir = f.parent().expect("başlığın dizini").to_path_buf();
+                if !includes.contains(&dir) {
+                    includes.push(dir);
+                }
+            }
+            SourceKind::Data => {}
+        }
+    }
+    (compiled, configs, includes)
 }
 
 fn volt_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -125,17 +153,39 @@ fn volt_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// `@source("yol")` → volt dosyasının dizinine göreli yol (ADR-0076).
+/// `@source("a", "b", ...)` → her yol, volt dosyasının dizinine göreli
+/// (ADR-0076). Bir `@source` birden çok dosya adlandırabilir: hepsi okunur.
 fn extern_sources(file: &Path, text: &str) -> Vec<PathBuf> {
     let dir = file.parent().unwrap();
     let mut out: Vec<PathBuf> = text
-        .split("@source(\"")
+        .split("@source(")
         .skip(1)
-        .filter_map(|s| s.split_once('"').map(|(p, _)| dir.join(p)))
+        .filter_map(|s| s.split_once(')').map(|(args, _)| args))
+        .flat_map(|args| args.split('"').skip(1).step_by(2))
+        .map(|p| dir.join(p))
         .collect();
     out.sort();
     out.dedup();
     out
+}
+
+/// Bir `@source`'un bütün yolları okunur (#569'un fikstürü başlıklarını
+/// ikinci ve üçüncü argümanda verir).
+#[test]
+fn extern_sources_reads_every_path_of_an_attribute() {
+    let f = Path::new("d").join("top.volt");
+    let got = extern_sources(
+        &f,
+        "@source(\"rtl/m.sv\", \"rtl/m.svh\")
+extern module M {}
+@source(\"x.sv\")
+",
+    );
+    let want: Vec<PathBuf> = ["rtl/m.sv", "rtl/m.svh", "x.sv"]
+        .iter()
+        .map(|p| Path::new("d").join(p))
+        .collect();
+    assert_eq!(got, want);
 }
 
 fn corpus() -> &'static [Design] {
@@ -156,9 +206,13 @@ fn corpus() -> &'static [Design] {
                     .replace('\\', "/");
                 let text = std::fs::read_to_string(&f).expect("okunmalı");
                 let markers = parse_markers(&text).unwrap_or_else(|e| panic!("{rel}: {e}"));
+                let (externs, extern_configs, extern_includes) =
+                    split_sources(extern_sources(&f, &text));
                 Design {
                     id: rel.trim_end_matches(".volt").replace('/', "__"),
-                    externs: extern_sources(&f, &text),
+                    externs,
+                    extern_configs,
+                    extern_includes,
                     rel,
                     markers,
                 }
@@ -357,7 +411,15 @@ fn verilator_design(verilator: &Path, d: &Design) -> Lint {
         all.warnings.extend(l.warnings);
     };
     let rtl_files = |kind: Kind| {
-        let mut f = files_with(&out_dir(kind, d).join("rtl"), "sv");
+        // `-I<dizin>` ve `.vlt` Verilator'ın komut satırında girdilerden
+        // önce (ADR-0164).
+        let mut f: Vec<PathBuf> = d
+            .extern_includes
+            .iter()
+            .map(|i| PathBuf::from(format!("-I{}", i.display())))
+            .collect();
+        f.extend(d.extern_configs.iter().cloned());
+        f.extend(files_with(&out_dir(kind, d).join("rtl"), "sv"));
         f.extend(d.externs.iter().cloned());
         f
     };
@@ -504,10 +566,11 @@ struct Elab {
     warnings: Vec<String>,
 }
 
-fn yosys_elaborate(yosys: &Path, top: &str, files: &[PathBuf]) -> Elab {
-    let list: Vec<String> = files
+fn yosys_elaborate(yosys: &Path, top: &str, files: &[PathBuf], includes: &[PathBuf]) -> Elab {
+    let list: Vec<String> = includes
         .iter()
-        .map(|f| format!("\"{}\"", f.display()))
+        .map(|i| format!("\"-I{}\"", i.display()))
+        .chain(files.iter().map(|f| format!("\"{}\"", f.display())))
         .collect();
     let script = format!(
         "read_verilog -sv {}; hierarchy -check -top {top}; proc; check -assert",
@@ -543,7 +606,7 @@ fn yosys_verdict(yosys: &Path, d: &Design) -> Vec<String> {
     files.extend(d.externs.iter().cloned());
     let (mut errors, mut warnings) = (Vec::new(), Vec::new());
     for top in files_with(&dir, "sv") {
-        let e = yosys_elaborate(yosys, &stem(&top), &files);
+        let e = yosys_elaborate(yosys, &stem(&top), &files, &d.extern_includes);
         errors.extend(e.errors);
         warnings.extend(e.warnings);
     }
@@ -600,7 +663,9 @@ fn yosys_runner_rejects_invalid_sv() {
         "module Bad(input logic signed [7:0] a, output logic signed [8:0] y);\n  assign y = -9'(a);\nendmodule\n",
     )
     .unwrap();
-    assert!(!yosys_elaborate(&yosys, "Bad", &[bad]).errors.is_empty());
+    assert!(!yosys_elaborate(&yosys, "Bad", &[bad], &[])
+        .errors
+        .is_empty());
 }
 
 // ═══ XDC: Tcl söz dizimi kapısı ════════════════════════════════════
