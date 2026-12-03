@@ -673,26 +673,6 @@ reset for the whole run. Check that a `cover` of the behaviour you care
 about is reached with `--mode cover`. Roadmap:
 [Vacuity check](https://github.com/volt-hdl/volt/blob/main/docs/roadmap.md#vacuity-check-for-formal-proofs).
 
-**In cover mode, a cover that is not reached is reported as a violated
-contract.** `volt verify --mode cover` reports a `cover` that no input
-sequence reaches within `--depth` as `E5001` "contract violated", with
-"violated at cycle 19" (the last cycle it searched, at depth 20), "does
-not hold for every reachable state" and a help that says to open the
-counterexample. No counterexample file is written, since there is none.
-In this mode, read the error as "not reached within the depth": check
-the `requires` and `assume` contracts, which may rule out the behaviour,
-or try a larger `--depth`. Tracked in
-[issue #107](https://github.com/volt-hdl/volt/issues/107).
-
-**A counterexample of an earlier run stays in `build/formal`.** When
-`volt verify` finds a counterexample, it writes it to
-`build/formal/<module>_cex.vcd` (`occupancy_cex.vcd`). A later run that
-passes does not remove the file, so the folder can hold a waveform of a
-design you have fixed since. Before you open a counterexample, check
-that the latest run printed a `counterexample:` line that names it, or
-delete `build/formal` before you verify. Tracked in
-[issue #108](https://github.com/volt-hdl/volt/issues/108).
-
 **A submodule's reset assumption stays an assumption in its parent's
 proof.** Each module with a reset assumes that reset is asserted when
 the proof starts, also when it is an instance in a parent's proof. When the

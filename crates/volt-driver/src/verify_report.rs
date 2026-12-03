@@ -38,6 +38,8 @@ pub(crate) struct ModuleOutcome {
     /// FAIL'de karşı örneğe, UNKNOWN'da tümevarım izine eşlenen kontrat:
     /// (sahibi modül, ad) — `("Child", "req_0")`.
     pub(crate) failed_prop: Option<(String, String)>,
+    /// FAIL bir cover'ın ulaşılmamasıdır, karşı örnek değil (#107).
+    pub(crate) not_reached: bool,
     /// Cover kipinde ulaşılmayan, ölü olduğu kanıtlanmamış otomatik
     /// cover'lar (ADR-0086) — başarısızlık değil.
     pub(crate) auto_unreached: Vec<AutoUnreached>,
@@ -272,6 +274,12 @@ pub(crate) fn summary_block(
     let unknowns = outcomes.iter().filter(|m| m.is_unknown()).count();
     let timeouts = outcomes.iter().filter(|m| m.is_timeout()).count();
     let errors = outcomes.iter().filter(|m| m.is_error()).count();
+    // ADR-0165 (#572): araç hatası veren görevin özellikleri denetlenmedi.
+    let unchecked: usize = outcomes
+        .iter()
+        .filter(|m| m.is_error())
+        .map(ModuleOutcome::checked)
+        .sum();
     let skipped = outcomes
         .iter()
         .filter(|m| m.status == TaskStatus::Skipped)
@@ -321,6 +329,14 @@ pub(crate) fn summary_block(
                 } => f.step,
                 _ => None,
             };
+            if m.not_reached {
+                let depth = opts.depth;
+                out.push_str(&lstr!(
+                    en: "      {prop}  E5001 cover not reached within depth {depth}{ctx}\n";
+                    tr: "      {prop}  E5001 cover'a {depth} derinliği içinde ulaşılmadı{ctx}\n"
+                ));
+                continue;
+            }
             let at = match step {
                 Some(s) => lstr!(en: " at cycle {s}"; tr: " {s}. döngüde"),
                 None => String::new(),
@@ -364,6 +380,32 @@ pub(crate) fn summary_block(
             en: ", {timeouts} module task(s) timed out";
             tr: ", {timeouts} modül görevi zaman aşımına uğradı"
         ));
+    }
+    if errors == outcomes.len() {
+        out.push_str(&lstr!(
+            en: "      Result: no property was checked (tool error) in {elapsed} ({jobs} job{}; {}, depth {})",
+                if jobs == 1 { "" } else { "s" }, opts.mode.as_str(), opts.depth;
+            tr: "       Sonuç: hiçbir özellik denetlenmedi (araç hatası), {elapsed} ({jobs} iş; {}, derinlik {})",
+                opts.mode.as_str(), opts.depth
+        ));
+        return out;
+    }
+    let not_checked = lstr!(
+        en: ", {unchecked} not checked (tool error)";
+        tr: ", {unchecked} tanesi denetlenmedi (araç hatası)"
+    );
+    if errors > 0 && fails + unknowns + timeouts == 0 {
+        let verified = props - unchecked - deep;
+        out.push_str(&lstr!(
+            en: "      Result {verified} of {props} properties verified{extra}{not_checked} in {elapsed} ({jobs} job{}; {}, depth {})",
+                if jobs == 1 { "" } else { "s" }, opts.mode.as_str(), opts.depth;
+            tr: "       Sonuç {props} özellikten {verified} tanesi doğrulandı{extra}{not_checked}, {elapsed} ({jobs} iş; {}, derinlik {})",
+                opts.mode.as_str(), opts.depth
+        ));
+        return out;
+    }
+    if errors > 0 {
+        extra.push_str(&not_checked);
     }
     out.push_str(&lstr!(
         en: "      Result {fails} of {props} properties failed{extra} in {elapsed} ({jobs} job{}; {}, depth {})",
@@ -455,6 +497,7 @@ mod tests {
                 .collect(),
             status,
             failed_prop: failed.map(|n| (module.to_string(), n.to_string())),
+            not_reached: false,
             auto_unreached: Vec::new(),
         }
     }
@@ -673,8 +716,101 @@ mod tests {
             text.contains("1 module task(s) skipped (--fail-fast)"),
             "{text}"
         );
+        // ADR-0165 (#572): Delta'nın araç hatası özelliğini denetlemedi.
         assert!(
-            text.contains("Result 1 of 4 properties failed in 2.0s (4 jobs; bmc, depth 20)"),
+            text.contains(
+                "Result 1 of 4 properties failed, 1 not checked (tool error) in 2.0s (4 jobs; bmc, depth 20)"
+            ),
+            "{text}"
+        );
+    }
+
+    /// #107: ulaşılmayan cover'ın Failures satırı "violated" demez.
+    #[test]
+    fn summary_names_an_unreached_cover_not_reached() {
+        let mut m = outcome("Occ", &["cov_0"], fail(Some(19)), Some("cov_0"));
+        m.not_reached = true;
+        let opts = SbyOptions {
+            mode: volt_sv_emit::SbyMode::Cover,
+            depth: 12,
+            ..SbyOptions::default()
+        };
+        let text = summary_block(&[m], &opts, 1, Duration::from_secs(1));
+        assert!(
+            text.contains("Occ.cov_0  E5001 cover not reached within depth 12\n"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("violated") && !text.contains("cycle"),
+            "{text}"
+        );
+        assert!(text.contains("Result 1 of 1 properties failed"), "{text}");
+    }
+
+    /// #572: bütün görevler araç hatasıyla bittiyse hiçbir özellik
+    /// denetlenmedi; "0 of N failed" yazılmaz.
+    #[test]
+    fn summary_with_only_tool_errors_says_nothing_was_checked() {
+        let outcomes = [
+            outcome("Alpha", &["inv_0", "inv_1"], TaskStatus::Missing, None),
+            outcome(
+                "Beta",
+                &["inv_0"],
+                TaskStatus::Done {
+                    outcome: SbyOutcome::Error,
+                    elapsed: Duration::from_millis(20),
+                },
+                None,
+            ),
+        ];
+        let text = summary_block(&outcomes, &SbyOptions::default(), 2, Duration::from_secs(1));
+        assert!(
+            text.contains(
+                "Result: no property was checked (tool error) in 1.0s (2 jobs; bmc, depth 20)"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("properties failed"), "{text}");
+        assert!(text.contains("Alpha  tool error"), "{text}");
+    }
+
+    /// #572: kısmi araç hatasında doğrulanan sayı, denetlenmeyenler ve
+    /// ulaşılmayan otomatik cover'lar düşülerek yazılır.
+    #[test]
+    fn summary_partial_tool_error_subtracts_unchecked_and_auto_covers() {
+        let outcomes = [
+            deep("Alpha", &["cov_0", "cov_1", "cov_2"], pass(), &["cov_1"]),
+            outcome("Beta", &["inv_0", "inv_1"], TaskStatus::Missing, None),
+        ];
+        let opts = SbyOptions {
+            mode: volt_sv_emit::SbyMode::Cover,
+            ..SbyOptions::default()
+        };
+        let text = summary_block(&outcomes, &opts, 2, Duration::from_secs(1));
+        assert!(
+            text.contains(
+                "Result 2 of 5 properties verified, 1 auto cover(s) not reached at this depth, \
+                 2 not checked (tool error) in 1.0s (2 jobs; cover, depth 20)"
+            ),
+            "{text}"
+        );
+    }
+
+    /// Atlanan görev ama ne hata ne başarısızlık: özet "verified" demez.
+    #[test]
+    fn summary_with_a_skipped_task_alone_does_not_say_verified() {
+        let outcomes = [
+            outcome("Alpha", &["inv_0"], pass(), None),
+            outcome("Beta", &["inv_0"], TaskStatus::Skipped, None),
+        ];
+        let text = summary_block(&outcomes, &SbyOptions::default(), 2, Duration::from_secs(1));
+        assert!(text.contains("1 module task(s) skipped"), "{text}");
+        assert!(
+            text.contains("Result 0 of 2 properties failed in"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("verified") && !text.contains("not checked"),
             "{text}"
         );
     }

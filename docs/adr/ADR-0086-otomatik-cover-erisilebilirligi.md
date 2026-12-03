@@ -2,6 +2,7 @@
 
 > Statü: Uygulandı
 > Önceki karar: ADR-0066 — cover kipinde otomatik cover E5001
+> İlgili: ADR-0165 (ulaşılmayan kullanıcı cover'ı E5001 kalır, "cover not reached" sözleriyle yazılır; #107)
 > Tarih: 2026-09-27
 > Etkilenen: volt-ast (`AutoOrigin::reach`, `AutoReach`), volt-syntax
 > (`auto_contract/counter.rs`, `fsm.rs`, `gen.rs`), volt-sv-emit
