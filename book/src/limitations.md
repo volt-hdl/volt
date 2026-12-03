@@ -31,7 +31,7 @@ the cut operand of `+`, `-` and `*`
 ([#266](https://github.com/volt-hdl/volt/issues/266)) are under
 [Language](#language) below.
 
-**Wrong results without a diagnostic.** These open bugs of Volt 0.1.11
+**Wrong results without a diagnostic.** These open bugs of Volt 0.1.12
 compile without an error and give a result other than the one the source
 says. "Suspected" marks a bug that was found by reading the code and has
 not been reproduced by running it yet. Each entry ends with its
@@ -54,9 +54,10 @@ workaround; the paragraphs below give more detail.
 - [#500](https://github.com/volt-hdl/volt/issues/500): an index or part-select start written as a bit or range select of a constant (`b[K[2:0]]`, `c[K[7:4] +: 2]`) is not bounds-checked, and out of range it reads 0 (measured with `volt test`), where the same index written as a literal is `E2006`; write the index as a literal or as a `const` of its own (`const I : u3 = 5`, then `b[I]`), which an index out of range turns into `E2006`.
 - [#527](https://github.com/volt-hdl/volt/issues/527) (suspected): the cell patterns of a built-in primitive's registers (`fifo_wgray_reg*` of an `AsyncFifo` instance `fifo`) and of a reset synchronizer (`rst_sync_clk_stage0_reg*`) are not checked against the module's registers, and the pattern of a register is not checked against instance names: a register named `fifo_wgray_regx`, or an instance named `slow_reg_u` next to a constrained register `slow` (`get_cells {slow_reg*}`), would get the other constraint too, without `E0017`. This was found by reading the patterns, not measured in a timing tool. Do not start a register name with such a generated name, and do not start an instance name with `<register>_reg` (`slow_u`, not `slow_reg_u`).
 
-**Errors, false warnings and failures.** These open bugs of Volt 0.1.11
+**Errors, false warnings and failures.** These open bugs of Volt 0.1.12
 do not give a wrong result: Volt stops with an error or warns where
-nothing is wrong, or a step fails. The paragraphs below describe more
+nothing is wrong, a step fails, or a command uses something other than
+what you gave it without saying so. The paragraphs below describe more
 bugs of this kind, each with its workaround.
 
 - [#124](https://github.com/volt-hdl/volt/issues/124): a variable part-select whose start always folds to a constant out of range (`s[(p | 31) +: 20]` on a 20-bit `s`) compiles, and `volt test` stops with Verilator's `SELRANGE` warning; such a select reads nothing inside the value, so remove it or write the start you mean.
@@ -86,6 +87,8 @@ bugs of this kind, each with its workaround.
 - [#542](https://github.com/volt-hdl/volt/issues/542): a shift by 128 or more in a `const` whose result is 0 (`const C : u8 = 5 >> 200`) gets `E2024` with the reason "the result exceeds the i128 range", where the same shift in an expression gets `W2013`; and a negative signed constant as a shift amount in a `const` (`1 << K` with `const K : i8 = -2`) gets `E2024` next to `E2003`, two errors for one mistake; write the result itself (`const C : u8 = 0`), and use an unsigned amount with the other operator (`const K : u8 = 2`, then `1 >> K`).
 - [#549](https://github.com/volt-hdl/volt/issues/549): when the clock output of an instance in a declared domain (`p.c0` of an `extern` PLL, `out c0 : clock @Core`) drives a child and a clock port of the same domain (`in cclk : clock @Core`) drives a register too, the help and the machine suggestion of `E3003` and `W3010` say to declare the reset as a raw input port, and applied, that gives `E4011` ("instance 'k' needs the reset port 'rst' but module 'Top' has no clock domain with that reset"); also give the child clocked by `p.c0` a raw reset port of the same kind and bind it (`rst: rst`): the child then adds the reset synchronizer on its own clock, and the module compiles.
 - [#550](https://github.com/volt-hdl/volt/issues/550): when the clock output of an instance has no domain annotation (`out c0 : clock` of an `extern` PLL, a domain of its own with a synchronous reset) and shares the automatic reset with an asynchronous domain, the help of `E3003` gives the child clocked by it a raw reset port of the same kind as `rst`, which then gets `E3003` ("raw reset 'rst' is reset(async, active_high) but the domain of 'clk' expects reset(sync, active_high)"), and a `reset(sync, active_high)` port gets `E2003` ("expected 'reset', found 'reset'"); declare the PLL output in a domain with the reset kind of the parent's reset (`out c0 : clock @Core` with `domain Core { clock = posedge, reset = async active_high }`, and `in clk : clock @Core` in the child), then follow the help.
+- [#556](https://github.com/volt-hdl/volt/issues/556): when `VOLT_VERILATOR`, `VOLT_SBY`, `VOLT_DOCKER`, `CC` or `CXX` names a file that does not exist, Volt uses the tool it finds on `PATH`, or Verilator in Docker, without saying so, and `volt doctor` gives that tool a `✓` (measured with a wrong `VOLT_VERILATOR`: `✓ test, run — via Docker`); the results come from a real tool, but not the one you chose, and another version can give another result. Check that the file the variable names exists (`Test-Path $env:VOLT_VERILATOR` prints `True`; `ls "$VOLT_VERILATOR"` on macOS and Linux), and read in `volt doctor` which tool and version Volt uses.
+- [#558](https://github.com/volt-hdl/volt/issues/558): when Volt cannot read `Volt.toml` (invalid TOML, a file saved as UTF-16, a key or value Volt does not read), `volt explain` and `volt doctor` (also `volt new`, `volt init` and the editor's language server) give their messages in English without a note, and `volt doctor` reports `✓ project — Volt.toml in <folder>` for that file (measured with a UTF-16 `Volt.toml` that says `lang = "tr"`); run `volt check` in the project folder: it stops with exit code 4 and points at the line of `Volt.toml` to correct.
 
 **A struct `let` whose flattened field name equals another name.** A
 struct `let` in a block becomes one signal per field in the generated
