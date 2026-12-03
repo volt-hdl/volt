@@ -14,6 +14,9 @@
 //!   kuralı dışı dosya, test bloğu olmayan dosya.
 //! - Argümansız `volt check`: test dosyalarını `volt test` ile aynı
 //!   keşifle bulur (bozuk `paths`'te denetimsiz geçmez).
+//! - Projeyi okuyan öteki komutlar (`run`, `verify`, `check-regmap`):
+//!   Volt.toml geçidinde, işe başlamadan durur; JSON zarfı komutun adını
+//!   ve süresini taşır.
 //!
 //! Araç gerekmez ve kurulu araç sonucu değiştirmez: komut boş `PATH` ile,
 //! `VOLT_VERILATOR` silinmiş koşar (`cli_tests.rs`'in "araç yok" testleri
@@ -40,6 +43,8 @@ const GOOD_TEST: &str = "use sub::Sub;\ntest \"sub adds one\" {\n    let d = Sub
 const BAD_TEST: &str = "use sub::Sub;\ntest \"sub adds one\" {\n    let d = Sub { };\n    d.a = 1;\n    step(1);\n    assert_eq(d.nope, 2);\n}\n";
 /// Test bloğu olmayan `*_test.volt`.
 const NO_BLOCK: &str = "use sub::Sub;\n";
+/// İki geçerli test.
+const TWO_TESTS: &str = "use sub::Sub;\ntest \"sub adds one\" {\n    let d = Sub { };\n    d.a = 1;\n    step(1);\n    assert_eq(d.y, 2);\n}\ntest \"sub adds one to two\" {\n    let d = Sub { };\n    d.a = 2;\n    step(1);\n    assert_eq(d.y, 3);\n}\n";
 
 const PACKAGE: &str = "[package]\nname = \"p\"\nsrc = \"rtl\"\ntop = \"Top\"\n";
 
@@ -579,7 +584,8 @@ fn volt_test_that_runs_no_test_fails() {
                 .lacks("test result: ok"),
             row("no_test_file_paths", &paths, test, 2)
                 .tests(Tests::None)
-                .has("error: no test ran: no *_test.volt file was found in tests (the [test] paths of Volt.toml)"),
+                .has("error: no test ran: no *_test.volt file was found in tests (the [test] paths of Volt.toml)")
+                .has("= help: write the tests in a file whose name ends in _test.volt under these paths, or correct [test] paths in Volt.toml"),
             row("misnamed", PACKAGE, test, 2)
                 .tests(Tests::Misnamed)
                 .has("error: no test ran")
@@ -601,6 +607,19 @@ fn volt_test_that_runs_no_test_fails() {
             row("filter_matches_nothing", PACKAGE, &["test", "nomatch_filter"], 2)
                 .has("error: no test matches 'nomatch_filter' (1 test in this project)")
                 .lacks("test result: ok"),
+            row("filter_matches_nothing_of_two", PACKAGE, &["test", "nomatch_filter"], 2)
+                .tests(Tests::At(TWO_TESTS))
+                .has("error: no test matches 'nomatch_filter' (2 tests in this project)"),
+            // Süzgeç verildi ama süzülecek test yok: neden "süzgeç eşleşmedi"
+            // değil, testin yokluğudur.
+            row("filter_but_no_test_file", PACKAGE, &["test", "adds"], 2)
+                .tests(Tests::None)
+                .has("error: no test ran: no *_test.volt file was found in this project")
+                .lacks("no test matches"),
+            row("filter_but_no_block", PACKAGE, &["test", "adds"], 2)
+                .tests(Tests::At(NO_BLOCK))
+                .has("error: no test ran: 1 *_test.volt file in this project, none with a test block")
+                .lacks("no test matches"),
             row("filter_matches", PACKAGE, &["test", "adds"], 3).has("running 1 tests"),
             row("explicit_file", PACKAGE, &["test", "tests/m_test.volt"], 3)
                 .has("running 1 tests"),
@@ -642,5 +661,101 @@ fn project_check_sees_the_test_files_volt_test_sees() {
                 .tests(Tests::At(BAD_TEST))
                 .has("must be a list of strings"),
         ],
+    );
+}
+
+// ═══ Projeyi okuyan öteki komutlar ═════════════════════════════════════
+
+/// `run`, `verify` ve `check-regmap` de Volt.toml'u işe başlamadan okur
+/// (ADR-0160 §2, ADR-0161): okunamayan dosya çıkış kodu 4, komutun ilk
+/// satırı (`Compiling`, `Verifying`, `Checking`) basılmadan. JSON
+/// biçiminde W0025 zarfı komutun adını ve hata sayısını taşır.
+#[test]
+fn every_project_reading_command_stops_at_the_volt_toml_gate() {
+    let broken = "this is { not toml\n";
+    let unknown_key = package_with("src", "scr = \"rtl\"");
+    let regmap = |args: &[&'static str]| -> Vec<&'static str> {
+        args.iter()
+            .copied()
+            .chain(["--against", "build/sw/Sub.json"])
+            .collect()
+    };
+    check_rows(
+        "gate",
+        vec![
+            row("run", broken, &["run", "rtl/sub.volt"], 4)
+                .has(NOT_TOML)
+                .lacks("Compiling"),
+            row("verify", broken, &["verify", "rtl/sub.volt"], 4)
+                .has(NOT_TOML)
+                .lacks("Verifying"),
+            row(
+                "check_regmap",
+                broken,
+                &regmap(&["check-regmap", "rtl/sub.volt"]),
+                4,
+            )
+            .has(NOT_TOML)
+            .lacks("Checking"),
+            row(
+                "verify_json",
+                &unknown_key,
+                &["verify", "--format", "json", "rtl/sub.volt"],
+                4,
+            )
+            .has("\"command\": \"verify\"")
+            .has("\"code\": \"W0025\"")
+            .has("\"errors\": 1")
+            .has("\"warnings\": 0"),
+            row(
+                "check_regmap_json",
+                &unknown_key,
+                &regmap(&["check-regmap", "--format", "json", "rtl/sub.volt"]),
+                4,
+            )
+            .has("\"command\": \"check-regmap\"")
+            .has("\"code\": \"W0025\"")
+            .has("\"errors\": 1")
+            .has("\"warnings\": 0"),
+        ],
+    );
+}
+
+/// JSON zarfının `duration_ms`'i komutun başından sayılır, Volt.toml'u
+/// okumak dahil. 8 MB'lık bir Volt.toml'u okumak milisaniyeler sürer
+/// (debug derlemede yaklaşık 170 ms); süre zarf yazılırken başlasaydı 0
+/// çıkardı. Alt sınır yalnız gerçek işin süresidir: yavaş makine onu
+/// büyütür, testi düşürmez.
+#[test]
+fn json_duration_counts_from_the_start_of_the_command() {
+    let mut manifest = package_with("src", "scr = \"rtl\"");
+    let comment = format!("# {}\n", "x".repeat(78));
+    manifest.push_str(&comment.repeat(100_000));
+    let r = row(
+        "duration",
+        &manifest,
+        &["check", "--format", "json", "rtl/sub.volt"],
+        4,
+    );
+    let p = project("gate", &r);
+    let out = Command::new(env!("CARGO_BIN_EXE_volt"))
+        .current_dir(&p.0)
+        .env("VOLT_TOOL_BACKEND", "local")
+        .env("PATH", "")
+        .env_remove("VOLT_VERILATOR")
+        .env("NO_COLOR", "1")
+        .env_remove("VOLT_MANIFEST_DIR")
+        .env_remove("VOLT_LANG")
+        .args(["--lang", "en"])
+        .args(&r.args)
+        .output()
+        .expect("volt çalışmalı");
+    assert_eq!(out.status.code(), Some(4));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON zarfı");
+    assert_eq!(json["diagnostics"][0]["code"], "W0025", "{json}");
+    let ms = json["duration_ms"].as_u64().expect("duration_ms");
+    assert!(
+        ms > 0,
+        "duration_ms 0: süre komutun başından sayılmıyor\n{json}"
     );
 }

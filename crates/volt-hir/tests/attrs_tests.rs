@@ -302,3 +302,46 @@ fn lint_policy_is_read_from_manifest_text() {
         ])
     );
 }
+
+/// `UnenforcedLint::discover`: dizinden yukarı bulunan Volt.toml'un
+/// politikası (editörün tek dosya yolu, `volt-lsp` analysis.rs). Ayar dosyadan
+/// okunur; dosya yoksa ya da okunamıyorsa güvenli yön `Warn`'dur
+/// (attrs.rs). Mutasyon kapısı (#553): `discover`'ın `Default::default()`
+/// döndürdüğü mutant hiçbir testte düşmüyordu.
+#[test]
+fn lint_policy_is_discovered_from_the_volt_toml_above_a_file() {
+    let root = std::env::temp_dir().join(format!("volt-attrs-discover-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let at = |name: &str, manifest: Option<&str>| -> PathBuf {
+        let dir = root.join(name);
+        // `.git` tavanı: arama bu dizinin üstüne çıkmaz (ADR-0061).
+        std::fs::create_dir_all(dir.join(".git")).expect(".git");
+        std::fs::create_dir_all(dir.join("rtl")).expect("rtl");
+        if let Some(text) = manifest {
+            std::fs::write(dir.join("Volt.toml"), text).expect("Volt.toml");
+        }
+        dir.join("rtl")
+    };
+    let allow = at("allow", Some("[lint]\nunenforced_attributes = \"allow\"\n"));
+    let warn = at("warn", Some("[lint]\nunenforced_attributes = \"warn\"\n"));
+    let broken = at("broken", Some("[lint]\nunenforced_attributes = \"allow\n"));
+    let none = at("none", None);
+    let found = [
+        UnenforcedLint::discover(Some(&allow)),
+        UnenforcedLint::discover(Some(&warn)),
+        UnenforcedLint::discover(Some(&broken)),
+        UnenforcedLint::discover(Some(&none)),
+        UnenforcedLint::discover(None),
+    ];
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(
+        found,
+        [
+            UnenforcedLint::Allow,
+            UnenforcedLint::Warn,
+            UnenforcedLint::Warn,
+            UnenforcedLint::Warn,
+            UnenforcedLint::Warn,
+        ]
+    );
+}

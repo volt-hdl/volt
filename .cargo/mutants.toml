@@ -441,6 +441,15 @@ exclude_re = [
     "volt-driver/src/verify_jobs\\.rs:\\d+:\\d+: replace translate_task_logs with \\(\\)$",
     # expect: crates/volt-driver/src/verify_jobs.rs:228:25: replace != with == in translate_task_logs
     "volt-driver/src/verify_jobs\\.rs:\\d+:\\d+: replace != with == in translate_task_logs$",
+    # A1. `pairs > 0 && count * 2 > pairs`, the leading `>` (column 11):
+    # `>=` and `>` differ at pairs == 0 and nowhere else, a file of fewer
+    # than two bytes. It has no pair, so count is 0 and `0 * 2 > 0` is
+    # false in both forms.
+    # The second `>` (column 76) is not excluded: manifest_text_tests::
+    # utf16_is_told_apart_from_other_bytes_at_half_of_the_pairs kills it
+    # (#553, gate run 47074760079).
+    # expect: crates/volt-hir/src/manifest.rs:266:11: replace > with >= in looks_like_utf16
+    "volt-hir/src/manifest\\.rs:\\d+:11: replace > with >= in looks_like_utf16$",
 ]
 
 # Every test of the workspace runs for every mutant: emitter faults are
