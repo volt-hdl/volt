@@ -5,6 +5,114 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+- **Davranış değişikliği.** Hiç test koşmayan `volt test` artık başarı
+  demez, çıkış kodu 2 ile durur (#538; sessiz yanlış düzeltmesi,
+  ADR-0100; ADR-0160). 0.1.11'de test dosyası bulunamadığında, bulunan
+  dosyalarda `test` bloğu olmadığında ya da ad süzgeci hiçbir teste
+  uymadığında `running 0 tests` ve `test result: ok. 0 passed; 0 failed`
+  basıp 0 ile çıkıyordu; CI'da düşen bir test, hiç koşmadığı için geçmiş
+  görünüyordu. Şimdi `running 0 tests` satırından sonra nedeni söyleyen
+  bir hata gelir: `error: no test ran: no *_test.volt file was found in
+  this project` (projesiz: `in this folder`; `[test] paths` varsa
+  `in tests (the [test] paths of Volt.toml)`), `error: no test ran: 1
+  *_test.volt file in this project, none with a test block`, verilen
+  dosyada `error: no test ran: tests/m_test.volt has no test block`, ad
+  süzgecinde `error: no test matches 'uart' (3 tests in this project)`;
+  her birinin `= reason:` ve `= help:` satırı vardır. `volt test --watch`
+  durmaz, özet satırı `no test ran` der. Etkilenen: testi olmayan bir
+  projede ya da yanlış bir süzgeçle `volt test` koşan CI işleri. Ne
+  yapmalı: testleri adı `_test.volt` ile biten dosyalara yazın; testi
+  olmayan bir projede `volt test` adımını kaldırın.
+- **Davranış değişikliği.** Volt'un okuyamadığı bir `Volt.toml`,
+  projeyi okuyan her komutu (`volt check`, `build`, `run`, `verify`,
+  `test`, `check-regmap`; dosya verilen çağrı dahil) çıkış kodu 4 ile
+  durdurur (#222, #538; sessiz yanlış düzeltmesi, ADR-0100; ADR-0160,
+  ADR-0161). 0.1.11'de dosya satır satır taranıyordu ve okuyamadığı her
+  şeyi sessizce atlıyordu: geçersiz TOML'da (`this is { not toml`)
+  `volt build design.volt` varsayılanlarla derleyip 0 ile çıkıyordu;
+  yanlış tipte bir değer (`paths = 5`, `name = 5`, `top = 5`), boş liste
+  (`top = []`, `paths = []`) ve tanınmayan bir değer
+  (`unenforced_attributes = "alow"`, `lang = "de"`) varsayılana
+  düşüyordu; UTF-16 kaydedilmiş dosya (Windows PowerShell 5.1'in `>` ve
+  `Out-File` varsayılanı) proje kipinde `no Volt.toml was found`
+  diyordu. Şimdi her biri `Volt.toml`'un satırını gösteren bir hatadır:
+  `error: Volt.toml is not valid TOML: ...`, `error: 'paths' in [test]
+  of Volt.toml must be a list of strings, not an integer`, `error:
+  'lang' in [ui] of Volt.toml is "de"; Volt reads "en" or "tr"`,
+  `error: Volt.toml is not UTF-8 text (it is saved as UTF-16)`; konum
+  `┌─ Volt.toml:<satır>:<sütun>` satırıyla, kod parçasıyla ve
+  `= reason:`, `= help:` satırlarıyla.
+  Yalnız dil için okuyan komutlar (`volt explain`, `doctor`, `new`,
+  `init`, `lsp`) okunamayan dosyada İngilizceye düşer, hata vermez.
+  Etkilenen: `Volt.toml`'u geçerli TOML olmayan ya da bilinen bir
+  anahtarı yanlış tipte yazan projeler. Ne yapmalı: iletinin gösterdiği
+  satırı düzeltin; dosyayı UTF-8 kaydedin.
+- **Davranış değişikliği.** W0025 (Volt.toml'da Volt'un okumadığı
+  anahtar ya da bölüm) artık hata şiddetindedir ve komutu çıkış kodu 4
+  ile durdurur (ADR-0161; bakımcı kararı 2026-12-03). 0.1.11'de uyarıydı
+  (`warning[W0025]`), komut anahtarı yok sayıp sürüyordu: yanlış yazılmış
+  `scr = "rtl"` ayarı varsayılanda bırakıyor, proje kastedilmeyen bir
+  dizinden derleniyordu. Şimdi `error[W0025]: unknown key 'scr' in
+  [package] of Volt.toml`; kod, konum ve `did you mean 'src'?` önerisi
+  (JSON `suggestions`, editörde hızlı düzeltme) aynıdır, `= reason:`
+  satırı o bölümde Volt'un okuduğu anahtarları sayar. JSON'da tanının
+  `severity` değeri `error`, zarfın `success` değeri `false`'tur.
+  `[dependencies]`, bölüm dışı anahtar ve `[package.x]` gibi alt tablo
+  da aynı koddur. Etkilenen: `Volt.toml`'unda Volt'un okumadığı bir
+  anahtar ya da bölüm olan projeler. Ne yapmalı: anahtarı düzeltin ya da
+  silin; `volt explain W0025` okunan anahtarları sayar.
+- **Davranış değişikliği.** `Volt.toml` gerçek bir TOML ayrıştırıcısıyla
+  okunur; geçerli TOML'un 0.1.11'in yanlış okuduğu yazımları şimdi
+  yazıldıkları gibi okunur (#222, #538; ADR-0161). Tek tırnaklı dize
+  (`paths = ['tests']`, `src = 'rtl'`, `lang = 'tr'`), çok satırlı dizi,
+  boşluklu bölüm başlığı (`[ test ]`), noktalı anahtar
+  (`package.src = "rtl"`), satır içi tablo (`package = { src = "rtl" }`)
+  ve dizede `#` 0.1.11'de boş liste, tırnağı içinde bir yol ya da
+  varsayılan veriyordu: `volt test` hiç test koşmadan geçiyor, argümansız
+  `volt check` test dosyalarını denetlemiyor, proje kipi kaynak
+  bulamıyordu. Çok satırlı `top = [ "Sub", ]` 0.1.11'de yok sayılıyor ve
+  üst modül çıkarılıyordu (örnekte `Top.sv` ve `Sub.sv`); şimdi yazılan
+  `Sub` üst modüldür (yalnız `Sub.sv`). UTF-8 BOM'lu dosya 0.1.11'de
+  `[package]` başlığını tanımıyordu (W0025 ve proje kipinde çıkış 2);
+  şimdi kabul edilir. Etkilenen: bu yazımları kullanan projeler. Ne
+  yapmalı: bir şey yapmaya gerek yok; çok satırlı `top` listesi yazan
+  bir proje, `volt build`'in yazdığı dosyaları denetlemeli.
+- **Davranış değişikliği.** `[test] paths`'in her girdisi var olmalı;
+  dosyaysa adı `_test.volt` ile bitmeli (#538; ADR-0160, ADR-0161).
+  0.1.11'de var olmayan bir dizin (`paths = ["tset"]`) ve test dosyası
+  olmayan bir dosya sessizce atlanıyordu: `volt test` o yoldaki testleri
+  koşmadan geçiyordu. Şimdi `volt test` ve argümansız `volt check` çıkış
+  kodu 4 ile durur: `error: 'tset' in [test] paths of Volt.toml does not
+  exist`, `error: 'rtl/sub.volt' in [test] paths of Volt.toml is a file
+  whose name does not end in _test.volt`; konum girdiyi `Volt.toml`'da
+  gösterir. Etkilenen: `[test] paths`'te yazım hatası ya da silinmiş bir
+  dizin olan projeler. Ne yapmalı: yolu düzeltin (`Volt.toml`'un
+  klasörüne göredir) ya da listeden silin.
+
+### Tests
+
+- `crates/volt-driver/tests/fail_closed_tests.rs`: `Volt.toml`'un her
+  alanını (doğru, tek tırnak, çok satırlı dizi, yanlış tip, bilinmeyen
+  anahtar, bozuk dosya), bütün dosya biçimlerini ve `volt test`'in hiç
+  test koşmadığı her yolu sınayan davranış matrisi (ADR-0160 §8).
+  `crates/volt-driver/tests/empty_success_tests.rs`: sürücüde "boş küme
+  başarı" kalıbının yardımcı taraması. `tests/real_bugs/` `//~ EXIT n`
+  biçimini alır (ADR-0161); #222 ve #538'in yeniden üretimleri eklendi.
+
+### Geliştirici notu — `Volt.toml`'un tek okuyucusu ve `toml` bağımlılığı (#222, #538, ADR-0161, 2026-12-03)
+
+- `Volt.toml` yalnız `volt-hir`'deki okuyucudan (`manifest.rs`) okunur;
+  dört satır tarayıcı (`Manifest::parse`'ın eski hâli,
+  `UnenforcedLint::from_manifest`, sürücüdeki `manifest_lang`,
+  `manifest_lint::check_manifest`) kaldırıldı. Yeni çalışma alanı
+  bağımlılığı: `toml` (yalnız ayrıştırıcı özelliği; MIT OR Apache-2.0).
+  `unit_load::load_unit` artık `LoadError` döndürür (`Io`: çıkış 3,
+  `Manifest`: çıkış 4).
+
 ## [0.1.11] - 2026-12-02
 
 ### Behavior changes

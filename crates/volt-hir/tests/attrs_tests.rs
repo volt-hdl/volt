@@ -5,9 +5,12 @@
 //! (aynı düğüm ve öğe kapsamı), yorumlanan niteliklerin sessizliği,
 //! hatalı `@allow` argümanı (E0009) ve Volt.toml `[lint]` politikası.
 
+use std::path::PathBuf;
 use volt_diagnostics::{Diagnostic, NoteKind};
+
 use volt_hir::analyze;
 use volt_hir::attrs::{check_attributes, UnenforcedLint, UNENFORCED_ATTRIBUTES};
+use volt_hir::unit_load::Manifest;
 use volt_syntax::{parse, FileId};
 
 fn parse_clean(src: &str) -> volt_ast::SourceFile {
@@ -254,25 +257,48 @@ fn e0009_points_at_the_offending_extra_argument() {
     assert_eq!(span.start, extra_at, "{e:?}");
 }
 
+/// `[lint] unenforced_attributes`, Volt.toml'un tek okuyucusuyla
+/// (ADR-0161; eskiden `UnenforcedLint::from_manifest` satır tarayıcısı).
+fn lint_of(text: &str) -> Result<UnenforcedLint, Vec<String>> {
+    Manifest::parse(PathBuf::from("/p"), text)
+        .map(|m| m.lint_unenforced)
+        .map_err(|e| {
+            e.diagnostics()
+                .map(|d| d.code.as_str().to_string())
+                .chain(e.plain_errors().map(|p| p.message.clone()))
+                .collect()
+        })
+}
+
 #[test]
 fn lint_policy_is_read_from_manifest_text() {
     assert_eq!(
-        UnenforcedLint::from_manifest(
+        lint_of(
             "[package]\nname = \"p\"\n\n[lint]\nunenforced_attributes = \"allow\"  # ADR-0048\n"
         ),
-        UnenforcedLint::Allow
+        Ok(UnenforcedLint::Allow)
     );
     assert_eq!(
-        UnenforcedLint::from_manifest("[lint]\nunenforced_attributes = \"warn\"\n"),
-        UnenforcedLint::Warn
-    );
-    // Bölüm dışındaki anahtar sayılmaz; tanınmayan değer warn'a düşer.
-    assert_eq!(
-        UnenforcedLint::from_manifest("[package]\nunenforced_attributes = \"allow\"\n"),
-        UnenforcedLint::Warn
+        lint_of("[lint]\nunenforced_attributes = \"warn\"\n"),
+        Ok(UnenforcedLint::Warn)
     );
     assert_eq!(
-        UnenforcedLint::from_manifest("[lint]\nunenforced_attributes = \"alow\"\n"),
-        UnenforcedLint::Warn
+        lint_of("[package]\nname = \"p\"\n"),
+        Ok(UnenforcedLint::Warn)
+    );
+    // Bölüm dışındaki anahtar sayılmaz ve artık sessizce geçmez: [package]
+    // içinde Volt'un okumadığı anahtar W0025 hatasıdır. Tanınmayan değer
+    // eskiden warn'a düşerdi; artık Volt.toml hatasıdır (ADR-0160 §2,
+    // ADR-0161). İkisi de komutu çıkış kodu 4 ile durdurur.
+    assert_eq!(
+        lint_of("[package]\nunenforced_attributes = \"allow\"\n"),
+        Err(vec!["W0025".to_string()])
+    );
+    assert_eq!(
+        lint_of("[lint]\nunenforced_attributes = \"alow\"\n"),
+        Err(vec![
+            "'unenforced_attributes' in [lint] of Volt.toml is \"alow\"; Volt reads \"allow\" or \"warn\""
+                .to_string()
+        ])
     );
 }

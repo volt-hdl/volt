@@ -112,6 +112,54 @@ pub fn render_human(diag: &Diagnostic, map: &SourceMap) -> String {
     String::from_utf8(bytes).expect("tanı çıktısı UTF-8 olmalı")
 }
 
+/// Kodsuz hata (ADR-0161): tanı kodu almayan, komutu durduran hata —
+/// okunamayan Volt.toml, var olmayan test yolu, hiç test koşmayan `volt
+/// test` (ADR-0160). Kodlu tanıyla aynı düzende basılır (ne oldu, neden,
+/// ne yapabilirsin; ADR-0125): `error:` satırı, varsa konum ve kod
+/// parçası, `= reason:`, `= help:`. Kod olmadığı için `= for more:` satırı
+/// yoktur.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlainError {
+    pub message: String,
+    /// Konum ve etiketi; yoksa yalnız metin satırları basılır.
+    pub at: Option<crate::diagnostic::LabeledSpan>,
+    pub reason: Option<String>,
+    pub help: String,
+}
+
+/// [`PlainError`]'ı `render_human` ile aynı biçimde (renk kipi dahil)
+/// metne çevirir.
+pub fn render_plain(err: &PlainError, map: &SourceMap) -> String {
+    let keys = crate::messages::keys(crate::messages::lang());
+    let mut notes = Vec::new();
+    if let Some(reason) = &err.reason {
+        notes.push(format!("{} {reason}", keys.reason));
+    }
+    notes.push(format!("{} {}", keys.help, err.help));
+    let labels = err
+        .at
+        .iter()
+        .map(|ls| {
+            cs::Label::new(
+                cs::LabelStyle::Primary,
+                ls.span.file,
+                ls.span.start as usize..ls.span.end as usize,
+            )
+            .with_message(ls.label.clone())
+        })
+        .collect();
+    let cs_diag = cs::Diagnostic::error()
+        .with_message(&err.message)
+        .with_labels(labels)
+        .with_notes(notes);
+    let bytes = if COLOR.load(Ordering::Relaxed) {
+        emit_to(Ansi::new(Vec::new()), map, &cs_diag).into_inner()
+    } else {
+        emit_to(NoColor::new(Vec::new()), map, &cs_diag).into_inner()
+    };
+    String::from_utf8(bytes).expect("tanı çıktısı UTF-8 olmalı")
+}
+
 fn emit_to<W: WriteColor>(mut writer: W, map: &SourceMap, diag: &cs::Diagnostic<FileId>) -> W {
     let config = term::Config::default();
     term::emit(&mut writer, &config, &MapFiles(map), diag).expect("tanı çıktısı üretilemedi");

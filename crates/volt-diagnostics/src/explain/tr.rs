@@ -1134,9 +1134,9 @@ module VgaTiming { /* ... */ }
         ),
         W0025 => Explanation::new(
             "Volt.toml'da bilinmeyen anahtar ya da bölüm",
-            "Volt.toml'da Volt'un okumadığı bir anahtar ya da bölüm var. Yok sayılır.",
-            "Volt, Volt.toml'dan şu anahtarları okur: [package] içinde 'name', 'src' ve 'top'; [test] içinde 'paths'; [lint] içinde 'unenforced_attributes'; [ui] içinde 'lang'. Gerisi yok sayılır; yanlış yazılmış bir anahtar ('src' yerine 'scr') varsayılanı sessizce bırakır ve proje kastetmediğiniz bir dizinden derlenir. Uyarı anahtarı adlandırır; bilinen bir anahtar bir iki harf uzaktaysa onu önerir.\n\nPaket yönetimi henüz yok: [dependencies] bölümü de bildirilir, çünkü içindeki hiçbir bağımlılık indirilmez ya da kullanılmaz. Bir projenin dosyaları arasında kodu 'use' ile paylaşın (bkz. volt explain E1011).",
-            "[package]\nname = \"blinky\"\nscr  = \"rtl\"        # ⚠ W0025: bilinmeyen anahtar 'scr'; 'src' mi demek istediniz?\n\n[dependencies]       # ⚠ W0025: paket yönetimi henüz yok\nuart = \"1.0\"",
+            "Volt.toml'da Volt'un okumadığı bir anahtar ya da bölüm var. Komut çıkış kodu 4 ile durur.",
+            "Volt, Volt.toml'dan şu anahtarları okur: [package] içinde 'name', 'src' ve 'top'; [test] içinde 'paths'; [lint] içinde 'unenforced_attributes'; [ui] içinde 'lang'. Gerisi düşerdi; yanlış yazılmış bir anahtar ('src' yerine 'scr') varsayılanı söylemeden bırakır ve proje kastetmediğiniz bir dizinden derlenirdi. Kod W ile başlar ama tanı bir hatadır: Volt'un okuyamadığı her Volt.toml'da olduğu gibi komut hiçbir şey derlemeden durur (çıkış kodu 4). Tanı anahtarı adlandırır, o bölümde Volt'un okuduğu anahtarları sayar; bilinen bir anahtar bir iki harf uzaktaysa onu önerir.\n\nPaket yönetimi henüz yok: [dependencies] bölümü de bildirilir, çünkü içindeki hiçbir bağımlılık indirilmez ya da kullanılmaz. Bir projenin dosyaları arasında kodu 'use' ile paylaşın (bkz. volt explain E1011).",
+            "[package]\nname = \"blinky\"\nscr  = \"rtl\"        # ✗ W0025: bilinmeyen anahtar 'scr'; 'src' mi demek istediniz?\n\n[dependencies]       # ✗ W0025: paket yönetimi henüz yok\nuart = \"1.0\"",
             "[package]\nname = \"blinky\"\nsrc  = \"rtl\"        # ✓",
         ),
         W0022 => Explanation::new(

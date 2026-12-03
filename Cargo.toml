@@ -40,6 +40,10 @@ ctrlc = "3.4"
 # #95: Windows konsolunda ANSI renk (ENABLE_VIRTUAL_TERMINAL_PROCESSING);
 # clap'in zaten çektiği crate, güvenli API (unsafe kendi içinde)
 anstyle-query = "1.1"
+# ADR-0161: Volt.toml'un tek okuyucusu gerçek bir TOML ayrıştırıcısıdır
+# (#222, #538: elle yazılmış satır tarayıcılar geçerli TOML'u yanlış
+# okuyordu). Yalnız ayrıştırıcı (`parse`, `DeTable`), serde ve yazıcı yok.
+toml = { version = "1.1", default-features = false, features = ["parse", "std"] }
 
 # Development and test builds (the test profile inherits dev): line tables
 # only for the workspace's crates, so a panic's backtrace still names

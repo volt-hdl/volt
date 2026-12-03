@@ -45,7 +45,6 @@ workaround; the paragraphs below give more detail.
 - [#214](https://github.com/volt-hdl/volt/issues/214): a `const` that does not fit its type is accepted, and compile time and the hardware see different values (`const B : u8 = A + 1` with `A = 255`: 256 at compile time, 0 in the hardware); make sure every constant computed from other constants fits its declared type.
 - [#217](https://github.com/volt-hdl/volt/issues/217): `E5010` is missed when values of different delays meet in a `comb` block; write the choice as a `let` (`let w = if x[0] { a } else { b }`), which gets `E5010`.
 - [#220](https://github.com/volt-hdl/volt/issues/220): an `@mmio` module accepts an unaligned base address and a repeated argument, and a `*/` in a `///` comment ends the C comment of the generated header; use a base address that is a multiple of 4, each argument once, and no `*/` in the comments of an `@mmio` module.
-- [#222](https://github.com/volt-hdl/volt/issues/222): a malformed `Volt.toml` is ignored, and `volt build` exits with 0; if a setting seems to have no effect, check the syntax of the file.
 - [#229](https://github.com/volt-hdl/volt/issues/229): a port bound twice in one instance takes the last binding, and `@false_path` or `@multicycle` on a struct port constrains nothing; bind each port once, and declare such inputs as plain ports.
 - [#231](https://github.com/volt-hdl/volt/issues/231): `@false_path` and `@multicycle` are written to the SDC file without a check, and the timing tool then leaves the path untimed; `volt explain E6003` and `E6004` say that Volt proves them ([#345](https://github.com/volt-hdl/volt/issues/345)). Treat both attributes as your own claim and check every path you mark.
 - [#311](https://github.com/volt-hdl/volt/issues/311): in `volt test` with Verilator 5.054, a signed `>>` of a sum wider than 64 bits, whose width is one more than a multiple of 32, by a port that an instance ties to a constant gives `...0001` instead of all ones for a negative value; this is a Verilator bug ([verilator#9256](https://github.com/verilator/verilator/issues/9256)), and synthesis and `volt verify` give all ones. Make the amount a `const` or a generic parameter of the module that shifts; the details are under [Simulation and tests](#simulation-and-tests).
@@ -55,7 +54,6 @@ workaround; the paragraphs below give more detail.
 - [#490](https://github.com/volt-hdl/volt/issues/490): an unsigned constant expression whose value goes below zero (`K - 4` with `const K : u8 = 3`) is written as the 32-bit -1 in a shift amount, which SystemVerilog reads as 2^32 - 1, while the type checker reads 511; on a value wider than 511 bits the shift then gives another result (measured with `volt test`); give the amount its width, `x >> ((K - 4) as u9)`.
 - [#500](https://github.com/volt-hdl/volt/issues/500): an index or part-select start written as a bit or range select of a constant (`b[K[2:0]]`, `c[K[7:4] +: 2]`) is not bounds-checked, and out of range it reads 0 (measured with `volt test`), where the same index written as a literal is `E2006`; write the index as a literal or as a `const` of its own (`const I : u3 = 5`, then `b[I]`), which an index out of range turns into `E2006`.
 - [#527](https://github.com/volt-hdl/volt/issues/527) (suspected): the cell patterns of a built-in primitive's registers (`fifo_wgray_reg*` of an `AsyncFifo` instance `fifo`) and of a reset synchronizer (`rst_sync_clk_stage0_reg*`) are not checked against the module's registers, and the pattern of a register is not checked against instance names: a register named `fifo_wgray_regx`, or an instance named `slow_reg_u` next to a constrained register `slow` (`get_cells {slow_reg*}`), would get the other constraint too, without `E0017`. This was found by reading the patterns, not measured in a timing tool. Do not start a register name with such a generated name, and do not start an instance name with `<register>_reg` (`slow_u`, not `slow_reg_u`).
-- [#538](https://github.com/volt-hdl/volt/issues/538): `volt test` runs no test, prints `ok` and exits with 0 when `[test] paths` in `Volt.toml` is written with single quotes (`paths = ['tests']`) or names a directory that does not exist, or when the test files are not named `*_test.volt`, so a test that fails is reported as passing (measured with `volt test`); write the paths with double quotes (`paths = ["tests"]`), name the test files `*_test.volt`, and check that the `running N tests` line of `volt test` shows an N greater than 0.
 
 **Errors, false warnings and failures.** These open bugs of Volt 0.1.11
 do not give a wrong result: Volt stops with an error or warns where
@@ -317,11 +315,6 @@ inputs are all public. Tracked in
 this mark when they save as "UTF-8 with BOM"; save the file as UTF-8
 without it. Tracked in
 [issue #229](https://github.com/volt-hdl/volt/issues/229).
-
-**A malformed `Volt.toml` is ignored.** When `Volt.toml` is not valid
-TOML, `volt build` compiles and exits with 0, without a diagnostic. If a
-setting seems to have no effect, check the syntax of the file. Tracked
-in [issue #222](https://github.com/volt-hdl/volt/issues/222).
 
 **A `$finish` in an `extern` body does not end a test.** When the
 SystemVerilog body of an `extern` module (`@source`) calls `$finish` to

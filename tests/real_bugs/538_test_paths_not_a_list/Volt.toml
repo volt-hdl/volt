@@ -1,0 +1,6 @@
+[package]
+name = "p"
+src = "."
+
+[test]
+paths = 5

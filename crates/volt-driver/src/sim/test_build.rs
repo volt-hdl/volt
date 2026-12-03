@@ -141,6 +141,12 @@ fn tests_of(ast: &SourceFile) -> Vec<&TestDecl> {
         .collect()
 }
 
+/// Birimlerdeki bütün test blokları (süzgeçsiz): "hiç test koşmadı"
+/// iletisinde süzgecin neyi elediğini söyler.
+pub(super) fn test_count(units: &[TestUnit]) -> usize {
+    units.iter().map(|u| tests_of(&u.compiled.ast).len()).sum()
+}
+
 /// Testleri toplar, ada göre süzer, (birim, modül) başına gruplar.
 /// Dönen sayı, koşacak test sayısıdır.
 pub(super) fn collect_groups(

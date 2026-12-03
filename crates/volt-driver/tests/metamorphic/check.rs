@@ -89,6 +89,33 @@ impl Work {
             .unwrap_or_default()
     }
 
+    /// `volt check --format json`: the codes of its diagnostics (none when
+    /// it printed no JSON, as for a Volt.toml it cannot read) and its exit
+    /// code (`//~ EXIT` of the real-bug corpus).
+    pub fn check_exit(&self) -> (Vec<String>, Option<i32>) {
+        let out = self
+            .volt()
+            .args(["--lang", "en", "check", "--format", "json"])
+            .arg(self.entry_name())
+            .output()
+            .expect("run volt check");
+        let codes = serde_json::Deserializer::from_slice(&out.stdout)
+            .into_iter::<serde_json::Value>()
+            .map_while(Result::ok)
+            .flat_map(|json| {
+                json["diagnostics"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|d| d["code"].as_str().map(str::to_string))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
+            })
+            .collect();
+        (codes, out.status.code())
+    }
+
     /// `volt build` into `<dir>/../<tag>-build`; the generated SV files
     /// (`build/rtl/*.sv`), or the error text.
     pub fn build(&self, target: &Path) -> Result<Vec<PathBuf>, String> {

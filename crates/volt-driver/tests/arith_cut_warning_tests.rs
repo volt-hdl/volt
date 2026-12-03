@@ -55,6 +55,36 @@ fn run_json(cmd: &str, file: &Path, target: Option<&Path>) -> (Option<i32>, Valu
     (out.status.code(), env)
 }
 
+/// `//~ EXIT n` ile başlayan gerçek hata girdisi (ADR-0161): okunamayan
+/// bir Volt.toml'un yeniden üretimi. `volt check` tanıya ulaşmadan bu
+/// kodla durur, JSON zarfı basmaz; tarama onu atlamaz, çıkış kodunu
+/// denetler. Dönüş: girdi bu biçimdeyse `true`.
+fn stops_with_declared_exit(f: &Path, text: &str) -> bool {
+    let Some(code) = text
+        .lines()
+        .next()
+        .and_then(|l| l.strip_prefix("//~ EXIT "))
+    else {
+        return false;
+    };
+    let want: i32 = code.trim().parse().expect("//~ EXIT <sayı>");
+    let out = Command::new(env!("CARGO_BIN_EXE_volt"))
+        .env("VOLT_LANG", "en")
+        .env("NO_COLOR", "1")
+        .args(["check", "--format", "json"])
+        .arg(f)
+        .output()
+        .expect("volt çalışmalı");
+    assert_eq!(
+        out.status.code(),
+        Some(want),
+        "{}: //~ EXIT {want}\n{}",
+        f.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    true
+}
+
 /// Bir uyarı: satır, sütun, ileti, yardım.
 #[derive(Debug, Clone)]
 struct Warn {
@@ -408,6 +438,9 @@ fn no_volt_file_in_the_repository_gets_w2016() {
         let text = std::fs::read_to_string(f).unwrap_or_default();
         if text.starts_with("//~ W2016") {
             expected += 1;
+            continue;
+        }
+        if stops_with_declared_exit(f, &text) {
             continue;
         }
         let (_, env) = run_json("check", f, None);

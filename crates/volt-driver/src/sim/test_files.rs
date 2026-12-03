@@ -6,10 +6,22 @@ use std::process::ExitCode;
 
 use volt_diagnostics::lstr;
 
-/// Filtre bir .volt dosyası mı, ad süzgeci mi? (dosyalar, ad süzgeci)
+use super::discover::Scope;
+
+/// Test dosyaları nereden geldi: "hiç test koşmadı" iletisi onu söyler.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Origin {
+    /// `volt test x_test.volt`: verilen dosya.
+    Given(PathBuf),
+    /// Keşif (ADR-0089) ve taradığı yer.
+    Found(Scope),
+}
+
+/// Filtre bir .volt dosyası mı, ad süzgeci mi? (dosyalar, ad süzgeci,
+/// dosyaların kaynağı)
 pub(super) fn resolve_files(
     filter: Option<&str>,
-) -> Result<(Vec<PathBuf>, Option<&str>), ExitCode> {
+) -> Result<(Vec<PathBuf>, Option<&str>, Origin), ExitCode> {
     match filter {
         Some(f) if f.ends_with(".volt") => {
             let p = PathBuf::from(f);
@@ -23,9 +35,12 @@ pub(super) fn resolve_files(
                 );
                 return Err(ExitCode::from(3));
             }
-            Ok((vec![p], None))
+            Ok((vec![p.clone()], None, Origin::Given(p)))
         }
-        other => Ok((super::discover::discover_test_files(), other)),
+        other => {
+            let found = super::discover::discover_test_files()?;
+            Ok((found.files, other, Origin::Found(found.scope)))
+        }
     }
 }
 
@@ -67,7 +82,7 @@ mod tests {
 
     #[test]
     fn resolve_files_treats_other_text_as_name_filter() {
-        let (_, name_filter) = resolve_files(Some("uart")).expect("süzgeç");
+        let (_, name_filter, _) = resolve_files(Some("uart")).expect("süzgeç");
         assert_eq!(name_filter, Some("uart"));
     }
 }

@@ -16,7 +16,11 @@ ADR-0117).
   specification, never copied from the compiler:
   - `//~ E2001`, one line per code: the set of error and warning codes
     `volt check` must report, exactly (no other code);
-  - `//~ PASS`: no error and no warning.
+  - `//~ PASS`: no error and no warning;
+  - `//~ EXIT 4` (one line, alone): `volt check` stops with this exit
+    code before it reports any diagnostic code, as for a `Volt.toml` it
+    cannot read (cli-contract §2, ADR-0161). The directory then carries
+    the `Volt.toml` next to `main.volt`.
 - Then a comment: `// #<issue>: <what went wrong>`, the spec rule or ADR
   that gives the right answer, and the pull request that fixed it.
 - A design whose bug was a wrong value carries `test` blocks (ADR-0033)

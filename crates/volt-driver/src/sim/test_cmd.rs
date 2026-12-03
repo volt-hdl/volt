@@ -8,10 +8,11 @@ use volt_diagnostics::lstr;
 use volt_sv_emit::{sim as tbgen, uses_sim_contracts, SimPort, SvaMode};
 
 use super::contracts::{covers_in, merge_covers, ContractIndex, CoverCount};
+use super::discover::Scope;
 use super::report::{print_summary, print_test_lines, Totals};
 use super::tb_output::{reconcile, GroupRun, TestOutcome};
-use super::test_build::{collect_groups, compile_unit, TestGroup, TestUnit};
-use super::test_files::resolve_files;
+use super::test_build::{collect_groups, compile_unit, test_count, TestGroup, TestUnit};
+use super::test_files::{resolve_files, Origin};
 use super::test_waves::{self, failed_tests, GroupWaves, WaveMode};
 use super::verilator::{require_verilator, run_simulation, verilate, VerilateJob};
 use super::{create_sim_dir, modules_of, write_file};
@@ -38,7 +39,7 @@ pub(crate) fn test(filter: Option<&str>, opts: TestOptions<'_>) -> ExitCode {
 }
 
 fn test_inner(filter: Option<&str>, opts: TestOptions<'_>) -> Result<ExitCode, ExitCode> {
-    let (files, name_filter) = resolve_files(filter)?;
+    let (files, name_filter, origin) = resolve_files(filter)?;
 
     // ── Derle (test dosyası + kardeşi) ve testleri doğrula ──
     let sva_mode = if opts.contracts {
@@ -55,8 +56,14 @@ fn test_inner(filter: Option<&str>, opts: TestOptions<'_>) -> Result<ExitCode, E
     let (groups, total) = collect_groups(&units, name_filter)?;
     println!("running {total} tests");
     if total == 0 {
-        println!("\ntest result: ok. 0 passed; 0 failed");
-        return Ok(ExitCode::SUCCESS);
+        // Hiç test koşmayan `volt test` geçmez (ADR-0160 §4): çıkış 2.
+        crate::manifest_gate::print_plain(&no_test_ran(
+            &origin,
+            files.len(),
+            test_count(&units),
+            name_filter,
+        ));
+        return Err(ExitCode::from(2));
     }
 
     let verilator = require_verilator("volt test")?;
@@ -71,6 +78,121 @@ fn test_inner(filter: Option<&str>, opts: TestOptions<'_>) -> Result<ExitCode, E
         merge_covers(&mut covers, group_covers);
     }
     Ok(print_summary(&totals, &covers))
+}
+
+/// Taranan yer, iletide: "this project", "tests, rtl (the [test] paths
+/// of Volt.toml)".
+fn scope_text(scope: &Scope) -> String {
+    match scope {
+        Scope::Folder => lstr!(en: "this folder"; tr: "bu klasörde"),
+        Scope::Project => lstr!(en: "this project"; tr: "bu projede"),
+        Scope::Paths(p) => lstr!(
+            en: "{} (the [test] paths of Volt.toml)", p.join(", ");
+            tr: "{} içinde (Volt.toml'un [test] paths listesi)", p.join(", ")
+        ),
+    }
+}
+
+/// Hiç test koşmadığında neden: dosya yok, dosyalarda test bloğu yok ya
+/// da ad süzgeci hiçbir testle eşleşmedi. `files`: bulunan test dosyası,
+/// `tests`: onlardaki bütün test blokları (süzgeçsiz).
+fn no_test_ran(
+    origin: &Origin,
+    files: usize,
+    tests: usize,
+    filter: Option<&str>,
+) -> volt_diagnostics::PlainError {
+    let reason = Some(lstr!(
+        en: "a test run that runs no test checks nothing, so it does not pass";
+        tr: "hiç test koşmayan bir test koşusu hiçbir şeyi denetlemez, bu yüzden geçmez"
+    ));
+    let add_block = lstr!(
+        en: "add a test block, test \"name\" {{ ... }}, to a *_test.volt file";
+        tr: "bir *_test.volt dosyasına test bloğu ekleyin: test \"ad\" {{ ... }}"
+    );
+    if let (Some(f), true) = (filter, tests > 0) {
+        let place = match origin {
+            Origin::Given(p) => p.display().to_string(),
+            Origin::Found(Scope::Paths(p)) => lstr!(
+                en: "{}, the [test] paths of Volt.toml", p.join(", ");
+                tr: "{} içinde, Volt.toml'un [test] paths listesi", p.join(", ")
+            ),
+            Origin::Found(scope) => scope_text(scope),
+        };
+        let count = if tests == 1 {
+            lstr!(en: "1 test in {place}"; tr: "{place} 1 test")
+        } else {
+            lstr!(en: "{tests} tests in {place}"; tr: "{place} {tests} test")
+        };
+        return volt_diagnostics::PlainError {
+            message: lstr!(
+                en: "no test matches '{f}' ({count})";
+                tr: "'{f}' hiçbir testle eşleşmiyor ({count})"
+            ),
+            at: None,
+            reason: Some(lstr!(
+                en: "the filter runs the tests whose name contains it, and no test name contains '{f}'";
+                tr: "süzgeç adında onu içeren testleri koşar; hiçbir testin adında '{f}' yok"
+            )),
+            help: lstr!(
+                en: "check the spelling of the filter; volt test without a filter runs every test and prints its name";
+                tr: "süzgecin yazımını denetleyin; süzgeçsiz volt test bütün testleri koşar ve adlarını basar"
+            ),
+        };
+    }
+    let (message, help) = match origin {
+        Origin::Given(p) => (
+            lstr!(
+                en: "no test ran: {} has no test block", p.display();
+                tr: "hiç test koşmadı: {} dosyasında test bloğu yok", p.display()
+            ),
+            lstr!(
+                en: "add a test block, test \"name\" {{ ... }}, to the file";
+                tr: "dosyaya test bloğu ekleyin: test \"ad\" {{ ... }}"
+            ),
+        ),
+        Origin::Found(scope) if files == 0 => {
+            let place = scope_text(scope);
+            let help = match scope {
+                Scope::Paths(_) => lstr!(
+                    en: "write the tests in a file whose name ends in _test.volt under these paths, or correct [test] paths in Volt.toml";
+                    tr: "testleri bu yolların altında adı _test.volt ile biten bir dosyaya yazın ya da Volt.toml'daki [test] paths'i düzeltin"
+                ),
+                _ => lstr!(
+                    en: "write the tests in a file whose name ends in _test.volt, for example counter_test.volt next to counter.volt";
+                    tr: "testleri adı _test.volt ile biten bir dosyaya yazın, örneğin counter.volt'un yanına counter_test.volt"
+                ),
+            };
+            (
+                lstr!(
+                    en: "no test ran: no *_test.volt file was found in {place}";
+                    tr: "hiç test koşmadı: {place} *_test.volt dosyası bulunamadı"
+                ),
+                help,
+            )
+        }
+        Origin::Found(scope) => {
+            let place = scope_text(scope);
+            let message = if files == 1 {
+                lstr!(
+                    en: "no test ran: 1 *_test.volt file in {place}, none with a test block";
+                    tr: "hiç test koşmadı: {place} 1 *_test.volt dosyası var, test bloğu yok"
+                )
+            } else {
+                lstr!(
+                    en: "no test ran: {files} *_test.volt files in {place}, none with a test block";
+                    tr: "hiç test koşmadı: {place} {files} *_test.volt dosyası var, hiçbirinde test bloğu yok"
+                )
+            };
+            (message, add_block)
+        }
+    };
+    volt_diagnostics::PlainError {
+        message,
+        at: None,
+        reason,
+        help,
+    }
 }
 
 /// Modülün portları, SV'si ve onu üreten derleme (kontrat kimlikleri
