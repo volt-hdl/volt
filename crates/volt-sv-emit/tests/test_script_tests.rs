@@ -452,3 +452,68 @@ fn faulting_value_is_reported_before_the_port_check() {
     let guard = cpp.find("if (!volt_port_fits(").expect("koruma");
     assert!(fault < guard);
 }
+
+/// ADR-0162 defines this form: after the test's first reset and after
+/// every step that evaluates the model (`step`, `reset()`, `load`), the
+/// testbench ends the test at a `$finish` of the design with the protocol
+/// line `VOLT-FINISH`; `run_cycle` does not evaluate the model after a
+/// `$finish`. What it does is tested in Verilator (volt-driver,
+/// `sim_stop_tests`).
+#[test]
+fn every_step_that_evaluates_the_model_is_followed_by_the_finish_check() {
+    let check = "if (ctx->gotFinish()) {\n        std::printf(\"VOLT-FINISH\\n\");\n        dut.final();\n        return false;\n    }\n";
+    let cpp = cpp_of(vec![
+        TbStep::LetArray {
+            name: "rom".into(),
+            data: vec![1],
+        },
+        TbStep::Load {
+            target: "Adder__DOT__mem".into(),
+            source: "rom".into(),
+            elem_bits: Some(8),
+        },
+        TbStep::Step(1),
+        TbStep::StepBy(TbValue::Lit(2)),
+        TbStep::Reset,
+        assert_eq_step(TbValue::Port("sum".into()), TbValue::Lit(0)),
+    ]);
+    let body = &cpp[cpp.find("static bool test_0()").expect("test")..];
+    let body = &body[..body.find("int main").expect("main")];
+    assert_eq!(body.matches(check).count(), 5, "{body}");
+    // Each check follows the statement that evaluated the model.
+    for before in [
+        "apply_reset(&dut, ctx);\n    ",
+        "volt_loads.push_back(volt_l); }\n    dut.eval();\n    if (volt_fault) {",
+        "s < 1ULL; ++s) run_cycle(&dut, ctx);\n    ",
+        "s < volt_n; ++s) run_cycle(&dut, ctx); }\n    ",
+        "if (!ctx->gotFinish()) dut.eval();\n    ",
+    ] {
+        let at = body
+            .find(before)
+            .unwrap_or_else(|| panic!("{before}: {body}"));
+        let next = body[at..].find(check).expect("check");
+        let between = &body[at + before.len()..at + next];
+        assert!(
+            !between.contains("run_cycle") && !between.contains("eval()"),
+            "{before}: {body}"
+        );
+    }
+    // The assertion after the reset comes after its check.
+    assert!(body.rfind(check) < body.find("adder_test.volt:9"), "{body}");
+    let cycle = &cpp[cpp.find("static void run_cycle").expect("run_cycle")..];
+    let cycle = &cycle[..cycle.find("\n}\n").expect("end")];
+    assert_eq!(
+        cycle
+            .matches("if (ctx->gotFinish()) return;\n    dut->clk = ")
+            .count(),
+        2,
+        "{cycle}"
+    );
+}
+
+#[test]
+fn the_run_testbench_does_not_look_at_finish() {
+    // ADR-0162: `volt run` keeps its testbench byte for byte.
+    let cpp = volt_sv_emit::run_testbench_cpp("Adder", &ports(), 4, None);
+    assert!(!cpp.contains("gotFinish"), "{cpp}");
+}

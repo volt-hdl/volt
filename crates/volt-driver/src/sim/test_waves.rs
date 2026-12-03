@@ -246,6 +246,7 @@ mod tests {
             contract: None,
             waveform: None,
             stop: None,
+            finish: None,
         }
     }
 

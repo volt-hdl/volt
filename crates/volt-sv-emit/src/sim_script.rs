@@ -294,6 +294,19 @@ impl ScriptEmitter {
         self.line("}");
     }
 
+    /// Modeli değerlendiren adımdan sonra (ADR-0162): tasarım `$finish`
+    /// çağırdıysa benzetim bitmiştir, testin geri kalanı koşmaz ve test
+    /// düşer. `run_cycle` `$finish`'ten sonra modeli değerlendirmez.
+    pub(crate) fn finish_check(&mut self) {
+        self.line("if (ctx->gotFinish()) {");
+        self.indent += 1;
+        self.line("std::printf(\"VOLT-FINISH\\n\");");
+        self.line("dut.final();");
+        self.line("return false;");
+        self.indent -= 1;
+        self.line("}");
+    }
+
     /// `step` döngüsünün gövdesi: izleyiciler açıksa ihlal çevriminde
     /// durulur — test ihlalin olduğu çevrimde biter (ADR-0064).
     fn cycle_body(&self) -> &'static str {
@@ -341,6 +354,7 @@ impl ScriptEmitter {
                     "for (unsigned long long s = 0; s < {n}ULL; ++s) {body}"
                 ));
                 self.contract_check();
+                self.finish_check();
             }
             TbStep::StepBy(count) => {
                 let body = self.cycle_body();
@@ -350,16 +364,20 @@ impl ScriptEmitter {
                 ));
                 self.fault_check_if(&[count]);
                 self.contract_check();
+                self.finish_check();
             }
             TbStep::Reset => {
                 self.line("apply_reset(&dut, ctx);");
                 if self.has_loads {
                     // Loaded memories model initialised storage: they
-                    // survive reset() (ADR-0058).
+                    // survive reset() (ADR-0058). After a $finish in the
+                    // reset the model is not evaluated again (ADR-0162),
+                    // as in run_cycle.
                     self.line("for (auto& volt_l : volt_loads) volt_l();");
-                    self.line("dut.eval();");
+                    self.line("if (!ctx->gotFinish()) dut.eval();");
                 }
                 self.contract_check();
+                self.finish_check();
             }
             TbStep::Assert {
                 kind,
@@ -457,6 +475,7 @@ impl ScriptEmitter {
         ));
         self.line("dut.eval();");
         self.fault_check();
+        self.finish_check();
     }
 
     fn emit_assert(&mut self, kind: TbAssertKind, left: &TbValue, right: &TbValue, loc: &str) {
