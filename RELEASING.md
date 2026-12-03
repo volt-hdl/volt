@@ -304,8 +304,11 @@ Desktop running, and once with Docker Desktop installed but not running.
 For the second one, quit Docker Desktop, wait until `docker info` fails,
 record, and start it again.
 
-An agent does not quit Docker Desktop on the maintainer's machine. It
-records the second output with Docker Desktop running, pointing
+An agent does not quit Docker Desktop on the maintainer's machine. When
+Docker Desktop is not running at the start (`docker info` fails), the
+agent starts it, waits until `docker info` succeeds, records the first
+output, leaves it running and says so in the pull request. It records
+the second output with Docker Desktop running, pointing
 `DOCKER_HOST` at a named pipe that does not exist for that one command:
 
 ```powershell
@@ -398,7 +401,11 @@ acquired by Runner of type hosted even after multiple attempts": GitHub
 had no macOS arm64 runner free. That is not a fault of the code. An
 agent stops and reports it; the maintainer runs the failed jobs again
 with `gh run rerun <run> --failed` and checks the smoke test lines of
-the new attempt.
+the new attempt. The same job can also end as `cancelled` instead of
+`failure` with the same message; `--failed` runs a cancelled job again
+too. It can take several attempts, some hours apart, before a runner is
+free: for v0.1.11 the job was cancelled this way twice and ran on the
+third attempt.
 
 ## 2. A dry run of the merged commit
 
