@@ -270,7 +270,8 @@ fn issue_382_finish_in_an_extern_fails_the_test_and_the_next_tests_still_run() {
     assert_finish_report(&all, "trips_in_reset");
     assert!(all.contains("test after ... ok"), "{all}");
     assert!(!all.contains("assert_eq failed"), "{all}");
-    assert!(!all.contains("not run"), "{all}");
+    // " ... not run": raporun "did not run" cümlesi `$finish`'li testi anlatır.
+    assert!(!all.contains(" ... not run"), "{all}");
     assert!(
         all.contains("test result: FAILED. 2 passed; 2 failed\n"),
         "{all}"
@@ -319,7 +320,7 @@ fn a_finish_in_the_last_test_fails_it_with_contracts_on_and_nocapture_shows_the_
     assert!(!all.contains("VOLT-CONTRACT-FAIL"), "{all}");
     assert_finish_report(&all, "trips_checker");
     assert!(
-        !all.contains("simulation stopped") && !all.contains("not run"),
+        !all.contains("simulation stopped") && !all.contains(" ... not run"),
         "{all}"
     );
     assert!(
@@ -353,7 +354,7 @@ fn an_initial_finish_fails_every_test_before_its_first_step() {
         all.contains("test result: FAILED. 0 passed; 2 failed\n"),
         "{all}"
     );
-    assert!(!all.contains("not run"), "{all}");
+    assert!(!all.contains(" ... not run"), "{all}");
     cleanup(&dir);
 }
 
