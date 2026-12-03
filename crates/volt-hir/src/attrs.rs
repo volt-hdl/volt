@@ -69,37 +69,15 @@ impl UnenforcedLint {
         }
     }
 
-    /// Volt.toml metninden `[lint] unenforced_attributes` değerini okur.
-    /// Tek anahtar için TOML bağımlılığı almamak adına satır tarayıcı
-    /// (sürücüdeki `Manifest::parse` ile aynı disiplin). Tanınmayan ya
-    /// da eksik değer `Warn`: susturma kazara açılamaz, yalnız kapanır.
-    pub fn from_manifest(text: &str) -> Self {
-        let mut in_lint = false;
-        for raw in text.lines() {
-            let line = raw.split('#').next().unwrap_or("").trim();
-            if line.starts_with('[') {
-                in_lint = line == "[lint]";
-                continue;
-            }
-            if !in_lint {
-                continue;
-            }
-            if let Some((key, value)) = line.split_once('=') {
-                if key.trim() == "unenforced_attributes" {
-                    return Self::parse(value).unwrap_or_default();
-                }
-            }
-        }
-        Self::default()
-    }
-
     /// `dir`den yukarı doğru ilk Volt.toml dosyasının politikası (git
-    /// kökü / ev dizini tavanı ve `VOLT_MANIFEST_DIR`, ADR-0061); manifest
-    /// yoksa ya da okunamıyorsa `Warn`. Sürücü ve LSP aynı kararı verir.
+    /// kökü / ev dizini tavanı ve `VOLT_MANIFEST_DIR`, ADR-0061), tek
+    /// okuyucuyla (ADR-0161). Manifest yoksa `Warn`. Okunamayan manifest
+    /// de `Warn`: bu yalnız editörün (LSP) yoludur; komut satırı aynı
+    /// dosyada çıkış kodu 4 ile durur. `Warn` güvenli yöndür: susturma
+    /// kazara açılamaz.
     pub fn discover(dir: Option<&Path>) -> Self {
-        dir.and_then(|d| crate::manifest_search::find_manifest_dir(d).ok())
-            .and_then(|root| std::fs::read_to_string(root.join(crate::MANIFEST_FILE)).ok())
-            .map(|t| Self::from_manifest(&t))
+        dir.and_then(|d| crate::manifest::Manifest::lookup(d).ok())
+            .map(|m| m.lint_unenforced)
             .unwrap_or_default()
     }
 }

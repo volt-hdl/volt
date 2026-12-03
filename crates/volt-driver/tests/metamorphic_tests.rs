@@ -62,17 +62,21 @@ fn verdict(report: &mut String, unlisted: &[String], stale: &[String]) {
 /// of the file: `//~ CODE` lines (the set of `volt check` codes) or
 /// `//~ PASS` (none), and `//~ FAILS <test>` lines, one per test that
 /// `volt test` must report `FAILED` (ADR-0162: a reproduction whose right
-/// result is a failing test, #382).
+/// result is a failing test, #382); or one `//~ EXIT <n>` line alone:
+/// `volt check` stops with exit code `n` and reports no diagnostic code (a
+/// Volt.toml it cannot read, ADR-0160, ADR-0161).
 #[derive(Debug, PartialEq, Eq)]
 struct Expected {
     codes: BTreeSet<String>,
     fails: BTreeSet<String>,
+    exit: Option<i32>,
 }
 
 fn expected(text: &str) -> Result<Expected, String> {
     let mut codes = BTreeSet::new();
     let mut fails = BTreeSet::new();
     let mut pass = false;
+    let mut exit = None;
     for l in text.lines() {
         let Some(v) = l.strip_prefix("//~ ") else {
             break;
@@ -88,6 +92,15 @@ fn expected(text: &str) -> Result<Expected, String> {
                 ));
             }
             fails.insert(test.to_string());
+        } else if let Some(n) = v.strip_prefix("EXIT ") {
+            let n: i32 = n
+                .parse()
+                .map_err(|_| format!("`//~ {v}`: the exit code is not a number"))?;
+            if n == 0 || exit.replace(n).is_some() {
+                return Err(format!(
+                    "`//~ {v}`: one EXIT line, with a code other than 0"
+                ));
+            }
         } else if v.len() == 5
             && (v.starts_with('E') || v.starts_with('W'))
             && v[1..].bytes().all(|b| b.is_ascii_digit())
@@ -95,14 +108,16 @@ fn expected(text: &str) -> Result<Expected, String> {
             codes.insert(v.to_string());
         } else {
             return Err(format!(
-                "`//~ {v}` is neither a code, PASS nor FAILS <test>"
+                "`//~ {v}` is neither a code, PASS, FAILS <test> nor EXIT <n>"
             ));
         }
     }
-    match (pass, codes.is_empty()) {
-        (true, true) | (false, false) => Ok(Expected { codes, fails }),
-        (true, false) => Err("`//~ PASS` with codes".into()),
-        (false, true) => Err("no `//~` code or PASS line at the top".into()),
+    match (pass, codes.is_empty(), exit) {
+        (false, true, Some(_)) if fails.is_empty() => Ok(Expected { codes, fails, exit }),
+        (_, _, Some(_)) => Err("`//~ EXIT` with codes, PASS or FAILS".into()),
+        (true, true, None) | (false, false, None) => Ok(Expected { codes, fails, exit }),
+        (true, false, None) => Err("`//~ PASS` with codes".into()),
+        (false, true, None) => Err("no `//~` code or PASS line at the top".into()),
     }
 }
 
@@ -133,6 +148,7 @@ fn expected_reads_codes_pass_and_failing_tests() {
         Ok(Expected {
             codes: set(&["E2001", "W1004"]),
             fails: set(&[]),
+            exit: None,
         })
     );
     assert_eq!(
@@ -140,6 +156,7 @@ fn expected_reads_codes_pass_and_failing_tests() {
         Ok(Expected {
             codes: set(&[]),
             fails: set(&["trips_checker"]),
+            exit: None,
         })
     );
     for bad in [
@@ -148,6 +165,28 @@ fn expected_reads_codes_pass_and_failing_tests() {
         "//~ FAILS a\n",
         "//~ PASS\n//~ E2001\n",
         "//~ OK\n",
+    ] {
+        assert!(expected(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn expected_reads_one_exit_line_alone() {
+    assert_eq!(
+        expected("//~ EXIT 4\n// #222: x\nmodule M {}\n"),
+        Ok(Expected {
+            codes: BTreeSet::new(),
+            fails: BTreeSet::new(),
+            exit: Some(4),
+        })
+    );
+    for bad in [
+        "//~ EXIT 0\n",
+        "//~ EXIT four\n",
+        "//~ EXIT 4\n//~ EXIT 2\n",
+        "//~ EXIT 4\n//~ PASS\n",
+        "//~ EXIT 4\n//~ E2001\n",
+        "//~ EXIT 4\n//~ FAILS a\n",
     ] {
         assert!(expected(bad).is_err(), "{bad}");
     }
@@ -207,8 +246,11 @@ fn real_bugs() {
         let issue = issue_of(&d.id)
             .unwrap_or_else(|| panic!("{}: the name must start with `<issue>_`", d.id));
         assert!(seen_issues.insert(issue), "#{issue} has two reproductions");
-        let Expected { codes: want, fails } =
-            expected(d.text()).unwrap_or_else(|e| panic!("{}: {e}", d.id));
+        let Expected {
+            codes: want,
+            fails,
+            exit: want_exit,
+        } = expected(d.text()).unwrap_or_else(|e| panic!("{}: {e}", d.id));
         assert!(
             d.text().contains(&format!("// #{issue}")),
             "{}: the comment after the `//~` lines names the issue: `// #{issue}: ...`",
@@ -216,7 +258,15 @@ fn real_bugs() {
         );
         let dir = base.join(format!("i{issue}"));
         let work = Work::new(&dir.join("src"), d, d.text());
-        let got: BTreeSet<String> = work.check().into_iter().map(|x| x.code).collect();
+        // `//~ EXIT n`: the exit code is compared too; a run without JSON
+        // reports no code (the Volt.toml error is text on stderr).
+        let (got, exit): (BTreeSet<String>, Option<i32>) = match want_exit {
+            Some(_) => {
+                let (codes, exit) = work.check_exit();
+                (codes.into_iter().collect(), exit)
+            }
+            None => (work.check().into_iter().map(|x| x.code).collect(), None),
+        };
         evaluated.insert(Key {
             check: "real-bug".into(),
             design: d.id.clone(),
@@ -229,20 +279,29 @@ fn real_bugs() {
                 s.iter().cloned().collect::<Vec<_>>().join(" ")
             }
         };
+        let (want_shown, got_shown) = match want_exit {
+            Some(n) => (
+                format!("EXIT {n}"),
+                format!(
+                    "exit {} {}",
+                    exit.map_or_else(|| "-".to_string(), |c| c.to_string()),
+                    show(&got)
+                ),
+            ),
+            None => (show(&want), show(&got)),
+        };
         report.push_str(&format!(
             "  #{issue:<4} {:<58} expect {:<12} got {}\n",
-            d.id,
-            show(&want),
-            show(&got)
+            d.id, want_shown, got_shown
         ));
-        if got != want {
+        if got != want || exit != want_exit {
             failures.push((
                 Key {
                     check: "real-bug".into(),
                     design: d.id.clone(),
                     relation: "expect".into(),
                 },
-                format!("expected {}, volt check gave {}", show(&want), show(&got)),
+                format!("expected {want_shown}, volt check gave {got_shown}"),
             ));
         }
         let tests = d.text().matches("\ntest \"").count();

@@ -2,6 +2,7 @@
 
 > Statü: Kısmen yerini aldı: ADR-0101 — "Compiling" satırlarındaki `./x_test.volt` öneki kalktı (`x_test.volt`); keşif kuralları yürürlükte ve `volt check` de aynı keşfi kullanır
 > Önceki karar: ADR-0033 — test dosyası keşfi
+> İlgili: ADR-0160 (hiç test koşmayan `volt test` başarı değildir: çıkış 2), ADR-0161 (`[test] paths` girdisi var olmalı, dosyaysa `_test.volt`; değilse çıkış 4)
 > Tarih: 2026-09-27
 > Etkilenen: volt-driver (`sim/discover.rs` yeni, `sim/test_files.rs`,
 > `sim/test_cmd.rs`, `sim/test_build.rs`), volt-hir (`unit_load.rs`:

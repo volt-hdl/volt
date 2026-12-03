@@ -11,8 +11,6 @@ use volt_hir::{TestConsts, TestFileError, TestFileLoader};
 use volt_span::SourceMap;
 use volt_sv_emit::{TbAssertKind, TbPortCheck, TbStep, TbTest, TbValue};
 
-use crate::unit::Manifest;
-
 // ═══ Test veri dosyaları ══════════════════════════════════════════
 
 /// `read_hex` yollarını test dosyasının dizinine göre çözer; proje
@@ -30,8 +28,10 @@ impl FsTestFiles {
             .filter(|p| !p.as_os_str().is_empty())
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
         let base_dir = base_dir.canonicalize().unwrap_or(base_dir);
-        let root = Manifest::discover(&base_dir)
-            .map(|m| m.root.canonicalize().unwrap_or(m.root))
+        // Yalnız kökün yeri (dosya okunmaz; komutun geçidi onu okudu).
+        let root = volt_hir::find_manifest_dir(&base_dir)
+            .ok()
+            .map(|r| r.canonicalize().unwrap_or(r))
             .filter(|root| base_dir.starts_with(root))
             .unwrap_or_else(|| base_dir.clone());
         Self { base_dir, root }

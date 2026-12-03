@@ -43,24 +43,23 @@ pub(crate) struct Top {
 
 /// Argümansız `command` için projeyi yükler. Volt.toml yoksa kullanım
 /// hatası (çıkış kodu 2) ve iki yol: dosya adı ya da `volt new`.
+/// Okunamayan Volt.toml çıkış kodu 4 (ADR-0161; komutun geçidi onu
+/// buraya gelmeden bildirir).
 pub(crate) fn load(command: &str) -> Result<Project, ExitCode> {
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let Some(manifest) = Manifest::discover(&cwd) else {
+    let cwd = crate::manifest_gate::cwd();
+    let Some(manifest) = crate::manifest_gate::lookup(&cwd, command, crate::OutputFormat::Human)?
+    else {
         print_no_project(command);
         return Err(ExitCode::from(2));
     };
     PROJECT_MODE.store(true, Ordering::Relaxed);
     let src = manifest.src.clone();
-    let sources: Vec<PathBuf> = crate::sim::project_files(&manifest, &cwd, &[src], &|p| {
+    let sources: Vec<PathBuf> = crate::sim::project_files(&manifest.root, &cwd, &[src], &|p| {
         p.extension().is_some_and(|e| e == "volt") && !crate::sim::is_test_file(p)
     });
     if sources.is_empty() {
-        // Yanlış yazılmış `src` (ör. `scr`) burada düşer: Volt.toml uyarıları
-        // birim yüklenmeden önce basılır ki neden görünsün (ADR-0099).
-        let mut map = volt_span::SourceMap::new();
-        for d in volt_hir::unit_load::manifest_warnings_into(&manifest.root, &mut map) {
-            eprintln!("{}", volt_diagnostics::render_human(&d, &map));
-        }
+        // Yanlış yazılmış `src` anahtarı (ör. `scr`) artık buraya gelmez:
+        // W0025 hatası komutu durdurur (ADR-0161).
         let dir = manifest.src_dir();
         usage_error(
             &lstr!(

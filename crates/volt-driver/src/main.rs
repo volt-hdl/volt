@@ -12,6 +12,7 @@ mod color;
 mod doctor;
 mod extern_stage;
 mod interrupt;
+mod manifest_gate;
 mod new;
 mod output;
 mod project;
@@ -102,29 +103,39 @@ fn resolve_lang(flag: Option<LangArg>) -> Lang {
             return l;
         }
     }
-    manifest_lang(Path::new("Volt.toml")).unwrap_or(Lang::En)
+    manifest_lang(Path::new(".")).unwrap_or(Lang::En)
 }
 
-/// Volt.toml `[ui] lang` değerini okur. Tek anahtar için tam TOML
-/// ayrıştırıcı bağımlılığı almamak adına bilinçli olarak dar tutuldu.
-fn manifest_lang(path: &Path) -> Option<Lang> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let mut in_ui = false;
-    for raw in text.lines() {
-        let line = raw.split('#').next().unwrap_or("").trim();
-        if line.starts_with('[') {
-            in_ui = line == "[ui]";
-            continue;
-        }
-        if !in_ui {
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("lang") {
-            let value = rest.trim_start().strip_prefix('=')?.trim();
-            return Lang::parse(value.trim_matches('"'));
-        }
+/// Çalışma dizinindeki Volt.toml'un `[ui] lang` değeri, tek okuyucuyla
+/// (ADR-0161). Okunamayan dosya burada hata vermez: projeyi okuyan
+/// komutlar onu kendi geçidinde (çıkış kodu 4) bildirir, yalnız dil için
+/// okuyanlar (`explain`, `doctor`, `new`, `init`, `lsp`) İngilizceye düşer.
+/// Hatalı bir dosyada `[ui] lang` okunabildiyse hata o dilde basılır.
+fn manifest_lang(dir: &Path) -> Option<Lang> {
+    if !dir.join(volt_hir::MANIFEST_FILE).is_file() {
+        return None;
     }
-    None
+    match volt_hir::unit_load::Manifest::load(dir.to_path_buf()) {
+        Ok(m) => m.lang,
+        Err(e) => e.lang,
+    }
+}
+
+/// Projeyi okuyan komutun Volt.toml araması: dosya kipinde dosyanın
+/// dizininden (birim yükleyicisi gibi), proje kipinde çalışma dizininden.
+/// Komut adı ve biçimi JSON zarfı içindir.
+fn manifest_scope(command: &Command) -> Option<(PathBuf, &'static str, OutputFormat)> {
+    let dir = |file: Option<&Path>| file.map_or_else(manifest_gate::cwd, manifest_gate::dir_of);
+    match command {
+        Command::Build { file, format, .. } => Some((dir(file.as_deref()), "build", *format)),
+        Command::Check { file, format } => Some((dir(file.as_deref()), "check", *format)),
+        Command::CheckRegmap { file, format, .. } => {
+            Some((dir(Some(file)), "check-regmap", *format))
+        }
+        Command::Verify { file, format, .. } => Some((dir(file.as_deref()), "verify", *format)),
+        Command::Run { file, .. } => Some((dir(file.as_deref()), "run", OutputFormat::Human)),
+        _ => None,
+    }
 }
 
 /// cli-contract.md §3 --format değerleri.
@@ -467,6 +478,7 @@ fn run() -> ExitCode {
     let matches = Cli::command().get_matches();
     let explicit_target = target_dir_explicit(&matches);
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    manifest_gate::start_clock();
     volt_diagnostics::set_lang(resolve_lang(cli.lang));
     MAX_DIAGNOSTICS.store(cli.max_diagnostics, Ordering::Relaxed);
     // cli-contract.md §3: tanılar stderr'e yazar, renk kararı ona göre.
@@ -484,6 +496,14 @@ fn run() -> ExitCode {
         print_no_command_help();
         return ExitCode::SUCCESS;
     };
+    // Projeyi okuyan komutlar Volt.toml'u işe başlamadan okur: okunamayan
+    // dosya çıkış kodu 4 (ADR-0160 §2, ADR-0161). `volt test` her koşuda
+    // kendi keşfinde okur (`--watch` dosya düzelince sürer).
+    if let Some((dir, name, format)) = manifest_scope(&command) {
+        if let Err(code) = manifest_gate::lookup(&dir, name, format) {
+            return code;
+        }
+    }
     match command {
         Command::Build {
             file,
@@ -860,7 +880,12 @@ fn compile_all(file: &Path, want_sv: bool, sva_mode: SvaMode) -> Result<Compiled
     // ── Aşama 0+1: dosya keşfi (ADR-0042) + birim ayrıştırma ──
     let unit = match unit::load_unit(file) {
         Ok(u) => u,
-        Err(err) => {
+        // Komutların geçidi (manifest_gate) bunu birimden önce bildirir;
+        // dosya arada değiştiyse burada da çıkış kodu 4 (ADR-0161).
+        Err(unit::LoadError::Manifest(e)) => {
+            return Err(manifest_gate::report(&e, "build", OutputFormat::Human));
+        }
+        Err(unit::LoadError::Io(err)) => {
             eprintln!(
                 "{}",
                 lstr!(
@@ -1538,9 +1563,11 @@ fn check_project(format: OutputFormat) -> ExitCode {
     let (mut errors, mut warnings) = (0, 0);
     // Test dosyaları kaynak değildir ama denetlenir (kardeş tasarımla);
     // `volt test` ile aynı keşif ve aynı yollar.
-    let files = project::check_roots(&project)
-        .into_iter()
-        .chain(sim::discover_test_files());
+    let tests = match sim::discover_test_files() {
+        Ok(d) => d.files,
+        Err(code) => return code,
+    };
+    let files = project::check_roots(&project).into_iter().chain(tests);
     for file in files {
         if format == OutputFormat::Human {
             eprintln!(

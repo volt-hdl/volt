@@ -1,7 +1,7 @@
 # ADR-0061: Volt.toml Aramasına Tavan
 
 > Statü: Uygulandı
-> İlgili: ADR-0042 (Volt.toml kök keşfi), ADR-0048 (`[lint]` politikası), ADR-0058 (test veri kökü — bu ADR onun "bilinen sınır"ını kapatır).
+> İlgili: ADR-0042 (Volt.toml kök keşfi), ADR-0048 (`[lint]` politikası), ADR-0058 (test veri kökü — bu ADR onun "bilinen sınır"ını kapatır), ADR-0161 (bulunan `Volt.toml` tek okuyucuyla okunur; okunamayan dosya "bulunamadı" sayılmaz, çıkış kodu 4).
 > Tarih: 2026-09-21
 > Etkilenen: volt-hir (`manifest_search.rs` YENİ — `find_manifest_dir`,
 > `SearchStop`; `attrs.rs` `UnenforcedLint::discover`), volt-driver

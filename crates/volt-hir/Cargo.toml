@@ -10,3 +10,5 @@ volt-diagnostics = { path = "../volt-diagnostics" }
 volt-ast = { path = "../volt-ast" }
 # ADR-0070: birim yükleyicisi (unit_load) volt-driver'dan taşındı.
 volt-syntax = { path = "../volt-syntax" }
+# ADR-0161: Volt.toml'un tek okuyucusu (manifest.rs).
+toml.workspace = true

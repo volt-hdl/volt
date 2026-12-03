@@ -20,7 +20,6 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use volt_diagnostics::lstr;
-use volt_hir::unit_load::Manifest;
 
 use crate::sim::{self, TestOptions};
 
@@ -111,7 +110,10 @@ impl WatchEnv for Live<'_> {
 
 /// İzlenen dosyalar.
 struct WatchScope {
-    manifest: Option<Manifest>,
+    /// Volt.toml'un dizini. Dosya okunmaz: bozuk bir Volt.toml izlemeyi
+    /// durdurmaz, her koşu onu bildirir (çıkış kodu 4) ve düzeltilince
+    /// sonraki koşu başlar.
+    root: Option<PathBuf>,
     cwd: PathBuf,
     /// Süzgeç bir dosyaysa (proje dışında da olabilir) o da izlenir.
     extra: Option<PathBuf>,
@@ -122,7 +124,7 @@ struct WatchScope {
 impl WatchScope {
     fn new(cwd: &Path, filter: Option<&str>, target_dir: &Path) -> WatchScope {
         WatchScope {
-            manifest: Manifest::discover(cwd),
+            root: volt_hir::find_manifest_dir(cwd).ok(),
             cwd: cwd.to_path_buf(),
             extra: filter.map(|f| cwd.join(f)).filter(|p| p.is_file()),
             target: target_dir.canonicalize().ok(),
@@ -132,8 +134,8 @@ impl WatchScope {
     fn files(&self) -> Vec<PathBuf> {
         // Keşif `cwd`'ye göreli döner; durum okuması sürecin çalışma
         // dizininden bağımsız olsun diye mutlak yapılır.
-        let mut files: Vec<PathBuf> = match &self.manifest {
-            Some(m) => sim::project_files(m, &self.cwd, &[PathBuf::new()], &is_watched),
+        let mut files: Vec<PathBuf> = match &self.root {
+            Some(root) => sim::project_files(root, &self.cwd, &[PathBuf::new()], &is_watched),
             None => flat_files(&self.cwd),
         }
         .into_iter()
@@ -232,6 +234,10 @@ fn print_summary(code: ExitCode, took: Duration, files: usize) {
         lstr!(en: "tests FAILED"; tr: "testler DÜŞTÜ")
     } else if code == ExitCode::from(1) {
         lstr!(en: "compile errors"; tr: "derleme hataları")
+    } else if code == ExitCode::from(crate::manifest_gate::EXIT_CONFIG) {
+        lstr!(en: "a Volt.toml error"; tr: "bir Volt.toml hatası")
+    } else if code == ExitCode::from(2) {
+        lstr!(en: "no test ran"; tr: "hiç test koşmadı")
     } else {
         lstr!(en: "could not run the tests"; tr: "testler koşturulamadı")
     };

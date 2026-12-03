@@ -13,8 +13,10 @@
 //! Sembolik bağlantılar izlenmez (döngü yok).
 
 use std::path::{Component, Path, PathBuf};
+use std::process::ExitCode;
 
-use volt_hir::unit_load::Manifest;
+use volt_diagnostics::{lstr, LabeledSpan, PlainError};
+use volt_hir::unit_load::{LookupError, Manifest, TestPath};
 
 /// Keşfin dosya süzgeci.
 type Keep<'a> = &'a dyn Fn(&Path) -> bool;
@@ -22,14 +24,43 @@ type Keep<'a> = &'a dyn Fn(&Path) -> bool;
 /// Özyineleme sınırı: bundan derin dizin taranmaz (patolojik ağaçlar).
 const MAX_DEPTH: usize = 32;
 
-/// Keşfedilen test dosyaları, çalışma dizinine göre yollarla (`a_test.volt`,
-/// `sim/b_test.volt`, `../c_test.volt`; `./` öneki yok), sıralı. `volt test`
-/// ve argümansız `volt check` için tek keşif.
-pub(crate) fn discover_test_files() -> Vec<PathBuf> {
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    match Manifest::discover(&cwd) {
-        Some(m) => project_test_files(&m, &cwd),
-        None => flat_test_files(Path::new(".")),
+/// Keşfin taradığı yer: "hiç test koşmadı" iletisi onu adlandırır.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Scope {
+    /// Projesiz: çalışma dizini.
+    Folder,
+    /// Bütün proje (`[test] paths` yok).
+    Project,
+    /// `[test] paths`'in yolları, yazıldığı gibi.
+    Paths(Vec<String>),
+}
+
+/// Keşfin sonucu.
+#[derive(Debug)]
+pub(crate) struct Discovery {
+    /// Test dosyaları, çalışma dizinine göre yollarla (`a_test.volt`,
+    /// `sim/b_test.volt`, `../c_test.volt`; `./` öneki yok), sıralı.
+    pub files: Vec<PathBuf>,
+    pub scope: Scope,
+}
+
+/// `volt test` ve argümansız `volt check` için tek keşif. Okunamayan
+/// Volt.toml ya da var olmayan / test dosyası olmayan `[test] paths`
+/// girdisi çıkış kodu 4'tür (ADR-0160 §2, ADR-0161): eksik bir yol hiçbir
+/// testi sessizce düşürmez.
+pub(crate) fn discover_test_files() -> Result<Discovery, ExitCode> {
+    let cwd = crate::manifest_gate::cwd();
+    match Manifest::lookup(&cwd) {
+        Ok(m) => project_test_files(&m, &cwd),
+        Err(LookupError::NotFound(_)) => Ok(Discovery {
+            files: flat_test_files(Path::new(".")),
+            scope: Scope::Folder,
+        }),
+        Err(LookupError::Invalid(e)) => Err(crate::manifest_gate::report(
+            &e,
+            "test",
+            crate::OutputFormat::Human,
+        )),
     }
 }
 
@@ -55,12 +86,73 @@ pub(crate) fn is_test_file(p: &Path) -> bool {
 
 /// Projenin test dosyaları: kök (ya da `[test] paths`) altında
 /// özyinelemeli; yollar `cwd`'ye göreli.
-fn project_test_files(m: &Manifest, cwd: &Path) -> Vec<PathBuf> {
-    let starts: Vec<PathBuf> = match &m.test_paths {
-        Some(paths) => paths.clone(),
-        None => vec![PathBuf::new()],
+fn project_test_files(m: &Manifest, cwd: &Path) -> Result<Discovery, ExitCode> {
+    let Some(paths) = &m.test_paths else {
+        return Ok(Discovery {
+            files: project_files(&m.root, cwd, &[PathBuf::new()], &is_test_file),
+            scope: Scope::Project,
+        });
     };
-    project_files(m, cwd, &starts, &is_test_file)
+    let errors: Vec<PlainError> = paths.iter().filter_map(|p| path_error(m, p)).collect();
+    if !errors.is_empty() {
+        return Err(crate::manifest_gate::report_at(m, &errors));
+    }
+    let starts: Vec<PathBuf> = paths.iter().map(|p| p.path.clone()).collect();
+    Ok(Discovery {
+        files: project_files(&m.root, cwd, &starts, &is_test_file),
+        scope: Scope::Paths(
+            paths
+                .iter()
+                .map(|p| p.path.to_string_lossy().into_owned())
+                .collect(),
+        ),
+    })
+}
+
+/// `[test] paths` girdisi kullanılamıyorsa hatası: var olmayan yol ya da
+/// adı `_test.volt` ile bitmeyen dosya (ikisi de hiçbir test vermezdi).
+fn path_error(m: &Manifest, p: &TestPath) -> Option<PlainError> {
+    let full = m.root.join(&p.path);
+    let shown = p.path.to_string_lossy();
+    let at = |label: String| Some(LabeledSpan::primary(Manifest::span(&p.span), label));
+    if full.is_dir() || (full.is_file() && is_test_file(&full)) {
+        return None;
+    }
+    if full.is_file() {
+        return Some(PlainError {
+            message: lstr!(
+                en: "'{shown}' in [test] paths of Volt.toml is a file whose name does not end in _test.volt";
+                tr: "Volt.toml'un [test] paths listesindeki '{shown}', adı _test.volt ile bitmeyen bir dosya"
+            ),
+            at: at(lstr!(en: "not a test file"; tr: "test dosyası değil")),
+            reason: Some(lstr!(
+                en: "volt test runs the test blocks of *_test.volt files only, so this path would give no test";
+                tr: "volt test yalnız *_test.volt dosyalarının test bloklarını koşar; bu yol hiçbir test vermezdi"
+            )),
+            help: lstr!(
+                en: "name the folder that holds the tests, or a *_test.volt file";
+                tr: "testleri tutan klasörü ya da bir *_test.volt dosyasını yazın"
+            ),
+        });
+    }
+    Some(PlainError {
+        message: lstr!(
+            en: "'{shown}' in [test] paths of Volt.toml does not exist";
+            tr: "Volt.toml'un [test] paths listesindeki '{shown}' yok"
+        ),
+        at: at(lstr!(
+            en: "no file or folder by this name next to Volt.toml";
+            tr: "Volt.toml'un yanında bu adla dosya ya da klasör yok"
+        )),
+        reason: Some(lstr!(
+            en: "a test under a path that does not exist would not run, and its failure would go unreported";
+            tr: "var olmayan bir yolun altındaki test koşmaz ve düşmesi bildirilmezdi"
+        )),
+        help: lstr!(
+            en: "correct the path (it is relative to the folder of Volt.toml), or remove it from the list";
+            tr: "yolu düzeltin (Volt.toml'un klasörüne göredir) ya da listeden silin"
+        ),
+    })
 }
 
 /// Proje kökünden göreli `starts` altında `keep`'i sağlayan dosyalar —
@@ -68,12 +160,12 @@ fn project_test_files(m: &Manifest, cwd: &Path) -> Vec<PathBuf> {
 /// ve `volt test --watch` de bunu kullanır (ADR-0095). Yollar `cwd`'ye
 /// göreli (`./` öneki yok), sıralı, tekil.
 pub(crate) fn project_files(
-    m: &Manifest,
+    root: &Path,
     cwd: &Path,
     starts: &[PathBuf],
     keep: &dyn Fn(&Path) -> bool,
 ) -> Vec<PathBuf> {
-    let root = m.root.canonicalize().unwrap_or_else(|_| m.root.clone());
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let ignored = gitignored_dirs(&root);
     let mut found = Vec::new();
     // `src = "."` gibi `.` parçaları yola sızmasın (`./counter.volt`).

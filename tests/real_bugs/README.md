@@ -22,6 +22,10 @@ ADR-0117).
     name (`trips_checker` for `test "trips checker"`), every other test
     passes and every test runs. It is for an issue whose right result is
     a failing test (#382, ADR-0162); without it every test must pass.
+  - `//~ EXIT 4` (one line, alone): `volt check` stops with this exit
+    code before it reports any diagnostic code, as for a `Volt.toml` it
+    cannot read (cli-contract §2, ADR-0161). The directory then carries
+    the `Volt.toml` next to `main.volt`.
 - Then a comment: `// #<issue>: <what went wrong>`, the spec rule or ADR
   that gives the right answer, and the pull request that fixed it.
 - A design whose bug was a wrong value carries `test` blocks (ADR-0033)

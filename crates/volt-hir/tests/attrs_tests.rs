@@ -5,9 +5,12 @@
 //! (aynı düğüm ve öğe kapsamı), yorumlanan niteliklerin sessizliği,
 //! hatalı `@allow` argümanı (E0009) ve Volt.toml `[lint]` politikası.
 
+use std::path::PathBuf;
 use volt_diagnostics::{Diagnostic, NoteKind};
+
 use volt_hir::analyze;
 use volt_hir::attrs::{check_attributes, UnenforcedLint, UNENFORCED_ATTRIBUTES};
+use volt_hir::unit_load::Manifest;
 use volt_syntax::{parse, FileId};
 
 fn parse_clean(src: &str) -> volt_ast::SourceFile {
@@ -254,25 +257,91 @@ fn e0009_points_at_the_offending_extra_argument() {
     assert_eq!(span.start, extra_at, "{e:?}");
 }
 
+/// `[lint] unenforced_attributes`, Volt.toml'un tek okuyucusuyla
+/// (ADR-0161; eskiden `UnenforcedLint::from_manifest` satır tarayıcısı).
+fn lint_of(text: &str) -> Result<UnenforcedLint, Vec<String>> {
+    Manifest::parse(PathBuf::from("/p"), text)
+        .map(|m| m.lint_unenforced)
+        .map_err(|e| {
+            e.diagnostics()
+                .map(|d| d.code.as_str().to_string())
+                .chain(e.plain_errors().map(|p| p.message.clone()))
+                .collect()
+        })
+}
+
 #[test]
 fn lint_policy_is_read_from_manifest_text() {
     assert_eq!(
-        UnenforcedLint::from_manifest(
+        lint_of(
             "[package]\nname = \"p\"\n\n[lint]\nunenforced_attributes = \"allow\"  # ADR-0048\n"
         ),
-        UnenforcedLint::Allow
+        Ok(UnenforcedLint::Allow)
     );
     assert_eq!(
-        UnenforcedLint::from_manifest("[lint]\nunenforced_attributes = \"warn\"\n"),
-        UnenforcedLint::Warn
-    );
-    // Bölüm dışındaki anahtar sayılmaz; tanınmayan değer warn'a düşer.
-    assert_eq!(
-        UnenforcedLint::from_manifest("[package]\nunenforced_attributes = \"allow\"\n"),
-        UnenforcedLint::Warn
+        lint_of("[lint]\nunenforced_attributes = \"warn\"\n"),
+        Ok(UnenforcedLint::Warn)
     );
     assert_eq!(
-        UnenforcedLint::from_manifest("[lint]\nunenforced_attributes = \"alow\"\n"),
-        UnenforcedLint::Warn
+        lint_of("[package]\nname = \"p\"\n"),
+        Ok(UnenforcedLint::Warn)
+    );
+    // Bölüm dışındaki anahtar sayılmaz ve artık sessizce geçmez: [package]
+    // içinde Volt'un okumadığı anahtar W0025 hatasıdır. Tanınmayan değer
+    // eskiden warn'a düşerdi; artık Volt.toml hatasıdır (ADR-0160 §2,
+    // ADR-0161). İkisi de komutu çıkış kodu 4 ile durdurur.
+    assert_eq!(
+        lint_of("[package]\nunenforced_attributes = \"allow\"\n"),
+        Err(vec!["W0025".to_string()])
+    );
+    assert_eq!(
+        lint_of("[lint]\nunenforced_attributes = \"alow\"\n"),
+        Err(vec![
+            "'unenforced_attributes' in [lint] of Volt.toml is \"alow\"; Volt reads \"allow\" or \"warn\""
+                .to_string()
+        ])
+    );
+}
+
+/// `UnenforcedLint::discover`: dizinden yukarı bulunan Volt.toml'un
+/// politikası (editörün tek dosya yolu, `volt-lsp` analysis.rs). Ayar dosyadan
+/// okunur; dosya yoksa ya da okunamıyorsa güvenli yön `Warn`'dur
+/// (attrs.rs). Mutasyon kapısı (#553): `discover`'ın `Default::default()`
+/// döndürdüğü mutant hiçbir testte düşmüyordu.
+#[test]
+fn lint_policy_is_discovered_from_the_volt_toml_above_a_file() {
+    let root = std::env::temp_dir().join(format!("volt-attrs-discover-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let at = |name: &str, manifest: Option<&str>| -> PathBuf {
+        let dir = root.join(name);
+        // `.git` tavanı: arama bu dizinin üstüne çıkmaz (ADR-0061).
+        std::fs::create_dir_all(dir.join(".git")).expect(".git");
+        std::fs::create_dir_all(dir.join("rtl")).expect("rtl");
+        if let Some(text) = manifest {
+            std::fs::write(dir.join("Volt.toml"), text).expect("Volt.toml");
+        }
+        dir.join("rtl")
+    };
+    let allow = at("allow", Some("[lint]\nunenforced_attributes = \"allow\"\n"));
+    let warn = at("warn", Some("[lint]\nunenforced_attributes = \"warn\"\n"));
+    let broken = at("broken", Some("[lint]\nunenforced_attributes = \"allow\n"));
+    let none = at("none", None);
+    let found = [
+        UnenforcedLint::discover(Some(&allow)),
+        UnenforcedLint::discover(Some(&warn)),
+        UnenforcedLint::discover(Some(&broken)),
+        UnenforcedLint::discover(Some(&none)),
+        UnenforcedLint::discover(None),
+    ];
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(
+        found,
+        [
+            UnenforcedLint::Allow,
+            UnenforcedLint::Warn,
+            UnenforcedLint::Warn,
+            UnenforcedLint::Warn,
+            UnenforcedLint::Warn,
+        ]
     );
 }

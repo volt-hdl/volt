@@ -25,7 +25,6 @@ use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::{FileId, Span};
 
 use crate::testdata::{normalize_data_path, TestFileError};
-use crate::unit_load::Manifest;
 
 /// Nitelik adı: `@source("...")`.
 pub const SOURCE_ATTRIBUTE: &str = "source";
@@ -312,8 +311,11 @@ pub fn project_root(base_dir: &Path) -> (PathBuf, PathBuf) {
     let base = base_dir
         .canonicalize()
         .unwrap_or_else(|_| base_dir.to_path_buf());
-    let root = Manifest::discover(&base)
-        .map(|m| m.root.canonicalize().unwrap_or(m.root))
+    // Yalnız kökün yeri gerekir (dosya okunmaz): Volt.toml'u okuyan
+    // sürücü onu birimden önce tek okuyucuyla denetler (ADR-0161).
+    let root = crate::find_manifest_dir(&base)
+        .ok()
+        .map(|r| r.canonicalize().unwrap_or(r))
         .filter(|root| base.starts_with(root))
         .unwrap_or_else(|| base.clone());
     (base, root)

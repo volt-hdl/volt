@@ -1134,9 +1134,9 @@ module VgaTiming { /* ... */ }
         ),
         W0025 => Explanation::new(
             "Unknown key or section in Volt.toml",
-            "Volt.toml has a key or a section that Volt does not read. It is ignored.",
-            "Volt reads these keys from Volt.toml: 'name', 'src' and 'top' in [package]; 'paths' in [test]; 'unenforced_attributes' in [lint]; 'lang' in [ui]. Anything else is ignored, so a misspelt key ('scr' instead of 'src') silently keeps the default, and the project builds from a directory you did not mean. The warning names the key and, when a known key is one or two letters away, suggests it.\n\nPackage management is not available yet: a [dependencies] section is reported too, because no dependency in it is fetched or used. Share code between files of one project with 'use' (see volt explain E1011).",
-            "[package]\nname = \"blinky\"\nscr  = \"rtl\"        # ⚠ W0025: unknown key 'scr'; did you mean 'src'?\n\n[dependencies]       # ⚠ W0025: package management is not available yet\nuart = \"1.0\"",
+            "Volt.toml has a key or a section that Volt does not read. The command stops with exit code 4.",
+            "Volt reads these keys from Volt.toml: 'name', 'src' and 'top' in [package]; 'paths' in [test]; 'unenforced_attributes' in [lint]; 'lang' in [ui]. Anything else would be dropped, so a misspelt key ('scr' instead of 'src') would keep the default without a word, and the project would build from a directory you did not mean. The code begins with W, but the diagnostic is an error: the command stops before it compiles anything (exit code 4), as for every Volt.toml that Volt cannot read. It names the key, lists the keys Volt reads in that section and, when a known key is one or two letters away, suggests it.\n\nPackage management is not available yet: a [dependencies] section is reported too, because no dependency in it is fetched or used. Share code between files of one project with 'use' (see volt explain E1011).",
+            "[package]\nname = \"blinky\"\nscr  = \"rtl\"        # ✗ W0025: unknown key 'scr'; did you mean 'src'?\n\n[dependencies]       # ✗ W0025: package management is not available yet\nuart = \"1.0\"",
             "[package]\nname = \"blinky\"\nsrc  = \"rtl\"        # ✓",
         ),
         W0022 => Explanation::new(

@@ -1,7 +1,7 @@
 # ADR-0143: Fuzz Başarısızlıkta Kapalı Kalır — Gerçek Fuzz Süresi Ölçülür, Gece Derlemi Küçültülür, PR Tohumlardan Fuzz Eder
 
 > Statü: Uygulandı — 2026-11-27
-> İlgili: ADR-0080 (§6: `-max_len=4096` aynı kalır; bu ADR'nin bayrakları ona eklenir), ADR-0123 (gecelik fuzz işinin saati ve yeri aynı; işin içi değişir), ADR-0134 (aynı ilke: bir kapı planlandığı gibi koşmadıysa yeşil vermez; bu ADR onu fuzz işlerine uygular)
+> İlgili: ADR-0080 (§6: `-max_len=4096` aynı kalır; bu ADR'nin bayrakları ona eklenir), ADR-0123 (gecelik fuzz işinin saati ve yeri aynı; işin içi değişir), ADR-0134 (aynı ilke: bir kapı planlandığı gibi koşmadıysa yeşil vermez; bu ADR onu fuzz işlerine uygular), ADR-0160 (aynı ilke Volt'un kullanıcı araçlarında)
 > Issue: #305 (#410'un ilkesi)
 > Tarih: 2026-11-26
 > Etkilenen: `.github/workflows/fuzz-nightly.yml`, `.github/workflows/ci.yml` (fuzz işi), `scripts/ci/fuzz_health.py` (YENİ), `.github/workflows/README.md`, `GOVERNANCE.md`, `CHANGELOG.md`

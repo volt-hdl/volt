@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::unit::{module_not_found, PackagePath, STD_PACKAGE};
-use crate::{SearchStop, UnenforcedLint, UnitInfo};
+use crate::{SearchStop, UnitInfo};
 use volt_ast::{SourceFile, UseTree};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::{FileId, SourceMap, Span};
@@ -57,94 +57,20 @@ impl LoadedUnit {
     }
 }
 
-/// Volt.toml `[package]` bölümü. Tek anahtarlar için tam TOML
-/// bağımlılığı almamak adına satır tarayıcı (bkz. `manifest_lang`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Manifest {
-    pub root: PathBuf,
-    pub name: Option<String>,
-    /// Kaynak kök dizini, `root`'a göre (varsayılan `src`).
-    pub src: PathBuf,
-    /// `[lint] unenforced_attributes` (ADR-0048); varsayılan `warn`.
-    pub lint_unenforced: UnenforcedLint,
-    /// `[test] paths = ["tests", ...]` (ADR-0089): `volt test`'in tarayacağı
-    /// dizinler, `root`'a göre. `None`: bütün proje (varsayılan).
-    pub test_paths: Option<Vec<PathBuf>>,
-    /// `[package] top = "Soc"` ya da `top = ["A", "B"]` (ADR-0095):
-    /// argümansız `volt build/run/verify`'ın üst modül(ler)i. `None`:
-    /// hiç örneklenmemiş modülden çıkarılır.
-    pub top: Option<Vec<String>>,
+pub use crate::manifest::{LookupError, Manifest, ManifestError, Problem, TestPath};
+
+/// Birim yüklenemedi: ana dosya ya da bir bağımlılık okunamadı (G/Ç,
+/// çıkış kodu 3) ya da bulunan Volt.toml okunamadı (çıkış kodu 4,
+/// ADR-0160 §2, ADR-0161).
+#[derive(Debug)]
+pub enum LoadError {
+    Io(std::io::Error),
+    Manifest(ManifestError),
 }
 
-impl Manifest {
-    /// `dir`'den yukarı doğru ilk Volt.toml (tavan ve `VOLT_MANIFEST_DIR`:
-    /// ADR-0061).
-    pub fn discover(dir: &Path) -> Option<Manifest> {
-        Self::lookup(dir).ok()
-    }
-
-    /// `discover`; bulunamazsa aramanın nerede durduğunu döndürür.
-    /// Okunamayan manifest yok sayılır (`Exhausted`).
-    pub fn lookup(dir: &Path) -> Result<Manifest, SearchStop> {
-        let root = crate::find_manifest_dir(dir)?;
-        let text = std::fs::read_to_string(root.join(crate::MANIFEST_FILE))
-            .map_err(|_| SearchStop::Exhausted)?;
-        Ok(Manifest::parse(root, &text))
-    }
-
-    pub fn parse(root: PathBuf, text: &str) -> Manifest {
-        let mut name = None;
-        let mut src = PathBuf::from("src");
-        // `[lint]` bölümü volt-hir'de okunur (ADR-0048): sürücü ve LSP
-        // aynı tarayıcıyı paylaşır. Tanınmayan değer `warn`'a düşer —
-        // güvenli yön: susturma kazara açılamaz, yalnız kapanır.
-        let lint_unenforced = UnenforcedLint::from_manifest(text);
-        let mut in_package = false;
-        let mut in_test = false;
-        let mut test_paths = None;
-        let mut top = None;
-        for raw in text.lines() {
-            let line = raw.split('#').next().unwrap_or("").trim();
-            if line.starts_with('[') {
-                in_package = line == "[package]";
-                in_test = line == "[test]";
-                continue;
-            }
-            if in_test {
-                if let Some(("paths", value)) = line.split_once('=').map(|(k, v)| (k.trim(), v)) {
-                    test_paths = Some(string_array(value));
-                }
-                continue;
-            }
-            if !in_package {
-                continue;
-            }
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-            if key.trim() == "top" {
-                top = Some(top_names(value));
-                continue;
-            }
-            let value = value.trim().trim_matches('"').to_string();
-            match key.trim() {
-                "name" => name = Some(value),
-                "src" => src = PathBuf::from(value),
-                _ => {}
-            }
-        }
-        Manifest {
-            root,
-            name,
-            src,
-            lint_unenforced,
-            test_paths,
-            top,
-        }
-    }
-
-    pub fn src_dir(&self) -> PathBuf {
-        self.root.join(&self.src)
+impl From<std::io::Error> for LoadError {
+    fn from(e: std::io::Error) -> Self {
+        LoadError::Io(e)
     }
 }
 
@@ -155,37 +81,6 @@ fn parent_dir(path: &Path) -> PathBuf {
     path.parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
-}
-
-/// `top` değeri: tek dize ya da tek satırlık dize dizisi; boş öğeler atlanır.
-fn top_names(value: &str) -> Vec<String> {
-    let value = value.trim();
-    if value.starts_with('[') {
-        return string_array(value)
-            .into_iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
-    }
-    let name = value.trim_matches('"').trim();
-    if name.is_empty() {
-        Vec::new()
-    } else {
-        vec![name.to_string()]
-    }
-}
-
-/// Tek satırlık TOML dize dizisi: `["tests", "rtl/fifo"]` → yollar.
-/// Tırnaksız ya da boş öğeler atlanır.
-fn string_array(value: &str) -> Vec<PathBuf> {
-    value
-        .trim()
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .split(',')
-        .map(|item| item.trim().trim_matches('"').trim())
-        .filter(|item| !item.is_empty())
-        .map(PathBuf::from)
-        .collect()
 }
 
 /// Ön ayrıştırmadan çıkarılan bir `use` hedefi: paket yolu + span.
@@ -252,46 +147,7 @@ struct Loader {
     missing: HashSet<PackagePath>,
 }
 
-/// Denetlenmiş Volt.toml'lar: süreç başına bir kez (ADR-0099). `volt
-/// test` ve proje kipi aynı manifest için birden çok birim yükler; uyarı
-/// her birimde yinelenmez.
-static CHECKED_MANIFESTS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-
-/// W0025 tanıları: `root`'taki Volt.toml `map`'e eklenir. Bu süreçte o
-/// manifest için daha önce üretildiyse boş.
-pub fn manifest_warnings_into(root: &Path, map: &mut SourceMap) -> Vec<Diagnostic> {
-    let path = root.join(crate::MANIFEST_FILE);
-    {
-        let mut seen = CHECKED_MANIFESTS.lock().unwrap_or_else(|e| e.into_inner());
-        if seen.contains(&path) {
-            return Vec::new();
-        }
-        seen.push(path.clone());
-    }
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    // Tanıda çalışma dizinine göreli yol (diğer kaynaklar gibi).
-    let shown = std::env::current_dir()
-        .ok()
-        .and_then(|cwd| path.strip_prefix(cwd).ok().map(Path::to_path_buf))
-        .unwrap_or(path);
-    let file = map.add_file(shown, text.clone());
-    crate::manifest_lint::check_manifest(file, &text)
-}
-
 impl Loader {
-    /// W0025: Volt.toml'da Volt'un okumadığı anahtar ve bölümler. Dosya
-    /// kaynak haritasına eklenir ki tanı satırıyla gösterilsin.
-    fn check_manifest(&mut self) {
-        let Some(m) = &self.manifest else {
-            return;
-        };
-        let root = m.root.clone();
-        let diags = manifest_warnings_into(&root, &mut self.map);
-        self.diagnostics.extend(diags);
-    }
-
     fn candidates(&self, from_dir: &Path, package: &[String]) -> Vec<PathBuf> {
         let rel: PathBuf = package.iter().collect();
         let rel = rel.with_extension("volt");
@@ -547,18 +403,23 @@ pub fn is_test_file_name(file: &Path) -> bool {
 }
 
 /// Ana dosyadan başlayarak birimi yükler. G/Ç hatası (ana dosya ya da
-/// bulunan bir bağımlılık okunamadı) `Err` döner — çıkış kodu 3.
-pub fn load_unit(main: &Path) -> std::io::Result<LoadedUnit> {
+/// bulunan bir bağımlılık okunamadı; çıkış kodu 3) ya da okunamayan
+/// Volt.toml (çıkış kodu 4) `Err` döner.
+pub fn load_unit(main: &Path) -> Result<LoadedUnit, LoadError> {
     load_unit_with_text(main, None)
 }
 
 /// [`load_unit`]; `main_text` verilirse ana dosya diskten okunmaz
 /// (editör tamponu — LSP, ADR-0070). Bağımlılıklar yine diskten.
-pub fn load_unit_with_text(main: &Path, main_text: Option<String>) -> std::io::Result<LoadedUnit> {
+pub fn load_unit_with_text(
+    main: &Path,
+    main_text: Option<String>,
+) -> Result<LoadedUnit, LoadError> {
     let dir = parent_dir(main);
     let (manifest, search_stop) = match Manifest::lookup(&dir) {
         Ok(m) => (Some(m), None),
-        Err(stop) => (None, Some(stop)),
+        Err(LookupError::NotFound(stop)) => (None, Some(stop)),
+        Err(LookupError::Invalid(e)) => return Err(LoadError::Manifest(e)),
     };
     let mut loader = Loader {
         map: SourceMap::new(),
@@ -573,7 +434,6 @@ pub fn load_unit_with_text(main: &Path, main_text: Option<String>) -> std::io::R
         missing: HashSet::new(),
     };
     loader.visit(main, None, main_text)?;
-    loader.check_manifest();
 
     let sources: Vec<(FileId, &str)> = loader
         .order
@@ -595,13 +455,17 @@ pub fn load_unit_with_text(main: &Path, main_text: Option<String>) -> std::io::R
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::UnenforcedLint;
+
+    /// Geçerli Volt.toml metni (tek okuyucu, ADR-0161).
+    fn manifest(text: &str) -> Manifest {
+        Manifest::parse(PathBuf::from("/p"), text).expect("geçerli Volt.toml")
+    }
 
     #[test]
     fn manifest_parse_reads_package_name_and_src() {
-        let m = Manifest::parse(
-            PathBuf::from("/p"),
-            "[package]\nname = \"soc\"   # yorum\nsrc = \"rtl\"\n[ui]\nlang = \"tr\"\n",
-        );
+        let m =
+            manifest("[package]\nname = \"soc\"   # yorum\nsrc = \"rtl\"\n[ui]\nlang = \"tr\"\n");
         assert_eq!(m.name.as_deref(), Some("soc"));
         assert_eq!(m.src, PathBuf::from("rtl"));
         assert_eq!(m.src_dir(), PathBuf::from("/p").join("rtl"));
@@ -609,45 +473,52 @@ mod tests {
 
     #[test]
     fn manifest_parse_reads_top_as_string_or_list() {
-        let one = Manifest::parse(
-            PathBuf::from("/p"),
-            "[package]\ntop = \"Soc\"  # ADR-0095\n",
-        );
+        let one = manifest("[package]\ntop = \"Soc\"  # ADR-0095\n");
         assert_eq!(one.top, Some(vec!["Soc".to_string()]));
-        let many = Manifest::parse(PathBuf::from("/p"), "[package]\ntop = [\"A\", \"B\"]\n");
+        let many = manifest("[package]\ntop = [\"A\", \"B\"]\n");
         assert_eq!(many.top, Some(vec!["A".to_string(), "B".to_string()]));
-        let none = Manifest::parse(PathBuf::from("/p"), "[package]\nname = \"p\"\n");
+        let none = manifest("[package]\nname = \"p\"\n");
         assert_eq!(none.top, None);
-        // [package] dışındaki `top` sayılmaz.
-        let other = Manifest::parse(PathBuf::from("/p"), "[ui]\ntop = \"X\"\n");
-        assert_eq!(other.top, None);
+        // [package] dışındaki `top` sayılmaz; artık sessizce de geçmez:
+        // [ui] içinde Volt'un okumadığı anahtar W0025 hatasıdır (ADR-0161).
+        let other = Manifest::parse(PathBuf::from("/p"), "[ui]\ntop = \"X\"\n")
+            .expect_err("[ui] top okunmaz");
+        let codes: Vec<&str> = other.diagnostics().map(|d| d.code.as_str()).collect();
+        assert_eq!(codes, ["W0025"]);
     }
 
     #[test]
     fn manifest_parse_defaults_src_to_src() {
-        let m = Manifest::parse(PathBuf::from("/p"), "[ui]\nlang = \"en\"\n");
+        let m = manifest("[ui]\nlang = \"en\"\n");
         assert_eq!(m.name, None);
         assert_eq!(m.src, PathBuf::from("src"));
     }
 
     #[test]
     fn manifest_parse_reads_lint_unenforced_attributes() {
-        let m = Manifest::parse(
-            PathBuf::from("/p"),
+        let m = manifest(
             "[package]\nname = \"p\"\n\n[lint]\nunenforced_attributes = \"allow\"  # ADR-0048\n",
         );
         assert_eq!(m.lint_unenforced, UnenforcedLint::Allow);
     }
 
     #[test]
-    fn manifest_lint_defaults_to_warn_and_ignores_unknown_value() {
-        let none = Manifest::parse(PathBuf::from("/p"), "[package]\nname = \"p\"\n");
+    fn manifest_lint_defaults_to_warn_and_rejects_unknown_value() {
+        let none = manifest("[package]\nname = \"p\"\n");
         assert_eq!(none.lint_unenforced, UnenforcedLint::Warn);
+        // Tanınmayan değer eskiden `warn`'a düşerdi; artık Volt.toml
+        // hatasıdır (ADR-0160 §2, ADR-0161): hiçbir ayar söylenmeden
+        // varsayılana düşmez.
         let bogus = Manifest::parse(
             PathBuf::from("/p"),
             "[lint]\nunenforced_attributes = \"maybe\"\n",
+        )
+        .expect_err("tanınmayan değer");
+        let messages: Vec<&str> = bogus.plain_errors().map(|e| e.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            ["'unenforced_attributes' in [lint] of Volt.toml is \"maybe\"; Volt reads \"allow\" or \"warn\""]
         );
-        assert_eq!(bogus.lint_unenforced, UnenforcedLint::Warn);
     }
 
     fn ui(dir: &str, entry: &str) -> PathBuf {
@@ -705,13 +576,16 @@ mod tests {
 
     #[test]
     fn load_unit_missing_main_file_is_io_error() {
-        assert!(load_unit(Path::new("definitely/not/here.volt")).is_err());
+        assert!(matches!(
+            load_unit(Path::new("definitely/not/here.volt")),
+            Err(LoadError::Io(_))
+        ));
     }
 
     #[test]
     fn manifest_discover_walks_up_to_volt_toml() {
         let soc = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/soc"));
-        let m = Manifest::discover(&soc).expect("examples/Volt.toml");
+        let m = Manifest::lookup(&soc).expect("examples/Volt.toml");
         assert_eq!(m.name.as_deref(), Some("examples"));
         assert_eq!(m.src, PathBuf::from("."));
     }

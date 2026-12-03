@@ -92,6 +92,14 @@ error: Verilator not found locally, and Docker is installed but its daemon is no
 Start Docker Desktop, wait for **Engine running** and type `volt test`
 again.
 
+A run that runs no test does not pass. When Volt finds no
+`*_test.volt` file, finds files without a `test` block, or is given a
+name filter that no test name contains, `volt test` prints
+`running 0 tests`, then an `error:` line that says which of these it
+was, and exits with code 2. A `Volt.toml` that Volt cannot read stops
+`volt test`, and every other command that reads the project, with exit
+code 4; the message points at the line of `Volt.toml` to correct.
+
 Here is `counter_test.volt`. Open it in your editor.
 
 **You should see:**

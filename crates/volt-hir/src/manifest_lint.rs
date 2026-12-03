@@ -1,80 +1,34 @@
-//! Volt.toml denetimi (ADR-0099, W0025): Volt'un okumadığı anahtar ve
-//! bölümler. Okuyucular satır tarayıcıdır (`Manifest::parse`,
-//! `UnenforcedLint::from_manifest`, sürücünün `[ui] lang` okuması);
-//! tanımadıkları her şeyi sessizce atarlar. Yanlış yazılmış bir anahtar
-//! (`scr` yerine `src`) varsayılanı bırakır ve proje kastedilmeyen bir
-//! dizinden derlenirdi.
+//! W0025 (ADR-0099 §4; ADR-0161): Volt.toml'da Volt'un okumadığı anahtar
+//! ve bölüm. Tanıları tek okuyucu (`manifest.rs`) üretir; okunan anahtarlar
+//! onun şemasıdır (`SCHEMA`). Yanlış yazılmış bir anahtar (`scr` yerine
+//! `src`) ayarını varsayılanda bırakır ve proje kastedilmeyen bir dizinden
+//! derlenirdi; W0025 bu yüzden hatadır (hata şiddeti, çıkış kodu 4,
+//! ADR-0160 §2) ve bilinen bir ada yakın yazımı düzelten bir öneri taşır.
 
-use volt_diagnostics::{lstr, Applicability, Diagnostic, ErrorCode, LabeledSpan, Suggestion};
-use volt_span::{FileId, Span};
+use volt_diagnostics::{
+    lstr, Applicability, Diagnostic, ErrorCode, LabeledSpan, NoteKind, Suggestion,
+};
+use volt_span::Span;
 
-/// Okunan bölümler ve anahtarları — okuyucularla birebir.
-const KNOWN: &[(&str, &[&str])] = &[
-    ("package", &["name", "src", "top"]),
-    ("test", &["paths"]),
-    ("lint", &["unenforced_attributes"]),
-    ("ui", &["lang"]),
-];
+use crate::manifest::SCHEMA;
 
 /// Paket yönetimi bölümleri: anahtar adı değil, özelliğin yokluğu.
 const DEPENDENCY_SECTIONS: &[&str] = &["dependencies", "dev-dependencies", "build-dependencies"];
 
-/// `text` Volt.toml'un içeriği, `file` onun kaynak haritasındaki kimliği.
-pub fn check_manifest(file: FileId, text: &str) -> Vec<Diagnostic> {
-    let mut out = Vec::new();
-    // Bilinmeyen bölümün anahtarları ayrıca bildirilmez.
-    let mut section: Option<Option<(&str, &[&str])>> = None;
-    let mut offset = 0usize;
-    for raw in text.split_inclusive('\n') {
-        let line_start = offset;
-        offset += raw.len();
-        let code = raw.split('#').next().unwrap_or("");
-        let trimmed = code.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let lead = code.len() - code.trim_start().len();
-        let at = |from: usize, len: usize| {
-            Span::new(
-                file,
-                (line_start + lead + from) as u32,
-                (line_start + lead + from + len) as u32,
-            )
-        };
-        if trimmed.starts_with('[') {
-            let name = trimmed
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .trim()
-                .trim_matches('"');
-            let name_from = trimmed.find(name).unwrap_or(0);
-            let span = at(name_from, name.len());
-            section = Some(KNOWN.iter().find(|(s, _)| *s == name).copied());
-            if section == Some(None) {
-                out.push(unknown_section(name, span));
-            }
-            continue;
-        }
-        let Some((key, _)) = trimmed.split_once('=') else {
-            continue;
-        };
-        let key = key.trim().trim_matches('"');
-        let span = at(trimmed.find(key).unwrap_or(0), key.len());
-        match section {
-            // Bölümsüz anahtar: Volt hiçbir üst düzey anahtar okumaz.
-            None => out.push(top_level_key(key, span)),
-            Some(Some((section_name, keys))) if !keys.contains(&key) => {
-                out.push(unknown_key(section_name, keys, key, span));
-            }
-            Some(_) => {}
-        }
-    }
-    out
+/// "[package], [test], [lint] and [ui]".
+fn sections_text() -> String {
+    let names: Vec<String> = SCHEMA.iter().map(|(s, _)| format!("[{s}]")).collect();
+    let (last, rest) = names.split_last().expect("şema boş değil");
+    lstr!(
+        en: "{} and {last}", rest.join(", ");
+        tr: "{} ve {last}", rest.join(", ")
+    )
 }
 
-fn unknown_section(name: &str, span: Span) -> Diagnostic {
+pub(crate) fn unknown_section(name: &str, span: Span) -> Diagnostic {
+    let sections = sections_text();
     if DEPENDENCY_SECTIONS.contains(&name) {
-        return Diagnostic::warning(
+        return Diagnostic::error(
             ErrorCode::W0025,
             lstr!(
                 en: "[{name}] in Volt.toml: package management is not available yet";
@@ -82,46 +36,57 @@ fn unknown_section(name: &str, span: Span) -> Diagnostic {
             ),
             LabeledSpan::primary(
                 span,
-                lstr!(en: "nothing in this section is fetched or used"; tr: "bu bölümdeki hiçbir şey indirilmez ya da kullanılmaz"),
+                lstr!(en: "nothing in this section would be fetched or used"; tr: "bu bölümdeki hiçbir şey indirilmez ya da kullanılmazdı"),
             ),
             lstr!(
                 en: "remove the section; share code between the files of one project with 'use' (see volt explain E1011)";
                 tr: "bölümü kaldırın; bir projenin dosyaları arasında kodu 'use' ile paylaşın (bkz. volt explain E1011)"
             ),
+        )
+        .with_note(
+            NoteKind::Reason,
+            lstr!(
+                en: "Volt reads {sections}; a dependency it does not fetch would be missing without a word";
+                tr: "Volt {sections} bölümlerini okur; indirmediği bir bağımlılık söylemeden eksik kalırdı"
+            ),
         );
     }
-    let sections: Vec<String> = KNOWN.iter().map(|(s, _)| (*s).to_string()).collect();
-    let guess = closest_match(name, &sections);
+    let known: Vec<String> = SCHEMA.iter().map(|(s, _)| (*s).to_string()).collect();
+    let guess = closest_match(name, &known);
     let help = match &guess {
         Some(s) => lstr!(en: "did you mean [{s}]?"; tr: "[{s}] mi demek istediniz?"),
-        None => lstr!(
-            en: "Volt reads [package], [test], [lint] and [ui]; remove the section";
-            tr: "Volt [package], [test], [lint] ve [ui] bölümlerini okur; bölümü kaldırın"
-        ),
+        None => lstr!(en: "remove the section"; tr: "bölümü kaldırın"),
     };
-    let diag = Diagnostic::warning(
+    let diag = Diagnostic::error(
         ErrorCode::W0025,
         lstr!(en: "unknown section [{name}] in Volt.toml"; tr: "Volt.toml'da bilinmeyen bölüm [{name}]"),
         LabeledSpan::primary(
             span,
-            lstr!(en: "Volt ignores this section"; tr: "Volt bu bölümü yok sayar"),
+            lstr!(en: "Volt does not read this section"; tr: "Volt bu bölümü okumaz"),
         ),
         help,
+    )
+    .with_note(
+        NoteKind::Reason,
+        lstr!(
+            en: "Volt reads {sections}; a section it does not read would be dropped without a word";
+            tr: "Volt {sections} bölümlerini okur; okumadığı bir bölüm söylemeden atlanırdı"
+        ),
     );
     with_rename(diag, span, guess)
 }
 
-fn unknown_key(section: &str, keys: &[&str], key: &str, span: Span) -> Diagnostic {
+pub(crate) fn unknown_key(section: &str, keys: &[&str], key: &str, span: Span) -> Diagnostic {
     let known: Vec<String> = keys.iter().map(|k| (*k).to_string()).collect();
     let guess = closest_match(key, &known);
     let help = match &guess {
         Some(k) => lstr!(en: "did you mean '{k}'?"; tr: "'{k}' mi demek istediniz?"),
         None => lstr!(
-            en: "Volt reads {} in [{section}]", quoted(keys);
-            tr: "Volt [{section}] içinde {} okur", quoted(keys)
+            en: "remove the key, or write one that Volt reads";
+            tr: "anahtarı silin ya da Volt'un okuduğu birini yazın"
         ),
     };
-    let diag = Diagnostic::warning(
+    let diag = Diagnostic::error(
         ErrorCode::W0025,
         lstr!(
             en: "unknown key '{key}' in [{section}] of Volt.toml";
@@ -129,15 +94,23 @@ fn unknown_key(section: &str, keys: &[&str], key: &str, span: Span) -> Diagnosti
         ),
         LabeledSpan::primary(
             span,
-            lstr!(en: "Volt ignores this key"; tr: "Volt bu anahtarı yok sayar"),
+            lstr!(en: "Volt does not read this key"; tr: "Volt bu anahtarı okumaz"),
         ),
         help,
+    )
+    .with_note(
+        NoteKind::Reason,
+        lstr!(
+            en: "Volt reads {} in [{section}]; a key it does not read would leave its setting at the default without a word", quoted(keys);
+            tr: "Volt [{section}] içinde {} okur; okumadığı bir anahtar ayarını söylemeden varsayılanında bırakırdı", quoted(keys)
+        ),
     );
     with_rename(diag, span, guess)
 }
 
-fn top_level_key(key: &str, span: Span) -> Diagnostic {
-    Diagnostic::warning(
+pub(crate) fn top_level_key(key: &str, span: Span) -> Diagnostic {
+    let sections = sections_text();
+    Diagnostic::error(
         ErrorCode::W0025,
         lstr!(
             en: "key '{key}' outside a section in Volt.toml";
@@ -145,11 +118,18 @@ fn top_level_key(key: &str, span: Span) -> Diagnostic {
         ),
         LabeledSpan::primary(
             span,
-            lstr!(en: "Volt ignores this key"; tr: "Volt bu anahtarı yok sayar"),
+            lstr!(en: "Volt does not read this key"; tr: "Volt bu anahtarı okumaz"),
         ),
         lstr!(
             en: "put it in its section, for example 'name' and 'src' under [package]";
             tr: "anahtarı bölümüne yazın, örneğin 'name' ve 'src' [package] altına"
+        ),
+    )
+    .with_note(
+        NoteKind::Reason,
+        lstr!(
+            en: "Volt reads keys only inside {sections}";
+            tr: "Volt anahtarları yalnız {sections} bölümlerinin içinde okur"
         ),
     )
 }
@@ -212,32 +192,61 @@ fn quoted(keys: &[&str]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::check_manifest;
-    use volt_span::FileId;
+    use std::path::PathBuf;
+
+    use volt_diagnostics::{Diagnostic, Severity};
+
+    use crate::manifest::Manifest;
+
+    /// W0025 tanıları artık tek okuyucudan gelir (ADR-0161): testler
+    /// okuyucuyu çalıştırır.
+    fn diagnostics(text: &str) -> Vec<Diagnostic> {
+        match Manifest::parse(PathBuf::from("/p"), text) {
+            Ok(_) => Vec::new(),
+            Err(e) => e.diagnostics().cloned().collect(),
+        }
+    }
 
     fn codes_and_messages(text: &str) -> Vec<String> {
-        check_manifest(FileId(0), text)
-            .into_iter()
-            .map(|d| d.message)
-            .collect()
+        diagnostics(text).into_iter().map(|d| d.message).collect()
     }
 
     #[test]
     fn the_keys_volt_reads_are_silent() {
         let text = "# Volt\n[package]\nname = \"p\"  # yorum\nsrc = \".\"\ntop = [\"A\", \"B\"]\n\n\
                     [test]\npaths = [\"tests\"]\n[lint]\nunenforced_attributes = \"allow\"\n[ui]\nlang = \"tr\"\n";
-        assert!(codes_and_messages(text).is_empty());
+        assert!(Manifest::parse(PathBuf::from("/p"), text).is_ok());
     }
 
     #[test]
     fn a_misspelt_key_is_named_with_the_closest_known_key() {
-        let d = check_manifest(FileId(0), "[package]\nscr = \"rtl\"\n");
+        let d = diagnostics("[package]\nscr = \"rtl\"\n");
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].message, "unknown key 'scr' in [package] of Volt.toml");
         assert_eq!(d[0].help.as_deref(), Some("did you mean 'src'?"));
+        // ADR-0161: W0025 is an error; the command stops with exit code 4.
+        assert_eq!(d[0].severity, Severity::Error);
         let s = &d[0].suggestions[0].edits[0];
         assert_eq!((s.span.start, s.span.end), (10, 13));
         assert_eq!(s.text, "src");
+    }
+
+    #[test]
+    fn the_reason_lists_the_keys_volt_reads() {
+        let d = diagnostics("[test]\nfoo = 1\n");
+        assert_eq!(d.len(), 1);
+        assert_eq!(
+            d[0].help.as_deref(),
+            Some("remove the key, or write one that Volt reads")
+        );
+        assert!(
+            d[0].notes
+                .iter()
+                .any(|n| n.text.starts_with("Volt reads 'paths' in [test]")),
+            "{:?}",
+            d[0].notes
+        );
+        assert!(d[0].suggestions.is_empty());
     }
 
     #[test]
