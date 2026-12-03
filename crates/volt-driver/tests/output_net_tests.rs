@@ -567,9 +567,18 @@ struct Elab {
 }
 
 fn yosys_elaborate(yosys: &Path, top: &str, files: &[PathBuf], includes: &[PathBuf]) -> Elab {
+    // Yosys `-I"yol"`'u seçenek değil dosya adı sayar ("File `-I...' not
+    // found"); dizin tırnaksız verilir, boşluklu yol burada açıkça düşer.
     let list: Vec<String> = includes
         .iter()
-        .map(|i| format!("\"-I{}\"", i.display()))
+        .map(|i| {
+            let dir = i.display().to_string();
+            assert!(
+                !dir.contains(char::is_whitespace),
+                "boşluklu include dizini: {dir}"
+            );
+            format!("-I{dir}")
+        })
         .chain(files.iter().map(|f| format!("\"{}\"", f.display())))
         .collect();
     let script = format!(
