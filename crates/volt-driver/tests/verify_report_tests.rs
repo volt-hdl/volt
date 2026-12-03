@@ -498,8 +498,30 @@ fn tool_error_lines_are_deduplicated_limited_and_never_invented() {
     );
     // 7 farklı satır: 5'i gösterilir, 2'si günlükte.
     assert_eq!(err.matches("    yosys: ").count(), 5, "{err}");
-    assert!(err.contains("2 more error line(s) in "), "{err}");
+    // Tam satır: "12 more" de "2 more" içerir.
+    assert!(err.contains("\n    ... 2 more error line(s) in '"), "{err}");
     assert!(err.contains("logfile.txt"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Tam beş satır: hepsi gösterilir, "more" satırı yazılmaz (sınır
+/// beşi kapsar).
+#[test]
+fn tool_error_with_exactly_five_lines_lists_them_all() {
+    let dir = ext_dir("toolerrfive");
+    let lines = [
+        "extern_ext.sv:3: ERROR: e3",
+        "extern_ext.sv:4: ERROR: e4",
+        "extern_ext.sv:5: ERROR: e5",
+        "extern_ext.sv:6: ERROR: e6",
+        "extern_ext.sv:7: ERROR: e7",
+    ];
+    let sby = write_fake_sby(&dir, &tool_error_steps(&lines), 16);
+    let out = verify(&dir, "top.volt", &sby, &[]);
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(3), "{err}");
+    assert_eq!(err.matches("    yosys: ").count(), 5, "{err}");
+    assert!(!err.contains("more error line(s)"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -561,6 +583,37 @@ fn partial_tool_error_counts_the_unchecked_properties() {
         "{err}"
     );
     assert!(!err.contains("properties failed"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Biri zaman aşımına uğrayan, biri araç hatası veren iki görev: hiçbir
+/// özellik doğrulanmadı, özet "verified" demez; zaman aşımını ve
+/// denetlenmeyenleri sayar.
+#[test]
+fn tool_error_with_a_timeout_does_not_say_verified() {
+    let dir = temp_dir("errtimeout");
+    let mut src = String::new();
+    for name in ["Alpha", "Beta"] {
+        src.push_str(&THREE_STEP.replace("Count", name));
+        src.push('\n');
+    }
+    std::fs::write(dir.join("two.volt"), src).expect("kaynak");
+    let sby = write_fake_sby(
+        &dir,
+        &[
+            echo("SBY 12:00:02 [two_alpha] Reached TIMEOUT (2 seconds). Terminating all subprocesses."),
+            echo("SBY 12:00:02 [two_alpha] DONE (TIMEOUT, rc=8)"),
+            echo("SBY 12:00:02 [two_beta] base: ERROR: Module `\\Ext' is a blackbox/whitebox module."),
+            echo("SBY 12:00:02 [two_beta] DONE (ERROR, rc=16)"),
+        ],
+        16,
+    );
+    let out = verify(&dir, "two.volt", &sby, &[]);
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(3), "{err}");
+    assert!(!err.contains("verified"), "{err}");
+    assert!(err.contains("1 module task(s) timed out"), "{err}");
+    assert!(err.contains("1 not checked (tool error)"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
