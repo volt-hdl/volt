@@ -15,9 +15,14 @@
 //! - Argümansız `volt check`: test dosyalarını `volt test` ile aynı
 //!   keşifle bulur (bozuk `paths`'te denetimsiz geçmez).
 //!
-//! Araç gerekmez: `VOLT_VERILATOR` var olmayan bir yolu gösterir, testi
-//! bulan koşu `running N tests` basar ve Verilator'ı bulamayınca 3 ile
-//! durur; hiç test koşmayan yol Verilator'dan önce karar verir.
+//! Araç gerekmez ve kurulu araç sonucu değiştirmez: komut boş `PATH` ile,
+//! `VOLT_VERILATOR` silinmiş koşar (`cli_tests.rs`'in "araç yok" testleri
+//! gibi). `VOLT_VERILATOR`'ı var olmayan bir yola yöneltmek yetmez: arama
+//! o zaman `PATH`'e düşer (`volt-tools`), Verilator'ın kurulu olduğu CI
+//! işinde testler koşup 0 ile biterdi. Testi bulan koşu `running N tests`
+//! basar ve `error: Verilator not found` ile 3 verir; bu matriste 3 yalnız
+//! bunu anlatır, başka bir 3 (örneğin koşturulamayan bir benzetim ikilisi)
+//! satırı geçirmez. Hiç test koşmayan yol Verilator'dan önce karar verir.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -26,6 +31,9 @@ use std::process::Command;
 const SUB: &str =
     "@budget(lut = 5000)\npub module Sub {\n    in  a : u8\n    out y : u8\n    y = a + 1\n}\n";
 const TOP: &str = "use sub::Sub;\npub module Top {\n    in  a : u8\n    out y : u8\n    let s = Sub { a: a }\n    y = s.y\n}\n";
+/// Çıkış 3 bekleyen satırın çıktısında bulunması gereken satır: koşu
+/// testleri buldu, Verilator'a vardı ve onu bulamadı.
+const NO_VERILATOR: &str = "error: Verilator not found";
 /// Geçerli bir test: bulunursa `running 1 tests`.
 const GOOD_TEST: &str = "use sub::Sub;\ntest \"sub adds one\" {\n    let d = Sub { };\n    d.a = 1;\n    step(1);\n    assert_eq(d.y, 2);\n}\n";
 /// Tanımsız port (E8502): denetlenirse çıkış 1.
@@ -140,7 +148,8 @@ fn run(group: &str, r: &Row) -> Option<String> {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_volt"));
     cmd.current_dir(&p.0)
         .env("VOLT_TOOL_BACKEND", "local")
-        .env("VOLT_VERILATOR", p.0.join("no-such-verilator"))
+        .env("PATH", "")
+        .env_remove("VOLT_VERILATOR")
         .env("NO_COLOR", "1")
         .env_remove("VOLT_MANIFEST_DIR")
         .env_remove("VOLT_LANG");
@@ -158,8 +167,9 @@ fn run(group: &str, r: &Row) -> Option<String> {
     if out.status.code() != Some(i32::from(r.exit)) {
         why.push(format!("exit {:?}, expected {}", out.status.code(), r.exit));
     }
-    for s in &r.has {
-        if !text.contains(s.as_str()) {
+    let tool_step = (r.exit == 3).then_some(NO_VERILATOR);
+    for s in r.has.iter().map(String::as_str).chain(tool_step) {
+        if !text.contains(s) {
             why.push(format!("missing `{s}`"));
         }
     }
