@@ -22,7 +22,18 @@ Then come three parts:
 - **Part II, the Tutorial**, builds one design per chapter: a counter, a
   state machine, a UART, a design with two clocks, and more.
 - **Part III, the Cookbook**, is a set of recipes for common hardware
-  tasks: FIFOs, crossings, reset synchronizers, register maps, pipelines.
+  tasks: a Volt module in an existing SystemVerilog project, FIFOs,
+  crossings, reset synchronizers, register maps, pipelines.
+
+**Already have a SystemVerilog project?** You can start with one module.
+[Using Volt in an existing project](cookbook/existing-project.md) places
+a Volt module in a SystemVerilog design and tests the two together; the
+rest of the design stays SystemVerilog. If you stop using Volt, the
+generated SystemVerilog stays in your project:
+[If you stop using Volt](exit.md) shows what you keep and how to go on
+without Volt. [Proposing Volt to your team](team.md) answers the
+questions a team asks before it starts (license, releases, known bugs,
+how the compiler is tested), each with its source.
 
 > **Status.** Volt is an early-stage project (version 0.1). The Tour and
 > the counter chapter are written; the other chapters list what they will

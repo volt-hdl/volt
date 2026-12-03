@@ -52,3 +52,10 @@ tests. The Tutorial covers both.
 [Part II, the Tutorial](../tutorial/counter.md), starts again from a blank
 file and builds a counter line by line: modules, ports, registers, clocked
 blocks, bit widths and tests. Each later chapter adds one idea on top.
+
+If you came with a SystemVerilog project of your own, you can go to
+[Using Volt in an existing project](../cookbook/existing-project.md)
+instead: it puts one Volt module into a SystemVerilog design, tests the
+two together and writes the SystemVerilog your project compiles. The
+rest of your design stays as it is, and
+[If you stop using Volt](../exit.md) shows what you keep if you leave.

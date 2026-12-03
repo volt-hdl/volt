@@ -40,6 +40,16 @@ The ADRs are written in Turkish; the language specification in
 [docs/spec/](https://github.com/volt-hdl/volt/tree/main/docs/spec) is in
 English.
 
+## Bringing Volt to a team
+
+- [Using Volt in an existing project](cookbook/existing-project.md):
+  start with one module in a SystemVerilog design.
+- [Proposing Volt to your team](team.md): the license, who decides, the
+  release policy, the known bugs, how releases are verified and how the
+  compiler is tested, each with its source.
+- [If you stop using Volt](exit.md): what the generated files need, which
+  tools read them, and how to go on with the SystemVerilog alone.
+
 ## What is missing and what is planned
 
 [Known limitations](limitations.md) lists what Volt does not do yet, with
