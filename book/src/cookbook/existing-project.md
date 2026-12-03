@@ -29,7 +29,8 @@ SystemVerilog that the rest of your project compiles like any other file.
 </div>
 
 The output on this page was recorded with Volt 0.1.0 in PowerShell on
-Windows 11, with Docker Desktop.
+Windows 11, with Docker Desktop; the output of
+[A module with a reset](#a-module-with-a-reset) with Volt 0.1.12.
 
 ## The module you already have
 
@@ -274,11 +275,165 @@ and the names in them are the names of your Volt source.
 
 </div>
 
+## A module with a reset
+
+Most modules of a project have a reset, and many have an asynchronous,
+active-low one. The module below counts the cycles in which `hit` is 1,
+up to 15, and `rst_n` at 0 sets the count back to 0 at once. Create it
+in the `rtl` folder:
+
+**Create this file:** `rtl/HitCount.sv`
+
+```systemverilog,file=rtl/HitCount.sv
+// An existing SystemVerilog module with an asynchronous, active-low
+// reset: counts the cycles in which `hit` is 1, up to 15.
+module HitCount (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       hit,
+    output logic [3:0] count
+);
+    always_ff @(posedge clk or negedge rst_n)
+        if (!rst_n)
+            count <= 4'd0;
+        else if (hit && count != 4'd15)
+            count <= count + 4'd1;
+endmodule
+```
+
+The `extern` declares the reset port as the module has it:
+`reset(async, active_low)`. A clock port that is in no declared domain
+belongs to the default domain, whose reset is synchronous and active
+high, and `volt check` rejects a reset port of another kind next to it
+with `E3003`. Do not change the reset kind of the port to make the error
+go away: the SystemVerilog module still resets at once on a low `rst_n`,
+and the declaration would say something else. Declare a domain with the
+reset of the module, and put the clock ports in it:
+
+**Create this file:** `hit_monitor.volt`
+
+```volt,file=hit_monitor.volt
+// Places HitCount, whose reset is asynchronous and active low. The
+// domain Board says so, and the clock ports are in it.
+
+domain Board { clock = posedge, reset = async active_low }
+
+@source("rtl/HitCount.sv")
+extern module HitCount {
+    in  clk   : clock @Board
+    in  rst_n : reset(async, active_low)
+    in  hit   : bool
+    out count : u4
+}
+
+pub module HitMonitor {
+    in  clk   : clock @Board
+    in  rst_n : reset(async, active_low)
+    in  hit   : bool
+    out count : u4
+
+    let h = HitCount { clk: clk, rst_n: rst_n, hit: hit }
+    count = h.count
+}
+```
+
+`domain Board { ... }` names a clock domain: its clock is active on the
+rising edge, and its reset is asynchronous and active low. `@Board`
+after `clock` puts a clock port in it; [Two clocks and
+CDC](../tutorial/two-clocks.md) tells more about domains. Check the
+design:
+
+**Type this:**
+
+```console
+volt check hit_monitor.volt
+```
+
+**You should see:**
+
+```text,output
+    Checking hit_monitor.volt
+    Finished 0.00s
+      Result 0 error(s), 0 warning(s)
+       Next: volt build hit_monitor.volt   (emit SystemVerilog)
+```
+
+Test it with the SystemVerilog body:
+
+**Create this file:** `hit_monitor_test.volt`
+
+```volt,file=hit_monitor_test.volt
+// Simulation tests for HitMonitor and the body of HitCount.
+
+test "three hits count three" {
+    let dut = HitMonitor { };
+    dut.hit = true;
+    step(3);
+    assert_eq(dut.count, 3);
+}
+
+test "the count stops at 15" {
+    let dut = HitMonitor { };
+    dut.hit = true;
+    step(20);
+    assert_eq(dut.count, 15);
+}
+```
+
+**Type this:**
+
+```console
+volt test hit_monitor_test.volt
+```
+
+**You should see:**
+
+```text,output
+   Compiling hit_monitor_test.volt
+running 2 tests
+note: Verilator not found locally; running it in Docker (verilator/verilator:v5.054)
+test three_hits_count_three ... ok
+test the_count_stops_at_15 ... ok
+
+test result: ok. 2 passed; 0 failed
+```
+
+## volt verify and the SystemVerilog body
+
+`volt verify` proves the contracts of a Volt module for every input
+sequence ([Contracts and formal
+verification](../tutorial/contracts-formal.md)). An `extern` declaration
+takes no contracts: write them in the Volt module that places it, about
+the ports and registers of that module.
+
+`volt verify` also reads the SystemVerilog body of an `extern`; its own
+`assert` and `assume` statements are ignored there, and the known bugs
+of formal verification with an `extern` are listed in [Known
+limitations](../limitations.md#known-bugs).
+
+`volt test` does run them: a failed `assert` in the body stops the
+simulation, and the test fails with `the simulation stopped during this
+test`.
+
+The two commands hand the body to two different tools, and each tool
+defines its own macros. In `volt test`, Verilator defines `VERILATOR`;
+`SYNTHESIS`, `FORMAL` and `YOSYS` are not defined. In `volt verify`,
+Yosys defines `SYNTHESIS` and `YOSYS`; `FORMAL` and `VERILATOR` are not
+defined. A body with `` `ifdef VERILATOR `` or `` `ifdef SYNTHESIS ``
+branches is therefore a different circuit in each command, and code
+under `` `ifdef FORMAL `` is read by neither.
+
 ## What extern does not do
 
 - **Volt does not read the SystemVerilog file.** The ports of the
   `extern` declaration are trusted; a mismatch is reported by Verilator
   during `volt test`, not by `volt check`.
+- **An output that the body does not drive reads 0 in `volt test`.**
+  Verilator gives it the value 0 and no warning, where SystemVerilog
+  leaves it unknown, so a test that expects 0 passes with an empty body
+  or with the wrong file in `@source`. `volt verify` stops with a tool
+  error on an empty body. Tracked in
+  [issue #402](https://github.com/volt-hdl/volt/issues/402).
 - **No parameters.** Volt rejects a generic `extern module`. A
   parameterized SystemVerilog module is used with its default parameter
   values. For other values, write a small SystemVerilog wrapper module

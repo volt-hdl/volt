@@ -11,6 +11,37 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 None.
 
+### Belgeler — extern'in formal sınırları (2026-12-03)
+
+- **Known limitations**, "Wrong results without a diagnostic": #567.
+  `extern` gövdesinde sabit olmayan bir ilk değer (`logic [7:0] snap = a;`
+  ya da `initial snap = a;`) `volt verify`'da sürekli atama okunur (Yosys
+  0.66), `volt test`'te SystemVerilog'daki gibi zaman 0'da bir kez;
+  `volt test`'in bozduğu bir kontrat "verified" çıkabilir. Geçici çözüm
+  ölçüldü: izleyen değer için `assign` (ya da `wire ... = a`), zaman 0
+  değeri için sabit (bildirimde ya da `initial`'da); girişten alınan bir
+  zaman 0 değerinin `volt verify`'ın doğru okuduğu bir biçimi yok.
+- **Known limitations**, "Formal verification": #567'nin ayrıntısı;
+  `extern` gövdesinin `assert`/`assume`'unun `volt verify`'da yok
+  sayılması (#575); gövdede `FORMAL`'ın tanımlı olmaması (#574); çok
+  saatli modülde kontratların port listesinde en üstteki saatte
+  denetlenmesi, `cdc` şablonuyla (#565).
+- **Using Volt in an existing project**: asenkron, aktif düşük reset'li
+  bir modül için alan bildirimi örneği (`E3003`'ten kaçınma; `volt check`
+  ve `volt test` çıktıları 0.1.12 ile kaydedildi); `volt verify`'ın gövdeyi
+  okuması ve bakımcının cümlesi; her komutta tanımlı makrolar (ölçüldü:
+  `volt test` `VERILATOR`; `volt verify` `SYNTHESIS` ve `YOSYS`, `FORMAL`
+  ve `VERILATOR` değil); gövdenin sürmediği çıkışın `volt test`'te 0
+  okunması (#402).
+- **Contracts and formal verification**: `requires: !push` örneğinin boş
+  çıktı bloğu gerçek 0.1.12 çıktısıyla dolduruldu (#566). Derleyici kodu
+  değişmedi.
+- Tohumlanmış hata derlemi (ADR-0113) kitabın yeni `hit_monitor.volt`
+  bloğunu da okuyor: dört mutantı var olan kalıplarla sınıflandırıldı
+  (ham reset'in silinmesi E1001; reset türü ya da kutbu çevrilince
+  `RAW_BOUND`, ADR-0065 §1; spec'in düşürülmesi #342'nin bilinen yanlış
+  E2003'ü).
+
 ### Belgeler — benimseme: mevcut projede başlamak, çıkış kapısı, ekibe önerirken (2026-12-03)
 
 - Kitapta iki yeni sayfa, sondaki ek bölümlerde "Known limitations"ın
