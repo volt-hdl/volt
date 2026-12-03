@@ -655,3 +655,151 @@ fn extern_without_the_raw_reset_is_not_w3011() {
     );
     assert!(w3011(&src).is_empty());
 }
+
+// ═══ #570 (ADR-0163): E3003'ün help'i, ham port extern'e giderken ═══════
+
+const EXT_ASYNC_LOW: &str = "extern module Ext {\n    in clk : clock\n    \
+                             in rst_n : reset(async, active_low)\n    out q : bool\n}\n";
+
+fn e3003(src: &str) -> Vec<Diagnostic> {
+    diags(src)
+        .into_iter()
+        .filter(|d| d.code.as_str() == "E3003")
+        .collect()
+}
+
+/// Örtük alanlı saat (senkron, aktif yüksek) ve extern'e giden asenkron,
+/// aktif düşük ham reset.
+fn wrapper(clock: &str, extra: &str) -> String {
+    format!(
+        "{EXT_ASYNC_LOW}{extra}module M {{\n    in {clock} : clock\n    \
+         in rst_n : reset(async, active_low)\n    out q : bool\n    \
+         let e = Ext {{ clk: {clock}, rst_n: rst_n }}\n    q = e.q\n}}\n"
+    )
+}
+
+/// Önerinin düzenlemeleri uygulanmış kaynak.
+fn applied(src: &str, d: &Diagnostic) -> String {
+    let fix = d.suggestions.first().expect("makine önerisi");
+    let edits = fix.resolve(|_| Some(src));
+    volt_diagnostics::apply_edits(src, &edits)
+}
+
+#[test]
+fn e3003_for_a_raw_reset_to_an_extern_leads_with_a_domain() {
+    let src = wrapper("clk", "");
+    let found = e3003(&src);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let d = &found[0];
+    assert!(d.validate().is_ok(), "{:?}", d.validate());
+    let help = d.help.as_deref().expect("help");
+    assert!(
+        help.starts_with("'rst_n' goes to extern instance 'e' as it is, so keep its kind"),
+        "{help}"
+    );
+    assert!(
+        help.contains("    domain Clk { clock = posedge, reset = async active_low }\n"),
+        "{help}"
+    );
+    assert!(help.ends_with("    in clk : clock @Clk"), "{help}");
+    // Port türünü değiştirmek extern'in reset'inin anlamını değiştirir.
+    assert!(!help.contains("reset(sync, active_high)"), "{help}");
+    // Öneri help'in kodunu yazar ve uygulanınca derlenir (ADR-0099, ADR-0125 §4).
+    let fixed = applied(&src, d);
+    assert!(
+        fixed.contains(
+            "domain Clk { clock = posedge, reset = async active_low }\nmodule M {\n    in clk : clock @Clk\n"
+        ),
+        "{fixed}"
+    );
+    assert!(diags(&fixed).is_empty(), "{:?}", diags(&fixed));
+}
+
+#[test]
+fn e3003_keeps_the_port_help_when_no_extern_reads_the_raw_reset() {
+    let src = "module M {\n    in clk : clock\n    in rst_n : reset(async, active_low)\n    \
+               out q : u8\n    reg r : u8 = 0\n    on clk { r <= r + 1 }\n    q = r\n}\n";
+    let found = e3003(src);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let help = found[0].help.as_deref().expect("help");
+    assert!(help.starts_with("make the port match the domain"), "{help}");
+    assert!(found[0].suggestions.is_empty());
+}
+
+#[test]
+fn e3003_keeps_the_port_help_for_a_clock_in_a_declared_domain() {
+    // Bildirilmiş alanın reset'ini değiştirmek onu kullanan her yeri
+    // değiştirir: öneri yok, help değişmez.
+    let src = format!(
+        "domain Sys {{ clock = posedge, reset = sync active_high }}\n{EXT_ASYNC_LOW}\
+         module M {{\n    in clk : clock @Sys\n    in rst_n : reset(async, active_low)\n    \
+         out q : bool\n    let e = Ext {{ clk: clk, rst_n: rst_n }}\n    q = e.q\n}}\n"
+    );
+    let found = e3003(&src);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let help = found[0].help.as_deref().expect("help");
+    assert!(help.starts_with("make the port match the domain"), "{help}");
+    assert!(found[0].suggestions.is_empty());
+}
+
+#[test]
+fn the_suggested_domain_takes_a_free_name() {
+    let src = wrapper("sys_clk", "");
+    let help = e3003(&src)[0].help.clone().expect("help");
+    assert!(help.contains("domain SysClk {"), "{help}");
+    // `Clk` bir öğenin adıysa sonraki boş ad.
+    let src = wrapper(
+        "clk",
+        "struct Clk {\n    a : bool\n}\nconst Clk2 : u8 = 1\n",
+    );
+    let found = e3003(&src);
+    let help = found[0].help.as_deref().expect("help");
+    assert!(help.contains("domain Clk3 {"), "{help}");
+    let fixed = applied(&src, &found[0]);
+    assert!(diags(&fixed).is_empty(), "{:?}", diags(&fixed));
+}
+
+#[test]
+fn the_domain_goes_above_the_doc_comment_of_the_module() {
+    let src = wrapper("clk", "").replace("module M {", "/// The wrapper.\nmodule M {");
+    let fixed = applied(&src, &e3003(&src)[0]);
+    assert!(
+        fixed.contains("reset = async active_low }\n/// The wrapper.\nmodule M {"),
+        "{fixed}"
+    );
+}
+
+#[test]
+fn e3003_keeps_the_port_help_for_a_clock_annotated_with_another_clock() {
+    // `clk : clock @clk0`: anotasyonlu saat, alanı bir bildirim değil.
+    // Alanı `clk0` belirler; `clk`'in bildirimini değiştirmek yetmez.
+    let src = format!(
+        "{EXT_ASYNC_LOW}module M {{\n    in clk0 : clock\n    in clk : clock @clk0\n    \
+         in rst_n : reset(async, active_low)\n    out q : bool\n    \
+         let e = Ext {{ clk: clk, rst_n: rst_n }}\n    q = e.q\n}}\n"
+    );
+    let found = e3003(&src);
+    let of_clk: Vec<_> = found
+        .iter()
+        .filter(|d| d.message.contains("the domain of 'clk' expects"))
+        .collect();
+    assert_eq!(of_clk.len(), 1, "{found:?}");
+    let help = of_clk[0].help.as_deref().expect("help");
+    assert!(help.starts_with("make the port match the domain"), "{help}");
+    assert!(of_clk[0].suggestions.is_empty());
+}
+
+#[test]
+fn the_domain_goes_above_the_module_that_has_the_error() {
+    // Önce başka bir modül: alan bildirimi hatalı modülün üstüne gider.
+    let other = "module Other {\n    in a : bool\n    out b : bool\n    b = a\n}\n";
+    let src = wrapper("clk", other);
+    let fixed = applied(&src, &e3003(&src)[0]);
+    assert!(
+        fixed.contains(
+            "b = a\n}\ndomain Clk { clock = posedge, reset = async active_low }\nmodule M {"
+        ),
+        "{fixed}"
+    );
+    assert!(diags(&fixed).is_empty(), "{:?}", diags(&fixed));
+}

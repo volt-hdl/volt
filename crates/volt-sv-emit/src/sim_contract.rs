@@ -34,7 +34,7 @@
 use volt_ast::ModuleDecl;
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan};
 
-use crate::sva::{kind_slot, sva_construct, ONE_BIT};
+use crate::sva::{harness_steps, kind_slot, sva_construct, ONE_BIT};
 use crate::{ClockPort, Emitter};
 
 /// İhlal geri çağrısı: `volt_contract_fail("Modül.ad")`.
@@ -134,7 +134,7 @@ impl<'a> Emitter<'a> {
             let name = format!("{prefix}_{}", counters[slot]);
             counters[slot] += 1;
             let span = self.ast.exprs[c.expr].span;
-            let prop = self.contract_prop(module, &name, c, !clock.info.reset.is_none());
+            let prop = self.contract_prop(module, &name, c, harness_steps(&clock, false));
             self.sva_props.push(prop);
             let comment = self.contract_comment(c, &ind);
             let Some(expr) = self.monitor_expr(c.expr, span) else {
@@ -241,7 +241,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// Bu modülde çakışmayan yardımcı adı (ADR-0090 §2) — kaydedilir.
-    fn fresh_helper(&mut self, base: &str) -> String {
+    pub(crate) fn fresh_helper(&mut self, base: &str) -> String {
         let name = crate::sv_collisions::fresh_name(base, |n| self.helper_name_taken(n));
         self.helper_taken.insert(name.clone());
         name
