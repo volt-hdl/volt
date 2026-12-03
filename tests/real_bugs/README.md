@@ -17,6 +17,11 @@ ADR-0117).
   - `//~ E2001`, one line per code: the set of error and warning codes
     `volt check` must report, exactly (no other code);
   - `//~ PASS`: no error and no warning.
+  - `//~ FAILS <test>`, one line per test, after the code or `PASS`
+    lines: `volt test` must report this test `FAILED`, as it prints its
+    name (`trips_checker` for `test "trips checker"`), every other test
+    passes and every test runs. It is for an issue whose right result is
+    a failing test (#382, ADR-0162); without it every test must pass.
 - Then a comment: `// #<issue>: <what went wrong>`, the spec rule or ADR
   that gives the right answer, and the pull request that fixed it.
 - A design whose bug was a wrong value carries `test` blocks (ADR-0033)

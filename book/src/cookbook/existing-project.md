@@ -194,6 +194,13 @@ SystemVerilog it generates, so the test runs the real body of
 `rtl/RisePulse.sv` to `assign rise = level;` and both tests fail; change
 it back before you go on.
 
+A check in the SystemVerilog body that stops the simulation with
+`$finish` fails the test that was running: `volt test` names the
+`extern` and the line of the `$finish`, and the next tests still run.
+`$error` and `$fatal` fail the test too, but they end the whole run, and
+the tests after it are reported `not run`. A check written in Volt, as a
+contract or an `assert_eq`, also names the value that was wrong.
+
 ## Write SystemVerilog for your project
 
 **Type this:**

@@ -3,7 +3,7 @@
 use std::process::ExitCode;
 
 use super::contracts::{cover_summary_lines, CoverCount};
-use super::tb_output::{AssertFailure, GroupRun, GroupStop, SimStop, TestOutcome};
+use super::tb_output::{AssertFailure, Finish, GroupRun, GroupStop, SimStop, TestOutcome};
 
 /// Bir grubun test satırlarını basar (`test_lines`).
 pub(super) fn print_test_lines(run: &GroupRun) {
@@ -103,12 +103,15 @@ fn summary(totals: &Totals, covers: &[CoverCount]) -> (Vec<String>, ExitCode) {
     (out, ExitCode::from(5))
 }
 
-/// Kalan testin ayrıntısı: benzetimin duruşu, sonra kontrat ihlali
-/// (ADR-0064) test iddiasından ÖNCE gelir — ihlalin döngüsünde test
-/// durur.
+/// Kalan testin ayrıntısı: benzetimin duruşu, sonra tasarımın `$finish`'i
+/// (ADR-0162), sonra kontrat ihlali (ADR-0064) test iddiasından ÖNCE
+/// gelir — ihlalin döngüsünde test durur.
 fn outcome_lines(o: &TestOutcome) -> Vec<String> {
     if let Some(stop) = &o.stop {
         return stop_lines("the simulation stopped during this test", stop);
+    }
+    if let Some(finish) = &o.finish {
+        return finish_lines(finish);
     }
     match (&o.contract, &o.failure) {
         (Some(v), _) => v.report_lines(),
@@ -143,6 +146,33 @@ fn stop_lines(what: &str, stop: &SimStop) -> Vec<String> {
     lines.push(
         "  help: fix what the simulator reports above; \
          `volt test --nocapture` shows its full output"
+            .to_string(),
+    );
+    lines
+}
+
+/// Tasarımın `$finish`'iyle biten test (ADR-0162; ADR-0125 düzeni: ne
+/// oldu, neden, ne yapabilirsin). Konum, `$finish`'i içeren extern ve
+/// kullanıcının dosyasıdır; dosya bir extern'in değilse Verilator'ın
+/// yazdığı ad.
+fn finish_lines(f: &Finish) -> Vec<String> {
+    let place = match (&f.at, &f.source) {
+        (Some((_, line)), Some((module, path))) => format!(" (extern {module}, {path}:{line})"),
+        (Some((file, line)), None) => format!(" ({file}:{line})"),
+        (None, _) => String::new(),
+    };
+    let mut lines = vec![format!(
+        "  the design called $finish during this test{place}, so the rest of the test did not run"
+    )];
+    lines.extend(f.messages.iter().map(|m| format!("    simulator: {m}")));
+    lines.push(
+        "  reason: $finish ends the simulation, and a test passes only when every one \
+         of its steps ran"
+            .to_string(),
+    );
+    lines.push(
+        "  help: write the check in Volt (a contract or an assert_eq), or report the \
+         failure from the extern body with $error or $fatal"
             .to_string(),
     );
     lines
@@ -351,6 +381,7 @@ mod tests {
             contract: None,
             waveform: None,
             stop: None,
+            finish: None,
         }
     }
 
@@ -566,6 +597,74 @@ mod tests {
         assert_eq!(
             group_stop_lines(&before)[0],
             "  the simulation stopped before its first test (exit code 0)"
+        );
+    }
+
+    fn finished(at: Option<(&str, u32)>, source: Option<(&str, &str)>) -> Finish {
+        Finish {
+            messages: vec!["- extern_chk.sv:2: Verilog $finish".to_string()],
+            at: at.map(|(f, l)| (f.to_string(), l)),
+            source: source.map(|(m, p)| (m.to_string(), p.to_string())),
+        }
+    }
+
+    /// ADR-0162: what happened (with the extern and the user's file),
+    /// the simulator's lines, why, and what to do (the Volt way first).
+    #[test]
+    fn a_finished_test_reports_the_extern_the_reason_and_the_help() {
+        let mut o = named("trips_checker", false);
+        o.finish = Some(finished(
+            Some(("extern_chk.sv", 2)),
+            Some(("Chk", "rtl/chk.sv")),
+        ));
+        let totals = Totals {
+            outcomes: vec![named("ok_case", true), o, named("after", true)],
+            ..Totals::default()
+        };
+        let (lines, code) = summary(&totals, &[]);
+        assert_eq!(
+            lines,
+            [
+                "",
+                "failures:",
+                "---- trips_checker ----",
+                "  the design called $finish during this test (extern Chk, rtl/chk.sv:2), so the rest of the test did not run",
+                "    simulator: - extern_chk.sv:2: Verilog $finish",
+                "  reason: $finish ends the simulation, and a test passes only when every one of its steps ran",
+                "  help: write the check in Volt (a contract or an assert_eq), or report the failure from the extern body with $error or $fatal",
+                "",
+                "test result: FAILED. 2 passed; 1 failed",
+            ]
+        );
+        assert_eq!(format!("{code:?}"), format!("{:?}", ExitCode::from(5)));
+    }
+
+    #[test]
+    fn a_finish_outside_an_extern_or_without_a_location_says_what_is_known() {
+        let first = |f: Finish| {
+            let mut o = outcome(false);
+            o.finish = Some(f);
+            outcome_lines(&o)[0].clone()
+        };
+        assert_eq!(
+            first(finished(Some(("inc.svh", 7)), None)),
+            "  the design called $finish during this test (inc.svh:7), so the rest of the test did not run"
+        );
+        assert_eq!(
+            first(finished(None, None)),
+            "  the design called $finish during this test, so the rest of the test did not run"
+        );
+    }
+
+    #[test]
+    fn a_stop_is_reported_before_a_finish() {
+        // ADR-0130 first: the process ended, which is the stronger fact.
+        let mut o = outcome(false);
+        o.stop = Some(stop(Some(0), &[]));
+        o.finish = Some(finished(None, None));
+        assert_eq!(
+            outcome_lines(&o)[0],
+            "  the simulation stopped during this test (exit code 0)"
         );
     }
 }

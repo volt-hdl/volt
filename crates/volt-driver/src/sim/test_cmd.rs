@@ -9,7 +9,7 @@ use volt_sv_emit::{sim as tbgen, uses_sim_contracts, SimPort, SvaMode};
 
 use super::contracts::{covers_in, merge_covers, ContractIndex, CoverCount};
 use super::report::{print_summary, print_test_lines, Totals};
-use super::tb_output::{reconcile, GroupRun, TestOutcome};
+use super::tb_output::{locate_finish, reconcile, GroupRun, TestOutcome};
 use super::test_build::{collect_groups, compile_unit, TestGroup, TestUnit};
 use super::test_files::resolve_files;
 use super::test_waves::{self, failed_tests, GroupWaves, WaveMode};
@@ -91,8 +91,9 @@ fn dut_of<'u>(
 }
 
 /// Grubun SV, testbench ve (varsa) `.vlt` dosyalarını yazar; Verilator
-/// girdilerini sırasıyla döndürür. `trace_all` (`--waves`): testbench her
-/// testi kendi VCD'sine izler (ADR-0095).
+/// girdilerini sırasıyla ve extern kaynaklarının benzetim dizinindeki
+/// adlarını (`externs` sırasıyla) döndürür. `trace_all` (`--waves`):
+/// testbench her testi kendi VCD'sine izler (ADR-0095).
 fn write_group_files(
     out: &OutputRoot,
     sim_dir: &Path,
@@ -100,7 +101,7 @@ fn write_group_files(
     ports: &[SimPort],
     (sv, externs): (&str, &[volt_hir::ExternSourceFile]),
     (tb_name, trace_all): (&str, bool),
-) -> Result<Vec<String>, ExitCode> {
+) -> Result<(Vec<String>, Vec<String>), ExitCode> {
     let module = &group.module;
     create_sim_dir(out, sim_dir)?;
     let sv_name = format!("{module}.sv");
@@ -129,14 +130,15 @@ fn write_group_files(
         inputs.push(vlt_name);
     }
     // Extern gövdeleri (ADR-0076) üretilen SV'den önce.
-    inputs.extend(crate::extern_stage::stage_extern_sources(
+    let copies = crate::extern_stage::stage_extern_sources(
         out,
         externs,
         sim_dir,
         &[sv_name.as_str(), tb_name],
-    )?);
+    )?;
+    inputs.extend(copies.iter().cloned());
     inputs.push(sv_name);
-    Ok(inputs)
+    Ok((inputs, copies))
 }
 
 /// Tek grubu derler ve koşturur; test satırlarını basar. Kontrat
@@ -166,7 +168,7 @@ fn run_group(
     if opts.waves != WaveMode::Off {
         test_waves::prepare_dir(opts.out, &sim_dir, module);
     }
-    let inputs = write_group_files(
+    let (inputs, copies) = write_group_files(
         opts.out,
         &sim_dir,
         group,
@@ -195,10 +197,14 @@ fn run_group(
     // ADR-0130: çıkış kodu ve eksik `VOLT-TEST-END` testlerle uzlaştırılır.
     let names: Vec<String> = group.tests.iter().map(|t| t.name.clone()).collect();
     let mut run = reconcile(module, &names, (&stdout, &stderr), output.status.code());
+    let cwd = std::env::current_dir().and_then(|d| d.canonicalize()).ok();
     run.outcomes = std::mem::take(&mut run.outcomes)
         .into_iter()
         .map(|mut o| {
             o.contract = o.contract.map(|v| index.resolve(v));
+            if let Some(f) = o.finish.as_mut() {
+                locate_finish(f, &copies, &compiled.extern_sources, cwd.as_deref());
+            }
             if let Some(f) = o.failure.as_mut() {
                 f.labels = group
                     .value_asserts

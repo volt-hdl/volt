@@ -49,7 +49,6 @@ workaround; the paragraphs below give more detail.
 - [#229](https://github.com/volt-hdl/volt/issues/229): a port bound twice in one instance takes the last binding, and `@false_path` or `@multicycle` on a struct port constrains nothing; bind each port once, and declare such inputs as plain ports.
 - [#231](https://github.com/volt-hdl/volt/issues/231): `@false_path` and `@multicycle` are written to the SDC file without a check, and the timing tool then leaves the path untimed; `volt explain E6003` and `E6004` say that Volt proves them ([#345](https://github.com/volt-hdl/volt/issues/345)). Treat both attributes as your own claim and check every path you mark.
 - [#311](https://github.com/volt-hdl/volt/issues/311): in `volt test` with Verilator 5.054, a signed `>>` of a sum wider than 64 bits, whose width is one more than a multiple of 32, by a port that an instance ties to a constant gives `...0001` instead of all ones for a negative value; this is a Verilator bug ([verilator#9256](https://github.com/verilator/verilator/issues/9256)), and synthesis and `volt verify` give all ones. Make the amount a `const` or a generic parameter of the module that shifts; the details are under [Simulation and tests](#simulation-and-tests).
-- [#382](https://github.com/volt-hdl/volt/issues/382): a `$finish` in the SystemVerilog body of an `extern` module does not end a `volt test` run, so a test can pass after the check in it failed; write the check in Volt, as a contract (`invariant: a <= 100`) or an `assert_eq` in the test.
 - [#467](https://github.com/volt-hdl/volt/issues/467): the SystemVerilog generator recognizes a `Trit` by the form of the expression, and it does not recognize a `Trit` output of an instance (`c.t`): in an untyped `let`, `-(c.t * x)` with `x : i8` gets 8 bits where the same expression on a `Trit` port gets 9, so with t = -1 and x = -128 it gives -128 instead of +128 (measured with `volt test`); give such a `let` its type, `let n : i9 = -(c.t * x)`.
 - [#484](https://github.com/volt-hdl/volt/issues/484): a generic `const S : W` whose type is an alias of `Trit` (`type W = Trit`) is still typed as an integer literal, the bug that 0.1.7 fixed for `const S : Trit`: `(-S * x) as i12` gives +2 where a `Trit` signal gives -2, and `x[S]` compiles without `E2003` (measured with `volt test`); declare the parameter with `Trit` itself, `const S : Trit`.
 - [#490](https://github.com/volt-hdl/volt/issues/490): an unsigned constant expression whose value goes below zero (`K - 4` with `const K : u8 = 3`) is written as the 32-bit -1 in a shift amount, which SystemVerilog reads as 2^32 - 1, while the type checker reads 511; on a value wider than 511 bits the shift then gives another result (measured with `volt test`); give the amount its width, `x >> ((K - 4) as u9)`.
@@ -322,15 +321,6 @@ without it. Tracked in
 TOML, `volt build` compiles and exits with 0, without a diagnostic. If a
 setting seems to have no effect, check the syntax of the file. Tracked
 in [issue #222](https://github.com/volt-hdl/volt/issues/222).
-
-**A `$finish` in an `extern` body does not end a test.** When the
-SystemVerilog body of an `extern` module (`@source`) calls `$finish` to
-stop on a failed check, `volt test` prints Verilator's `Verilog $finish`
-line and goes on, and the test can pass. Write the check in Volt instead,
-as a contract of the module that instantiates the `extern`
-(`invariant: a <= 100`) or as an `assert_eq` in the test: a violated
-contract fails the test. Tracked in
-[issue #382](https://github.com/volt-hdl/volt/issues/382).
 
 **An array register assigned or read as a whole is rejected by
 Verilator.** With `reg r : [u6; 4]`, `on clk { r <= arr }` is written as
