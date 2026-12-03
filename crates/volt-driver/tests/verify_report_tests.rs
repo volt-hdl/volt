@@ -81,7 +81,12 @@ fn write_fake_sby(dir: &Path, steps: &[Step], exit: i32) -> PathBuf {
     let mut script = String::from("#!/bin/sh\n");
     for step in steps {
         match step {
-            Step::Echo(line) => script.push_str(&format!("echo '{line}'\n")),
+            // Tek tırnaklı sh dizgesinde `'` yalnız '\'' ile yazılır;
+            // Yosys satırları `'` ve ters tırnak taşır.
+            Step::Echo(line) => {
+                let quoted = line.replace('\'', r"'\''");
+                script.push_str(&format!("echo '{quoted}'\n"));
+            }
             Step::File(rel) => {
                 if let Some((parent, _)) = rel.rsplit_once('/') {
                     script.push_str(&format!("mkdir -p {parent}\n"));
