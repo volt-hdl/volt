@@ -83,6 +83,12 @@ Eksik dış araç (Verilator, sby) 3'tür: `volt test`/`run`/`verify` ve
 6 > 3 > 8 > 7 (ADR-0075: en kesin ve en eyleme dönük sonuç baskın).
 Proje kipinde (§4a) Volt.toml'un bulunamaması, kaynak olmaması ve üst
 modülün belirlenememesi (aday yok / birden fazla / tanımsız ad) 2'dir.
+Hiç test koşmayan `volt test` (test dosyası yok, dosyalarda test bloğu
+yok, ad süzgeci hiçbir teste uymuyor) 2'dir (ADR-0160, §8).
+Bulunan Volt.toml'un okunamaması (geçersiz TOML, UTF-8 olmayan dosya,
+yanlış tip, tanınmayan değer, bilinmeyen anahtar ya da bölüm W0025, var
+olmayan `[test] paths` girdisi) projeyi okuyan her komutta, dosya kipi
+dahil, 4'tür (ADR-0161, §4a).
 ```
 
 ```rust
@@ -192,6 +198,49 @@ top = "Counter"          # ya da top = ["SocA", "SocB"]
 | `volt verify` | tek üst modülün dosyası; listede birden fazlaysa 2 ve dosya önerisi |
 
 "Next:" satırları proje kipinde dosya adı yazmaz (`Next: volt build`).
+
+**Volt.toml'un okunması (ADR-0161).** Volt.toml tek okuyucuyla, gerçek
+bir TOML ayrıştırıcısıyla okunur; geçerli TOML'un her yazımı (tek
+tırnaklı dize, çok satırlı dizi, boşluklu başlık, noktalı anahtar,
+satır içi tablo) aynı anlamı taşır. Okunan anahtarlar:
+
+| Bölüm | Anahtar | Değer |
+|---|---|---|
+| `[package]` | `name` | dize |
+| `[package]` | `src` | dize (varsayılan `"src"`) |
+| `[package]` | `top` | dize ya da boş olmayan dize listesi |
+| `[test]` | `paths` | boş olmayan dize listesi (§8) |
+| `[lint]` | `unenforced_attributes` | `"allow"` ya da `"warn"` (varsayılan) |
+| `[ui]` | `lang` | `"en"` ya da `"tr"` |
+
+Projeyi okuyan komut (`check`, `build`, `run`, `verify`, `test`,
+`check-regmap`; dosya kipinde dosyanın dizininden aranan Volt.toml dahil)
+okuyamadığı dosyada çıkış kodu 4 ile, hiçbir şey derlemeden durur.
+Okunamayan dosya: geçerli TOML değil; UTF-8 değil (UTF-16 adıyla
+söylenir; UTF-8 BOM'u kabul edilir); bilinen anahtarın tipi yanlış; liste
+boş ya da boş dize içeriyor; değer tanınmıyor; Volt'un okumadığı anahtar
+ya da bölüm var (W0025, hata şiddetinde; bölüm dışı anahtar,
+`[dependencies]` ve alt tablo dahil). Sessiz varsayılan yoktur. İleti
+Volt.toml'daki yeri gösterir; kodsuz hatalar kodlu tanının düzenindedir,
+`= for more:` satırı olmadan:
+
+```
+$ volt build
+error: 'paths' in [test] of Volt.toml must be a list of strings, not a string
+  ┌─ Volt.toml:6:9
+  │
+6 │ paths = "tests"
+  │         ^^^^^^^ this is a string
+  │
+  = reason: Volt does not guess what a value of another type means
+  = help: write it as paths = ["tests"]
+```
+
+`--format json`'da W0025 zarftadır (`success: false`); kodsuz hatalar
+stderr'e insan düzeninde yazılır. Volt.toml'u yalnız `[ui] lang` için
+okuyan komutlar (`explain`, `doctor`, `new`, `init`, `lsp`) okunamayan
+dosyada İngilizceye düşer, hata vermez.
+
 Volt.toml yoksa:
 
 ```
@@ -671,11 +720,34 @@ bütün projeyi koşar. Atlananlar: `.` ile başlayan dizinler, `build/` ve
 `target/` (her düzeyde), kendi `Volt.toml`'u olan alt dizin (iç içe
 proje), kökteki `.gitignore`'un düz dizin girdileri (joker ve `!`
 satırları yok sayılır). `Volt.toml` `[test] paths = ["tests", "rtl"]`
-taramayı bu dizinlere (kökten göreli) daraltır. Proje yoksa yalnız
+taramayı bu dizinlere (kökten göreli) daraltır; her girdi var olmalı,
+dosyaysa adı `_test.volt` ile bitmeli, değilse `volt test` ve argümansız
+`volt check` çıkış 4 ile durur ve ileti girdiyi Volt.toml'da gösterir
+(ADR-0161). Proje yoksa yalnız
 çalışma dizini (özyinelemesiz). Kardeş kuralı her dizinde aynı:
 `X_test.volt` AYNI dizindeki `X.volt`'u görür; başka dizindeki tasarım
 `use` ile gelir. Aynı adlı iki alt dizin testi ayrı çıktı dizinine
 yazılır: `build/sim/<göreli yol>/<ad>_test/`.
+
+**Hiç test koşmazsa (ADR-0160).** Test dosyası bulunamadıysa, bulunan
+dosyalarda test bloğu yoksa ya da ad süzgeci hiçbir testin adında
+geçmiyorsa `volt test` başarı demez: `running 0 tests` satırından sonra
+nedeni söyleyen hata gelir ve çıkış kodu 2'dir. `--watch` döngüsü
+durmaz.
+
+```
+$ volt test
+running 0 tests
+error: no test ran: no *_test.volt file was found in this project
+ = reason: a test run that runs no test checks nothing, so it does not pass
+ = help: write the tests in a file whose name ends in _test.volt, for example counter_test.volt next to counter.volt
+```
+
+Öteki biçimler: `no test ran: 2 *_test.volt files in this project, none
+with a test block`, `no test ran: tests/m_test.volt has no test block`
+(dosya verildiyse), `no test matches 'uart' (3 tests in this project)`
+(ad süzgeci). Projesiz keşifte yer `in this folder`, `[test] paths`
+varsa `in tests (the [test] paths of Volt.toml)` olur.
 
 ```
 SEÇENEKLER:

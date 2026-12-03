@@ -1,6 +1,6 @@
 # ADR-0160: Volt Kullanıcı Araçları Hataya Kapalıdır — Okuyamadığı, Bulamadığı ya da Yapmadığı Şeye Başarı Demez
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-03
 > İlgili: ADR-0161 (bu ilkenin `Volt.toml` için uygulaması: tek okuyucu, gerçek TOML ayrıştırıcısı, okunamayan dosyada çıkış kodu 4), ADR-0134 (depo kapısında aynı ilke: planlandığı gibi koşmayan kapı yeşil vermez), ADR-0143 (aynı ilke fuzz işlerinde), ADR-0130 (başlamayan test geçti sayılmaz), ADR-0089 (test keşfi; keşfin boş ya da eksik sonucu artık başarı değil), ADR-0100 (sessiz yanlışın düzeltmesi son haneye girer), ADR-0162 (karar 5'in uygulaması: tasarımın `$finish`'i testi düşürür, #382)
 > Issue: #538, #222, #382
 > Tarih: 2026-12-03
