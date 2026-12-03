@@ -218,22 +218,54 @@ pub(crate) fn chain_referenced(clock: &ClockPort, chunks: &[String], sva: Option
         })
 }
 
+/// Saatin zincirini süren ham port: zincir yalnız ham portla beslenen,
+/// kenarlı saatte vardır. Kenarsız saatte (`clock = none`) zincir yoktur:
+/// tüketildiği her biçim ön uçta E3016'dır (ADR-0098, ADR-0156).
+pub(crate) fn chain_raw(clock: &ClockPort) -> Option<&RawReset> {
+    let raw = clock.raw_reset.as_ref()?;
+    (!matches!(clock.info.edge, ClockEdge::None)).then_some(raw)
+}
+
+/// Ham portun basılı olduğu koşul, portun kendi polaritesiyle: zincir
+/// bununla etkinleşir (ADR-0065 §2), formal düzenek bunu varsayar
+/// (ADR-0163).
+pub(crate) fn raw_asserted(raw: &RawReset) -> String {
+    match raw.polarity {
+        ResetPolarity::ActiveHigh => raw.name.clone(),
+        ResetPolarity::ActiveLow => format!("!{}", raw.name),
+    }
+}
+
+/// Ham port bir örneğin (extern ya da Volt modülü) bağlamasında olduğu
+/// gibi okunuyor mu (ADR-0163). Bağlanan değer portun kendisidir:
+/// `samples_reset`'in saat bağlaması gibi; reset'i `sync()`'ten ya da
+/// `let`'ten geçirmek E2003'tür (ADR-0124). Modül düzeyi `for` ayrıştırıcıda
+/// açılır (ADR-0056), örnekleri gövdededir.
+pub(crate) fn reaches_instance(ast: &SourceFile, module: &ModuleDecl, raw: &str) -> bool {
+    module.body.iter().any(|&s| {
+        let StmtKind::Instance(inst) = &ast.stmts[s].kind else {
+            return false;
+        };
+        inst.bindings
+            .iter()
+            .any(|b| crate::path_single(ast, b.value) == Some(raw))
+    })
+}
+
 /// Saat portunun bırakma senkronizörü (ADR-0065 §2). Zincir ham portun
 /// polaritesiyle etkinleşir; aşamaların değeri alanın polaritesidir
 /// (farklıysa ilk aşamada evrilir). Kenarsız saatte (`clock = none`) zincir
 /// yoktur: tüketildiği her biçim ön uçta E3016'dır (ADR-0098, ADR-0156;
 /// #521'de burası çöküyordu).
 pub(crate) fn synchronizer_block(clock: &ClockPort) -> Option<String> {
-    let raw = clock.raw_reset.as_ref()?;
-    if matches!(clock.info.edge, ClockEdge::None) {
-        return None;
-    }
+    let raw = chain_raw(clock)?;
     let clk = &clock.name;
     let edge = clock.info.flop_edge();
-    let (sens, cond) = match raw.polarity {
-        ResetPolarity::ActiveHigh => (format!("posedge {}", raw.name), raw.name.clone()),
-        ResetPolarity::ActiveLow => (format!("negedge {}", raw.name), format!("!{}", raw.name)),
+    let sens = match raw.polarity {
+        ResetPolarity::ActiveHigh => format!("posedge {}", raw.name),
+        ResetPolarity::ActiveLow => format!("negedge {}", raw.name),
     };
+    let cond = raw_asserted(raw);
     let (asserted, released) = match clock.info.reset.polarity {
         ResetPolarity::ActiveHigh => ("1'b1", "1'b0"),
         ResetPolarity::ActiveLow => ("1'b0", "1'b1"),
