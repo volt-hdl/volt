@@ -875,6 +875,13 @@ pub(super) fn auto_port_name(spec: ResetSpec) -> &'static str {
 
 /// Kaynak yazımı: `reset(async, active_low)` — help satırları için.
 pub(super) fn spec_text(spec: ResetSpec) -> String {
+    let (sync, polarity) = spec_words(spec);
+    format!("reset({sync}, {polarity})")
+}
+
+/// Reset türünün iki sözcüğü: portta `reset(async, active_low)`, alan
+/// bildiriminde `reset = async active_low`.
+pub(super) fn spec_words(spec: ResetSpec) -> (&'static str, &'static str) {
     let sync = match spec.sync {
         ResetSync::Async => "async",
         ResetSync::Sync | ResetSync::None => "sync",
@@ -883,7 +890,7 @@ pub(super) fn spec_text(spec: ResetSpec) -> String {
         ResetPolarity::ActiveHigh => "active_high",
         ResetPolarity::ActiveLow => "active_low",
     };
-    format!("reset({sync}, {polarity})")
+    (sync, polarity)
 }
 
 /// Saat başına besleyen ham port indeksi; `None` = otomatik port

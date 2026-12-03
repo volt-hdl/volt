@@ -3,13 +3,18 @@
 //! port/alan reset türü uyumu (E3003) ve otomatik port adı çakışması
 //! (E3003).
 
-use volt_ast::ResetSpec;
-use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
+use volt_ast::{ItemKind, ResetSpec, SourceFile};
+use volt_diagnostics::{
+    lstr, Applicability, Diagnostic, ErrorCode, LabeledSpan, NoteKind, Suggestion,
+};
+use volt_span::Span;
 
-use super::facts::{auto_port_name, feeds_of, spec_text, ClockFact, ModuleFacts, RawFact};
+use super::facts::{
+    auto_port_name, feeds_of, spec_text, spec_words, ClockFact, ModuleFacts, RawFact,
+};
 use super::Rdc;
 
-impl Rdc<'_> {
+impl<'a> Rdc<'a> {
     /// Bağlama kurallarını denetler; saat başına besleyen ham portu döner.
     pub(super) fn check_raw_bindings(&mut self, m: usize) -> Vec<Option<usize>> {
         let facts = self.facts;
@@ -32,7 +37,7 @@ impl Rdc<'_> {
     /// farklıysa yine E3003 (zincirin etkinleşme polaritesi tek olmalı).
     fn check_raw_kind(
         &mut self,
-        module: &ModuleFacts,
+        module: &ModuleFacts<'a>,
         feeds: &[Option<usize>],
         ri: usize,
         raw: &RawFact,
@@ -52,7 +57,7 @@ impl Rdc<'_> {
             let Some(actual) = clock.reset else { continue };
             if actual != expected && !reported.contains(&clock.reset_span) {
                 reported.push(clock.reset_span);
-                self.err_kind_mismatch(raw, expected, clock, actual);
+                self.err_kind_mismatch(module, raw, expected, clock, actual);
             }
         }
     }
@@ -112,6 +117,7 @@ impl Rdc<'_> {
     /// E3003 (tür biçimi) — ham port türü beslediği alanınkinden farklı.
     fn err_kind_mismatch(
         &mut self,
+        module: &ModuleFacts<'a>,
         raw: &RawFact,
         expected: ResetSpec,
         clock: &ClockFact,
@@ -120,21 +126,31 @@ impl Rdc<'_> {
         let name = &raw.port.name.text;
         let (port_kind, dom_kind) = (spec_text(expected), spec_text(actual));
         let clk = &clock.port.name.text;
-        self.diagnostics.push(
-            Diagnostic::error(
-                ErrorCode::E3003,
-                lstr!(en: "raw reset '{name}' is {port_kind} but the domain of '{clk}' expects {dom_kind}";
-                      tr: "'{name}' ham reset'i {port_kind} ama '{clk}' alanı {dom_kind} bekliyor"),
-                LabeledSpan::primary(
-                    raw.port.span,
-                    lstr!(en: "port reset kind: {port_kind}"; tr: "port reset türü: {port_kind}"),
-                ),
+        let (help, fix) = match self.extern_domain_fix(module, raw, clock) {
+            Some((help, fix)) => (help, Some(fix)),
+            None => (
                 lstr!(en: "make the port match the domain: in {name} : {dom_kind}, \
                            or annotate it with the domain it is meant for";
                       tr: "portu alanla eşleştirin: in {name} : {dom_kind} ya da \
                            port için amaçlanan alanı anotasyonla yazın"),
-            )
-            .with_secondary(
+                None,
+            ),
+        };
+        let mut diag = Diagnostic::error(
+            ErrorCode::E3003,
+            lstr!(en: "raw reset '{name}' is {port_kind} but the domain of '{clk}' expects {dom_kind}";
+                  tr: "'{name}' ham reset'i {port_kind} ama '{clk}' alanı {dom_kind} bekliyor"),
+            LabeledSpan::primary(
+                raw.port.span,
+                lstr!(en: "port reset kind: {port_kind}"; tr: "port reset türü: {port_kind}"),
+            ),
+            help,
+        );
+        if let Some(fix) = fix {
+            diag = diag.with_suggestion(fix);
+        }
+        self.diagnostics.push(
+            diag.with_secondary(
                 clock.reset_span,
                 lstr!(en: "domain reset: {dom_kind}"; tr: "alan reset'i: {dom_kind}"),
             )
@@ -146,6 +162,50 @@ impl Rdc<'_> {
                            bırakır; ikisi uyuşmalıdır"),
             ),
         );
+    }
+
+    /// #570 (ADR-0163): ham port bir extern örneğine olduğu gibi gidiyorsa
+    /// türü, SystemVerilog modülünün beklediği reset'tir. Portun türünü
+    /// alanınkine çevirmek extern'e başka bir reset bildirir; anlamı
+    /// koruyan yol saati portun reset'iyle bir alana koymaktır. Yalnız
+    /// türü yazılmış port ve alan anotasyonu olmayan saat (örtük alan,
+    /// domain-inference.md K2, `posedge`) için: bildirilmiş bir alanın
+    /// reset'ini değiştirmek o alanı kullanan her yeri değiştirir.
+    fn extern_domain_fix(
+        &self,
+        module: &ModuleFacts<'a>,
+        raw: &RawFact,
+        clock: &ClockFact,
+    ) -> Option<(String, Suggestion)> {
+        let spec = raw.spec?;
+        if clock.decl.is_some() || clock.port.domain.is_some() {
+            return None;
+        }
+        let (inst, _) = *self.extern_bindings_reading(module, raw).first()?;
+        let ast = self.facts.ast;
+        let item =
+            ast.items.iter().map(|&i| &ast.items_arena[i]).find(
+                |it| matches!(&it.kind, ItemKind::Module(m) if std::ptr::eq(m, module.decl)),
+            )?;
+        let domain = free_domain_name(ast, &clock.port.name.text);
+        let (sync, polarity) = spec_words(spec);
+        let decl = format!("domain {domain} {{ clock = posedge, reset = {sync} {polarity} }}");
+        let (port, clk, inst) = (&raw.port.name.text, &clock.port.name.text, &inst.name.text);
+        let help = lstr!(en: "'{port}' goes to extern instance '{inst}' as it is, so keep its kind \
+                              and put '{clk}' in a domain with that reset:\n    {decl}\n    \
+                              in {clk} : clock @{domain}";
+                         tr: "'{port}', '{inst}' extern örneğine olduğu gibi gider; türünü koruyun \
+                              ve '{clk}' saatini bu reset'li bir alana koyun:\n    {decl}\n    \
+                              in {clk} : clock @{domain}");
+        let ty = ast.types[clock.port.ty].span;
+        let after_ty = Span {
+            start: ty.end,
+            ..ty
+        };
+        // suggestion: e3003_extern_raw_reset
+        let fix = Suggestion::line_above(item.span, decl, Applicability::MaybeIncorrect)
+            .and_replace(after_ty, format!(" @{domain}"));
+        Some((help, fix))
     }
 
     /// E3003 (ad biçimi) — ham port, beslenmeyen bir alanın otomatik
@@ -178,5 +238,50 @@ impl Rdc<'_> {
                            senkron bırakılan"),
             ),
         );
+    }
+}
+
+/// Saatin adından bir alan adı (`clk` → `Clk`, `sys_clk` → `SysClk`);
+/// birimde bir öğe o adı taşıyorsa sonuna 2, 3, ... eklenir.
+fn free_domain_name(ast: &SourceFile, clk: &str) -> String {
+    let base: String = clk
+        .split('_')
+        .filter_map(|part| {
+            let mut chars = part.chars();
+            chars
+                .next()
+                .map(|first| first.to_ascii_uppercase().to_string() + chars.as_str())
+        })
+        .collect();
+    let base = if base.is_empty() {
+        "Clk".to_string()
+    } else {
+        base
+    };
+    let taken = |name: &str| {
+        ast.items
+            .iter()
+            .any(|&i| item_name(&ast.items_arena[i].kind) == Some(name))
+    };
+    if !taken(&base) {
+        return base;
+    }
+    (2..)
+        .map(|k| format!("{base}{k}"))
+        .find(|n| !taken(n))
+        .expect("sonsuz aday dizisi")
+}
+
+fn item_name(kind: &ItemKind) -> Option<&str> {
+    match kind {
+        ItemKind::Module(m) => Some(&m.name.text),
+        ItemKind::Extern(e) => Some(&e.name.text),
+        ItemKind::Domain(d) => Some(&d.name.text),
+        ItemKind::Fn(f) => Some(&f.name.text),
+        ItemKind::Struct(s) => Some(&s.name.text),
+        ItemKind::Enum(e) => Some(&e.name.text),
+        ItemKind::Const(c) => Some(&c.name.text),
+        ItemKind::TypeAlias(t) => Some(&t.name.text),
+        ItemKind::Test(_) | ItemKind::Error => None,
     }
 }
