@@ -9,6 +9,45 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
+- **Davranış değişikliği.** `volt verify`, iki ya da daha çok saat portu
+  olan bir modülün her register'ını reset'ten başlatır (#581; sessiz
+  yanlış düzeltmesi, ADR-0100; ADR-0166, ADR-0086'yı ve ADR-0163'ü
+  genişletir). Böyle bir modülün görevi `multiclock on` ile koşar ve
+  saatler serbest girdidir. 0.1.12'de düzenek yalnız port listesinde en
+  üstteki saatin reset'ini ve yalnız ilk adımda varsayıyordu: çözücü
+  senkron bir reset'i saat bir kenar görmeden bırakabiliyor, öbür
+  saatlerin reset'ini hiç basmayabiliyordu. Sonuç: başka saatteki bir
+  register'ı okuyan ulaşılamaz bir `cover` "verified" sayılıyor (çıkış
+  0), doğru bir tasarımın `invariant`'ı 2. döngüde E5001 alıyordu (çıkış
+  6). Çift saatli bir yerleşik primitifi (`AsyncFifo`, `HandshakeSync`,
+  `PulseSync`, `AsyncDualPortRam`) ve ham reset portu olan modülde görev
+  boştu: primitifin "iz ortasında reset yok" varsayımı ilk kenarda
+  başlangıç varsayımıyla çelişiyor, saat hiç kenar veremiyordu; `bmc` ve
+  `prove` hiçbir döngüyü denetlemeden "verified" diyor, primitifin
+  cover'ı E5001 alıyordu. Şimdi her saatin reset'i, bütün saatler ilk
+  kenarını görene dek basılı varsayılır; primitiflerin varsayımı bundan
+  sonra başlar. Ulaşılamaz cover E5001 alır, doğru tasarım geçer,
+  ulaşılabilir cover yine ulaşılır; ilk ulaşıldığı döngü
+  birkaç döngü geç olabilir: `volt new --template cdc`'nin
+  `cover: count_r == 3`'ü 0.1.12'de 3. adımda ulaşılıyordu (`count_r`
+  serbest başlıyordu), şimdi reset'ten 13. adımda; şablon `bmc`, `prove`
+  ve `cover`'da yine geçer. Etkilenen: iki ya da daha çok
+  saat portu olan bir modülde `volt verify` koşan herkes; önceki
+  sonuçlar güvenilir değildi. Yapılacak: `volt verify`'ı yeniden koşun;
+  şimdi düşen bir `cover` reset'ten ulaşılamıyordur, şimdi geçen bir
+  `invariant` önce reset'ten ulaşılamayan bir durumda düşüyordu. Şimdi
+  düşen bir `invariant` ya da bir örneğin `requires`'ı önce boş bir
+  görevde "verified" sayılıyordu: depodaki `examples/hybrid_accel`'in
+  `HybridTop`'u `TernaryPe`'nin `requires weight != 2`'sini 3. döngüde
+  düşürür, çünkü `t_weight` serbest bir girdidir (`TernaryArray` aynı
+  kontratı 0.1.12'de de düşürüyordu). Tek
+  saat portlu modüllerin formal SV'si, üretilen SV (`volt build`) ve
+  `--sva inline|separate` çıktısı değişmez; depodaki 551 girdide
+  (örnekler, şablonlar, `tests/ui/pass`, `tests/fixtures`,
+  `tests/real_bugs`, kitabın 33 `volt` bloğu) `check`, `build` ve `.sby`
+  aynıdır, formal SV iki ya da daha çok saat portlu 17 girdinin 16'sında
+  değişir (değişmeyen girdinin iki alanı da reset'siz).
+
 - **Davranış değişikliği.** `volt verify`, ham reset portunu olduğu gibi
   alan bir örneği (`let c = Cnt { clk: clk, rst: rst }`, bir `extern` ya
   da ham reset portu olan bir Volt modülü) reset'ten başlatır (#563;
@@ -42,6 +81,15 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `in clk : clock @Clk` satırlarını yazar ve aynı düzenlemeyi makine
   önerisi olarak verir (JSON `suggestions`, LSP). Saat bildirilmiş bir alandaysa
   help değişmez. Tanı kodu ve şiddeti aynı.
+
+### Düzeltilen — çok saatli modülün formal başlangıcı (#581)
+
+- Gerçek hata derlemi: `tests/real_bugs/581_two_clock_reset_formal.volt`;
+  `volt verify`'ı sby ile koşan testler
+  `crates/volt-driver/tests/verify_multiclock_reset_tests.rs` (araç işinde
+  zorunlu); üreticinin biçimi `multiclock_reset_formal_tests.rs`.
+- `docs/spec/cli-contract.md` §8a için yama bakımcıda (başlangıç
+  durumu).
 
 ### Düzeltilen — formal başlangıç ve E3003'ün help'i (#563, #570)
 

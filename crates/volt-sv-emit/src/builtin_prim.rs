@@ -1010,6 +1010,19 @@ impl<'a> Emitter<'a> {
                 if !info.prim.has_dst_clock() {
                     continue;
                 }
+                // ADR-0166: çok saatli modülde düzenek her saatin reset'ini
+                // ilk kenarına dek tutar; bu varsayım ilk kenarda onunla
+                // çelişirdi. Düzenek onu tutma bayraklarıyla kapılayıp yazar.
+                if self.formal_multiclock {
+                    if !self
+                        .mid_trace
+                        .iter()
+                        .any(|(c, k)| c.name == clock.name && *k == cond)
+                    {
+                        self.mid_trace.push((clock.clone(), cond));
+                    }
+                    continue;
+                }
                 let edge = edge_of(clock);
                 let line = format!(
                     "    always @({edge} {}) assume (!({cond})); // formal: no mid-trace reset\n",
