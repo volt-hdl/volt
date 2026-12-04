@@ -24,7 +24,7 @@ use std::time::Instant;
 use volt_diagnostics::{
     lstr, render_human, render_short, Diagnostic, ErrorCode, LabeledSpan, NoteKind,
 };
-use volt_sv_emit::{sby_config_tasks, SbyOptions, SbyTask, SvaMode, SvaProp};
+use volt_sv_emit::{sby_config_tasks, SbyExterns, SbyOptions, SbyTask, SvaMode, SvaProp};
 
 use crate::extern_stage::{compile_for_tool, stage_extern_sources};
 use crate::output::{Action, OutputRoot};
@@ -247,11 +247,27 @@ pub(crate) fn verify(
     // Extern gövdeleri (ADR-0076) sby'nin [files]/[script] listesinde,
     // üretilen SV'den önce.
     let reserved = [sv_name.as_str(), sby_name.as_str()];
-    let extern_files =
-        match stage_extern_sources(out, &compiled.extern_sources, &formal_dir, &reserved) {
-            Ok(names) => names,
-            Err(code) => return code,
-        };
+    // ADR-0164: `.vlt` sby'ye verilmez, görev dizinine de kopyalanmaz;
+    // başlık ve veri dosyaları okunmaz, yerleriyle kopyalanır, dizinleri
+    // include dizinidir.
+    let formal_sources: Vec<volt_hir::ExternSourceFile> = compiled
+        .extern_sources
+        .iter()
+        .filter(|f| f.kind != volt_hir::SourceKind::VerilatorConfig)
+        .cloned()
+        .collect();
+    let staged = match stage_extern_sources(out, &formal_sources, &formal_dir, &reserved) {
+        Ok(staged) => staged,
+        Err(code) => return code,
+    };
+    // Kopya adları `formal_sources` sırasıyla (`.vlt` süzülmüş): Yosys
+    // satırındaki kopya adını kullanıcının dosyasına çevirmek için.
+    let copy_names = staged.names();
+    let extern_files = SbyExterns {
+        sources: staged.formal_sources(),
+        include_dirs: staged.include_dirs(),
+        files: staged.formal_extras(),
+    };
     let mut tasks = sby_tasks(&modules, &compiled.multiclock_modules);
     for (task, plan) in tasks.iter_mut().zip(&plans) {
         task.sub_defines = plan.sub_defines.clone();
@@ -513,9 +529,7 @@ pub(crate) fn verify(
                 let errors: Vec<String> = yosys
                     .errors
                     .iter()
-                    .map(|e| {
-                        map_copy_name(e, &extern_files, &compiled.extern_sources, cwd.as_deref())
-                    })
+                    .map(|e| map_copy_name(e, &copy_names, &formal_sources, cwd.as_deref()))
                     .collect();
                 print_tool_error(
                     module,
@@ -1818,6 +1832,10 @@ SBY 16:34:51 [t_shadow] DONE (TIMEOUT, rc=8)
         let sources = vec![volt_hir::ExternSourceFile {
             module: "Ext".to_string(),
             path: PathBuf::from("/p/rtl/ext.sv"),
+            written: "rtl/ext.sv".to_string(),
+            span: volt_span::Span::new(volt_span::FileId(0), 0, 0),
+            kind: volt_hir::SourceKind::Compiled,
+            place: None,
         }];
         let copies = vec!["extern_ext.sv".to_string()];
         let cwd = Some(std::path::Path::new("/p"));

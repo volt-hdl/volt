@@ -23,6 +23,21 @@ pub(super) struct TestOutcome {
     /// orada `VOLT-FINISH` ile bitirdi; testin geri kalanı koşmadı, test
     /// kalmış sayılır.
     pub finish: Option<Finish>,
+    /// Simülatörün bu testte bulamadığı `$readmem` dosyaları (ADR-0164):
+    /// bellek dosyanın değerleri yerine boş kaldı; test kalmış sayılır.
+    pub missing_files: Vec<MissingFile>,
+}
+
+/// Simülatörün bulamadığı `$readmemh`/`$readmemb` dosyası (ADR-0164).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct MissingFile {
+    /// Gövdenin verdiği ad (`rom.hex`), simülatörün satırından.
+    pub file: String,
+    /// Simülatörün satırı.
+    pub message: String,
+    /// Dosyayı okuyan gövde satırı: extern'in adı, kullanıcının dosyası
+    /// ve satır; `locate_missing_file` doldurur.
+    pub source: Option<(String, String, u32)>,
 }
 
 /// Tasarımın `$finish`'i (ADR-0162).
@@ -97,7 +112,13 @@ pub(super) fn reconcile(
         .cloned()
         .collect();
     let interrupted = outcomes.iter().any(|o| o.stop.is_some());
-    let failed = outcomes.iter().any(|o| !o.passed);
+    // Testbench'in kendi gördüğü kalan test: süreç 1 ile çıkar. Sürücünün
+    // kalmış saydığı ama testbench'in `ok` bitirdiği test (`$readmem`
+    // dosyası bulunamadı, ADR-0164) çıkış kodunu değiştirmez.
+    let failed = stdout
+        .lines()
+        .filter_map(|l| l.strip_prefix("VOLT-TEST-END "))
+        .any(|rest| rest.trim_end().ends_with(" fail"));
     let expected = i32::from(failed);
     if !interrupted && not_run.is_empty() && code == Some(expected) {
         return GroupRun {
@@ -169,7 +190,9 @@ pub(super) struct AssertFailure {
 /// `VOLT-TEST-BEGIN`'i basılıp `VOLT-TEST-END`'i basılmayan test (süreç
 /// testin ortasında bitti) kalmış bir sonuç olarak en sona eklenir.
 /// `VOLT-FINISH`'li test (tasarım `$finish` çağırdı, ADR-0162) geçmez:
-/// testin bütün adımları koşmadı.
+/// testin bütün adımları koşmadı. Simülatörün `$readmem file not found`
+/// dediği test (ADR-0164) geçmez: bellek dosyanın değerleri yerine boş
+/// kaldı. Kural yalnız buradadır.
 pub(super) fn parse_tb_output(out: &str) -> Vec<TestOutcome> {
     let mut results = Vec::new();
     let mut pending_fail: Option<AssertFailure> = None;
@@ -194,16 +217,18 @@ pub(super) fn parse_tb_output(out: &str) -> Vec<TestOutcome> {
                 None => continue,
             };
             begun = None;
+            let missing_files = missing_files_of(&section);
             section.clear();
             let finish = pending_finish.take();
             results.push(TestOutcome {
                 name: name.to_string(),
-                passed: status == "ok" && finish.is_none(),
+                passed: status == "ok" && finish.is_none() && missing_files.is_empty(),
                 failure: pending_fail.take(),
                 contract: pending_contract.take(),
                 waveform: None,
                 stop: None,
                 finish,
+                missing_files,
             });
         } else if !line.starts_with("VOLT-") {
             section.push(line);
@@ -221,9 +246,69 @@ pub(super) fn parse_tb_output(out: &str) -> Vec<TestOutcome> {
                 messages: Vec::new(),
             }),
             finish: pending_finish.take(),
+            missing_files: missing_files_of(&section),
         });
     }
     results
+}
+
+/// Verilator'ın bulunamayan `$readmem` dosyası satırı:
+/// `%Warning: rom.hex:0: $readmem file not found` (`$readmemh` ve
+/// `$readmemb` aynı satırı yazar; dosyanın adı gövdenin verdiğidir).
+const READMEM_NOT_FOUND: &str = ": $readmem file not found";
+
+/// Testin satırlarındaki bulunamayan `$readmem` dosyaları, sırasıyla.
+fn missing_files_of(section: &[&str]) -> Vec<MissingFile> {
+    section
+        .iter()
+        .map(|l| l.trim())
+        .filter_map(|line| {
+            let rest = line.strip_suffix(READMEM_NOT_FOUND)?;
+            let named = rest.strip_prefix("%Warning")?;
+            let named = named.split_once(": ").map_or(named, |(_, n)| n);
+            let file = named.rsplit_once(':').map_or(named, |(f, _)| f);
+            Some(MissingFile {
+                file: file.to_string(),
+                message: line.to_string(),
+                source: None,
+            })
+        })
+        .collect()
+}
+
+/// Bulunamayan dosyayı okuyan gövde satırını bulur: extern kaynaklarında
+/// ve başlıklarında (kullanıcının dosyalarında) dosyanın adını tırnak
+/// içinde anan ilk `$readmem` satırı; `//` ile başlayan satır sayılmaz.
+/// Yol `cwd`'ye göre göreli gösterilir. Ad hesaplanıyorsa (parametre,
+/// makro) satır bulunmaz ve yer yazılmaz.
+pub(super) fn locate_missing_file(
+    missing: &mut MissingFile,
+    externs: &[volt_hir::ExternSourceFile],
+    cwd: Option<&std::path::Path>,
+) {
+    let quoted = format!("\"{}\"", missing.file);
+    let readers = externs.iter().filter(|e| {
+        matches!(
+            e.kind,
+            volt_hir::SourceKind::Compiled | volt_hir::SourceKind::Header
+        )
+    });
+    for src in readers {
+        let Ok(text) = std::fs::read_to_string(&src.path) else {
+            continue;
+        };
+        let hit = text.lines().position(|l| {
+            !l.trim_start().starts_with("//") && l.contains("$readmem") && l.contains(&quoted)
+        });
+        if let Some(i) = hit {
+            let shown = cwd
+                .and_then(|dir| src.path.strip_prefix(dir).ok())
+                .unwrap_or(&src.path);
+            let line = u32::try_from(i + 1).unwrap_or(u32::MAX);
+            missing.source = Some((src.module.clone(), shown.display().to_string(), line));
+            return;
+        }
+    }
 }
 
 /// `VOLT-FINISH`'ten önceki satırlardan `$finish`'in ayrıntısı: son
@@ -518,6 +603,108 @@ mod tests {
         assert_eq!(f.at, Some(("chk.sv".to_string(), 9)));
     }
 
+    /// Verilator 5.054, gövdenin `$readmemh`'i dosyayı bulamayınca (#568):
+    /// uyarıyı yazar, belleği 0 bırakır, testbench testi `ok` bitirir.
+    const READMEM_RUN: &str = "VOLT-TEST-BEGIN reads_rom\n\
+                               %Warning: rom.hex:0: $readmem file not found\n\
+                               %Warning: data/b.mem:0: $readmem file not found\n\
+                               VOLT-TEST-END reads_rom ok\n\
+                               VOLT-TEST-BEGIN other\n\
+                               loading rom.hex with $readmemh\n\
+                               VOLT-TEST-END other ok\n";
+
+    /// ADR-0164: simülatörün bulamadığı `$readmem` dosyası testi düşürür;
+    /// her dosya adıyla ve simülatörün satırıyla kaydedilir. Onu anan
+    /// başka bir satır (tasarımın `$display`'i) testi düşürmez.
+    #[test]
+    fn a_readmem_file_the_simulator_did_not_find_fails_the_test() {
+        let results = parse_tb_output(READMEM_RUN);
+        assert_eq!(results.len(), 2);
+        let rom = &results[0];
+        assert!(!rom.passed);
+        assert!(rom.stop.is_none() && rom.finish.is_none() && rom.failure.is_none());
+        let files: Vec<(&str, &str)> = rom
+            .missing_files
+            .iter()
+            .map(|m| (m.file.as_str(), m.message.as_str()))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                ("rom.hex", "%Warning: rom.hex:0: $readmem file not found"),
+                (
+                    "data/b.mem",
+                    "%Warning: data/b.mem:0: $readmem file not found"
+                ),
+            ]
+        );
+        assert!(rom.missing_files.iter().all(|m| m.source.is_none()));
+        assert!(results[1].passed && results[1].missing_files.is_empty());
+    }
+
+    /// Testbench her testi `ok` bitirip 0 ile çıktı: koşu olağandır
+    /// (duruş yok), `$readmem`'li test yine kalır.
+    #[test]
+    fn reconcile_keeps_a_run_with_a_missing_readmem_file_normal() {
+        let names = vec!["reads_rom".to_string(), "other".to_string()];
+        let run = reconcile("M", &names, (READMEM_RUN, ""), Some(0));
+        assert!(run.stop.is_none() && run.not_run.is_empty());
+        assert!(run.outcomes.iter().all(|o| o.stop.is_none()));
+        assert!(!run.outcomes[0].passed && run.outcomes[1].passed);
+        // Testbench'in kendi kalan testi varken 1 ile çıkar: o da olağan.
+        let out = format!("{READMEM_RUN}VOLT-TEST-BEGIN c\nVOLT-TEST-END c fail\n");
+        let names = vec!["reads_rom".into(), "other".into(), "c".into()];
+        let run = reconcile("M", &names, (&out, ""), Some(1));
+        assert!(run.stop.is_none() && run.outcomes.iter().all(|o| o.stop.is_none()));
+    }
+
+    /// Dosyayı okuyan gövde satırı: extern kaynaklarında ve başlıklarında
+    /// dosyanın adını tırnak içinde anan ilk `$readmem` çağrısı; yorum
+    /// satırı sayılmaz, bulunamazsa yer yazılmaz.
+    #[test]
+    fn locate_missing_file_names_the_extern_and_the_line_of_the_body() {
+        let dir = std::env::temp_dir().join(format!("volt-locate-readmem-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("rtl")).expect("dizin");
+        let sv = dir.join("rtl").join("rom.sv");
+        std::fs::write(
+            &sv,
+            "module Rom;\n  // initial $readmemh(\"rom.hex\", old);\n  logic [7:0] m [0:3];\n  \
+             initial $readmemh( \"rom.hex\" , m);\nendmodule\n",
+        )
+        .expect("sv");
+        let hex = dir.join("rtl").join("rom.hex");
+        std::fs::write(&hex, "11\n").expect("hex");
+        let file = |module: &str, path: &std::path::Path| volt_hir::ExternSourceFile {
+            module: module.to_string(),
+            path: path.to_path_buf(),
+            written: String::new(),
+            span: volt_span::Span::new(volt_span::FileId(0), 0, 0),
+            kind: volt_hir::source_kind(path),
+            place: None,
+        };
+        let externs = [file("Rom", &hex), file("Rom", &sv)];
+        let mut m = MissingFile {
+            file: "rom.hex".to_string(),
+            message: String::new(),
+            source: None,
+        };
+        locate_missing_file(&mut m, &externs, Some(&dir));
+        let shown = std::path::Path::new("rtl")
+            .join("rom.sv")
+            .display()
+            .to_string();
+        assert_eq!(m.source, Some(("Rom".to_string(), shown, 4)));
+        let mut other = MissingFile {
+            file: "table.hex".to_string(),
+            message: String::new(),
+            source: None,
+        };
+        locate_missing_file(&mut other, &externs, Some(&dir));
+        assert_eq!(other.source, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn finish_site_reads_verilators_line_only() {
         assert_eq!(
@@ -555,10 +742,18 @@ mod tests {
             volt_hir::ExternSourceFile {
                 module: "Pll".to_string(),
                 path: std::path::PathBuf::from("/p/rtl/chk.sv"),
+                written: String::new(),
+                span: volt_span::Span::new(volt_span::FileId(0), 0, 0),
+                kind: volt_hir::SourceKind::Compiled,
+                place: None,
             },
             volt_hir::ExternSourceFile {
                 module: "Chk".to_string(),
                 path: std::path::PathBuf::from("/p/ip/chk.sv"),
+                written: String::new(),
+                span: volt_span::Span::new(volt_span::FileId(0), 0, 0),
+                kind: volt_hir::SourceKind::Compiled,
+                place: None,
             },
         ];
         let copies = names(&["extern_chk.sv", "extern_1_chk.sv"]);

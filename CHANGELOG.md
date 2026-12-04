@@ -9,6 +9,49 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
+- **Davranış değişikliği.** Bir `extern` modülünün SystemVerilog gövdesi
+  `$readmemh` ya da `$readmemb` ile bir dosya okur ve simülatör o dosyayı
+  bulamazsa `volt test` o testi `FAILED` sayar (#568; sessiz yanlış
+  düzeltmesi, ADR-0100; ADR-0164, ADR-0076'yı genişletir). 0.1.12'de
+  Verilator `%Warning: rom.hex:0: $readmem file not found` yazıyor,
+  belleği 0 bırakıyor, Volt uyarıyı göstermiyordu: onayları boş bellekle
+  tutan test `ok` oluyor, koşu `test result: ok` ve 0 çıkış koduyla
+  bitiyordu. Dosyayı `@source`'a yazmak da yol değildi: dosya kaynak
+  sanılıp derleniyordu (`extern_rom.hex:1:1: syntax error`, çıkış 3).
+  Şimdi rapor dosyayı, extern'i ve gövdedeki satırı yazar (`the simulator
+  did not find 'rom.hex', which the design reads with $readmem (extern
+  Rom, rom.sv:3), so the memory it fills stayed empty`), simülatörün
+  satırını, `reason:` ve `help:`'i ekler; sonraki testler koşar, koşu 5
+  ile çıkar. Etkilenen: gövdesi bir veri dosyası okuyan extern'i test eden
+  herkes; bu testler bugüne kadar dosyasız koşuyordu. Yapılacak: veri
+  dosyasını extern'in `@source`'una ekleyin.
+- **Davranış değişikliği.** `@source` dosyaları araçlara uzantılarına göre
+  verilir (#568, #569, #571; ADR-0164). `.sv` ve `.v` (ve tanınmayan her
+  uzantı) önceki gibi derlenir. Başlıklar (`.svh`, `.vh`) ve veri
+  dosyaları (`.hex`, `.mem`, `.dat`, `.bin`, `.txt`) artık kaynak olarak
+  verilmez: kendi adlarıyla, `@source`'un bütün dosyalarını tutan dizine
+  göre yollarıyla kopyalanır (`@source("rtl/rom.sv", "rtl/data/rom.hex")`
+  → `data/rom.hex`), böylece `` `include "defs.svh" `` ve
+  `$readmemh("data/rom.hex", m)` onları bulur; kopyaların dizinleri
+  Verilator'a ve Yosys'e include dizini olarak verilir. `.vlt` yalnız
+  Verilator'a verilir; `volt verify` onu okumaz. 0.1.12'de bu dosyalar
+  `extern_<ad>` adıyla kaynak olarak veriliyor ve derleme duruyordu
+  (`Cannot find include file`, `syntax error`, Yosys'te `verilator_config`;
+  çıkış 3). İki extern'in iki ayrı dosyası aynı yere düşecekse
+  (`a/rom.hex` ve `b/rom.hex`, ikisi de `rom.hex` diye okunur) `volt run`,
+  `volt test` ve `volt verify` E1012 ile durur (çıkış 1): biri ötekinin
+  yerine geçmez. Etkilenen: `@source`'unda başlık, veri ya da `.vlt`
+  dosyası olan projeler; `volt check` ve `volt build` değişmez. Yapılacak:
+  E1012 alırsanız dosyalardan birine başka bir ad verin. `.vlt`'deki
+  `-file` deseni derlenen dosyanın kopyasının adını (`extern_<ad>`)
+  görür: `-file "*limit.sv"` gibi bir desen yazın. Extern'siz ya da
+  yalnız `.sv` kaynaklı girdilerde çıktı aynıdır: depodaki 128 `volt test`
+  ve `volt verify` koşusunda (örnekler, şablonlar, `tests/ui/pass`,
+  `tests/fixtures`, `tests/real_bugs`) 0.1.12 ile bu sürüm 117'sinde aynı
+  sonucu ve çıkış kodunu verdi (6'sında yalnız paralel formal görevlerinin
+  bitiş sırası farklı); farklı 11 koşu bu düzeltmenin yeni fikstürleri ve
+  #568'in gerçek hata örneği.
+
 - **Davranış değişikliği.** `volt verify`, ham reset portunu olduğu gibi
   alan bir örneği (`let c = Cnt { clk: clk, rst: rst }`, bir `extern` ya
   da ham reset portu olan bir Volt modülü) reset'ten başlatır (#563;

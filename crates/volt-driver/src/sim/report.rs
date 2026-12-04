@@ -3,7 +3,9 @@
 use std::process::ExitCode;
 
 use super::contracts::{cover_summary_lines, CoverCount};
-use super::tb_output::{AssertFailure, Finish, GroupRun, GroupStop, SimStop, TestOutcome};
+use super::tb_output::{
+    AssertFailure, Finish, GroupRun, GroupStop, MissingFile, SimStop, TestOutcome,
+};
 
 /// Bir grubun test satırlarını basar (`test_lines`).
 pub(super) fn print_test_lines(run: &GroupRun) {
@@ -104,8 +106,10 @@ fn summary(totals: &Totals, covers: &[CoverCount]) -> (Vec<String>, ExitCode) {
 }
 
 /// Kalan testin ayrıntısı: benzetimin duruşu, sonra tasarımın `$finish`'i
-/// (ADR-0162), sonra kontrat ihlali (ADR-0064) test iddiasından ÖNCE
-/// gelir — ihlalin döngüsünde test durur.
+/// (ADR-0162), sonra bulunamayan `$readmem` dosyaları (ADR-0164), sonra
+/// kontrat ihlali (ADR-0064) test iddiasından ÖNCE gelir — ihlalin
+/// döngüsünde test durur. Bulunamayan dosyadan sonra testin kendi hatası
+/// da yazılır: test bütün adımlarıyla koştu, onay boş bellekle kaldı.
 fn outcome_lines(o: &TestOutcome) -> Vec<String> {
     if let Some(stop) = &o.stop {
         return stop_lines("the simulation stopped during this test", stop);
@@ -113,11 +117,50 @@ fn outcome_lines(o: &TestOutcome) -> Vec<String> {
     if let Some(finish) = &o.finish {
         return finish_lines(finish);
     }
+    let mut lines = missing_file_lines(&o.missing_files);
     match (&o.contract, &o.failure) {
-        (Some(v), _) => v.report_lines(),
-        (None, Some(f)) => failure_lines(f),
-        (None, None) => vec!["  test failed (no assertion detail)".to_string()],
+        (Some(v), _) => lines.extend(v.report_lines()),
+        (None, Some(f)) => lines.extend(failure_lines(f)),
+        (None, None) if lines.is_empty() => {
+            lines.push("  test failed (no assertion detail)".to_string());
+        }
+        (None, None) => {}
     }
+    lines
+}
+
+/// Simülatörün bulamadığı `$readmem` dosyaları (ADR-0164; ADR-0125 düzeni:
+/// ne oldu, neden, ne yapabilirsin). Yer, dosyayı okuyan extern ve
+/// kullanıcının dosyasındaki satırdır; bulunamazsa yazılmaz.
+fn missing_file_lines(files: &[MissingFile]) -> Vec<String> {
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    for m in files {
+        let place = match &m.source {
+            Some((module, path, line)) => format!(" (extern {module}, {path}:{line})"),
+            None => String::new(),
+        };
+        lines.push(format!(
+            "  the simulator did not find '{}', which the design reads with $readmem{place}, \
+             so the memory it fills stayed empty",
+            m.file
+        ));
+        lines.push(format!("    simulator: {}", m.message));
+    }
+    lines.push(
+        "  reason: the test ran with that memory empty instead of the file's contents, \
+         so its result says nothing about the design"
+            .to_string(),
+    );
+    lines.push(
+        "  help: list the file in the @source of the extern that reads it; the files of \
+         an @source keep their paths below the folder that holds them all, and the \
+         simulator looks for the file there"
+            .to_string(),
+    );
+    lines
 }
 
 /// Teste bağlanamayan duruş: son testten sonra ya da ilk testten önce.
@@ -382,6 +425,7 @@ mod tests {
             waveform: None,
             stop: None,
             finish: None,
+            missing_files: Vec::new(),
         }
     }
 
@@ -653,6 +697,60 @@ mod tests {
         assert_eq!(
             first(finished(None, None)),
             "  the design called $finish during this test, so the rest of the test did not run"
+        );
+    }
+
+    fn missing(file: &str, source: Option<(&str, &str, u32)>) -> MissingFile {
+        MissingFile {
+            file: file.to_string(),
+            message: format!("%Warning: {file}:0: $readmem file not found"),
+            source: source.map(|(m, p, l)| (m.to_string(), p.to_string(), l)),
+        }
+    }
+
+    /// ADR-0164 (#568): what happened for each file (with the extern and
+    /// the line of the body), the simulator's line, why, and what to do;
+    /// then the assertion the empty memory made fail.
+    #[test]
+    fn a_missing_readmem_file_reports_the_file_the_line_the_reason_and_the_help() {
+        let mut o = named("address_0_reads_zero", false);
+        o.missing_files = vec![
+            missing("rom.hex", Some(("Rom", "rom.sv", 5))),
+            missing("data/b.mem", None),
+        ];
+        o.failure = Some(AssertFailure {
+            kind: "assert_eq".to_string(),
+            loc: "top_test.volt:6".to_string(),
+            left: 0,
+            right: 17,
+            loop_ctx: None,
+            port: None,
+            labels: None,
+        });
+        assert_eq!(
+            outcome_lines(&o),
+            [
+                "  the simulator did not find 'rom.hex', which the design reads with $readmem (extern Rom, rom.sv:5), so the memory it fills stayed empty",
+                "    simulator: %Warning: rom.hex:0: $readmem file not found",
+                "  the simulator did not find 'data/b.mem', which the design reads with $readmem, so the memory it fills stayed empty",
+                "    simulator: %Warning: data/b.mem:0: $readmem file not found",
+                "  reason: the test ran with that memory empty instead of the file's contents, so its result says nothing about the design",
+                "  help: list the file in the @source of the extern that reads it; the files of an @source keep their paths below the folder that holds them all, and the simulator looks for the file there",
+                "  assert_eq failed at top_test.volt:6",
+                "    left:  0",
+                "    right: 17",
+            ]
+        );
+        // Onayı geçen test: dosyanın satırları tek sebeptir, "no assertion
+        // detail" yazılmaz.
+        o.failure = None;
+        let lines = outcome_lines(&o);
+        assert_eq!(lines.len(), 6, "{lines:?}");
+        assert!(lines[5].starts_with("  help: "), "{lines:?}");
+        // Ne dosya ne onay: eski satır.
+        assert_eq!(
+            outcome_lines(&outcome(false)),
+            ["  test failed (no assertion detail)"]
         );
     }
 

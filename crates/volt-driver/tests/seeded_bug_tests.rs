@@ -369,10 +369,20 @@ const KNOWN_FALSE_ALARMS: &[(&str, u32, &str)] = &[
 ];
 
 /// Designs left out of the corpus by name.
-const EXCLUDED_DESIGNS: &[(&str, &str)] = &[(
-    "demo/crossing.volt",
-    "the failing half of the CDC tour (book tour/cdc-error.md, should_fail=E3001)",
-)];
+const EXCLUDED_DESIGNS: &[(&str, &str)] = &[
+    (
+        "demo/crossing.volt",
+        "the failing half of the CDC tour (book tour/cdc-error.md, should_fail=E3001)",
+    ),
+    (
+        "tests/fixtures/extern_files/unknown_data/top.volt",
+        "its @source names rom.init, a file with an extension Volt does not know (ADR-0164); the corpus copies the files of the known extensions, so the copy has no rom.init and is E1012",
+    ),
+    (
+        "tests/fixtures/extern_files/unknown_ext/top.volt",
+        "its @source names rtl/inv.vg, a file with an extension Volt does not know (ADR-0164); the corpus copies the files of the known extensions, so the copy has no inv.vg and is E1012",
+    ),
+];
 
 /// Directories whose files are written to fail: a file there with an
 /// error in its baseline is left out (and printed).
