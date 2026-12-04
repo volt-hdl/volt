@@ -38,8 +38,8 @@ You will state properties of a design with `invariant`, `requires`, `ensures` an
 
 The output on this page was recorded with Volt 0.1.0 in PowerShell on
 Windows 11, with Docker Desktop running the tools; the output with
-`requires: !push` with Volt 0.1.12. On macOS and Linux, paths are
-written with `/` instead of `\`.
+`requires: !push` with a development build after Volt 0.1.12. On macOS
+and Linux, paths are written with `/` instead of `\`.
 
 ## Tests try some inputs, a proof tries all
 
@@ -357,33 +357,33 @@ while the `requires` hold. With `requires: !push` in place of the upper
 ```text,output
    Verifying occupancy.volt
 note: SymbiYosys not found locally; running it in Docker (hdlc/formal:all)
-     [1/1] Occupancy (3 properties, 2 assumed) ... FAIL (0.19s)
-error[E5001]: contract violated
+     [1/1] Occupancy (3 properties, 2 assumed) ... FAIL (0.22s)
+error[E5001]: cover not reached
    ┌─ occupancy.volt:31:12
    │
 31 │     cover: full
-   │            ^^^^ violated at cycle 19
+   │            ^^^^ not reached within depth 20
    │
-   = reason: the 'cover' contract of module 'Occupancy' does not hold for every reachable state
-   = help: open the counterexample with 'gtkwave' or 'surfer'
+   = reason: no input sequence that keeps the 'requires' and 'assume' contracts reaches this condition within --depth 20
+   = help: check the 'requires' and 'assume' contracts, or try a larger --depth
    = for more: volt explain E5001
 
 
-    Finished 1.17s
+    Finished 1.15s
         Note 2 assumption(s) about the environment, not verified: Occupancy.req_0, Occupancy.req_1
     Failures:
-      Occupancy.cov_0  E5001 contract violated at cycle 19
+      Occupancy.cov_0  E5001 cover not reached within depth 20
       Result 1 of 3 properties failed in 1.2s (16 jobs; cover, depth 20)
-        Next: volt explain E5001   (how to read a counterexample)
+        Next: volt explain E5001   (what a cover that is not reached means)
 ```
 
-In cover mode the error means "not reached within the depth": the solver
-searched the 20 cycles of the depth and found no way to make `full`
-true; the cycle in the message is the last one it searched. The words
-of the message are the ones used for a broken property ("violated",
-"does not hold"), and no counterexample file is written, although the
-help line says to open one; `volt explain E5001` describes both modes. Run
-`--mode cover` whenever you add or change a `requires`.
+The solver searched the 20 cycles of the depth and found no way to make
+`full` true while the `requires` hold. Nothing went wrong in a trace, so
+there is no counterexample file: the `requires` rule out the behaviour
+the `cover` asks for. Fix the `requires`, or try a larger `--depth` when
+the behaviour needs more cycles; `volt explain E5001` describes the
+error in both modes. Run `--mode cover` whenever you add or change a
+`requires`.
 
 ## Twenty cycles, or every cycle
 

@@ -67,6 +67,96 @@ pub(crate) struct SbyFailure {
     pub(crate) unreached: Vec<usize>,
 }
 
+impl SbyFailure {
+    /// Cover kipi: sby'nin ilk başarısızlığı ulaşılmayan bir cover'dır,
+    /// bozulan bir iddia değil (#107). Karşı örnek yoktur.
+    pub(crate) fn is_unreached_cover(&self) -> bool {
+        self.sv_line.is_some_and(|l| self.unreached.contains(&l))
+    }
+}
+
+/// Görev günlüğündeki Yosys iletileri (ADR-0165): gösterilecek `ERROR:`
+/// satırları ve port boyutlandırma uyarıları, `SBY ... [görev] base: `
+/// öneki atılmış, ilk görüldükleri sırada ve tekrarsız.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct YosysMessages {
+    pub(crate) errors: Vec<String>,
+    pub(crate) resized: Vec<String>,
+}
+
+/// Bir görevin sby günlüğündeki Yosys iletileri. Görev durumunu
+/// [`interpret_sby_output`] okur; bu işlev aynı günlükten yalnız
+/// kullanıcıya gösterilecek satırları alır.
+pub(crate) fn yosys_messages(log: &str) -> YosysMessages {
+    let mut msgs = YosysMessages::default();
+    for line in log.lines() {
+        let text = tool_text(line);
+        let list = if text.contains("ERROR:") {
+            &mut msgs.errors
+        } else if text.starts_with("Warning: Resizing cell port ") {
+            &mut msgs.resized
+        } else {
+            continue;
+        };
+        if !list.iter().any(|t| t == text) {
+            list.push(text.to_string());
+        }
+    }
+    msgs
+}
+
+/// `SBY 19:00:15 [top_top] base: extern_ext.sv:2: ERROR: ...` →
+/// `extern_ext.sv:2: ERROR: ...`: görev etiketi, adım adı (`base`,
+/// `engine_0`) ve smtbmc'nin `##  0:00:00` öneki atılır.
+fn tool_text(line: &str) -> &str {
+    let mut text = match line.find("] ") {
+        Some(i) => &line[i + 2..],
+        None => line,
+    };
+    if let Some((step, rest)) = text.split_once(": ") {
+        if !step.is_empty() && !step.contains(' ') && step != "ERROR" && step != "Warning" {
+            text = rest;
+        }
+    }
+    if let Some(rest) = text.strip_prefix("##") {
+        let rest = rest.trim_start();
+        text = rest
+            .split_once(char::is_whitespace)
+            .map_or(rest, |(_, r)| r.trim_start());
+    }
+    text
+}
+
+/// Yosys satırının başındaki kopya adını (`extern_ext.sv:2: ...`)
+/// kullanıcının dosyasına çevirir ve extern'i adlandırır
+/// (`rtl/ext.sv:2: ... (extern Ext)`). Kopyaya bağlanamayan satır olduğu
+/// gibi döner (ADR-0162'nin `$finish` için yaptığı çeviri).
+fn map_copy_name(
+    text: &str,
+    copies: &[String],
+    sources: &[volt_hir::ExternSourceFile],
+    cwd: Option<&Path>,
+) -> String {
+    let Some((file, rest)) = text.split_once(':') else {
+        return text.to_string();
+    };
+    let digits = rest.chars().take_while(char::is_ascii_digit).count();
+    if digits == 0 || !rest[digits..].starts_with(':') {
+        return text.to_string();
+    }
+    let base = Path::new(file)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match crate::extern_stage::copy_source(&base, copies, sources, cwd) {
+        Some((module, shown)) => format!("{shown}:{rest} (extern {module})"),
+        None => text.to_string(),
+    }
+}
+
+/// Araç hatasında gösterilen en çok Yosys satırı; kalanı günlükte.
+const MAX_ERROR_LINES: usize = 5;
+
 /// `volt verify` paralellik ayarları (cli-contract.md §8a).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct VerifyArgs {
@@ -170,6 +260,9 @@ pub(crate) fn verify(
         Ok(staged) => staged,
         Err(code) => return code,
     };
+    // Kopya adları `formal_sources` sırasıyla (`.vlt` süzülmüş): Yosys
+    // satırındaki kopya adını kullanıcının dosyasına çevirmek için.
+    let copy_names = staged.names();
     let extern_files = SbyExterns {
         sources: staged.formal_sources(),
         include_dirs: staged.include_dirs(),
@@ -188,6 +281,16 @@ pub(crate) fn verify(
     // yolundaki bir bağlantıyı izlememesi için dizin önceden denetlenir.
     if let Err(err) = out.check_tree(&formal_dir) {
         return err.report(Action::Write, &formal_dir);
+    }
+    // ADR-0165 (#108): bir görevin önceki koşudan kalan izi silinir;
+    // `build/formal/`'daki iz her zaman bu koşunundur.
+    for task in &tasks {
+        for suffix in ["cex", "induct"] {
+            let trace = formal_dir.join(format!("{}_{suffix}.vcd", task.name));
+            if let Err(err) = waves::remove_trace(out, &trace) {
+                return err.report(Action::Write, &trace);
+            }
+        }
     }
     let mut artifacts = vec![
         sv_path.display().to_string(),
@@ -272,7 +375,11 @@ pub(crate) fn verify(
 
     // ── ADIM 4: rapor — KAYNAK SIRASINDA (tamamlanma sırası değil) ──
     let mut outcomes: Vec<ModuleOutcome> = Vec::with_capacity(total);
+    // Kopya adlarının kullanıcının dosyasına çevrisi (ADR-0162, sim'deki gibi).
+    let cwd = std::env::current_dir().and_then(|d| d.canonicalize()).ok();
     let mut any_fail = false;
+    // Karşı örneği olan bir başarısızlık (ulaşılmayan cover'lar değil, #107).
+    let mut any_violation = false;
     let mut any_unknown = false;
     let mut any_timeout = false;
     let mut any_error = false;
@@ -295,11 +402,16 @@ pub(crate) fn verify(
             .chain(plan.assumed.iter().map(|i| info(i, true)))
             .collect();
         let mut failed_prop = None;
+        let mut not_reached = false;
         let auto_unreached = auto_unreached_of(&result.log, module, &sv, &compiled, &opts);
         if human {
             for d in &auto_unreached {
                 eprintln!("{}", crate::verify_depth::note_line(module, d, opts.depth));
             }
+        }
+        let yosys = yosys_messages(&result.log);
+        if !yosys.resized.is_empty() {
+            print_resized_ports(module, &yosys.resized);
         }
         match &result.status {
             TaskStatus::Done {
@@ -310,8 +422,36 @@ pub(crate) fn verify(
             TaskStatus::Done {
                 outcome: SbyOutcome::Fail(failure),
                 ..
+            } if opts.mode == volt_sv_emit::SbyMode::Cover
+                && failure.is_unreached_cover()
+                && self::failed_prop(
+                    failure,
+                    &sv,
+                    (&compiled.sva_props, &plan.checked, &plan.scope),
+                )
+                .keyword
+                    == "cover" =>
+            {
+                // #107: ulaşılmayan cover; karşı örnek yok, iz kopyalanmaz.
+                any_fail = true;
+                not_reached = true;
+                let (prop, diag) = unreached_cover_diagnostic(
+                    failure,
+                    &sv,
+                    (&compiled.sva_props, &plan.checked, &plan.scope),
+                    opts.depth,
+                );
+                let diag = with_instance_sites(diag, &compiled.ast, (module, &prop.0), &result.log);
+                failed_prop = Some(prop);
+                emit_diagnostic(&diag, &compiled, format);
+                compiled.diagnostics.push(diag);
+            }
+            TaskStatus::Done {
+                outcome: SbyOutcome::Fail(failure),
+                ..
             } => {
                 any_fail = true;
+                any_violation = true;
                 let cex = copy_trace(
                     out,
                     &formal_dir,
@@ -386,12 +526,18 @@ pub(crate) fn verify(
             }
             | TaskStatus::Missing => {
                 any_error = true;
+                let errors: Vec<String> = yosys
+                    .errors
+                    .iter()
+                    .map(|e| map_copy_name(e, &copy_names, &formal_sources, cwd.as_deref()))
+                    .collect();
                 print_tool_error(
                     module,
                     &sby,
                     (&sby_name, &tasks[idx].name, &specs[idx].workdir),
                     &formal_dir,
                     report.exit_code,
+                    &errors,
                 );
                 if let Some(solver) = missing_solver(&result.log) {
                     print_missing_solver(&solver);
@@ -404,15 +550,20 @@ pub(crate) fn verify(
             props,
             status: result.status.clone(),
             failed_prop,
+            not_reached,
             auto_unreached,
         });
     }
+    let exit = verify_exit_status(any_fail, any_error, any_timeout, any_unknown);
     if any_error && !report.global_log.trim().is_empty() {
         print_global_log(&report.global_log);
     }
 
     if format == OutputFormat::Json {
         let mut envelope = crate::json_envelope("verify", &compiled, &artifacts, start);
+        // ADR-0165: `success` çıkış koduyla aynıdır; araç hatası (3) ve
+        // zaman aşımı (8) tanı üretmez ama başarı da değildir (ADR-0160).
+        envelope["success"] = serde_json::json!(exit == 0);
         envelope["verify"] = verify_json(&outcomes, &opts, jobs, args.fail_fast);
         println!(
             "{}",
@@ -429,12 +580,20 @@ pub(crate) fn verify(
         );
         print_environment_assumptions(&plans, &compiled.sva_props);
         eprintln!("{}", summary_block(&outcomes, &opts, jobs, start.elapsed()));
-        if any_fail {
+        if any_violation {
             eprintln!(
                 "{}",
                 lstr!(
                     en: "        Next: volt explain E5001   (how to read a counterexample)";
                     tr: "    Sıradaki: volt explain E5001   (karşı örnek nasıl okunur)"
+                )
+            );
+        } else if any_fail {
+            eprintln!(
+                "{}",
+                lstr!(
+                    en: "        Next: volt explain E5001   (what a cover that is not reached means)";
+                    tr: "    Sıradaki: volt explain E5001   (ulaşılmayan bir cover ne demek)"
                 )
             );
         } else if any_unknown {
@@ -447,7 +606,7 @@ pub(crate) fn verify(
             );
         }
     }
-    verify_exit_code(any_fail, any_error, any_timeout, any_unknown)
+    ExitCode::from(exit)
 }
 
 /// Cover kipinde ulaşılmayan, ölü olduğu kanıtlanmamış otomatik
@@ -480,8 +639,9 @@ fn auto_unreached_of(
 /// Çıkış kodu önceliği (ADR-0075, cli-contract.md §2): karşı örnek (6) >
 /// araç hatası (3) > zaman aşımı (8) > kanıtlanamadı (7) > başarı (0).
 /// En kesin ve en eyleme dönük sonuç baskındır.
-fn verify_exit_code(fail: bool, error: bool, timeout: bool, unknown: bool) -> ExitCode {
-    let code = if fail {
+/// JSON `success` da bu sayıdan okunur (ADR-0165).
+fn verify_exit_status(fail: bool, error: bool, timeout: bool, unknown: bool) -> u8 {
+    if fail {
         6
     } else if error {
         3
@@ -491,8 +651,7 @@ fn verify_exit_code(fail: bool, error: bool, timeout: bool, unknown: bool) -> Ex
         7
     } else {
         0
-    };
-    ExitCode::from(code)
+    }
 }
 
 fn emit_diagnostic(diag: &Diagnostic, compiled: &crate::Compiled, format: OutputFormat) {
@@ -691,47 +850,92 @@ fn print_tool_error(
     (sby_name, task, workdir): (&str, &str, &str),
     formal_dir: &Path,
     exit_code: Option<i32>,
+    errors: &[String],
 ) {
     let code = exit_code
         .map(|c| c.to_string())
         .unwrap_or_else(|| "-".into());
-    let sby = match sby {
-        Runner::Local(path) => path,
+    let log = formal_dir.join(workdir).join("logfile.txt");
+    let (head, tail) = match sby {
         Runner::Docker(tool) => {
-            let log = formal_dir.join(workdir).join("logfile.txt");
             let image = tool.image.name;
-            eprintln!(
-                "{}",
+            (
                 lstr!(
                     en: "error: SymbiYosys reported a tool error for module '{module}' \
-                         (sby status ERROR, exit code {code}, in Docker {image})\n  \
-                         = note: the tool itself failed; this says nothing about the contracts\n  \
+                         (sby status ERROR, exit code {code}, in Docker {image})";
+                    tr: "hata: SymbiYosys '{module}' modülü için araç hatası bildirdi \
+                         (sby durumu ERROR, çıkış kodu {code}, Docker {image} içinde)"
+                ),
+                lstr!(
+                    en: "  = note: the tool itself failed; this says nothing about the contracts\n  \
                          = help: the full log is in '{}'",
                         log.display();
-                    tr: "hata: SymbiYosys '{module}' modülü için araç hatası bildirdi \
-                         (sby durumu ERROR, çıkış kodu {code}, Docker {image} içinde)\n  \
-                         = not: aracın kendisi başarısız oldu; bu kontratlar hakkında bir şey söylemez\n  \
+                    tr: "  = not: aracın kendisi başarısız oldu; bu kontratlar hakkında bir şey söylemez\n  \
                          = çözüm: tam log '{}' dosyasında",
                         log.display()
-                )
-            );
-            return;
+                ),
+            )
         }
+        Runner::Local(sby) => (
+            lstr!(
+                en: "error: SymbiYosys reported a tool error for module '{module}' \
+                     (sby status ERROR, exit code {code})";
+                tr: "hata: SymbiYosys '{module}' modülü için araç hatası bildirdi \
+                     (sby durumu ERROR, çıkış kodu {code})"
+            ),
+            lstr!(
+                en: "  = note: the tool itself failed; this says nothing about the contracts\n  \
+                     = help: re-run '{} -f {sby_name} {task}' in '{}' to see the full log",
+                    sby.display(), formal_dir.display();
+                tr: "  = not: aracın kendisi başarısız oldu; bu kontratlar hakkında bir şey söylemez\n  \
+                     = çözüm: tam log için '{} -f {sby_name} {task}' komutunu '{}' içinde \
+                     yeniden çalıştırın",
+                    sby.display(), formal_dir.display()
+            ),
+        ),
     };
+    eprintln!("{head}");
+    // ADR-0165 (#572): aracın neden düştüğü, Yosys'in kendi satırıyla.
+    for line in errors.iter().take(MAX_ERROR_LINES) {
+        eprintln!("    yosys: {line}");
+    }
+    if errors.len() > MAX_ERROR_LINES {
+        let more = errors.len() - MAX_ERROR_LINES;
+        eprintln!(
+            "{}",
+            lstr!(
+                en: "    ... {more} more error line(s) in '{}'", log.display();
+                tr: "    ... {more} hata satırı daha '{}' dosyasında", log.display()
+            )
+        );
+    }
+    eprintln!("{tail}");
+}
+
+/// Yosys'in port boyutlandırma uyarısı (ADR-0165, #573): yalnız gösterim,
+/// çıkış kodunu değiştirmez. Satırlar tekrarsızdır.
+fn print_resized_ports(module: &str, lines: &[String]) {
     eprintln!(
         "{}",
         lstr!(
-            en: "error: SymbiYosys reported a tool error for module '{module}' \
-                 (sby status ERROR, exit code {code})\n  \
-                 = note: the tool itself failed; this says nothing about the contracts\n  \
-                 = help: re-run '{} -f {sby_name} {task}' in '{}' to see the full log",
-                sby.display(), formal_dir.display();
-            tr: "hata: SymbiYosys '{module}' modülü için araç hatası bildirdi \
-                 (sby durumu ERROR, çıkış kodu {code})\n  \
-                 = not: aracın kendisi başarısız oldu; bu kontratlar hakkında bir şey söylemez\n  \
-                 = çözüm: tam log için '{} -f {sby_name} {task}' komutunu '{}' içinde \
-                 yeniden çalıştırın",
-                sby.display(), formal_dir.display()
+            en: "warning: Yosys resized a port of an instance in module '{module}': \
+                 the SystemVerilog module and its extern declaration give the port different widths";
+            tr: "uyarı: Yosys '{module}' modülündeki bir örneğin portunu yeniden boyutlandırdı: \
+                 SystemVerilog modülü ve onun extern bildirimi porta farklı genişlik veriyor"
+        )
+    );
+    for line in lines {
+        eprintln!("    yosys: {line}");
+    }
+    eprintln!(
+        "{}",
+        lstr!(
+            en: "  = note: the proof uses the IEEE 1800 connection (an input is truncated, \
+                 an output is zero-extended); volt test rejects the same mismatch\n  \
+                 = help: make the port widths of the extern declaration match the SystemVerilog module";
+            tr: "  = not: kanıt IEEE 1800 bağlantısını kullanır (giriş kesilir, çıkış sıfırla \
+                 genişler); volt test aynı uyuşmazlığı reddeder\n  \
+                 = çözüm: extern bildirimindeki port genişliklerini SystemVerilog modülüyle aynı yapın"
         )
     );
 }
@@ -1025,6 +1229,41 @@ fn counterexample_diagnostic(
     )
     .with_note(NoteKind::Reason, violation_reason(module, prop));
     diag = with_origin_and_trace(diag, prop, cex);
+    ((prop.module_name.clone(), prop.name.clone()), diag)
+}
+
+/// Cover kipinde ulaşılmayan cover → E5001 (ADR-0086), ulaşılmadığını
+/// söyleyen sözlerle (ADR-0165, #107): karşı örnek yoktur, çevrim yoktur.
+fn unreached_cover_diagnostic(
+    failure: &SbyFailure,
+    sv: &str,
+    props: TaskProps<'_, '_>,
+    depth: u32,
+) -> ((String, String), Diagnostic) {
+    let prop = failed_prop(failure, sv, props);
+    let diag = Diagnostic::error(
+        ErrorCode::E5001,
+        lstr!(en: "cover not reached"; tr: "cover'a ulaşılmadı"),
+        LabeledSpan::primary(
+            prop.span,
+            lstr!(
+                en: "not reached within depth {depth}";
+                tr: "{depth} derinliği içinde ulaşılmadı"
+            ),
+        ),
+        lstr!(
+            en: "check the 'requires' and 'assume' contracts, or try a larger --depth";
+            tr: "'requires' ve 'assume' kontratlarını denetleyin ya da daha büyük bir --depth deneyin"
+        ),
+    )
+    .with_note(
+        NoteKind::Reason,
+        lstr!(
+            en: "no input sequence that keeps the 'requires' and 'assume' contracts reaches this condition within --depth {depth}";
+            tr: "'requires' ve 'assume' kontratlarını koruyan hiçbir girdi dizisi --depth {depth} içinde bu koşula ulaşmıyor"
+        ),
+    );
+    let diag = with_origin_and_trace(diag, prop, None);
     ((prop.module_name.clone(), prop.name.clone()), diag)
 }
 
@@ -1418,27 +1657,11 @@ SBY 16:34:51 [t_shadow] DONE (TIMEOUT, rc=8)
 
     #[test]
     fn exit_code_precedence() {
-        let code = |f, e, t, u| format!("{:?}", verify_exit_code(f, e, t, u));
-        assert_eq!(
-            code(false, false, false, false),
-            format!("{:?}", ExitCode::SUCCESS)
-        );
-        assert_eq!(
-            code(true, true, true, true),
-            format!("{:?}", ExitCode::from(6))
-        );
-        assert_eq!(
-            code(false, true, true, true),
-            format!("{:?}", ExitCode::from(3))
-        );
-        assert_eq!(
-            code(false, false, true, true),
-            format!("{:?}", ExitCode::from(8))
-        );
-        assert_eq!(
-            code(false, false, false, true),
-            format!("{:?}", ExitCode::from(7))
-        );
+        assert_eq!(verify_exit_status(false, false, false, false), 0);
+        assert_eq!(verify_exit_status(true, true, true, true), 6);
+        assert_eq!(verify_exit_status(false, true, true, true), 3);
+        assert_eq!(verify_exit_status(false, false, true, true), 8);
+        assert_eq!(verify_exit_status(false, false, false, true), 7);
     }
 
     #[test]
@@ -1574,5 +1797,99 @@ SBY 16:34:51 [t_shadow] DONE (TIMEOUT, rc=8)
             counterexample_diagnostic("C", &failure, "", (&[prop(at(40))], &[0], &[]), None);
         assert_eq!(diag.spans.len(), 2);
         assert_eq!(diag.spans[1].span, at(40));
+    }
+
+    /// ADR-0165 (#572): sby'nin öneki atılır, adım adı yalnız boşluksuz
+    /// bir sözcükse ve `ERROR`/`Warning` değilse atılır.
+    #[test]
+    fn tool_text_strips_the_sby_prefix_and_the_step() {
+        assert_eq!(
+            tool_text("SBY 19:00:15 [top_top] base: extern_ext.sv:2: ERROR: x"),
+            "extern_ext.sv:2: ERROR: x"
+        );
+        assert_eq!(tool_text("SBY 19:00:15 [top_top] ERROR: x"), "ERROR: x");
+        assert_eq!(
+            tool_text("SBY 1 [t] Warning: Resizing a"),
+            "Warning: Resizing a"
+        );
+        assert_eq!(
+            tool_text("SBY 1 [t] engine_0: ##   0:00:00  ERROR: y"),
+            "ERROR: y"
+        );
+        // Boşluk içeren ön söz adım adı değildir.
+        assert_eq!(
+            tool_text("SBY 1 [t] two words: ERROR: z"),
+            "two words: ERROR: z"
+        );
+        assert_eq!(tool_text(": ERROR: e"), ": ERROR: e");
+        assert_eq!(tool_text("no prefix"), "no prefix");
+    }
+
+    /// ADR-0165 (#572): yalnız `<kopya>:<satır>:` biçimi çevrilir;
+    /// başka her satır olduğu gibi kalır.
+    #[test]
+    fn map_copy_name_translates_only_a_known_copy_with_a_line() {
+        let sources = vec![volt_hir::ExternSourceFile {
+            module: "Ext".to_string(),
+            path: PathBuf::from("/p/rtl/ext.sv"),
+            written: "rtl/ext.sv".to_string(),
+            span: volt_span::Span::new(volt_span::FileId(0), 0, 0),
+            kind: volt_hir::SourceKind::Compiled,
+            place: None,
+        }];
+        let copies = vec!["extern_ext.sv".to_string()];
+        let cwd = Some(std::path::Path::new("/p"));
+        let shown = PathBuf::from("rtl/ext.sv").display().to_string();
+        let map = |t: &str| map_copy_name(t, &copies, &sources, cwd);
+        assert_eq!(
+            map("extern_ext.sv:2: ERROR: syntax error"),
+            format!("{shown}:2: ERROR: syntax error (extern Ext)")
+        );
+        assert_eq!(
+            map("/src/extern_ext.sv:12: ERROR: e"),
+            format!("{shown}:12: ERROR: e (extern Ext)")
+        );
+        for raw in [
+            "extern_ext.sv:2x: ERROR: e",
+            "extern_ext.sv::2: ERROR: e",
+            "extern_ext.sv:2",
+            "other.sv:2: ERROR: e",
+            "ERROR: no file",
+            "no colon",
+        ] {
+            assert_eq!(map(raw), raw);
+        }
+    }
+
+    /// ADR-0165: ERROR satırları ve boyutlandırma uyarıları ayrı, sırasıyla
+    /// ve tekrarsız toplanır; ötekiler alınmaz.
+    #[test]
+    fn yosys_messages_collects_errors_and_resizes_once() {
+        let log = "SBY 1 [t] base: a.sv:1: ERROR: one\n\
+                   SBY 1 [t] base: Warning: Resizing cell port T.e.y from 8 bits to 4 bits.\n\
+                   SBY 1 [t] base: Warning: something else\n\
+                   SBY 1 [t] base: a.sv:1: ERROR: one\n\
+                   SBY 1 [t] base: Warning: Resizing cell port T.e.y from 8 bits to 4 bits.\n\
+                   SBY 1 [t] engine_0: ERROR: two\n";
+        let m = yosys_messages(log);
+        assert_eq!(m.errors, vec!["a.sv:1: ERROR: one", "ERROR: two"]);
+        assert_eq!(
+            m.resized,
+            vec!["Warning: Resizing cell port T.e.y from 8 bits to 4 bits."]
+        );
+    }
+
+    /// #107: ilk başarısız satır ulaşılmayan cover satırlarından biri
+    /// olduğunda.
+    #[test]
+    fn unreached_cover_is_the_failing_line_among_the_unreached() {
+        let f = |sv_line, unreached: Vec<usize>| SbyFailure {
+            sv_line,
+            step: Some(19),
+            unreached,
+        };
+        assert!(f(Some(7), vec![3, 7]).is_unreached_cover());
+        assert!(!f(Some(7), vec![3]).is_unreached_cover());
+        assert!(!f(None, vec![7]).is_unreached_cover());
     }
 }
