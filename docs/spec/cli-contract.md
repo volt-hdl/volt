@@ -665,9 +665,18 @@ ihlali çıkış kodu 5'tir; `requires`/`assume` ihlali yalnız raporlanır.
 
 `extern module` (ADR-0076): örneklenen her extern'ün SV gövdesi
 `@source("yol")` ile bilinmelidir; `run`, `test` ve `verify` bu dosyaları
-aracın çalışma dizinine `extern_<ad>` olarak kopyalayıp üretilen SV'den
-ÖNCE verir. Kaynağı olmayan örneklenmiş extern E1012'dir (çıkış 1);
-`build`/`check` kaynak istemez.
+aracın çalışma dizinine kopyalar ve dosyanın uzantısına göre verir
+(ADR-0164). `.sv`, `.v` ve tanınmayan her uzantı `extern_<ad>` olarak
+kopyalanır ve üretilen SV'den ÖNCE derlenir. Başlık (`.svh`, `.vh`) ve
+veri dosyası (`.hex`, `.mem`, `.dat`, `.bin`, `.txt`) derlenmez: kendi
+adıyla, extern'in `@source`'undaki bütün dosyaları tutan dizine göre
+yoluyla kopyalanır (`@source("rtl/rom.sv", "rtl/data/rom.hex")` →
+`data/rom.hex`); kopyaların kök dışındaki dizinleri include dizinidir
+(Verilator `-I`, Yosys `read_verilog -I`). `.vlt` yalnız Verilator'a,
+derlenen dosyalardan önce verilir; `verify` onu kopyalamaz. Kaynağı
+olmayan örneklenmiş extern ve aynı yere düşecek iki ayrı dosya
+(büyük/küçük harf duyarsız) E1012'dir (çıkış 1); `build`/`check` kaynak
+istemez, dosya kopyalamaz.
 
 ---
 
@@ -712,6 +721,15 @@ ayrıntısında `$finish`'in yeri (extern'in adı, kullanıcının dosyası ve
 satırı) ile simülatörün iletileri yazılır. Sonraki testler kendi
 bağlamlarıyla koşar; koşu olağan biter ve 5 ile çıkar. `volt run` bu
 kuraldan etkilenmez.
+
+**Bulunamayan `$readmem` dosyası (ADR-0164).** Simülatör bir testin
+içinde `$readmemh` ya da `$readmemb`'in dosyasını bulamadığını yazarsa
+(Verilator: `%Warning: <dosya>:0: $readmem file not found`) test
+`FAILED` olur: bellek dosyanın değerleri yerine boş kaldı. Ayrıntısında
+dosyanın adı, onu okuyan extern ile kullanıcının dosyası ve satırı
+(dosya adı gövdede tırnak içinde yazılıysa) ve simülatörün satırı
+yazılır; testin kendi onay hatası ardından gelir. Sonraki testler koşar;
+koşu olağan biter ve 5 ile çıkar. `volt run` bu kuraldan etkilenmez.
 
 **Test dosyası keşfi (ADR-0089):** argümansız `volt test`, çalışma
 dizininden yukarı ilk `Volt.toml`'u (ADR-0061) bulur ve proje kökünden
@@ -883,7 +901,9 @@ build/formal/
 ├── <iş>_<görev>/         sby çalışma dizini (görev = küçük harf modül adı)
 ├── <görev>_cex.vcd       karşı örnek izi (yalnız FAIL'de; koşudan önce silinir, ADR-0165)
 ├── <görev>_induct.vcd    tümevarım izi (yalnız prove UNKNOWN'da, ADR-0075; koşudan önce silinir)
-└── extern_<ad>.sv        extern gövdeleri (`@source`, ADR-0076; [script]'te önce okunur)
+├── extern_<ad>.sv        extern gövdeleri (`@source`, ADR-0076; [script]'te önce okunur)
+├── <yol>                 extern başlıkları ve veri dosyaları (`@source`, ADR-0164; [files]'ta, okunmaz)
+└── .volt-extern-files    önceki koşunun yerleştirdiği başlık ve veri dosyaları (sonraki koşu siler)
 ```
 
 Tek görevi elle yinelemek: `sby -f <iş>.sby <görev>` (`build/formal/` içinde).
