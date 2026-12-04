@@ -881,12 +881,18 @@ build/formal/
 ├── <iş>.sv               tüm birimin SV'si (SVA gömülü, tek dosya)
 ├── <iş>.sby              [tasks] = kontratlı modüller, kaynak sırasında
 ├── <iş>_<görev>/         sby çalışma dizini (görev = küçük harf modül adı)
-├── <görev>_cex.vcd       karşı örnek izi (yalnız FAIL'de)
-├── <görev>_induct.vcd    tümevarım izi (yalnız prove UNKNOWN'da, ADR-0075)
+├── <görev>_cex.vcd       karşı örnek izi (yalnız FAIL'de; koşudan önce silinir, ADR-0165)
+├── <görev>_induct.vcd    tümevarım izi (yalnız prove UNKNOWN'da, ADR-0075; koşudan önce silinir)
 └── extern_<ad>.sv        extern gövdeleri (`@source`, ADR-0076; [script]'te önce okunur)
 ```
 
 Tek görevi elle yinelemek: `sby -f <iş>.sby <görev>` (`build/formal/` içinde).
+
+Koşulacak her görevin önceki koşudan kalan `<görev>_cex.vcd`'si ve
+`<görev>_induct.vcd`'si, Volt'un bunlar için yazdığı GTKWave oturumuyla
+(ADR-0092) birlikte sby başlamadan silinir (ADR-0165, #108): klasördeki
+iz her zaman bu koşunundur. Kullanıcının kendi `.gtkw` dosyası kalır;
+bu koşuda görevi olmayan modülün izi silinmez.
 
 **Motor (ADR-0082):** `.sby`'nin `[engines]` bölümü tek satırdır:
 `smtbmc <çözücü>`. Varsayılan boolector (ölçüm: z3'ün 2-4 katı hızlı ve
@@ -921,9 +927,20 @@ iken askıda kalır (ADR-0082 ölçümü).
   | `FAIL` | karşı örnek | E5001 + `<görev>_cex.vcd` | 6 |
   | `UNKNOWN` | prove: temel durum geçti, tümevarım adımı başarısız (kontrat tümevarımsal değil) | E5002 + `<görev>_induct.vcd`; yardım "try a larger --depth, or add an invariant that makes the property inductive" | 7 |
   | `TIMEOUT` | `--timeout` doldu, sonuç yok | "timed out" iletisi | 8 |
-  | `ERROR` ya da `DONE` yok | aracın kendisi başarısız | "tool error" + `sby -f <iş>.sby <görev>` ipucu | 3 |
+  | `ERROR` ya da `DONE` yok | aracın kendisi başarısız | "tool error" + Yosys'in `ERROR:` satırları + `sby -f <iş>.sby <görev>` ipucu | 3 |
 
   Birden çok durum varsa çıkış kodu önceliği 6 > 3 > 8 > 7.
+- Araç hatası (ADR-0165, #572): görev günlüğünün `ERROR:` satırları,
+  sby'nin `SBY hh:mm:ss [görev] <adım>: ` öneki atılarak, ilk görüldükleri
+  sırada ve tekrarsız `tool error` başlığının altında `    yosys: `
+  önekiyle yazılır; en çok beşi, kalanı `... N more error line(s) in
+  '<logfile.txt>'`. Satırın başındaki `extern_<ad>.sv` kopya adı
+  kullanıcının dosyasına çevrilir ve extern adlandırılır (`rtl/ext.sv:2:
+  ERROR: ... (extern Ext)`); eşlenemeyen satır olduğu gibi kalır. Bütün
+  görevler araç hatasıyla bittiyse özet `Result: no property was checked
+  (tool error)` der; bir bölümü bittiyse denetlenmeyen sayı eklenir
+  (`Result 1 of 2 properties verified, 1 not checked (tool error)`,
+  `Result 1 of 4 properties failed, 1 not checked (tool error)`).
 - `-j 0` ya da sayı/`auto` dışı değer kullanım hatasıdır (çıkış 2).
 
 ### Başlangıç durumu (ADR-0086, ADR-0163)
@@ -951,7 +968,11 @@ içindir; `--sva inline|separate` çıktısı onu taşımaz.
 ### Cover kipinde otomatik cover'lar (ADR-0086)
 
 `--mode cover`'da sby'nin bütün "Unreached cover" satırları okunur.
-Ulaşılmayan KULLANICI cover'ı E5001'dir. Ulaşılmayan OTOMATİK cover
+Ulaşılmayan KULLANICI cover'ı E5001'dir; karşı örnek değildir ve öyle
+yazılmaz (ADR-0165, #107): ileti `cover not reached`, etiket `not
+reached within depth N`, `Failures:` satırı `<Modül>.<ad>  E5001 cover
+not reached within depth N`; iz yazılmaz, çıkış 6. Cover kipinde bozulan
+bir `assert`/`invariant` "contract violated" kalır. Ulaşılmayan OTOMATİK cover
 (ADR-0066) yalnız derleyici onun resetten hiçbir yoldan ulaşılamadığını
 kanıtladıysa (FSM durum grafiği) E5001'dir — tanıya "structurally
 unreachable" notu eklenir. Diğerleri başarısızlık değil, nottur:
@@ -967,7 +988,25 @@ düzeltilmiş sonucu görür. `--depth` önerisi yapısal alt sınırdır (saya�
 sınır − başlangıç; + koşum ofseti 3; kontratın saatinin ham reset'i
 basılı tutuluyorsa + bırakma zincirinin 2 aşaması).
 
+### Yosys'in port boyutlandırma uyarısı (ADR-0165, #573)
+
+Görev günlüğünde Yosys'in `Warning: Resizing cell port` satırı varsa
+(bir `extern` bildirimi ile SystemVerilog modülü bir porta farklı
+genişlik verir), görevin sonucu ne olursa olsun stderr'e yazılır;
+kodsuzdur, çıkış kodunu değiştirmez, aynı satır bir kez yazılır:
+
+```
+warning: Yosys resized a port of an instance in module 'Top': the SystemVerilog module and its extern declaration give the port different widths
+    yosys: Warning: Resizing cell port Top.e.y from 8 bits to 4 bits.
+  = note: the proof uses the IEEE 1800 connection (an input is truncated, an output is zero-extended); volt test rejects the same mismatch
+  = help: make the port widths of the extern declaration match the SystemVerilog module
+```
+
 ### JSON (`--format=json`)
+
+Zarfın `success`'i sürecin çıkış kodu 0 iken `true`, başka her kodda
+`false`'tur (ADR-0165): araç hatası (3) ve zaman aşımı (8) tanı
+üretmese de başarı değildir.
 
 §5 zarfına `verify` nesnesi eklenir:
 

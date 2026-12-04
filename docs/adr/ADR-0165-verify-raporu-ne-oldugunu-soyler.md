@@ -1,6 +1,6 @@
 # ADR-0165: `volt verify` Raporu Ne Olduğunu Söyler — Ulaşılmayan Cover, Eski Karşı Örnek, Araç Hatasının Yosys Satırı, Port Boyutlandırma Uyarısı, JSON `success` Çıkış Koduyla (#107, #108, #572, #573)
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-04
 > İlgili: ADR-0075 (sby'nin beş durumu ve çıkış kodları değişmez; FAIL'in cover kipindeki sözleri, ERROR'un raporu ve özeti genişler), ADR-0086 (ulaşılmayan kullanıcı cover'ı E5001 kalır; bu ADR yalnız sözlerini değiştirir), ADR-0160 (hataya kapalı: denetlenmeyen özellik "0 failed" sayılmaz, eski iz bu koşunun sonucu gibi görünmez, araç hatası JSON'da başarı değildir), ADR-0162 (`extern_<ad>.sv` kopya adının kullanıcının dosyasına çevrilmesi aynı eşlemeyle Yosys satırlarına uygulanır)
 > Issue: #107, #108, #572, #573
 > Tarih: 2026-12-03
