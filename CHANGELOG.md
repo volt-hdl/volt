@@ -5,7 +5,7 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
-## [Yayımlanmadı]
+## [0.1.13] - 2026-12-04
 
 ### Behavior changes
 
@@ -89,59 +89,6 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   sonucu ve çıkış kodunu verdi (6'sında yalnız paralel formal görevlerinin
   bitiş sırası farklı); farklı 11 koşu bu düzeltmenin yeni fikstürleri ve
   #568'in gerçek hata örneği.
-
-- **Davranış değişikliği.** `volt verify`, ham reset portunu olduğu gibi
-  alan bir örneği (`let c = Cnt { clk: clk, rst: rst }`, bir `extern` ya
-  da ham reset portu olan bir Volt modülü) reset'ten başlatır (#563;
-  sessiz yanlış düzeltmesi, ADR-0100; ADR-0163, ADR-0086'yı genişletir).
-  0.1.12'de düzenek yalnız Volt'un ürettiği reset senkronizörünün
-  çıkışını başlangıçta basılı varsayıyordu; örnek ise ham portu alıyor ve
-  çözücü onu `rst` hiç basılmadan, reset'ten ulaşılamayan bir durumda
-  başlatabiliyordu. Sonuç: ulaşılamaz bir `cover` "verified" sayılıyor
-  (çıkış 0), doğru bir tasarımın `invariant`'ı 2. döngüde E5001 alıyordu
-  (çıkış 6); doğru ve hatalı sürüm aynı hatayı veriyordu. Şimdi düzenek
-  böyle bir ham portu beslediği her saatin ilk kenarına dek portun kendi
-  polaritesiyle basılı varsayar. Ulaşılamaz cover E5001 alır, doğru
-  tasarım geçer, hatalı sürüm reset'ten ulaşılan döngüde yakalanır
-  (bakımcının ölçtüğü FIFO, UART ve Handshake dilimi modülleri). O saatte
-  bir otomatik cover için önerilen `--depth` 2 artar (reset senkronizörü
-  iki aşama geç bırakır). Etkilenen: ham reset portunu bir örneğe
-  bağlayan ve `volt verify` koşan herkes; önceki sonuçlar güvenilir
-  değildi. Yapılacak: `volt verify`'ı yeniden koşun; şimdi düşen bir
-  `cover` reset'ten ulaşılamıyordur. Üretilen SV (`volt build`) ve
-  `--sva inline|separate` çıktısı değişmez; depodaki 548 girdide (örnekler,
-  şablonlar, `tests/ui/pass`, `tests/fixtures`, `tests/real_bugs`,
-  kitabın 31 `volt` bloğu) `check`, `build` ve formal SV aynıdır, tek fark
-  #563'ün yeni örneğidir.
-- **Davranış değişikliği.** Ham reset portu bir `extern` örneğine
-  giderken, türü örtük alanlı saatin reset'ine uymuyorsa E3003'ün help'i
-  portun türünü korur ve saati o reset'li bir alana koyar (#570;
-  ADR-0163). 0.1.12'de help portun türünü alanınkine çevirmeyi
-  öneriyordu (`in rst_n : reset(sync, active_high)`); uygulanınca derleme
-  geçiyor ama extern'e başka bir reset bildirilmiş oluyordu. Şimdi help
-  `domain Clk { clock = posedge, reset = async active_low }` ve
-  `in clk : clock @Clk` satırlarını yazar ve aynı düzenlemeyi makine
-  önerisi olarak verir (JSON `suggestions`, LSP). Saat bildirilmiş bir alandaysa
-  help değişmez. Tanı kodu ve şiddeti aynı.
-
-### Düzeltilen — çok saatli modülün formal başlangıcı (#581)
-
-- Gerçek hata derlemi: `tests/real_bugs/581_two_clock_reset_formal.volt`;
-  `volt verify`'ı sby ile koşan testler
-  `crates/volt-driver/tests/verify_multiclock_reset_tests.rs` (araç işinde
-  zorunlu); üreticinin biçimi `multiclock_reset_formal_tests.rs`.
-- `docs/spec/cli-contract.md` §8a için yama bakımcıda (başlangıç
-  durumu).
-
-### Düzeltilen — formal başlangıç ve E3003'ün help'i (#563, #570)
-
-- Gerçek hata derlemi: `tests/real_bugs/563_extern_raw_reset_formal/`;
-  `volt verify`'ı sby ile koşan testler
-  `crates/volt-driver/tests/verify_extern_reset_tests.rs` (araç işinde
-  zorunlu); üreticinin biçimi `raw_reset_formal_tests.rs`; öneri
-  fikstürü `tests/suggestions/e3003_extern_raw_reset.volt`.
-- `docs/spec/cli-contract.md` §8a için yama bakımcıda (formal başlangıç
-  durumu ve cover derinlik ofseti).
 - **Davranış değişikliği.** `volt verify --format json`'ın zarfında
   `success` artık çıkış koduyla aynıdır: çıkış 0 iken `true`, başka her
   kodda `false` (sessiz yanlış düzeltmesi, ADR-0100; ADR-0165,
@@ -196,6 +143,60 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   bittiyse `Result 1 of 2 properties verified, 1 not checked (tool
   error)`. Çıkış kodu aynıdır. Etkilenen: özet satırına metinle bakan
   betikler.
+- **Davranış değişikliği.** `volt verify`, ham reset portunu olduğu gibi
+  alan bir örneği (`let c = Cnt { clk: clk, rst: rst }`, bir `extern` ya
+  da ham reset portu olan bir Volt modülü) reset'ten başlatır (#563;
+  sessiz yanlış düzeltmesi, ADR-0100; ADR-0163, ADR-0086'yı genişletir).
+  0.1.12'de düzenek yalnız Volt'un ürettiği reset senkronizörünün
+  çıkışını başlangıçta basılı varsayıyordu; örnek ise ham portu alıyor ve
+  çözücü onu `rst` hiç basılmadan, reset'ten ulaşılamayan bir durumda
+  başlatabiliyordu. Sonuç: ulaşılamaz bir `cover` "verified" sayılıyor
+  (çıkış 0), doğru bir tasarımın `invariant`'ı 2. döngüde E5001 alıyordu
+  (çıkış 6); doğru ve hatalı sürüm aynı hatayı veriyordu. Şimdi düzenek
+  böyle bir ham portu beslediği her saatin ilk kenarına dek portun kendi
+  polaritesiyle basılı varsayar. Ulaşılamaz cover E5001 alır, doğru
+  tasarım geçer, hatalı sürüm reset'ten ulaşılan döngüde yakalanır
+  (bakımcının ölçtüğü FIFO, UART ve Handshake dilimi modülleri). O saatte
+  bir otomatik cover için önerilen `--depth` 2 artar (reset senkronizörü
+  iki aşama geç bırakır). Etkilenen: ham reset portunu bir örneğe
+  bağlayan ve `volt verify` koşan herkes; önceki sonuçlar güvenilir
+  değildi. Yapılacak: `volt verify`'ı yeniden koşun; şimdi düşen bir
+  `cover` reset'ten ulaşılamıyordur. Üretilen SV (`volt build`) ve
+  `--sva inline|separate` çıktısı değişmez; depodaki 548 girdide (örnekler,
+  şablonlar, `tests/ui/pass`, `tests/fixtures`, `tests/real_bugs`,
+  kitabın 31 `volt` bloğu) `check`, `build` ve formal SV aynıdır, tek fark
+  #563'ün yeni örneğidir.
+- **Davranış değişikliği.** Ham reset portu bir `extern` örneğine
+  giderken, türü örtük alanlı saatin reset'ine uymuyorsa E3003'ün help'i
+  portun türünü korur ve saati o reset'li bir alana koyar (#570;
+  ADR-0163). 0.1.12'de help portun türünü alanınkine çevirmeyi
+  öneriyordu (`in rst_n : reset(sync, active_high)`); uygulanınca derleme
+  geçiyor ama extern'e başka bir reset bildirilmiş oluyordu. Şimdi help
+  `domain Clk { clock = posedge, reset = async active_low }` ve
+  `in clk : clock @Clk` satırlarını yazar ve aynı düzenlemeyi makine
+  önerisi olarak verir (JSON `suggestions`, LSP). Saat bildirilmiş bir alandaysa
+  help değişmez. Tanı kodu ve şiddeti aynı.
+
+### Düzeltilen — çok saatli modülün formal başlangıcı (#581)
+
+- Gerçek hata derlemi: `tests/real_bugs/581_two_clock_reset_formal.volt`;
+  `volt verify`'ı sby ile koşan testler
+  `crates/volt-driver/tests/verify_multiclock_reset_tests.rs` (araç işinde
+  zorunlu); üreticinin biçimi `multiclock_reset_formal_tests.rs`.
+- `docs/spec/cli-contract.md` §8a güncellendi (başlangıç durumu; #588).
+
+### Düzeltilen — formal başlangıç ve E3003'ün help'i (#563, #570)
+
+- Gerçek hata derlemi: `tests/real_bugs/563_extern_raw_reset_formal/`;
+  `volt verify`'ı sby ile koşan testler
+  `crates/volt-driver/tests/verify_extern_reset_tests.rs` (araç işinde
+  zorunlu); üreticinin biçimi `raw_reset_formal_tests.rs`; öneri
+  fikstürü `tests/suggestions/e3003_extern_raw_reset.volt`.
+- `docs/spec/cli-contract.md` §8a güncellendi (formal başlangıç durumu
+  ve cover derinlik ofseti; #580).
+
+### Düzeltilen — `volt verify`'ın raporu (#107, #108, #572, #573, #585)
+
 - `volt verify`, Yosys bir `extern` örneğinin portunu yeniden
   boyutlandırdığında (`extern` bildirimi ile SystemVerilog modülü porta
   farklı genişlik veriyor) bunu bir uyarıyla söyler (#573; ADR-0165):
