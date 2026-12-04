@@ -266,17 +266,9 @@ pub(super) fn locate_finish(
     let Some((file, _)) = &finish.at else {
         return;
     };
-    let Some(src) = copies
-        .iter()
-        .position(|c| c == file)
-        .and_then(|i| externs.get(i))
-    else {
-        return;
-    };
-    let shown = cwd
-        .and_then(|dir| src.path.strip_prefix(dir).ok())
-        .unwrap_or(&src.path);
-    finish.source = Some((src.module.clone(), shown.display().to_string()));
+    if let Some(source) = crate::extern_stage::copy_source(file, copies, externs, cwd) {
+        finish.source = Some(source);
+    }
 }
 
 /// `assert_eq dosya.volt:24 left=1 right=0` → AssertFailure.

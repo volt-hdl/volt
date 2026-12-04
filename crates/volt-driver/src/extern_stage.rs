@@ -74,6 +74,27 @@ pub(crate) fn stage_extern_sources(
     Ok(names)
 }
 
+/// Bir aracın yazdığı kopya adını (`extern_chk.sv`) kopyanın kaynağına
+/// çevirir: (extern'in adı, kullanıcının dosyası). `copies`,
+/// [`stage_extern_sources`]'ın döndürdüğü adlardır ve `sources`'la aynı
+/// sıradadır; yol `cwd` altındaysa ona göre gösterilir (ADR-0162).
+/// Kopyalardan biri olmayan ad `None` döner: yer uydurulmaz.
+pub(crate) fn copy_source(
+    copy: &str,
+    copies: &[String],
+    sources: &[volt_hir::ExternSourceFile],
+    cwd: Option<&Path>,
+) -> Option<(String, String)> {
+    let src = copies
+        .iter()
+        .position(|c| c == copy)
+        .and_then(|i| sources.get(i))?;
+    let shown = cwd
+        .and_then(|dir| src.path.strip_prefix(dir).ok())
+        .unwrap_or(&src.path);
+    Some((src.module.clone(), shown.display().to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
