@@ -926,6 +926,28 @@ iken askıda kalır (ADR-0082 ölçümü).
   Birden çok durum varsa çıkış kodu önceliği 6 > 3 > 8 > 7.
 - `-j 0` ya da sayı/`auto` dışı değer kullanım hatasıdır (çıkış 2).
 
+### Başlangıç durumu (ADR-0086, ADR-0163)
+
+Formal düzenek her kontratlı modülde ilk saatin alanının reset koşulunu
+başlangıçta varsayar (`initial assume (<reset koşulu>)`); ham reset
+portuyla beslenen alanda bu koşul bırakma zincirinin çıkışıdır
+(sv-mapping.md §7.1). Bir ham reset portu bir örneğin bağlamasında
+okunuyorsa (extern ya da Volt modülü; örnek portu senkronizörsüz alır),
+düzenek o portu beslediği her saatin ilk kenarına dek portun kendi
+polaritesiyle basılı varsayar:
+
+```systemverilog
+    logic volt_reset_hold_clk;
+    initial volt_reset_hold_clk = 1'b1;
+    always @(posedge clk) volt_reset_hold_clk <= 1'b0;
+    always @* if (volt_reset_hold_clk) assume (rst);
+```
+
+Birden çok saat besleyen ham port için her saatin bir bayrağı vardır ve
+varsayım herhangi biri birken sürer. Yalnız register'ları besleyen ham
+port bu varsayımı almaz. Bu kural yalnız `volt verify`'ın düzeneği
+içindir; `--sva inline|separate` çıktısı onu taşımaz.
+
 ### Cover kipinde otomatik cover'lar (ADR-0086)
 
 `--mode cover`'da sby'nin bütün "Unreached cover" satırları okunur.
@@ -942,7 +964,8 @@ unreachable" notu eklenir. Diğerleri başarısızlık değil, nottur:
 
 Yalnız not varsa görev `ok`, çıkış 0; `--fail-fast` ve ilerleme satırı
 düzeltilmiş sonucu görür. `--depth` önerisi yapısal alt sınırdır (sayaç:
-sınır − başlangıç; + koşum ofseti 3).
+sınır − başlangıç; + koşum ofseti 3; kontratın saatinin ham reset'i
+basılı tutuluyorsa + bırakma zincirinin 2 aşaması).
 
 ### JSON (`--format=json`)
 

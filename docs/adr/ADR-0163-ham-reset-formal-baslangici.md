@@ -1,6 +1,6 @@
 # ADR-0163: Formal Düzenek Bir Örneğe Giden Ham Reset'i İlk Kenara Dek Basılı Tutar; E3003'ün Help'i Extern'in Reset'ini Korur (#563, #570)
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-04
 > İlgili: ADR-0086 (F4b düzeneğini genişletir: ham reset varsayımı; cover derinlik alt sınırına zincirin aşamaları eklenir), ADR-0103 (W3011'in extern bağlaması kuralı E3003'ün help'iyle ortak okunur; extern ham portu almaya devam eder), ADR-0071 (extern örneklemesinin SV'si değişmez; formal başlangıç düzelir)
 > Issue: #563, #570
 > Tarih: 2026-12-03
