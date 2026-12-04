@@ -966,19 +966,20 @@ fn immediate_mode_emits_formal_init_state() {
         assert!(imm.sv.contains(&format!("f_{reg} = 5'd0;")), "{}", imm.sv);
     }
     assert!(imm.sv.contains("f_rd_data = 8'd0;"), "{}", imm.sv);
-    // İz ortası kısmi reset yasağı: her alanda kenar bazlı assume.
-    assert!(
-        imm.sv
-            .contains("always @(posedge fast_clk) assume (!(rst)); // formal: no mid-trace reset"),
-        "{}",
-        imm.sv
-    );
-    assert!(
-        imm.sv
-            .contains("always @(posedge slow_clk) assume (!(rst));"),
-        "{}",
-        imm.sv
-    );
+    // İz ortası kısmi reset yasağı: her alanda kenar bazlı assume. İki saat
+    // portlu modülde reset her saatin ilk kenarına dek tutulur; varsayım
+    // tutma bitince başlar (ADR-0166 Karar 3).
+    for clk in ["fast_clk", "slow_clk"] {
+        assert!(
+            imm.sv.contains(&format!(
+                "always @(posedge {clk}) \
+                 if (!(volt_reset_hold_fast_clk || volt_reset_hold_slow_clk)) \
+                 assume (!(rst)); // formal: no mid-trace reset"
+            )),
+            "{}",
+            imm.sv
+        );
+    }
     // Normal build çıktısı formal kurulumların hiçbirini görmez.
     let plain = sv(&fifo_src("16"));
     assert!(!plain.contains("initial begin"), "{plain}");

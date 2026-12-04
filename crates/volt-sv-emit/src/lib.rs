@@ -570,7 +570,7 @@ pub fn emit_unit(
                 emitter.diagnostics.extend(warning);
                 continue;
             }
-            if emitter.collect_clock_ports(module).len() >= 2 {
+            if sva::is_multiclock(&emitter.collect_clock_ports(module)) {
                 multiclock_modules.push(module.name.text.clone());
             }
             let body = emitter.emit_module(module, item.doc.as_deref());
@@ -675,6 +675,8 @@ fn new_emitter<'a>(
         sync_bridges: Vec::new(),
         child_resets: Vec::new(),
         helper_taken: HashSet::new(),
+        formal_multiclock: false,
+        mid_trace: Vec::new(),
         proc: match_expr::ProcScope::default(),
         ternary_depth: 0,
     }
@@ -1010,6 +1012,14 @@ pub(crate) struct Emitter<'a> {
     /// Yardımcı adların (`past_*`, `volt_hits_*`) kaçındığı modül adları
     /// (ADR-0090 §2).
     pub(crate) helper_taken: HashSet<String>,
+    /// Üretilmekte olan modül `volt verify`'da çok saatli koşar (Immediate,
+    /// `sva::is_multiclock`): düzenek her saatin reset'ini ilk kenarına dek
+    /// tutar (ADR-0166).
+    pub(crate) formal_multiclock: bool,
+    /// ADR-0166: tutulan modülde çift saatli primitiflerin "no mid-trace
+    /// reset" varsayımları (saat, reset koşulu); düzenek onları tutma
+    /// bayraklarıyla kapılayıp yazar (`Emitter::reset_hold`).
+    pub(crate) mid_trace: Vec<(ClockPort, String)>,
     /// Üretilmekte olan sürecin blok `let` yerelleri (ADR-0083 Karar 11).
     pub(crate) proc: match_expr::ProcScope,
     /// İç içe üçlü match üretimi derinliği (sınırlar en dışta denetlenir).
@@ -1221,6 +1231,8 @@ impl<'a> Emitter<'a> {
         // Saat portları ve alan başına reset yapılandırması (§7)
         let clocks = self.collect_clock_ports(module);
         let resets = reset_port_set(&clocks);
+        self.formal_multiclock = self.sva_mode == SvaMode::Immediate && sva::is_multiclock(&clocks);
+        self.mid_trace.clear();
         // Yerleşik primitif örnekleri (ADR-0027) — sembol ön geçişi gibi
         // deyimlerden ÖNCE toplanır; alan erişimi çevirisi buna bakar.
         self.collect_builtin_insts(module, &clocks);
@@ -1268,6 +1280,10 @@ impl<'a> Emitter<'a> {
             SvaMode::Immediate => {
                 if let Some(block) = self.sva_immediate(module, &clocks, 4) {
                     body_chunks.push(block);
+                } else if module.contracts.is_empty() && !self.builtin_insts.is_empty() {
+                    // ADR-0166: kontratları yalnız yerleşik primitiflerden
+                    // gelen modülün görevi de her saatin reset'inden başlar.
+                    body_chunks.extend(self.reset_hold(&clocks, "    ", None).blocks);
                 }
             }
             SvaMode::Separate => {

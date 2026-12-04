@@ -239,14 +239,18 @@ fn immediate_formal_init_resets_only_the_read_register() {
 #[test]
 fn immediate_assumes_no_mid_trace_reset_on_both_clocks() {
     // Çift saatli primitif: clk2fflogic altında kısmi reset'i dışlayan
-    // kenar bazlı varsayım iki saatte de üretilir (ADR-0027 kalıbı).
+    // kenar bazlı varsayım iki saatte de üretilir (ADR-0027 kalıbı). İki saat
+    // portlu modülde reset her saatin ilk kenarına dek tutulur; varsayım
+    // tutma bitince başlar (ADR-0166 Karar 3).
     let out = sv_immediate(&ram_src("16"));
-    assert!(
-        out.contains("always @(posedge fast_clk) assume (!(rst)); // formal: no mid-trace reset"),
-        "{out}"
-    );
-    assert!(
-        out.contains("always @(posedge slow_clk) assume (!(rst)); // formal: no mid-trace reset"),
-        "{out}"
-    );
+    for clk in ["fast_clk", "slow_clk"] {
+        assert!(
+            out.contains(&format!(
+                "always @(posedge {clk}) \
+                 if (!(volt_reset_hold_fast_clk || volt_reset_hold_slow_clk)) \
+                 assume (!(rst)); // formal: no mid-trace reset"
+            )),
+            "{out}"
+        );
+    }
 }

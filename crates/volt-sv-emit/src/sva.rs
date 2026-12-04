@@ -18,7 +18,9 @@
 
 use std::collections::HashMap;
 
-use volt_ast::{BinOp, Contract, ContractKind, Expr, ExprKind, Idx, ItemKind, ModuleDecl, UnOp};
+use volt_ast::{
+    BinOp, ClockEdge, Contract, ContractKind, Expr, ExprKind, Idx, ItemKind, ModuleDecl, UnOp,
+};
 
 use crate::expr::Sig;
 use crate::reach::{instance_children, instance_subtree};
@@ -150,11 +152,20 @@ pub(crate) fn harness_steps(clock: &ClockPort, held: bool) -> Option<u32> {
     Some(COVER_HARNESS_STEPS + chain)
 }
 
-/// Düzeneğin ham reset blokları ve tuttuğu saatler (ADR-0163).
+/// İki ya da daha çok saat portlu modülün `volt verify` görevi `multiclock
+/// on` ile koşar (ADR-0027): saatler serbest girdidir, bir adım her saat
+/// için bir kenar değildir. Görev seçimi (`EmitOutput::multiclock_modules`)
+/// ve düzeneğin reset tutması (ADR-0166) bu tek kuralı okur.
+pub(crate) fn is_multiclock(clocks: &[ClockPort]) -> bool {
+    clocks.len() >= 2
+}
+
+/// Düzeneğin reset tutma blokları (ADR-0166, ADR-0163) ve ham reset'i
+/// tutulan saatler (cover alt sınırı, [`harness_steps`]).
 #[derive(Default)]
-struct RawResetHold {
-    blocks: Vec<String>,
-    clocks: Vec<String>,
+pub(crate) struct ResetHold {
+    pub(crate) blocks: Vec<String>,
+    raw_clocks: Vec<String>,
 }
 
 /// `1'b0/1'b1` bağlamı: kontrat ifadeleri 1-bit boolean'dır.
@@ -264,18 +275,21 @@ impl<'a> Emitter<'a> {
         let mut counters = [0u32; 6];
         let mut blocks = Vec::new();
         // BMC başlangıç durumu kısıtsız — ilk döngüde reset varsayılır
-        // (sva_properties ile aynı gerekçe).
-        if !clock.info.reset.is_none() {
+        // (sva_properties ile aynı gerekçe). Çok saatli koşumda 0. adım bir
+        // kenar değildir: her saatin reset'i ilk kenarına dek tutulur ve bu
+        // varsayım tutmanın içindedir (ADR-0166).
+        if !is_multiclock(clocks) && !clock.info.reset.is_none() {
             blocks.push(format!(
                 "{ind}// formal: assume reset in the first cycle (BMC init)\n\
                  {ind}initial assume ({});",
                 clock.info.reset.condition()
             ));
         }
-        // ADR-0163 (#563): bir örneğe olduğu gibi giden ham reset.
-        let held = self.raw_reset_hold(module, clocks, &ind);
+        // ADR-0166 (#581) her saatin reset'i; ADR-0163 (#563) bir örneğe
+        // olduğu gibi giden ham reset.
+        let held = self.reset_hold(clocks, &ind, Some(module));
         blocks.extend(held.blocks);
-        let steps = harness_steps(&clock, held.clocks.contains(&clock.name));
+        let steps = harness_steps(&clock, held.raw_clocks.contains(&clock.name));
         // ADR-0040: prev() yardımcı register zincirleri (Yosys $past bilmez).
         if let Some(block) = self.past_reg_block(module, &clock, indent) {
             blocks.push(block);
@@ -326,21 +340,79 @@ impl<'a> Emitter<'a> {
         Some(blocks.join("\n\n"))
     }
 
-    /// ADR-0163 (#563): bir örneğe (extern ya da Volt modülü) olduğu gibi
-    /// giden ham reset portu, beslediği her saatin ilk kenarına dek basılı
-    /// varsayılır. F4b'nin varsayımı zincirin çıkışı içindir; zincirin
-    /// flop'ları serbest başlar, ham port hiç basılmadan bırakılabilir ve
-    /// ham portu alan örnek sıfırlanmamış bir durumdan başlar. Basılı ham
-    /// port zinciri de asenkron basar. Tek saatli koşumda (her adım bir
-    /// kenar) tutma bayrağı yalnız 0. adımda birdir, `initial assume` ile
-    /// aynıdır; `multiclock on` altında saatler serbest girdidir ve reset
-    /// senkron reset'li örneğin saati bir kenar görene dek tutulur.
-    fn raw_reset_hold(
+    /// Formal düzeneğin reset tutması. Saat başına bir tutma bayrağı vardır:
+    /// başta bir, o saatin ilk (flop) kenarında iner; bir koşul, onu tutan
+    /// bayraklardan biri birken basılı varsayılır. Bayrak saat başına bir
+    /// kez bildirilir ve iki kural onu paylaşır:
+    ///
+    /// - ADR-0166 (#581): çok saatli koşumda (`multiclock on`) saatler
+    ///   serbest girdidir; senkron reset bir kenarda etkilidir ve 0. adımın
+    ///   varsayımı (`initial assume`) saat bir kenar görmeden bırakılabilir.
+    ///   Her reset'li saatin alan reset'i, reset'li bütün saatler ilk
+    ///   kenarını görene dek (bayraklardan biri birken) basılıdır: başka
+    ///   saatte örneklenen kontrat, kenar görmemiş saatin register'ını
+    ///   serbest değeriyle okumaz. Çift saatli primitiflerin "no mid-trace
+    ///   reset" varsayımı (`mid_trace`) ilk kenarda tutmayla çelişirdi:
+    ///   bütün bayraklar inince başlar.
+    /// - ADR-0163 (#563, `module` verildiğinde): bir örneğe (extern ya da
+    ///   Volt modülü) olduğu gibi giden ham reset portu, beslediği her
+    ///   saatin ilk kenarına dek basılıdır; zincirin flop'ları serbest
+    ///   başlar, F4b'nin varsayımı ham portu sınırlamaz. Basılı ham port
+    ///   zinciri de asenkron basar. Tek saatli koşumda (her adım bir kenar)
+    ///   bayrak yalnız 0. adımda birdir, `initial assume` ile aynıdır.
+    pub(crate) fn reset_hold(
         &mut self,
-        module: &ModuleDecl,
         clocks: &[ClockPort],
         ind: &str,
-    ) -> RawResetHold {
+        module: Option<&ModuleDecl>,
+    ) -> ResetHold {
+        let mut flags: Vec<(String, String)> = Vec::new();
+        let mut hold = ResetHold::default();
+        let mut out = String::new();
+        // Tutulan koşullar ve bütün bayraklar: her reset, reset'li bütün
+        // saatler ilk kenarını görene dek basılıdır (ADR-0166).
+        let mut conds: Vec<String> = Vec::new();
+        let mut all: Vec<String> = Vec::new();
+        if is_multiclock(clocks) {
+            for clock in clocks {
+                if clock.info.reset.is_none() || matches!(clock.info.edge, ClockEdge::None) {
+                    continue;
+                }
+                if out.is_empty() {
+                    out = format!(
+                        "{ind}// formal: hold every reset asserted until each clock has had an edge\n"
+                    );
+                }
+                all.push(self.hold_flag(&mut flags, clock, ind, &mut out));
+                let cond = clock.info.reset.condition();
+                if !conds.contains(&cond) {
+                    conds.push(cond);
+                }
+            }
+            for cond in &conds {
+                out.push_str(&format!(
+                    "{ind}always @* if ({}) assume ({cond});\n",
+                    all.join(" || ")
+                ));
+            }
+        }
+        // Primitifin saati modülün reset'li, kenarlı bir saat portudur
+        // (kenarsız alanda primitif E3016): bayraklar boş değildir.
+        for (clock, cond) in std::mem::take(&mut self.mid_trace) {
+            out.push_str(&format!(
+                "{ind}always @({} {}) if (!({})) assume (!({cond})); // formal: no mid-trace reset\n",
+                clock.info.flop_edge(),
+                clock.name,
+                all.join(" || ")
+            ));
+        }
+        if !out.is_empty() {
+            out.pop();
+            hold.blocks.push(out);
+        }
+        let Some(module) = module else {
+            return hold;
+        };
         let mut raws: Vec<(&reset_sync::RawReset, Vec<&ClockPort>)> = Vec::new();
         for clock in clocks {
             let Some(raw) = reset_sync::chain_raw(clock) else {
@@ -351,15 +423,10 @@ impl<'a> Emitter<'a> {
                 None => raws.push((raw, vec![clock])),
             }
         }
-        let mut hold = RawResetHold::default();
         for (raw, fed) in raws {
             if !reset_sync::reaches_instance(self.ast, module, &raw.name) {
                 continue;
             }
-            let flags: Vec<String> = fed
-                .iter()
-                .map(|c| self.fresh_helper(&format!("volt_reset_hold_{}", c.name)))
-                .collect();
             let edges: Vec<String> = fed.iter().map(|c| format!("'{}'", c.name)).collect();
             let mut out = format!(
                 "{ind}// formal: '{}' reaches an instance without the reset synchronizer;\n\
@@ -367,24 +434,43 @@ impl<'a> Emitter<'a> {
                 raw.name,
                 edges.join(" and ")
             );
-            for (clock, flag) in fed.iter().zip(&flags) {
-                out.push_str(&format!(
-                    "{ind}logic {flag};\n\
-                     {ind}initial {flag} = 1'b1;\n\
-                     {ind}always @({} {}) {flag} <= 1'b0;\n",
-                    clock.info.flop_edge(),
-                    clock.name
-                ));
-            }
+            let held: Vec<String> = fed
+                .iter()
+                .map(|clock| self.hold_flag(&mut flags, clock, ind, &mut out))
+                .collect();
             out.push_str(&format!(
                 "{ind}always @* if ({}) assume ({});",
-                flags.join(" || "),
+                held.join(" || "),
                 reset_sync::raw_asserted(raw)
             ));
             hold.blocks.push(out);
-            hold.clocks.extend(fed.iter().map(|c| c.name.clone()));
+            hold.raw_clocks.extend(fed.iter().map(|c| c.name.clone()));
         }
         hold
+    }
+
+    /// `clock`'un tutma bayrağı; ilk istendiğinde adı seçilir (`fresh_helper`,
+    /// `_2`, `_3`, …) ve bildirimi `out`'a yazılır.
+    fn hold_flag(
+        &mut self,
+        flags: &mut Vec<(String, String)>,
+        clock: &ClockPort,
+        ind: &str,
+        out: &mut String,
+    ) -> String {
+        if let Some((_, flag)) = flags.iter().find(|(c, _)| *c == clock.name) {
+            return flag.clone();
+        }
+        let flag = self.fresh_helper(&format!("volt_reset_hold_{}", clock.name));
+        out.push_str(&format!(
+            "{ind}logic {flag};\n\
+             {ind}initial {flag} = 1'b1;\n\
+             {ind}always @({} {}) {flag} <= 1'b0;\n",
+            clock.info.flop_edge(),
+            clock.name
+        ));
+        flags.push((clock.name.clone(), flag.clone()));
+        flag
     }
 
     /// ADR-0097: saat portu olmayan modülün kontratları formal koşuda
