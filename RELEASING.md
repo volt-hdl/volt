@@ -91,17 +91,20 @@ for a patch release of its own (ADR-0100 §4), within the limit of
 
 ## Scope
 
-The milestone of a release is its scope (maintainer's decision,
-2026-11-28):
+The milestone of a release is its scope (maintainer's decisions,
+2026-11-28 and 2026-12-03):
 
 - The release leaves when the work in its milestone is done.
 - Other open work is not put into the milestone. It is tracked with the
   `silent-wrong` label and the maintainer's triage notes.
-- A milestone stays small: one family of related issues, two to five of
-  them.
-- A fix of a silent wrong result that is ready waits at most three days
-  for the rest of its milestone. Then the rest moves to the next
-  milestone, and the release leaves.
+- A milestone stays small: one family of related issues. It holds two to
+  five issues that are not silent wrong results. Fixes of silent wrong
+  results do not count toward that limit.
+- Fixes of silent wrong results have a window of three days. The window
+  opens when the earliest fix of a silent wrong result in the milestone
+  is merged. Every fix of a silent wrong result merged within the window
+  goes into the release. When the window closes, the work that is not
+  merged moves to the next milestone, and the release leaves.
 - A new silent wrong result of high impact calls for a release in the
   middle of a milestone (ADR-0100 §4).
 
