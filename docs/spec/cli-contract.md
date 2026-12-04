@@ -963,10 +963,10 @@ iken askıda kalır (ADR-0082 ölçümü).
   `Result 1 of 4 properties failed, 1 not checked (tool error)`).
 - `-j 0` ya da sayı/`auto` dışı değer kullanım hatasıdır (çıkış 2).
 
-### Başlangıç durumu (ADR-0086, ADR-0163)
+### Başlangıç durumu (ADR-0086, ADR-0163, ADR-0166)
 
-Formal düzenek her kontratlı modülde ilk saatin alanının reset koşulunu
-başlangıçta varsayar (`initial assume (<reset koşulu>)`); ham reset
+Formal düzenek tek saat portlu her kontratlı modülde saatin alanının
+reset koşulunu başlangıçta varsayar (`initial assume (<reset koşulu>)`); ham reset
 portuyla beslenen alanda bu koşul bırakma zincirinin çıkışıdır
 (sv-mapping.md §7.1). Bir ham reset portu bir örneğin bağlamasında
 okunuyorsa (extern ya da Volt modülü; örnek portu senkronizörsüz alır),
@@ -984,6 +984,36 @@ Birden çok saat besleyen ham port için her saatin bir bayrağı vardır ve
 varsayım herhangi biri birken sürer. Yalnız register'ları besleyen ham
 port bu varsayımı almaz. Bu kural yalnız `volt verify`'ın düzeneği
 içindir; `--sva inline|separate` çıktısı onu taşımaz.
+
+İki ya da daha çok saat portu olan modülün görevi `multiclock on` ile
+koşar: saatler serbest girdidir, 0. adım bir kenar değildir ve senkron
+reset ancak bir kenarda etkilidir. Böyle bir modülde yukarıdaki
+`initial assume` yazılmaz (çift saatli primitiflerin 0. adım
+varsayımları kalır). Düzenek reset'li her saate bir tutma bayrağı verir
+(başta 1, o saatin ilk flop kenarında 0) ve her saatin alan reset koşulunu
+bayraklardan biri 1 iken basılı varsayar. Bütün saatler ilk kenarını
+görene dek her reset basılıdır; bir saatte örneklenen kontrat, başka
+saatin register'ını reset'ten ulaşılamayan bir değerle okumaz:
+
+```systemverilog
+    // formal: hold every reset asserted until each clock has had an edge
+    logic volt_reset_hold_clk_a;
+    initial volt_reset_hold_clk_a = 1'b1;
+    always @(posedge clk_a) volt_reset_hold_clk_a <= 1'b0;
+    logic volt_reset_hold_clk_b;
+    initial volt_reset_hold_clk_b = 1'b1;
+    always @(posedge clk_b) volt_reset_hold_clk_b <= 1'b0;
+    always @* if (volt_reset_hold_clk_a || volt_reset_hold_clk_b) assume (rst);
+    always @* if (volt_reset_hold_clk_a || volt_reset_hold_clk_b) assume (!rst_n);
+```
+
+Ham portla beslenen alanda koşul yine zincirin çıkışıdır; bir örneğe
+giden ham port aynı bayrakları kullanır. Aynı koşulu paylaşan saatler
+için varsayım bir kez yazılır; `reset = none` alanın bayrağı yoktur.
+Çift saatli yerleşik primitiflerin "iz ortasında reset yok" varsayımı
+(`always @(<kenar> <saat>) assume (!<reset>)`) bütün bayraklar 0
+olunca başlar. Kontratları yalnız yerleşik primitiflerden gelen modül de
+aynı düzeneği alır. Tek saatli modülün düzeneği değişmez.
 
 ### Cover kipinde otomatik cover'lar (ADR-0086)
 

@@ -1,6 +1,6 @@
 # ADR-0166: Çok Saatli Modülde Formal Düzenek Her Reset'i Bütün Saatlerin İlk Kenarına Dek Basılı Tutar (#581)
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-04
 > İlgili: ADR-0086 (F4b düzeneğini genişletir: çok saatli modülde `initial assume` yerine tutma bayrakları; cover derinlik alt sınırı değişmez), ADR-0163 (aynı tutma bayraklarını kullanır; "Sınırlar"daki çok saatli maddeyi kapatır), ADR-0027 (çift saatli primitiflerin "iz ortasında reset yok" varsayımı tutma bitince başlar)
 > Issue: #581
 > Tarih: 2026-12-04
