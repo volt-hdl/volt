@@ -47,6 +47,48 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `tests/real_bugs`, kitabın 33 `volt` bloğu) `check`, `build` ve `.sby`
   aynıdır, formal SV iki ya da daha çok saat portlu 17 girdinin 16'sında
   değişir (değişmeyen girdinin iki alanı da reset'siz).
+- **Davranış değişikliği.** Bir `extern` modülünün SystemVerilog gövdesi
+  `$readmemh` ya da `$readmemb` ile bir dosya okur ve simülatör o dosyayı
+  bulamazsa `volt test` o testi `FAILED` sayar (#568; sessiz yanlış
+  düzeltmesi, ADR-0100; ADR-0164, ADR-0076'yı genişletir). 0.1.12'de
+  Verilator `%Warning: rom.hex:0: $readmem file not found` yazıyor,
+  belleği 0 bırakıyor, Volt uyarıyı göstermiyordu: onayları boş bellekle
+  tutan test `ok` oluyor, koşu `test result: ok` ve 0 çıkış koduyla
+  bitiyordu. Dosyayı `@source`'a yazmak da yol değildi: dosya kaynak
+  sanılıp derleniyordu (`extern_rom.hex:1:1: syntax error`, çıkış 3).
+  Şimdi rapor dosyayı, extern'i ve gövdedeki satırı yazar (`the simulator
+  did not find 'rom.hex', which the design reads with $readmem (extern
+  Rom, rom.sv:3), so the memory it fills stayed empty`), simülatörün
+  satırını, `reason:` ve `help:`'i ekler; sonraki testler koşar, koşu 5
+  ile çıkar. Etkilenen: gövdesi bir veri dosyası okuyan extern'i test eden
+  herkes; bu testler bugüne kadar dosyasız koşuyordu. Yapılacak: veri
+  dosyasını extern'in `@source`'una ekleyin.
+- **Davranış değişikliği.** `@source` dosyaları araçlara uzantılarına göre
+  verilir (#568, #569, #571; ADR-0164). `.sv` ve `.v` (ve tanınmayan her
+  uzantı) önceki gibi derlenir. Başlıklar (`.svh`, `.vh`) ve veri
+  dosyaları (`.hex`, `.mem`, `.dat`, `.bin`, `.txt`) artık kaynak olarak
+  verilmez: kendi adlarıyla, `@source`'un bütün dosyalarını tutan dizine
+  göre yollarıyla kopyalanır (`@source("rtl/rom.sv", "rtl/data/rom.hex")`
+  → `data/rom.hex`), böylece `` `include "defs.svh" `` ve
+  `$readmemh("data/rom.hex", m)` onları bulur; kopyaların dizinleri
+  Verilator'a ve Yosys'e include dizini olarak verilir. `.vlt` yalnız
+  Verilator'a verilir; `volt verify` onu okumaz. 0.1.12'de bu dosyalar
+  `extern_<ad>` adıyla kaynak olarak veriliyor ve derleme duruyordu
+  (`Cannot find include file`, `syntax error`, Yosys'te `verilator_config`;
+  çıkış 3). İki extern'in iki ayrı dosyası aynı yere düşecekse
+  (`a/rom.hex` ve `b/rom.hex`, ikisi de `rom.hex` diye okunur) `volt run`,
+  `volt test` ve `volt verify` E1012 ile durur (çıkış 1): biri ötekinin
+  yerine geçmez. Etkilenen: `@source`'unda başlık, veri ya da `.vlt`
+  dosyası olan projeler; `volt check` ve `volt build` değişmez. Yapılacak:
+  E1012 alırsanız dosyalardan birine başka bir ad verin. `.vlt`'deki
+  `-file` deseni derlenen dosyanın kopyasının adını (`extern_<ad>`)
+  görür: `-file "*limit.sv"` gibi bir desen yazın. Extern'siz ya da
+  yalnız `.sv` kaynaklı girdilerde çıktı aynıdır: depodaki 128 `volt test`
+  ve `volt verify` koşusunda (örnekler, şablonlar, `tests/ui/pass`,
+  `tests/fixtures`, `tests/real_bugs`) 0.1.12 ile bu sürüm 117'sinde aynı
+  sonucu ve çıkış kodunu verdi (6'sında yalnız paralel formal görevlerinin
+  bitiş sırası farklı); farklı 11 koşu bu düzeltmenin yeni fikstürleri ve
+  #568'in gerçek hata örneği.
 
 - **Davranış değişikliği.** `volt verify`, ham reset portunu olduğu gibi
   alan bir örneği (`let c = Cnt { clk: clk, rst: rst }`, bir `extern` ya
@@ -100,6 +142,74 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   fikstürü `tests/suggestions/e3003_extern_raw_reset.volt`.
 - `docs/spec/cli-contract.md` §8a için yama bakımcıda (formal başlangıç
   durumu ve cover derinlik ofseti).
+- **Davranış değişikliği.** `volt verify --format json`'ın zarfında
+  `success` artık çıkış koduyla aynıdır: çıkış 0 iken `true`, başka her
+  kodda `false` (sessiz yanlış düzeltmesi, ADR-0100; ADR-0165,
+  ADR-0160). 0.1.12'de `success` derleyicinin hata sayısından okunuyordu;
+  araç hatası (çıkış 3) ve `--timeout` dolması (çıkış 8) tanı
+  üretmediği için zarf `"success": true` derken süreç 3 ya da 8 ile
+  bitiyordu. Etkilenen: `volt verify`'ın sonucunu çıkış kodu yerine
+  JSON'un `success` alanından okuyan CI işleri; düşen ya da zaman aşımına
+  uğrayan bir doğrulama bu işlerde geçmiş görünüyordu. Yapılacak bir şey
+  yok; o işler bundan sonra düşer. `volt check` ve `volt build`'in
+  zarfında `success` zaten çıkış koduyla uyumludur ve değişmez.
+- **Davranış değişikliği.** `volt verify --mode cover`, hiçbir girdi
+  dizisinin `--depth` içinde ulaşmadığı bir kullanıcı `cover`'ını artık
+  "cover not reached" diye yazar (#107; ADR-0165, ADR-0086). 0.1.12'de
+  aynı durum `error[E5001]: contract violated`, `violated at cycle 19`,
+  `does not hold for every reachable state` ve karşı örneği açmayı
+  söyleyen bir yardım satırıyla yazılıyordu; karşı örnek yoktu, döngü
+  aranan son döngüydü. Şimdi: `error[E5001]: cover not reached`, etiket
+  `not reached within depth 20`, `reason:` girdilerin `requires` ve
+  `assume` kontratlarını koruyarak koşula ulaşmadığını, `help:`
+  kontratları denetlemeyi ya da daha büyük bir `--depth` denemeyi
+  söyler; `Failures:` satırı `Occupancy.cov_0  E5001 cover not reached
+  within depth 20`, `Next:` satırı `volt explain E5001` der. Kod (E5001),
+  çıkış kodu (6) ve JSON'daki kontrat durumu (`fail`) aynıdır; JSON'da
+  tanının `message`'ı ve etiketi yeni sözleri taşır. Cover kipinde
+  bozulan bir `assert` ya da `invariant` eskisi gibi "contract violated"
+  yazılır. Etkilenen: E5001'in iletisine metinle bakan betikler; kod
+  değişmedi.
+- **Davranış değişikliği.** `volt verify` her görevin önceki koşudan
+  kalan izini koşudan önce siler (#108; ADR-0165): koşulacak her
+  modülün `build/formal/<görev>_cex.vcd`'si, `<görev>_induct.vcd`'si ve
+  Volt'un onlar için yazdığı GTKWave oturumu (`.gtkw` ve tabloları).
+  0.1.12'de başarısız bir koşunun karşı örneği, tasarım düzeltilip koşu
+  geçtikten sonra da klasörde kalıyordu. Kullanıcının kendi yazdığı
+  `.gtkw` dosyası kalır. Bu koşuda görevi olmayan modülün (kontratı
+  kaldırılan ya da ana dosyadan artık erişilemeyen) izi silinmez.
+  Etkilenen: eski bir karşı örneği `build/formal`'dan kopyalamayı
+  bekleyen betikler; izi saklamak isteyen onu koşudan önce başka bir yere
+  kopyalasın.
+- **Davranış değişikliği.** `volt verify`'da araç hatası (çıkış 3)
+  artık Yosys'in `ERROR:` satırlarını gösterir ve özet hiçbir özelliğin
+  denetlenmediğini söyler (#572; ADR-0165, ADR-0162). 0.1.12'de rapor
+  yalnız `tool error` diyordu, Yosys'in satırı `logfile.txt`'teydi ve
+  özet `Result 0 of 3 properties failed` diyordu. Şimdi satırlar
+  `tool error` başlığının altında `    yosys: ` önekiyle, tekrarsız ve
+  en çok beş tane yazılır (fazlası için `... N more error line(s) in
+  '<logfile.txt>'`); satırdaki Volt kopyası (`extern_ext.sv:2`)
+  kullanıcının dosyasına çevrilir ve extern adlandırılır
+  (`rtl\ext.sv:2: ERROR: syntax error, unexpected TOK_ID (extern Ext)`),
+  çevrilemeyen satır olduğu gibi kalır. Özet `Result: no property was
+  checked (tool error)` der; görevlerin bir bölümü araç hatasıyla
+  bittiyse `Result 1 of 2 properties verified, 1 not checked (tool
+  error)`. Çıkış kodu aynıdır. Etkilenen: özet satırına metinle bakan
+  betikler.
+- `volt verify`, Yosys bir `extern` örneğinin portunu yeniden
+  boyutlandırdığında (`extern` bildirimi ile SystemVerilog modülü porta
+  farklı genişlik veriyor) bunu bir uyarıyla söyler (#573; ADR-0165):
+  `warning: Yosys resized a port of an instance in module 'Top': ...`,
+  Yosys'in satırı (`yosys: Warning: Resizing cell port Top.e.y from 8
+  bits to 4 bits.`), kanıtın IEEE 1800 bağlantısını kullandığını ve
+  `volt test`'in aynı uyuşmazlığı reddettiğini söyleyen bir not ve port
+  genişliklerini eşitlemeyi söyleyen bir yardım. Uyarı kodsuzdur, çıkış
+  kodunu değiştirmez; 0.1.12'de yalnız günlükteydi.
+- Kitabın "Known limitations" sayfasından #107 ve #108 maddeleri
+  kaldırıldı; Tutorial'ın "Contracts and formal verification"
+  bölümündeki `requires: !push` örneğinin 0.1.12 çıktısı (#566) yeni
+  raporun gerçek koşusuyla değiştirildi, altındaki paragraf yeni
+  mesaja göre yazıldı.
 
 ### Belgeler — extern'in formal sınırları (2026-12-03)
 

@@ -2,7 +2,7 @@
 
 > Statü: Uygulandı
 > Önceki karar: ADR-0066 — cover kipinde otomatik cover E5001
-> İlgili: ADR-0163 (F4b düzeneği bir örneğe giden ham reset'i ilk kenara dek basılı tutar; o saatte cover alt sınırına zincirin aşamaları eklenir), ADR-0166 (çok saatli modülde `initial assume` yerine her reset bütün saatlerin ilk kenarına dek basılı tutulur; cover alt sınırı değişmez)
+> İlgili: ADR-0163 (F4b düzeneği bir örneğe giden ham reset'i ilk kenara dek basılı tutar; o saatte cover alt sınırına zincirin aşamaları eklenir), ADR-0165 (ulaşılmayan kullanıcı cover'ı E5001 kalır, "cover not reached" sözleriyle yazılır; #107), ADR-0166 (çok saatli modülde `initial assume` yerine her reset bütün saatlerin ilk kenarına dek basılı tutulur; cover alt sınırı değişmez)
 > Tarih: 2026-09-27
 > Etkilenen: volt-ast (`AutoOrigin::reach`, `AutoReach`), volt-syntax
 > (`auto_contract/counter.rs`, `fsm.rs`, `gen.rs`), volt-sv-emit

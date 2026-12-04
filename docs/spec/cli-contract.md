@@ -665,9 +665,18 @@ ihlali çıkış kodu 5'tir; `requires`/`assume` ihlali yalnız raporlanır.
 
 `extern module` (ADR-0076): örneklenen her extern'ün SV gövdesi
 `@source("yol")` ile bilinmelidir; `run`, `test` ve `verify` bu dosyaları
-aracın çalışma dizinine `extern_<ad>` olarak kopyalayıp üretilen SV'den
-ÖNCE verir. Kaynağı olmayan örneklenmiş extern E1012'dir (çıkış 1);
-`build`/`check` kaynak istemez.
+aracın çalışma dizinine kopyalar ve dosyanın uzantısına göre verir
+(ADR-0164). `.sv`, `.v` ve tanınmayan her uzantı `extern_<ad>` olarak
+kopyalanır ve üretilen SV'den ÖNCE derlenir. Başlık (`.svh`, `.vh`) ve
+veri dosyası (`.hex`, `.mem`, `.dat`, `.bin`, `.txt`) derlenmez: kendi
+adıyla, extern'in `@source`'undaki bütün dosyaları tutan dizine göre
+yoluyla kopyalanır (`@source("rtl/rom.sv", "rtl/data/rom.hex")` →
+`data/rom.hex`); kopyaların kök dışındaki dizinleri include dizinidir
+(Verilator `-I`, Yosys `read_verilog -I`). `.vlt` yalnız Verilator'a,
+derlenen dosyalardan önce verilir; `verify` onu kopyalamaz. Kaynağı
+olmayan örneklenmiş extern ve aynı yere düşecek iki ayrı dosya
+(büyük/küçük harf duyarsız) E1012'dir (çıkış 1); `build`/`check` kaynak
+istemez, dosya kopyalamaz.
 
 ---
 
@@ -712,6 +721,15 @@ ayrıntısında `$finish`'in yeri (extern'in adı, kullanıcının dosyası ve
 satırı) ile simülatörün iletileri yazılır. Sonraki testler kendi
 bağlamlarıyla koşar; koşu olağan biter ve 5 ile çıkar. `volt run` bu
 kuraldan etkilenmez.
+
+**Bulunamayan `$readmem` dosyası (ADR-0164).** Simülatör bir testin
+içinde `$readmemh` ya da `$readmemb`'in dosyasını bulamadığını yazarsa
+(Verilator: `%Warning: <dosya>:0: $readmem file not found`) test
+`FAILED` olur: bellek dosyanın değerleri yerine boş kaldı. Ayrıntısında
+dosyanın adı, onu okuyan extern ile kullanıcının dosyası ve satırı
+(dosya adı gövdede tırnak içinde yazılıysa) ve simülatörün satırı
+yazılır; testin kendi onay hatası ardından gelir. Sonraki testler koşar;
+koşu olağan biter ve 5 ile çıkar. `volt run` bu kuraldan etkilenmez.
 
 **Test dosyası keşfi (ADR-0089):** argümansız `volt test`, çalışma
 dizininden yukarı ilk `Volt.toml`'u (ADR-0061) bulur ve proje kökünden
@@ -881,12 +899,20 @@ build/formal/
 ├── <iş>.sv               tüm birimin SV'si (SVA gömülü, tek dosya)
 ├── <iş>.sby              [tasks] = kontratlı modüller, kaynak sırasında
 ├── <iş>_<görev>/         sby çalışma dizini (görev = küçük harf modül adı)
-├── <görev>_cex.vcd       karşı örnek izi (yalnız FAIL'de)
-├── <görev>_induct.vcd    tümevarım izi (yalnız prove UNKNOWN'da, ADR-0075)
-└── extern_<ad>.sv        extern gövdeleri (`@source`, ADR-0076; [script]'te önce okunur)
+├── <görev>_cex.vcd       karşı örnek izi (yalnız FAIL'de; koşudan önce silinir, ADR-0165)
+├── <görev>_induct.vcd    tümevarım izi (yalnız prove UNKNOWN'da, ADR-0075; koşudan önce silinir)
+├── extern_<ad>.sv        extern gövdeleri (`@source`, ADR-0076; [script]'te önce okunur)
+├── <yol>                 extern başlıkları ve veri dosyaları (`@source`, ADR-0164; [files]'ta, okunmaz)
+└── .volt-extern-files    önceki koşunun yerleştirdiği başlık ve veri dosyaları (sonraki koşu siler)
 ```
 
 Tek görevi elle yinelemek: `sby -f <iş>.sby <görev>` (`build/formal/` içinde).
+
+Koşulacak her görevin önceki koşudan kalan `<görev>_cex.vcd`'si ve
+`<görev>_induct.vcd`'si, Volt'un bunlar için yazdığı GTKWave oturumuyla
+(ADR-0092) birlikte sby başlamadan silinir (ADR-0165, #108): klasördeki
+iz her zaman bu koşunundur. Kullanıcının kendi `.gtkw` dosyası kalır;
+bu koşuda görevi olmayan modülün izi silinmez.
 
 **Motor (ADR-0082):** `.sby`'nin `[engines]` bölümü tek satırdır:
 `smtbmc <çözücü>`. Varsayılan boolector (ölçüm: z3'ün 2-4 katı hızlı ve
@@ -921,15 +947,52 @@ iken askıda kalır (ADR-0082 ölçümü).
   | `FAIL` | karşı örnek | E5001 + `<görev>_cex.vcd` | 6 |
   | `UNKNOWN` | prove: temel durum geçti, tümevarım adımı başarısız (kontrat tümevarımsal değil) | E5002 + `<görev>_induct.vcd`; yardım "try a larger --depth, or add an invariant that makes the property inductive" | 7 |
   | `TIMEOUT` | `--timeout` doldu, sonuç yok | "timed out" iletisi | 8 |
-  | `ERROR` ya da `DONE` yok | aracın kendisi başarısız | "tool error" + `sby -f <iş>.sby <görev>` ipucu | 3 |
+  | `ERROR` ya da `DONE` yok | aracın kendisi başarısız | "tool error" + Yosys'in `ERROR:` satırları + `sby -f <iş>.sby <görev>` ipucu | 3 |
 
   Birden çok durum varsa çıkış kodu önceliği 6 > 3 > 8 > 7.
+- Araç hatası (ADR-0165, #572): görev günlüğünün `ERROR:` satırları,
+  sby'nin `SBY hh:mm:ss [görev] <adım>: ` öneki atılarak, ilk görüldükleri
+  sırada ve tekrarsız `tool error` başlığının altında `    yosys: `
+  önekiyle yazılır; en çok beşi, kalanı `... N more error line(s) in
+  '<logfile.txt>'`. Satırın başındaki `extern_<ad>.sv` kopya adı
+  kullanıcının dosyasına çevrilir ve extern adlandırılır (`rtl/ext.sv:2:
+  ERROR: ... (extern Ext)`); eşlenemeyen satır olduğu gibi kalır. Bütün
+  görevler araç hatasıyla bittiyse özet `Result: no property was checked
+  (tool error)` der; bir bölümü bittiyse denetlenmeyen sayı eklenir
+  (`Result 1 of 2 properties verified, 1 not checked (tool error)`,
+  `Result 1 of 4 properties failed, 1 not checked (tool error)`).
 - `-j 0` ya da sayı/`auto` dışı değer kullanım hatasıdır (çıkış 2).
+
+### Başlangıç durumu (ADR-0086, ADR-0163)
+
+Formal düzenek her kontratlı modülde ilk saatin alanının reset koşulunu
+başlangıçta varsayar (`initial assume (<reset koşulu>)`); ham reset
+portuyla beslenen alanda bu koşul bırakma zincirinin çıkışıdır
+(sv-mapping.md §7.1). Bir ham reset portu bir örneğin bağlamasında
+okunuyorsa (extern ya da Volt modülü; örnek portu senkronizörsüz alır),
+düzenek o portu beslediği her saatin ilk kenarına dek portun kendi
+polaritesiyle basılı varsayar:
+
+```systemverilog
+    logic volt_reset_hold_clk;
+    initial volt_reset_hold_clk = 1'b1;
+    always @(posedge clk) volt_reset_hold_clk <= 1'b0;
+    always @* if (volt_reset_hold_clk) assume (rst);
+```
+
+Birden çok saat besleyen ham port için her saatin bir bayrağı vardır ve
+varsayım herhangi biri birken sürer. Yalnız register'ları besleyen ham
+port bu varsayımı almaz. Bu kural yalnız `volt verify`'ın düzeneği
+içindir; `--sva inline|separate` çıktısı onu taşımaz.
 
 ### Cover kipinde otomatik cover'lar (ADR-0086)
 
 `--mode cover`'da sby'nin bütün "Unreached cover" satırları okunur.
-Ulaşılmayan KULLANICI cover'ı E5001'dir. Ulaşılmayan OTOMATİK cover
+Ulaşılmayan KULLANICI cover'ı E5001'dir; karşı örnek değildir ve öyle
+yazılmaz (ADR-0165, #107): ileti `cover not reached`, etiket `not
+reached within depth N`, `Failures:` satırı `<Modül>.<ad>  E5001 cover
+not reached within depth N`; iz yazılmaz, çıkış 6. Cover kipinde bozulan
+bir `assert`/`invariant` "contract violated" kalır. Ulaşılmayan OTOMATİK cover
 (ADR-0066) yalnız derleyici onun resetten hiçbir yoldan ulaşılamadığını
 kanıtladıysa (FSM durum grafiği) E5001'dir — tanıya "structurally
 unreachable" notu eklenir. Diğerleri başarısızlık değil, nottur:
@@ -942,9 +1005,28 @@ unreachable" notu eklenir. Diğerleri başarısızlık değil, nottur:
 
 Yalnız not varsa görev `ok`, çıkış 0; `--fail-fast` ve ilerleme satırı
 düzeltilmiş sonucu görür. `--depth` önerisi yapısal alt sınırdır (sayaç:
-sınır − başlangıç; + koşum ofseti 3).
+sınır − başlangıç; + koşum ofseti 3; kontratın saatinin ham reset'i
+basılı tutuluyorsa + bırakma zincirinin 2 aşaması).
+
+### Yosys'in port boyutlandırma uyarısı (ADR-0165, #573)
+
+Görev günlüğünde Yosys'in `Warning: Resizing cell port` satırı varsa
+(bir `extern` bildirimi ile SystemVerilog modülü bir porta farklı
+genişlik verir), görevin sonucu ne olursa olsun stderr'e yazılır;
+kodsuzdur, çıkış kodunu değiştirmez, aynı satır bir kez yazılır:
+
+```
+warning: Yosys resized a port of an instance in module 'Top': the SystemVerilog module and its extern declaration give the port different widths
+    yosys: Warning: Resizing cell port Top.e.y from 8 bits to 4 bits.
+  = note: the proof uses the IEEE 1800 connection (an input is truncated, an output is zero-extended); volt test rejects the same mismatch
+  = help: make the port widths of the extern declaration match the SystemVerilog module
+```
 
 ### JSON (`--format=json`)
+
+Zarfın `success`'i sürecin çıkış kodu 0 iken `true`, başka her kodda
+`false`'tur (ADR-0165): araç hatası (3) ve zaman aşımı (8) tanı
+üretmese de başarı değildir.
 
 §5 zarfına `verify` nesnesi eklenir:
 

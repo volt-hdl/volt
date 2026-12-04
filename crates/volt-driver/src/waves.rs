@@ -166,6 +166,20 @@ fn is_volt_session(gtkw: &Path) -> bool {
     std::fs::read_to_string(gtkw).is_ok_and(|t| t.lines().next() == Some(GTKW_MARKER))
 }
 
+/// Önceki bir koşunun izini siler (ADR-0165, #108): iz ve Volt'un
+/// oturumu (`.gtkw` Volt'unsa) ile tabloları. Kullanıcının `.gtkw`'si
+/// kalır. İz yoksa bir şey yapılmaz.
+pub(crate) fn remove_trace(out: &OutputRoot, vcd: &Path) -> Result<(), OutputError> {
+    if vcd.symlink_metadata().is_ok() {
+        out.remove_file(vcd)?;
+    }
+    let gtkw = session_path(vcd);
+    if is_volt_session(&gtkw) {
+        remove_session(out, &gtkw, &filters_dir(vcd))?;
+    }
+    Ok(())
+}
+
 /// Volt'un eski oturumunu ve tablolarını siler (yalnız `.txt`'ler; dizin
 /// boş kalırsa o da).
 fn remove_session(out: &OutputRoot, gtkw: &Path, dir: &Path) -> Result<(), OutputError> {
