@@ -1,6 +1,6 @@
 # ADR-0164: `@source` Dosyaları Araçlara Uzantılarıyla Gider — Başlık ve Veri Dosyası Kendi Adıyla, `.vlt` Yalnız Verilator'a, Bulunamayan `$readmem` Dosyası Testi Düşürür (#568, #569, #571)
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-04
 > İlgili: ADR-0076 (extern kaynakları: `@source` dosyalarının araca verilişi uzantıya göre genişler; `extern_<ad>` adı derlenen dosyalarda ve `.vlt`'de sürer), ADR-0162 (`$finish`'in yolu: bulunamayan `$readmem` dosyası aynı ayrıştırmada testi düşürür, rapor aynı düzende), ADR-0160 (hataya kapalı araçlar: okunmayan dosyayla koşan teste başarı denmez), ADR-0130 (uzlaştırmanın beklediği çıkış kodu testbench'in kendi test sonuçlarından hesaplanır)
 > Issue: #568, #569, #571
 > Tarih: 2026-12-03
