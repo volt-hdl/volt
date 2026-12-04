@@ -1645,6 +1645,13 @@ impl<'a> Emitter<'a> {
         let inner = self.emit_prec(operand, src, PREC_ATOM, false);
 
         let Some(src) = src else {
+            // Değeri katlanamayan enum (#498): E0003 enum'un bildiriminde;
+            // genişlik o yüzden bilinmez, ikinci bir tanı yanıltır.
+            if let Some(decl) = self.enum_of_expr(operand) {
+                if self.refuse_unfoldable_enum(decl) {
+                    return inner;
+                }
+            }
             self.error(
                 ErrorCode::E2005,
                 lstr!(

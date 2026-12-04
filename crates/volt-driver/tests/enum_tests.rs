@@ -443,3 +443,310 @@ module M {{
         "{m}"
     );
 }
+
+// ═══ Üreticinin katlayamadığı varyant değeri (#498) ═══════════════════
+//
+// Tip denetimi açık değeri hesaplıyor; SystemVerilog üreticisi sabitleri
+// kendi değerlendiricisiyle katlar ve `as`, `clog2`, `~`'yi henüz
+// katlayamaz. Önce: `volt check` ve `volt build` çıkış 0, port 1 bit,
+// `E_A`/`E_B` bildirilmemiş. Doğrusu (ADR-0160 hataya kapalı, ADR-0083
+// katlanamayan sabite E0003): enum'un bildiriminde, değerin üstünde, enum
+// başına bir E0003.
+
+/// `volt check --format json` (İngilizce): çıkış kodu ve tanılar (kod,
+/// satır, ileti). Geçici dizin dönüşten önce silinir.
+fn check_src(tag: &str, src: &str) -> (Option<i32>, Vec<(String, u64, String)>) {
+    let dir = temp_dir(tag);
+    let file = dir.join(format!("{tag}.volt"));
+    std::fs::write(&file, src).expect("yazılmalı");
+    let out = volt(&["check", "--format", "json", file.to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+    let env: Value = serde_json::from_slice(&out.stdout).expect("json");
+    let diags = env["diagnostics"]
+        .as_array()
+        .expect("tanılar")
+        .iter()
+        .map(|d| {
+            (
+                d["code"].as_str().unwrap_or_default().to_string(),
+                d["spans"][0]["start"]["line"].as_u64().unwrap_or_default(),
+                d["message"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    (out.status.code(), diags)
+}
+
+const UNFOLDABLE: &str =
+    "not supported yet: enum variant 'E::A' whose value the SystemVerilog emitter cannot fold";
+
+#[test]
+fn ui_fail_498_enum_value_emitter_cannot_fold_e0003() {
+    // Her `//~^ ERROR <ileti>` satırının üstünde tam bir E0003 ve o ileti;
+    // başka tanı yok (enum başına bir kez: her enum iki yerde kullanılıyor).
+    let file = root().join("tests/ui/fail/498_enum_value_emitter_cannot_fold.volt");
+    let src = std::fs::read_to_string(&file).expect("okunmalı");
+    let expected: Vec<(u64, String)> = src
+        .lines()
+        .enumerate()
+        .filter_map(|(i, l)| {
+            let text = l.trim_start().strip_prefix("//~^ ERROR ")?;
+            Some((i as u64, text.trim().to_string()))
+        })
+        .collect();
+    assert_eq!(expected.len(), 3, "üç biçim: as, clog2, ~");
+    let env = check_json(&file);
+    let found: Vec<(String, u64, String)> = env["diagnostics"]
+        .as_array()
+        .expect("tanılar")
+        .iter()
+        .map(|d| {
+            (
+                d["code"].as_str().unwrap_or_default().to_string(),
+                d["spans"][0]["start"]["line"].as_u64().unwrap_or_default(),
+                d["message"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(found.len(), expected.len(), "{env:#}");
+    for (line, text) in &expected {
+        assert!(
+            found
+                .iter()
+                .any(|(c, l, m)| c == "E0003" && l == line && m.ends_with(text.as_str())),
+            "satır {line}: E0003 '{text}' bekleniyor\n{env:#}"
+        );
+    }
+}
+
+#[test]
+fn enum_value_the_emitter_cannot_fold_is_e0003_once_wherever_the_enum_is_used() {
+    // Enum 1. satırda; her kullanım yeri tek bir E0003 verir, yeri değerin
+    // satırı, başka tanı yok (yanıltıcı E2005 ya da "path patterns" yok).
+    // Taban tipli ve tabansız enum (tabansızda genişlik de değerlerden).
+    const DECLS: [&str; 2] = [
+        "enum E : u8 { A = 5 as u8, B = 9 }\n",
+        "enum E { A = 5 as u8, B = 9 }\n",
+    ];
+    let cases = [
+        (
+            "port",
+            "module M {\n    in  s : bool\n    out y : E\n    y = if s { E::A } else { E::B }\n}\n",
+        ),
+        (
+            "reg",
+            "module M {\n    in  clk : clock\n    in  s : bool\n    out y : u8\n    reg r : E = E::B\n    on clk { if s { r <= E::A } }\n    y = r as u8\n}\n",
+        ),
+        (
+            "match",
+            "module M {\n    in  e : E\n    out y : bool\n    y = match e { E::A => true, E::B => false }\n}\n",
+        ),
+        (
+            "compare",
+            "module M {\n    in  e : E\n    out y : bool\n    y = e == E::A\n}\n",
+        ),
+        (
+            "variant_only",
+            "module M {\n    in  s : bool\n    out y : u8\n    y = if s { E::A as u8 } else { 0 }\n}\n",
+        ),
+        (
+            "enum_const",
+            "const R : E = E::A\nmodule M {\n    out y : u8\n    y = R as u8\n}\n",
+        ),
+        (
+            "two_modules",
+            "module N {\n    in  e : E\n    out y : bool\n    y = e == E::B\n}\nmodule M {\n    in  s : bool\n    out y : E\n    y = if s { E::A } else { E::B }\n}\n",
+        ),
+    ];
+    for (i, decl) in DECLS.iter().enumerate() {
+        for (tag, body) in cases {
+            let (code, diags) = check_src(&format!("fold-{tag}-{i}"), &format!("{decl}{body}"));
+            assert_eq!(code, Some(1), "{tag} {decl}: {diags:?}");
+            assert_eq!(
+                diags,
+                vec![("E0003".to_string(), 1, UNFOLDABLE.to_string())],
+                "{tag} {decl}"
+            );
+        }
+    }
+}
+
+#[test]
+fn enum_value_the_emitter_cannot_fold_stops_volt_build() {
+    // `volt build`: çıkış 1, SV yazılmaz.
+    let dir = temp_dir("fold-build");
+    let file = dir.join("m.volt");
+    std::fs::write(
+        &file,
+        "enum E : u8 { A = clog2(32), B = 9 }\nmodule M {\n    in  s : bool\n    out y : E\n    y = if s { E::A } else { E::B }\n}\n",
+    )
+    .expect("yazılmalı");
+    let target = dir.join("out");
+    let out = volt(&[
+        "build",
+        "--target-dir",
+        target.to_str().unwrap(),
+        file.to_str().unwrap(),
+    ]);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    let rtl = target.join("rtl").join("M.sv").exists();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("error[E0003]"), "{stderr}");
+    assert!(!rtl, "SV yazılmamalı");
+}
+
+#[test]
+fn enum_value_the_emitter_cannot_fold_has_reason_and_help_in_both_languages() {
+    // ADR-0125: ne oldu (ileti), neden (reason notu), ne yapabilirsin (help).
+    let dir = temp_dir("fold-text");
+    let file = dir.join("m.volt");
+    std::fs::write(
+        &file,
+        "enum E : u8 { A = 5 as u8, B = 9 }\nmodule M {\n    in  s : bool\n    out y : E\n    y = if s { E::A } else { E::B }\n}\n",
+    )
+    .expect("yazılmalı");
+    let run = |lang: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_volt"))
+            .args([
+                "--lang",
+                lang,
+                "check",
+                "--no-color",
+                file.to_str().unwrap(),
+            ])
+            .output()
+            .expect("volt çalışmalı");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let (en, tr) = (run("en"), run("tr"));
+    let _ = std::fs::remove_dir_all(&dir);
+    for needle in [
+        "error[E0003]: not supported yet: enum variant 'E::A' whose value the SystemVerilog emitter cannot fold",
+        "= reason: the type checker computes this value, but the SystemVerilog emitter folds constants on its own and cannot fold 'as', '~' or a function call such as 'clog2' yet",
+        "= help: write the value as an integer literal, for example 'A = 5' (see volt explain E0003)",
+    ] {
+        assert!(en.contains(needle), "{needle}\n{en}");
+    }
+    for needle in [
+        "error[E0003]: henüz desteklenmiyor: değerini SystemVerilog üreticisinin katlayamadığı 'E::A' enum varyantı",
+        "= neden: tip denetimi bu değeri hesaplıyor, ama SystemVerilog üreticisi sabitleri kendisi katlar ve 'as', '~' ya da 'clog2' gibi bir fonksiyon çağrısını henüz katlayamaz",
+        "= çözüm: değeri tamsayı literali olarak yazın, örneğin 'A = 5' (bkz. volt explain E0003)",
+    ] {
+        assert!(tr.contains(needle), "{needle}\n{tr}");
+    }
+}
+
+#[test]
+fn the_help_code_applied_to_the_unfoldable_value_compiles_clean() {
+    // ADR-0125 §4: help'teki kod (`A = 5`) tetikleyiciye uygulanınca E0003
+    // gider, yeni tanı çıkmaz.
+    let before = "enum E : u8 { A = 5 as u8, B = 9 }\nmodule M {\n    in  s : bool\n    out y : E\n    y = if s { E::A } else { E::B }\n}\n";
+    let (code, diags) = check_src("fold-help-before", before);
+    assert_eq!((code, diags.len()), (Some(1), 1), "{diags:?}");
+    let after = before.replace("A = 5 as u8", "A = 5");
+    let (code, diags) = check_src("fold-help-after", &after);
+    assert_eq!((code, diags), (Some(0), Vec::new()));
+}
+
+#[test]
+fn enum_values_the_emitter_folds_stay_accepted() {
+    // Ortak değerlendiricinin katladığı biçimler (literal, const adı,
+    // aritmetik) değişmez: tanı yok, çıkış 0.
+    for (tag, decl) in [
+        ("lit", "enum E : u8 { A = 5, B = 9 }"),
+        ("name", "const K : u8 = 5\nenum E : u8 { A = K, B = 9 }"),
+        (
+            "arith",
+            "const K : u8 = 4\nenum E : u8 { A = K + 1, B = 9 }",
+        ),
+        (
+            "nobase",
+            "const K : u8 = 4\nenum E { A = K * 2 - 3, B = 9 }",
+        ),
+    ] {
+        let src = format!(
+            "{decl}\nmodule M {{\n    in  s : bool\n    out y : E\n    y = if s {{ E::A }} else {{ E::B }}\n}}\n"
+        );
+        let (code, diags) = check_src(&format!("fold-ok-{tag}"), &src);
+        assert_eq!((code, diags), (Some(0), Vec::new()), "{tag}");
+    }
+}
+
+#[test]
+fn unused_enum_and_other_unsupported_enums_keep_their_outcome() {
+    // Kullanılmayan enum SV'ye inmez: tanı yok (generic ve katlanamayan
+    // `const` gibi, tanı kullanımdadır). Generic ve veri taşıyan enum kendi
+    // E0003'ünü alır, yeni tanı eklenmez.
+    let (code, diags) = check_src(
+        "fold-unused",
+        "enum E : u8 { A = 5 as u8, B = 9 }\nmodule M {\n    in  s : bool\n    out y : bool\n    y = s\n}\n",
+    );
+    assert_eq!((code, diags), (Some(0), Vec::new()));
+    let (code, diags) = check_src(
+        "fold-generic",
+        "enum G<T> { A, B }\nmodule M {\n    out y : G<u8>\n    y = G::A\n}\n",
+    );
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        diags,
+        vec![(
+            "E0003".to_string(),
+            3,
+            "not supported yet: generic enum 'G' as a signal type".to_string()
+        )]
+    );
+    // Generic ve veri taşıyan enum'un varyantından cast bugünkü E2005'ini
+    // korur (yeni tanının yerini almaz, sessiz geçmez).
+    for (tag, decl, variant) in [
+        ("fold-generic-cast", "enum G<T> { A, B }", "G::A"),
+        (
+            "fold-generic-value-cast",
+            "enum G<T> { A = 5 as u8, B = 9 }",
+            "G::A",
+        ),
+        ("fold-payload-cast", "enum P { A(u8), B }", "P::B"),
+    ] {
+        let (code, diags) = check_src(
+            tag,
+            &format!("{decl}\nmodule M {{\n    out y : u8\n    y = {variant} as u8\n}}\n"),
+        );
+        assert_eq!(code, Some(1), "{tag}");
+        assert_eq!(
+            diags,
+            vec![(
+                "E2005".to_string(),
+                4,
+                "cannot determine the width of the cast source".to_string()
+            )],
+            "{tag}"
+        );
+    }
+    // Açık değeri katlanamayan generic enum da yalnız kendi E0003'ünü alır.
+    let (code, diags) = check_src(
+        "fold-generic-value",
+        "enum G<T> { A = 5 as u8, B = 9 }\nmodule M {\n    out y : G<u8>\n    y = G::A\n}\n",
+    );
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        diags,
+        vec![(
+            "E0003".to_string(),
+            3,
+            "not supported yet: generic enum 'G' as a signal type".to_string()
+        )]
+    );
+    let (code, diags) = check_src(
+        "fold-payload",
+        "enum P { A(u8), B }\nmodule M {\n    in  _c : P\n    out y : bool\n    y = true\n}\n",
+    );
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        diags,
+        vec![(
+            "E0003".to_string(),
+            3,
+            "not supported yet: enum 'P' with data-carrying variants ('P::A')".to_string()
+        )]
+    );
+}

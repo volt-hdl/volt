@@ -89,7 +89,22 @@ fn bits_at(ast: &SourceFile, ty: Idx<TypeRef>, depth: u32) -> Option<u32> {
         }
         TypeRefKind::Path { .. } => {
             if let Some(decl) = enum_layout::enum_of_type(ast, ty) {
-                return enum_layout::valid_layout(ast, decl, eval).map(|l| l.width);
+                if let Some(l) = enum_layout::valid_layout(ast, decl, eval) {
+                    return Some(l.width);
+                }
+                // Taban tipli enum'un genişliği taban tipidir (ADR-0074),
+                // değerlerden bağımsız: buradaki değerlendiricinin
+                // katlayamadığı bir açık değer (`A = 5 as u8`, #498)
+                // genişliği değiştirmez; tip denetimi değeri katlar ve aynı
+                // genişliği verir. Generic ve veri taşıyan enum'un
+                // genişliği yoktur (tip denetiminde de).
+                if !decl.generics.is_empty() || enum_layout::payload_variant(decl).is_some() {
+                    return None;
+                }
+                return match enum_layout::repr_of(ast, decl, eval) {
+                    enum_layout::Repr::Width(w) => Some(w),
+                    _ => None,
+                };
             }
             let decl = struct_layout::struct_of_type(ast, ty)?;
             struct_layout::layout(ast, decl, eval).ok().map(|l| l.width)

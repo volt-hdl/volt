@@ -487,6 +487,25 @@ fn e0003_explains_the_fn_bit_select_limit_and_its_fix_in_both_languages() {
     }
 }
 
+#[test]
+fn e0003_explains_the_enum_value_the_emitter_cannot_fold_in_both_languages() {
+    // #498: üreticinin katlayamadığı enum varyantı değeri E0003; çözüm
+    // değeri tamsayı literali olarak yazmak.
+    for lang in [Lang::En, Lang::Tr] {
+        let note = explanation(lang, ErrorCode::E0003)
+            .note
+            .expect("E0003 notu");
+        assert!(
+            note.contains("`A = 5 as u8`, `A = clog2(32)`, `A = ~K & 7`"),
+            "{note}"
+        );
+        assert!(
+            note.contains("'E::A'") && note.contains("(`A = 5`)"),
+            "{note}"
+        );
+    }
+}
+
 /// `volt doctor` kurulum ipucunu konu metninden okur (ADR-0084 §2):
 /// her işletim sistemi paragrafı iki dilde bulunur, olmayan boş döner.
 #[test]
