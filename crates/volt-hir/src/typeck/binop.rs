@@ -350,8 +350,11 @@ impl TypeChecker<'_, '_> {
     /// işaretsiz okur; negatif bir değer büyük bir miktar kadar kaydırırdı.
     /// Değer kuralı literal tipli miktara bakar (soneksiz literal, literal
     /// aritmetiği, Trit dışı generic const): `uN` bir miktarın değeri tipi
-    /// gereği negatif değildir. Üst düzey `const`'ta negatif miktarı
-    /// const-eval bildirir (E2024, `in_const_item`). Reddederse `true`.
+    /// gereği negatif değildir. Değeri i128'e sığmayan literal tipli miktar
+    /// (`x >> (1 << 127)`) derleme zamanı taşmasıdır: sabit
+    /// değerlendirmenin E2022'si bildirilir (ADR-0167 Karar 4, #422).
+    /// Üst düzey `const`'ta negatif miktarı ve taşmayı const-eval bildirir
+    /// (E2024, E2022, `in_const_item`). Reddederse `true`.
     fn reject_shift_amount(
         &mut self,
         op: BinOp,
@@ -382,7 +385,7 @@ impl TypeChecker<'_, '_> {
         if self.in_const_item {
             return false;
         }
-        match self.try_const_eval(rhs) {
+        match self.const_eval_keeping_overflow(rhs) {
             Some(value) if value < 0 => {
                 // Negatif sabit miktarın E2024'ü (#488, ADR-0149 Karar 6);
                 // metin sabit değerlendirmeyle ortak, tek yerde (#491).

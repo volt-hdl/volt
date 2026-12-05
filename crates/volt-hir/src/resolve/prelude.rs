@@ -40,6 +40,22 @@ pub(crate) fn is_widened_int_type(name: &str) -> bool {
     !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Genişletilmiş tam sayı adının (`u9`, `i100`) genişliği ve işareti
+/// (`true`: işaretli). Ad bu aileden değilse `None`; genişlik
+/// `1..=MAX_WIDTH` dışındaysa `Some(None)`. Tip denetimi ve sabit
+/// değerlendirmenin `as`'ı bunu okur.
+pub(crate) fn widened_int_width(name: &str) -> Option<Option<(u32, bool)>> {
+    if !is_widened_int_type(name) {
+        return None;
+    }
+    let (head, digits) = name.split_at(1);
+    let width = digits
+        .parse::<u32>()
+        .ok()
+        .filter(|w| (1..=crate::MAX_WIDTH).contains(w));
+    Some(width.map(|w| (w, head == "i")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testutil::resolved;

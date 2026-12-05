@@ -30,6 +30,41 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   (`A = 5`). Literal, const adı ve aritmetikle yazılan değerlerin (`A = K`,
   `A = K + 1`) çıktısı değişmez.
 
+- **Davranış değişikliği.** Tip denetimi, değeri derleme zamanında
+  bilinen bir kaydırma miktarını, indeksi ve sabiti `as`'ın kestiği,
+  `~`'nin işleneninin tipinde verdiği ve değer biti kaybetmeyen `<<`'nun
+  verdiği değerle denetler (#422; ADR-0167, önerildi). 0.1.13'te sabit
+  değerlendirme `as`'ı yok sayıyor, `~`'yi sonsuz genişlikte alıyor
+  (`~5` = -6) ve `1 << 127`'yi i128'in işaret bitine kaydırıyordu; üretilen
+  SystemVerilog doğruydu, tanılar yanlış değeri söylüyordu. Değişen
+  sonuçlar (`x : u8` kaydırmada):
+  - `x << (9 as u3)`: miktar 1. Yanlış "hep 0" `W2013` artık yok;
+    kesmenin `W2010`'u kalır.
+  - `x[K as u3]` (`K : i8 = -1`; `E2003`'ün yardımının işaretli indeks
+    için verdiği kod): indeks 7, geçerli. 0.1.13'te `E2006` "index -1"
+    ile reddediliyordu.
+  - `const K : u32 = 5 as u2` ile `x[K]` (`x : [u8; 4]`): `E2006` "index 5"
+    yerine, SystemVerilog üreticisi `as`'lı sabiti katlayamadığı için
+    `E0003` (önceki gibi `x << K`'daki red).
+  - `x >> (K as u8)` (`K : i8 = -1`): miktar 255, sonuç hep 0. Yeni bir
+    `W2013`; 0.1.13'te tanı yoktu.
+  - `x[~K]` (`K : u8 = 5`, `x : bits<300>`): indeks 250, geçerli.
+    0.1.13'te `E2006` "index -6" ile reddediliyordu. `x[~(K + 1)]`
+    (`x : bits<8>`) `E2006` alır, artık doğru değerle: "index 505"
+    (`K + 1` dokuz bittir, üretici de `~(9'd5 + 9'd1)` yazar).
+  - `x >> (1 << 127)` ve `const Q : uint<128> = 1 << 127`: `E2022`
+    (derleme zamanı taşması). 0.1.13'te birincisi `E2024` "invalid shift
+    amount: -170141183460469231731687303715884105728" alıyor, ikincisi
+    tanısız kabul ediliyordu.
+  - `const C : u8 = 1 << (257 as u8)`: miktar 1, `C` = 2 (yalnız
+    kesmenin `W2010`'u). 0.1.13'te `E2024` "invalid shift amount: 257".
+
+  Etkilenen: `as` ya da `~` ile yazılmış bir sabiti kaydırma miktarı ya
+  da indeks olarak kullanan, ya da değer biti kaybeden bir `<<` yazan
+  tasarımlar. Yapılacak: yeni bir `W2013` miktarın bütün bitleri dışarı
+  attığını söyler (önce de öyleydi); yeni bir `E2022` için daha küçük bir
+  değer yazın.
+
 ### Düzeltilen — üreticinin katlayamadığı enum değeri (#498)
 
 - Gerçek hata derlemi: `tests/real_bugs/498_enum_value_cast.volt`;
@@ -40,6 +75,15 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 - AST'nin port genişliği (`volt_ast::bit_width::type_ref_bits`; test dili
   ve testbench okur) taban tipli enum'da, açık değeri orada katlanamasa da
   taban tipinin genişliğidir; tip denetimiyle aynı (`width_shadow_tests`).
+
+### Düzeltilen — sabitte `as`, `~` ve `<<` (#422)
+
+- Testler: `crates/volt-hir/tests/const_cast_bitnot_shl_tests.rs`;
+  `tests/ui/pass/395_const_cast_cut_value.volt`,
+  `tests/ui/fail/396_shift_amount_loses_a_bit.volt`;
+  `divergence_triage_tests`'in satır 2 testleri yeni davranışı sabitler.
+- Açık kalan (#422): `clog2` ya da `~` ile yazılmış bir genişlik sabiti
+  (`bits<W>`) SystemVerilog üreticisinde hâlâ `E2005` alır.
 
 ## [0.1.13] - 2026-12-04
 

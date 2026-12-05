@@ -125,10 +125,9 @@ fn assert_codes(run: &Run, exit: i32, want: &[&str]) {
 }
 
 // ── Satır 2: sabitte `as` (reddedilen) ────────────────────────────────
-// Tip denetiminin değerlendiricisi `as`'ı yok sayar (`consteval.rs`,
-// "Sabit değer cast'te değişmez"); `volt_ast::const_eval`'da `as` kolu
-// yok. type-inference.md §6 (cast): `5 as u2` düşük iki biti tutar, 1;
-// W2010 bunu söyler.
+// Tip denetiminin değerlendiricisi `as`'ı uygular (#422, ADR-0167 Karar
+// 2); `volt_ast::const_eval`'da `as` kolu yok. type-inference.md §6
+// (cast): `5 as u2` düşük iki biti tutar, 1; W2010 bunu söyler.
 
 /// Üreticinin katlayamadığı `as`'lı sabit: E0003, çıktı yok.
 #[test]
@@ -142,41 +141,33 @@ fn row2_a_cast_constant_the_emitter_cannot_fold_is_rejected() {
     assert!(run.files.is_empty(), "{:?}", run.files);
 }
 
-/// Dizi indeksi `as`'lı sabitle: tip denetimi kesilmemiş değeri (5)
-/// sınırla karşılaştırır ve E2006 verir; spec'e göre değer 1'dir ve
-/// indeks geçerlidir. Bugünkü yanlış red sabitlenir (açık bulgu: #412
-/// raporu, satır 2).
+/// Dizi indeksi `as`'lı sabitle: tip denetimi kesilmiş değeri (1) sınırla
+/// karşılaştırır, indeks geçerlidir (spec'e göre değer 1). #422'den önce
+/// kesilmemiş değerle (5) yanlış bir E2006 alırdı. Üretici `as`'lı sabiti
+/// katlayamaz: yukarıdaki satır 2 reddi gibi E0003 (#422'nin beklediği).
 #[test]
-fn row2_a_cast_constant_index_is_bounded_with_the_uncut_value() {
+fn row2_a_cast_constant_index_is_bounded_with_the_cut_value() {
     let run = check(
         "r2-index",
         "const K : u32 = 5 as u2\n\nmodule S {\n    in  x : [u8; 4]\n    out y : u8\n    \
          y = x[K]\n}\n",
     );
-    assert_codes(&run, 1, &["E2006", "W2010"]);
-    assert!(
-        run.report.contains("index 5 out of bounds"),
-        "{}",
-        run.report
-    );
+    assert_codes(&run, 1, &["E0003", "W2010"]);
+    assert!(!run.report.contains("out of bounds"), "{}", run.report);
 }
 
-/// Satır içi `as`'lı kaydırma miktarı derlenir: W2010 kesmeyi söyler,
-/// W2013 ise kesilmemiş değerle (9) "hep 0" der; üretici 1 bit kaydırır
-/// (`shift_amount`). Bugünkü yanlış W2013 sabitlenir (açık bulgu).
+/// Satır içi `as`'lı kaydırma miktarı derlenir: W2010 kesmeyi söyler;
+/// kesilmiş miktar 9 as u3 = 1 < 8 olduğu için W2013 yoktur (üretici de 1
+/// bit kaydırır, `shift_amount`). #422'den önce kesilmemiş değerle (9)
+/// yanlış bir "hep 0" W2013'ü alırdı.
 #[test]
-fn row2_an_inline_cast_shift_amount_warns_with_the_uncut_value() {
+fn row2_an_inline_cast_shift_amount_warns_with_the_cut_value() {
     let run = build(
         "r2-shift",
         "module S {\n    in  x : u8\n    out y : u8\n    y = x << (9 as u3)\n}\n",
     );
-    assert_codes(&run, 0, &["W2010", "W2013"]);
-    assert!(
-        run.report
-            .contains("shift amount 9 exceeds the width of 8 bits"),
-        "{}",
-        run.report
-    );
+    assert_codes(&run, 0, &["W2010"]);
+    assert!(!run.report.contains("shift amount"), "{}", run.report);
 }
 
 // ── Satır 3: `clog2` ve `~` (reddedilen) ──────────────────────────────
