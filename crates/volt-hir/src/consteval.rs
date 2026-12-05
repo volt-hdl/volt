@@ -8,12 +8,13 @@
 use std::collections::{HashMap, HashSet};
 
 use volt_ast::{
-    ArrayLitKind, BinOp, Expr, ExprKind, Idx, ItemKind, SourceFile, TypeRef, TypeRefKind, UnOp,
+    ArrayLitKind, BinOp, Expr, ExprKind, Idx, IntSuffix, ItemKind, SourceFile, TypeRef,
+    TypeRefKind, UnOp,
 };
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::Span;
 
-use crate::resolve::{BuiltinKind, DefId, DefKind, ResolveResult};
+use crate::resolve::{widened_int_width, BuiltinKind, DefId, DefKind, ResolveResult};
 
 /// Tip genişliğinin üst sınırı: tek yeri volt-ast'tir (#418).
 pub use volt_ast::const_eval::MAX_WIDTH;
@@ -51,6 +52,9 @@ pub struct ConstEvaluator<'a> {
     /// E2025 raporlanmış genişlik ifadeleri: aynı ifade hem tip konumu
     /// denetiminden hem tip denetiminden geçer, tanı bir kez yazılır.
     invalid_widths: HashSet<Idx<Expr>>,
+    /// Tip denetiminin bildirdiği `~` işlenen tipleri (ADR-0167 Karar 3):
+    /// kaynaktan okunamayan bileşik işlenenin (`~(K + 1)`) genişliği.
+    operand_types: HashMap<Idx<Expr>, NotIn>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -63,8 +67,33 @@ impl<'a> ConstEvaluator<'a> {
             def_cache: HashMap::new(),
             in_progress: Vec::new(),
             invalid_widths: HashSet::new(),
+            operand_types: HashMap::new(),
             diagnostics: Vec::new(),
         }
+    }
+
+    /// Tip denetimi bir `~` işleneninin tamsayı tipini bildirir (genişlik,
+    /// işaretli mi). Kaynaktan okunamayan bileşik işlenende (`~(K + 1)`:
+    /// esnek tip, genişliği bağlama göre) `~` bu tipte değerlendirilir.
+    /// Bilgi yeniyse `true`: önceki değerlendirmeler tipsiz yapılmıştır,
+    /// çağıran ilgili ifadeleri önbellekten siler ([`Self::forget`]).
+    pub(crate) fn note_bit_not_operand(
+        &mut self,
+        operand: Idx<Expr>,
+        width: u32,
+        signed: bool,
+    ) -> bool {
+        let ty = if signed {
+            NotIn::Signed
+        } else {
+            NotIn::Unsigned(width)
+        };
+        self.operand_types.insert(operand, ty) != Some(ty)
+    }
+
+    /// `expr`'in önbellekteki değerini siler.
+    pub(crate) fn forget(&mut self, expr: Idx<Expr>) {
+        self.expr_cache.remove(&expr);
     }
 
     /// Dosyadaki tüm const bildirimlerini değerlendirir (E2020 vb.).
@@ -367,7 +396,7 @@ impl<'a> ConstEvaluator<'a> {
                     return ConstValue::Int(i128::MIN);
                 }
                 let v = self.const_eval(operand);
-                self.eval_unop(op, v, span)
+                self.eval_unop(op, v, operand, span)
             }
 
             ExprKind::If {
@@ -398,9 +427,12 @@ impl<'a> ConstEvaluator<'a> {
                 self.eval_match(scrutinee, &arms)
             }
 
-            ExprKind::Cast { expr: inner, .. } => {
-                // Sabit değer cast'te değişmez; sığdırma tip kontrolü işi.
-                self.const_eval(*inner)
+            // `as` sabitte de dönüşümdür (ADR-0167 Karar 2, type-inference
+            // §3.6, ADR-0115): her denetim kesilmiş değeri görür.
+            ExprKind::Cast { expr: inner, ty } => {
+                let (inner, ty) = (*inner, *ty);
+                let v = self.const_eval(inner);
+                self.eval_cast(v, ty, span)
             }
 
             ExprKind::Call { callee, args } => {
@@ -688,7 +720,11 @@ impl<'a> ConstEvaluator<'a> {
                             self.shift_overflow(span, b);
                             return Error;
                         }
-                        a.checked_shl(b as u32)
+                        // Değer biti kaybeden kaydırma taşmadır (ADR-0167
+                        // Karar 4): sonuç geri kaydırılınca `a` çıkmalı.
+                        // `checked_shl` yalnız miktarı denetler; `1 << 127`
+                        // biti i128'in işaretine taşırdı (-2^127).
+                        a.checked_shl(b as u32).filter(|r| r >> b == a)
                     }
                     BinOp::Shr => {
                         if b >= 128 {
@@ -808,7 +844,8 @@ impl<'a> ConstEvaluator<'a> {
         ConstValue::Error
     }
 
-    fn eval_unop(&mut self, op: UnOp, v: ConstValue, span: Span) -> ConstValue {
+    /// `operand` işlenenin ifadesidir: `~`'nin genişliği onun tipinden.
+    fn eval_unop(&mut self, op: UnOp, v: ConstValue, operand: Idx<Expr>, span: Span) -> ConstValue {
         use ConstValue::{Bool, Error, Int};
         match (op, v) {
             (_, Error) => Error,
@@ -830,7 +867,7 @@ impl<'a> ConstEvaluator<'a> {
                     Error
                 }
             },
-            (UnOp::BitNot, Int(a)) => Int(!a),
+            (UnOp::BitNot, Int(a)) => self.eval_bit_not(a, operand, span),
             (UnOp::Not, Bool(b)) => Bool(!b),
             (UnOp::Not, Int(_)) => {
                 self.type_mismatch(span, "bool");
@@ -841,6 +878,211 @@ impl<'a> ConstEvaluator<'a> {
                 Error
             }
         }
+    }
+
+    // ═══ Genişliğe bağlı işlemler: `as` ve `~` (ADR-0167) ═════════════
+
+    /// `v as ty`. Tamsayı hedefte `as uN`/`as bits<N>` 2^N modunda keser,
+    /// `as iN` ikiye tümleyende sarar; genişletme değeri korur, işaretli
+    /// değerin işaretsiz hedefi bit örüntüsünü (işaretle genişletilmiş)
+    /// işaretsiz okur (type-inference §3.6, ADR-0115; SV'nin boyut
+    /// dönüşümü). Tamsayı olmayan hedefte (bool, enum, struct) ve
+    /// tamsayı olmayan değerde değer olduğu gibi kalır: dönüşümün
+    /// geçerliliği tip denetiminin işidir (E2009).
+    fn eval_cast(&mut self, v: ConstValue, ty: Idx<TypeRef>, span: Span) -> ConstValue {
+        let ConstValue::Int(n) = v else {
+            return v;
+        };
+        match self.int_type(ty) {
+            IntType::Known { width, signed } => match wrap_to_width(n, width, signed) {
+                Some(cut) => ConstValue::Int(cut),
+                None => self.cast_overflow(n, width, span),
+            },
+            // Genişliği geçersiz hedef: tanısı tipin çözüldüğü yerde
+            // (E2021/E2025); değer verilmez.
+            IntType::Unknown => ConstValue::Error,
+            IntType::NotInt => ConstValue::Int(n),
+        }
+    }
+
+    /// `~a`, işlenenin tipinin genişliğinde (ADR-0167 Karar 3): `uN`,
+    /// `bits<N>`, `uint<N>` için 2^N - 1 - a (SV'nin `~`'si); işaretli
+    /// tipte ve soneksiz literalde -a - 1. Bileşik işlenenin (`~(K + 1)`:
+    /// esnek tip, genişliği bağlama göre) tipini tip denetimi bildirir
+    /// ([`Self::note_bit_not_operand`]); bildirilmemişse (üst düzey
+    /// `const`'ın ilk değerlendirmesi) değer verilmez ve tanı yazılmaz.
+    fn eval_bit_not(&mut self, a: i128, operand: Idx<Expr>, span: Span) -> ConstValue {
+        match self.bit_not_in(operand) {
+            Some(NotIn::Unsigned(width)) => match wrap_to_width(!a, width, false) {
+                Some(v) => ConstValue::Int(v),
+                None => self.wide_bit_not_overflow(width, span),
+            },
+            Some(NotIn::Signed) => ConstValue::Int(!a),
+            None => ConstValue::Error,
+        }
+    }
+
+    /// `~`'nin işleneninin tipi, kaynaktan okunabildiği kadar: soneksiz
+    /// literal (literal tipi; -a - 1), sonekli literal, `const` adı
+    /// (bildirilen tipi), dönüşüm (hedefi), `~` (işleneninin tipi). Başka
+    /// işlenende tip denetiminin bildirdiği tip; o da yoksa `None`.
+    fn bit_not_in(&mut self, operand: Idx<Expr>) -> Option<NotIn> {
+        self.bit_not_in_source(operand)
+            .or_else(|| self.operand_types.get(&operand).copied())
+    }
+
+    fn bit_not_in_source(&mut self, operand: Idx<Expr>) -> Option<NotIn> {
+        match &self.ast.exprs[operand].kind {
+            ExprKind::IntLit { suffix: None, .. } => Some(NotIn::Signed),
+            ExprKind::IntLit {
+                suffix: Some(s), ..
+            } => Some(suffix_not_in(*s)),
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                operand: inner,
+            } if matches!(
+                self.ast.exprs[*inner].kind,
+                ExprKind::IntLit { suffix: None, .. }
+            ) =>
+            {
+                Some(NotIn::Signed)
+            }
+            ExprKind::Unary {
+                op: UnOp::BitNot,
+                operand: inner,
+            } => {
+                let inner = *inner;
+                self.bit_not_in(inner)
+            }
+            ExprKind::Cast { ty, .. } => {
+                let ty = *ty;
+                self.int_type(ty).not_in()
+            }
+            ExprKind::Path(_) => {
+                let def = *self.res.resolutions.get(&operand)?;
+                let item = *self.res.item_of_def.get(&def)?;
+                let ItemKind::Const(c) = &self.ast.items_arena[item].kind else {
+                    return None;
+                };
+                let ty = c.ty;
+                self.int_type(ty).not_in()
+            }
+            // Tipi bağlama göre olan bileşik işlenen (`-K`, `K + 1`, `if`)
+            // ve tamsayı vermeyen ifade: genişlik buradan okunmaz.
+            ExprKind::Unary { .. }
+            | ExprKind::Binary { .. }
+            | ExprKind::BoolLit(_)
+            | ExprKind::StringLit(_)
+            | ExprKind::Index { .. }
+            | ExprKind::Range { .. }
+            | ExprKind::PartSelect { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::If { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::StructLit { .. }
+            | ExprKind::ArrayLit(_)
+            | ExprKind::TupleLit(_)
+            | ExprKind::Concat(_)
+            | ExprKind::Todo { .. }
+            | ExprKind::Error => None,
+        }
+    }
+
+    /// Tipin tamsayı genişliği ve işareti; takma ad zinciri açılır,
+    /// `u65` gibi genişletilmiş ad tip denetimindeki gibi okunur.
+    fn int_type(&mut self, ty: Idx<TypeRef>) -> IntType {
+        let ty = volt_ast::alias::alias_chain_end(self.ast, ty).unwrap_or_else(|last| last);
+        match &self.ast.types[ty].kind {
+            TypeRefKind::Path { path, args } if args.is_empty() => match path.segments.as_slice() {
+                [seg] => match widened_int_width(&seg.text) {
+                    Some(Some((width, signed))) => IntType::Known { width, signed },
+                    Some(None) => IntType::Unknown,
+                    None => IntType::NotInt,
+                },
+                _ => IntType::NotInt,
+            },
+            TypeRefKind::UInt(n) => IntType::Known {
+                width: u32::from(*n),
+                signed: false,
+            },
+            TypeRefKind::SInt(n) => IntType::Known {
+                width: u32::from(*n),
+                signed: true,
+            },
+            TypeRefKind::Bits(e) | TypeRefKind::UIntN(e) | TypeRefKind::SIntN(e) => {
+                let signed = matches!(self.ast.types[ty].kind, TypeRefKind::SIntN(_));
+                let e = *e;
+                if let ConstValue::Int(w) = self.const_eval(e) {
+                    if (1..=i128::from(MAX_WIDTH)).contains(&w) {
+                        return IntType::Known {
+                            width: w as u32,
+                            signed,
+                        };
+                    }
+                }
+                IntType::Unknown
+            }
+            TypeRefKind::Bool
+            | TypeRefKind::Clock
+            | TypeRefKind::Reset(_)
+            | TypeRefKind::Trit
+            | TypeRefKind::Array { .. }
+            | TypeRefKind::Tuple(_)
+            | TypeRefKind::Path { .. }
+            | TypeRefKind::Error => IntType::NotInt,
+        }
+    }
+
+    /// E2022: negatif değerin 128 bit ya da daha geniş işaretsiz hedefe
+    /// dönüşümü i128'e sığmaz (2^N + değer).
+    fn cast_overflow(&mut self, value: i128, width: u32, span: Span) -> ConstValue {
+        self.wide_overflow(
+            span,
+            lstr!(
+                en: "{value} cast to an unsigned type of {width} bits does not fit in i128, the compile-time integer";
+                tr: "{value}, {width} bitlik işaretsiz bir tipe dönüştürülünce derleme zamanı tam sayısı i128'e sığmıyor"
+            ),
+            lstr!(
+                en: "cast to an unsigned type narrower than 128 bits, or cast a value that is not negative";
+                tr: "128 bitten dar işaretsiz bir tipe dönüştürün ya da negatif olmayan bir değeri dönüştürün"
+            ),
+        )
+    }
+
+    /// E2022: 128 bit ya da daha geniş işaretsiz tipte `~` (2^N - 1 - a)
+    /// i128'e sığmaz.
+    fn wide_bit_not_overflow(&mut self, width: u32, span: Span) -> ConstValue {
+        self.wide_overflow(
+            span,
+            lstr!(
+                en: "~ in {width} bits gives a value that does not fit in i128, the compile-time integer";
+                tr: "{width} bitte ~ derleme zamanı tam sayısı i128'e sığmayan bir değer verir"
+            ),
+            lstr!(
+                en: "apply ~ to a constant of an unsigned type narrower than 128 bits";
+                tr: "~'yi 128 bitten dar işaretsiz tipte bir sabite uygulayın"
+            ),
+        )
+    }
+
+    fn wide_overflow(&mut self, span: Span, label: String, help: String) -> ConstValue {
+        self.diagnostics.push(
+            Diagnostic::error(
+                ErrorCode::E2022,
+                lstr!(en: "compile-time overflow"; tr: "derleme zamanı taşması"),
+                LabeledSpan::primary(span, label),
+                help,
+            )
+            .with_note(
+                NoteKind::Reason,
+                lstr!(
+                    en: "compile-time overflow is an error, it does not wrap";
+                    tr: "derleme zamanı taşma hatadır, sarmaz"
+                ),
+            ),
+        );
+        ConstValue::Error
     }
 
     // ═══ Yerleşikler (§6) ═════════════════════════════════════════
@@ -1077,5 +1319,66 @@ fn describe_def_kind(kind: DefKind) -> String {
         | DefKind::DomainParam
         | DefKind::Import
         | DefKind::Error => lstr!(en: "this expression"; tr: "bu ifade"),
+    }
+}
+
+/// Tipin tamsayı olarak okunuşu (`as` ve `~` için).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IntType {
+    Known {
+        width: u32,
+        signed: bool,
+    },
+    /// Genişlik ifadesi geçerli bir genişliğe değerlendirilemiyor.
+    Unknown,
+    /// Tamsayı olmayan tip (bool, enum, struct, Trit, ...).
+    NotInt,
+}
+
+impl IntType {
+    fn not_in(self) -> Option<NotIn> {
+        match self {
+            IntType::Known {
+                width,
+                signed: false,
+            } => Some(NotIn::Unsigned(width)),
+            IntType::Known { signed: true, .. } => Some(NotIn::Signed),
+            IntType::Unknown | IntType::NotInt => None,
+        }
+    }
+}
+
+/// `~`'nin uygulandığı tip: işaretsiz N bit ya da işaretli (ve literal).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NotIn {
+    Unsigned(u32),
+    Signed,
+}
+
+fn suffix_not_in(s: IntSuffix) -> NotIn {
+    match s {
+        IntSuffix::U8 => NotIn::Unsigned(8),
+        IntSuffix::U16 => NotIn::Unsigned(16),
+        IntSuffix::U32 => NotIn::Unsigned(32),
+        IntSuffix::U64 => NotIn::Unsigned(64),
+        IntSuffix::I8 | IntSuffix::I16 | IntSuffix::I32 | IntSuffix::I64 => NotIn::Signed,
+    }
+}
+
+/// `n`'in `width` bitlik tamsayı tipindeki değeri: ikiye tümleyen
+/// örüntüsünün alt `width` biti, işaretsizde 0..2^N - 1, işaretlide
+/// -2^(N-1)..2^(N-1) - 1. 128 bit ve üstünde işaretli tip her i128'i,
+/// işaretsiz tip negatif olmayanı olduğu gibi tutar; negatif değerin
+/// işaretsiz karşılığı (2^N + n) i128'e sığmaz: `None`.
+fn wrap_to_width(n: i128, width: u32, signed: bool) -> Option<i128> {
+    if width >= 128 {
+        return (signed || n >= 0).then_some(n);
+    }
+    let low = (n as u128) & ((1u128 << width) - 1);
+    if signed {
+        let unused = 128 - width;
+        Some(((low << unused) as i128) >> unused)
+    } else {
+        Some(low as i128)
     }
 }

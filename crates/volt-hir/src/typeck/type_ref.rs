@@ -6,7 +6,7 @@ use volt_ast::{Expr, Idx, ItemKind, TypeRef, TypeRefKind};
 
 use super::TypeChecker;
 use crate::consteval::{MAX_ARRAY_LEN, MAX_WIDTH};
-use crate::resolve::{is_widened_int_type, DefKind};
+use crate::resolve::{widened_int_width, DefKind};
 use crate::ty::{EnumId, StructId, Ty, TypeId};
 
 // Tip denetimi genişliği `u16` tutar (`Ty::Bits { width }` ve
@@ -115,17 +115,14 @@ impl TypeChecker<'_, '_> {
 
     /// `u9`, `i33` gibi genişletilmiş tam sayı aileleri (parser Path verir).
     fn widened_int(&mut self, name: &str) -> Option<TypeId> {
-        if !is_widened_int_type(name) {
-            return None;
-        }
-        let (head, digits) = name.split_at(1);
-        let width: u16 = match digits.parse::<u32>() {
-            Ok(w) if (1..=MAX_WIDTH).contains(&w) => w as u16,
-            _ => return Some(self.types.error()),
+        let Some((width, signed)) = widened_int_width(name)? else {
+            return Some(self.types.error());
         };
-        Some(match head {
-            "u" => self.types.intern(Ty::UInt { width }),
-            _ => self.types.intern(Ty::SInt { width }),
+        let width = width as u16;
+        Some(if signed {
+            self.types.intern(Ty::SInt { width })
+        } else {
+            self.types.intern(Ty::UInt { width })
         })
     }
 

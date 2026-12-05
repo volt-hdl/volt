@@ -55,7 +55,7 @@ use crate::builtin::BuiltinPrim;
 use crate::unit::FileScope;
 
 pub use def::{BuiltinKind, DefData, DefId, DefKind};
-pub(crate) use prelude::is_widened_int_type;
+pub(crate) use prelude::widened_int_width;
 pub use scope::{Scope, ScopeId, ScopeKind};
 pub use suggest::closest_match;
 
