@@ -42,7 +42,8 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
     kesmenin `W2010`'u kalır.
   - `x[K as u3]` (`K : i8 = -1`; `E2003`'ün yardımının işaretli indeks
     için verdiği kod): indeks 7, geçerli. 0.1.13'te `E2006` "index -1"
-    ile reddediliyordu.
+    ile reddediliyordu. Üretilen SystemVerilog bu biçimde Verilator ve
+    Yosys'te reddedilir (#595, açık; `K : i8 = 1` ile 0.1.13'te de).
   - `const K : u32 = 5 as u2` ile `x[K]` (`x : [u8; 4]`): `E2006` "index 5"
     yerine, SystemVerilog üreticisi `as`'lı sabiti katlayamadığı için
     `E0003` (önceki gibi `x << K`'daki red).
