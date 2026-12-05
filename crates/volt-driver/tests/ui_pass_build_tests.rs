@@ -128,8 +128,9 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // (ADR-0158): 174 çocuğun PLL saatine her seviyede ham reset, 175
     // reset'i yalnız çocuğun PLL saatinde örneklenen tasarım. #495
     // (ADR-0159): 176 Volt modülünün saat çıkışı, 177 PLL sarmalayıcısının
-    // saat çıkışı (iki seviye, `@source` ile extern PLL).
-    assert_eq!((built, check_only), (162, 0));
+    // saat çıkışı (iki seviye, `@source` ile extern PLL). #422 (ADR-0167):
+    // 395 `as`'ın kesilmiş değeriyle kaydırma ve indeks.
+    assert_eq!((built, check_only), (163, 0));
 }
 
 #[test]

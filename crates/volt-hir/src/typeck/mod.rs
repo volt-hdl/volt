@@ -55,8 +55,8 @@ pub use gated::gated_enum_exhaustiveness;
 
 use std::collections::HashMap;
 
-use volt_ast::{Expr, Idx, ItemKind, Name, SourceFile, TypeRef};
-use volt_diagnostics::Diagnostic;
+use volt_ast::{Expr, ExprKind, Idx, ItemKind, Name, SourceFile, TypeRef, UnOp};
+use volt_diagnostics::{Diagnostic, ErrorCode};
 
 use crate::consteval::{ConstEvaluator, ConstValue};
 use crate::drivers::{Coverage, DriverTable};
@@ -339,6 +339,7 @@ impl TypeChecker<'_, '_> {
     /// çalışma zamanı değeri sabit değilse tanı üretmeden vazgeçilir
     /// (örn. `x[i]` döngü değişkeniyle — E2021 kaskadı istenmez).
     fn try_const_eval(&mut self, expr: Idx<Expr>) -> Option<i128> {
+        self.publish_bit_not_operand_types(expr);
         let before = self.ev.diagnostics.len();
         let value = self.ev.const_eval(expr);
         self.ev.diagnostics.truncate(before);
@@ -346,6 +347,83 @@ impl TypeChecker<'_, '_> {
             Some(n)
         } else {
             None
+        }
+    }
+
+    /// `try_const_eval` gibi, ama değerlendirmenin derleme zamanı taşması
+    /// (E2022) bildirilir: değeri derleme zamanında bilinen ve i128'e
+    /// sığmayan ifade, sabit olmayan bir ifade gibi sessizce geçmez
+    /// (ADR-0167 Karar 4). Öteki tanılar (`E2021` kaskadı) geri alınır.
+    fn const_eval_keeping_overflow(&mut self, expr: Idx<Expr>) -> Option<i128> {
+        self.publish_bit_not_operand_types(expr);
+        let before = self.ev.diagnostics.len();
+        let value = self.ev.const_eval(expr);
+        let produced: Vec<Diagnostic> = self.ev.diagnostics.drain(before..).collect();
+        self.ev
+            .diagnostics
+            .extend(produced.into_iter().filter(|d| d.code == ErrorCode::E2022));
+        if let ConstValue::Int(n) = value {
+            Some(n)
+        } else {
+            None
+        }
+    }
+
+    /// `root`'taki her `~`'nin işleneninin tamsayı tipini sabit
+    /// değerlendirmeye bildirir (ADR-0167 Karar 3): `~(K + 1)`'in
+    /// işleneni esnektir, genişliğini (`u9`) yalnız tip denetimi bilir.
+    /// Bildirilmezse değer verilmez ve sınır denetimi atlanırdı: `x[~(K +
+    /// 1)]` (K : u8 = 5) donanımda 505. biti okur, `bits<8>` için tanısız
+    /// geçerdi. Yeni bir tip bildirildiyse ağacın önbellekteki değerleri
+    /// silinir: tipsiz yapılmış bir değerlendirme kalmasın.
+    fn publish_bit_not_operand_types(&mut self, root: Idx<Expr>) {
+        let ast = self.ast;
+        let mut nodes = Vec::new();
+        let mut operands = Vec::new();
+        volt_ast::visit::walk_expr(ast, root, |e| {
+            nodes.push(e);
+            if let ExprKind::Unary {
+                op: UnOp::BitNot,
+                operand,
+            } = ast.exprs[e].kind
+            {
+                operands.push(operand);
+            }
+        });
+        let mut changed = false;
+        for operand in operands {
+            let Some(&ty) = self.expr_types.get(&operand) else {
+                continue;
+            };
+            // Esnek tipte doğal (genişlemiş) genişlik `hi`: üretici işleneni
+            // o genişlikte yazar (`~(9'd5 + 9'd1)`).
+            let (width, signed) = match *self.types.ty(ty) {
+                Ty::UInt { width } | Ty::Bits { width } | Ty::UIntFlex { hi: width, .. } => {
+                    (width, false)
+                }
+                Ty::SInt { width } | Ty::SIntFlex { hi: width, .. } => (width, true),
+                Ty::Bool
+                | Ty::Trit
+                | Ty::Clock
+                | Ty::Reset { .. }
+                | Ty::Array { .. }
+                | Ty::Tuple(_)
+                | Ty::Struct(_)
+                | Ty::Enum(_)
+                | Ty::Instance(_)
+                | Ty::Builtin { .. }
+                | Ty::Delayed { .. }
+                | Ty::IntLit
+                | Ty::Error => continue,
+            };
+            changed |= self
+                .ev
+                .note_bit_not_operand(operand, u32::from(width), signed);
+        }
+        if changed {
+            for e in nodes {
+                self.ev.forget(e);
+            }
         }
     }
 }

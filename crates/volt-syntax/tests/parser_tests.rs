@@ -2467,7 +2467,8 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #219, #511: 173 struct register'daki zamanlama nitelikleri.
     // #539: 174-175 çocuğun içindeki PLL saatinde örneklenen reset.
     // #495: 176-177 Volt modülünün saat çıkışı.
-    assert_eq!(total, 162, "ui/pass 162 dosya içermeli");
+    // #422: 395 sabitte `as`'ın kesilmiş değeri.
+    assert_eq!(total, 163, "ui/pass 163 dosya içermeli");
     // F1b öncesi 02 ve 19 'out out : u8' yazıyordu (port adı olarak
     // 'out' anahtar kelimesi); fixture'lar 'result' olarak düzeltildi,
     // artık tamamı temiz ayrışmalı. F4b 23_provable_invariant'ı ekledi;
@@ -2542,10 +2543,11 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // (sync() kaynağı biçimleri, ADR-0153), #219/#511 173'ü (struct
     // register'daki zamanlama nitelikleri, ADR-0154), #539 174'ü ve 175'i
     // (çocuğun içindeki PLL saatinde örneklenen reset, ADR-0158), #495
-    // 176'yı ve 177'yi (Volt modülünün saat çıkışı, ADR-0159).
+    // 176'yı ve 177'yi (Volt modülünün saat çıkışı, ADR-0159), #422 395'i
+    // (sabitte `as`'ın kesilmiş değeri, ADR-0167).
     assert_eq!(
-        clean, 162,
-        "162/162 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
+        clean, 163,
+        "163/163 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
     );
 }
 

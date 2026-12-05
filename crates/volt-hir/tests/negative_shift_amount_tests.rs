@@ -14,8 +14,8 @@
 //! işaretli tip kuralı (E2003), sonra negatif sabit değer kuralı. Değer tip
 //! denetiminin zaten kullandığı sabit değerlendirmeden okunur ve yalnız tipi
 //! literal olan miktara bakılır: `iN` miktar zaten E2003 alır, `uN` bir
-//! miktarın değeri tipi gereği negatif olamaz (sabit değerlendirmenin bir
-//! `uN` ifadeye negatif değer vermesi dönüşümü uygulamamasındandır, #422).
+//! miktarın değeri tipi gereği negatif olamaz (sabit değerlendirme `as`'ı
+//! uygular, ADR-0167 Karar 2: K = -1 için `K as u8` 255'tir, #422).
 //!
 //! Beklenen kodlar ve metinler ADR-0149 Karar 6'dan ve ADR-0125'ten (ne
 //! oldu, neden, ne yapılabilir) elle yazıldı; iletinin biçimi sabit
@@ -358,11 +358,12 @@ fn amounts_that_are_not_constant_are_unchanged() {
 
 #[test]
 fn an_unsigned_amount_is_not_read_as_negative() {
-    // `uN` bir miktarın değeri tipi gereği negatif olamaz. Sabit
-    // değerlendirme dönüşümü uygulamaz ve `K as u8`'i -1 okur (#422); kural
-    // literal tipli miktara baktığı için E2003'ün yardımının kodu
-    // (`x >> (K as u8)`, K : i8 = -1; donanımda 255) yanlış bir E2024
-    // almaz.
+    // `uN` bir miktarın değeri tipi gereği negatif olamaz. E2003'ün
+    // yardımının kodu (`x >> (K as u8)`, K : i8 = -1) E2024 almaz: sabit
+    // değerlendirme dönüşümü uygular (ADR-0167 Karar 2), -1 as u8 = 255
+    // (donanımda da 255). 8 bitlik `x`'i 255 bit kaydırmak her biti dışarı
+    // atar: W2013 (ADR-0120). #422'den önce değer -1 okunuyordu ve W2013
+    // yoktu; kural literal tipli miktara baktığı için E2024 de yoktu.
     let src = "const K : i8 = -1
 
 module M {
@@ -371,7 +372,10 @@ module M {
     y = x >> (K as u8)
 }
 ";
-    assert!(codes(src).is_empty(), "{src}\n{:?}", codes(src));
-    // Literalin dönüşümü: W2010 (alt 8 bit, 255) bugünkü gibi, E2024 yok.
-    assert_eq!(codes(&module(XY, "    y = x >> ((-1) as u8)")), ["W2010"]);
+    assert_eq!(codes(src), ["W2013"], "{src}");
+    // Literalin dönüşümü: W2010 (alt 8 bit, 255) ve aynı W2013; E2024 yok.
+    assert_eq!(
+        codes(&module(XY, "    y = x >> ((-1) as u8)")),
+        ["W2010", "W2013"]
+    );
 }

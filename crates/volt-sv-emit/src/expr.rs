@@ -1562,13 +1562,24 @@ impl<'a> Emitter<'a> {
         // Skaler const SV'de bildirilmez; katlanamazsa çıplak ad tanımsız
         // kalırdı ("Volt tamam, çıktı geçersiz") — açık tanı (ADR-0083).
         let Some(value) = self.eval_const(value_idx) else {
-            self.future(
-                span,
-                &lstr!(
-                    en: "constant '{name}' whose value the SystemVerilog emitter cannot fold";
-                    tr: "değeri SystemVerilog üreticisinin katlayamadığı '{name}' sabiti"
-                ),
+            let what = lstr!(
+                en: "constant '{name}' whose value the SystemVerilog emitter cannot fold";
+                tr: "değeri SystemVerilog üreticisinin katlayamadığı '{name}' sabiti"
             );
+            // `as`, `~`, `clog2` (#422): ileti aynı, reason nedeni söyler.
+            match crate::unfoldable::find(self.ast, &*self, value_idx, Some(name)) {
+                Some(found) => self.refuse_unfoldable(
+                    ErrorCode::E0003,
+                    lstr!(
+                        en: "not supported yet: {what}";
+                        tr: "henüz desteklenmiyor: {what}"
+                    ),
+                    span,
+                    &found,
+                    crate::unfoldable::Target::Const(name),
+                ),
+                None => self.future(span, &what),
+            }
             return None;
         };
         let base = if let ExprKind::IntLit { base, .. } = &self.ast.exprs[value_idx].kind {
