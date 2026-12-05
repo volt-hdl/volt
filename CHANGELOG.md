@@ -5,6 +5,42 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+- **Davranış değişikliği.** SystemVerilog üreticisinin katlayamadığı bir
+  enum varyantı değeri artık `E0003` alır (#498; hataya kapalı üretici,
+  ADR-0160; katlanamayan sabite E0003, ADR-0083). Tip denetimi değeri
+  hesaplıyor, ama üretici sabitleri kendi değerlendiricisiyle katlıyor
+  ve `as`, `clog2`, `~` henüz onda yok. 0.1.13'te
+  `enum E : u8 { A = 5 as u8, B = 9 }` (ya da `A = clog2(32)`,
+  `A = ~K & 7`) `volt check` ve `volt build`'den çıkış 0 ile geçiyor,
+  üretilen SystemVerilog enum portunu 1 bit bildiriyor ve `E_A`, `E_B`'yi
+  bildirmeden kullanıyordu; Verilator reddediyordu (`volt test` çıkış
+  3). Kimi register'da, `match`'te ya da cast'te kullanımı da yanıltıcı
+  bir `E2005` ya da "path and tuple patterns" `E0003`'ü alıyordu. Şimdi
+  `volt check` ve `volt build` çıkış 1 ile durur, SystemVerilog yazılmaz;
+  tanı değerin üstündedir ve tasarımın kullandığı her enum için bir kez
+  verilir: "not supported yet: enum variant 'E::A' whose value the
+  SystemVerilog emitter cannot fold". Kullanılmayan bir enum SystemVerilog'a
+  inmez ve tanı almaz. Etkilenen: varyant değerini `as`, `clog2`, `~` ya
+  da bunlarla kurulmuş bir `const` ile yazan tasarımlar; bunların çıktısı
+  zaten derlenmiyordu. Yapılacak: değeri tamsayı literali olarak yazın
+  (`A = 5`). Literal, const adı ve aritmetikle yazılan değerlerin (`A = K`,
+  `A = K + 1`) çıktısı değişmez.
+
+### Düzeltilen — üreticinin katlayamadığı enum değeri (#498)
+
+- Gerçek hata derlemi: `tests/real_bugs/498_enum_value_cast.volt`;
+  `tests/ui/fail/498_enum_value_emitter_cannot_fold.volt` (`as`, `clog2`,
+  `~`); kullanım yerleri, help'in kodu ve korunan biçimler
+  `crates/volt-driver/tests/enum_tests.rs`'te. `volt explain E0003` bu
+  durumu anlatır.
+- AST'nin port genişliği (`volt_ast::bit_width::type_ref_bits`; test dili
+  ve testbench okur) taban tipli enum'da, açık değeri orada katlanamasa da
+  taban tipinin genişliğidir; tip denetimiyle aynı (`width_shadow_tests`).
+
 ## [0.1.13] - 2026-12-04
 
 ### Behavior changes

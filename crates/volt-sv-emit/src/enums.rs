@@ -8,11 +8,13 @@
 //! Yosys paketi modülden önce okumazsa kırılır (ölçüm ADR-0074).
 //!
 //! Kodlama kuralı `volt_ast::enum_layout`'tadır (HIR tanılarıyla ortak);
-//! geçersiz kodlama HIR'da E2030/E2010 alır, burada sessizce atlanır.
+//! geçersiz kodlama HIR'da E2030/E2010 alır. Emit yalnız tanısız birimde
+//! koştuğundan burada kurulamayan tablo, üreticinin katlayamadığı bir açık
+//! değerdir: E0003 (#498, [`Emitter::refuse_unfoldable_enum`]).
 
 use volt_ast::enum_layout::{self, EnumLayout};
 use volt_ast::{EnumDecl, Expr, ExprKind, Idx, ItemKind, Path, TypeRef};
-use volt_diagnostics::{lstr, ErrorCode};
+use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::Span;
 
 use crate::scope::Res;
@@ -48,12 +50,63 @@ impl<'a> Emitter<'a> {
             );
             return None;
         }
-        // Geçersiz kodlama HIR'da tanılandı (E2030/E2010/E2021).
-        let layout = self.enum_layout(decl)?;
+        let Some(layout) = self.enum_layout(decl) else {
+            // Katlanamayan değer (#498): E0003 bildirimde, SV yazılmaz.
+            // Sinyal yine de 1 bitlik yer tutucuyla kaydedilir: kullanımı
+            // (cast, match deseni) ikinci, yanıltıcı bir tanı vermesin.
+            return self.refuse_unfoldable_enum(decl).then_some(Sig::BIT);
+        };
         Some(Sig {
             width: layout.width,
             signed: false,
         })
+    }
+
+    /// Generic olmayan, veri taşımayan enum'un tablosu kurulamadı. Emit
+    /// yalnız tanısız birimde koşar: HIR kodlamayı geçerli buldu (E2030,
+    /// E2010, E2021 yok), tabloyu kuramayan üreticinin sabit
+    /// değerlendiricisidir (`as`, `~`, `clog2`; #498). Sessizce geçilirse
+    /// port 1 bit kalır ve `localparam` yazılmazdı; hataya kapalı
+    /// (ADR-0160): katlanamayan ilk değerin üstünde E0003, katlanamayan
+    /// `const` ile aynı kalıp (ADR-0083). Her kullanım aynı tanıyı kurar,
+    /// tanı bir kez eklenir. Enum'un tanısı varsa (bu çağrıda ya da
+    /// önce) `true`.
+    pub(crate) fn refuse_unfoldable_enum(&mut self, decl: &EnumDecl) -> bool {
+        // Generic ve veri taşıyan enum kendi E0003'ünü alır (`enum_sig`).
+        if !decl.generics.is_empty() || enum_layout::payload_variant(decl).is_some() {
+            return false;
+        }
+        let Some((variant, value)) = decl.variants.iter().find_map(|v| {
+            let value = v.discriminant?;
+            self.eval_const(value).is_none().then_some((v, value))
+        }) else {
+            return false;
+        };
+        let enum_name = &decl.name.text;
+        let name = &variant.name.text;
+        let diag = Diagnostic::error(
+            ErrorCode::E0003,
+            lstr!(
+                en: "not supported yet: enum variant '{enum_name}::{name}' whose value the SystemVerilog emitter cannot fold";
+                tr: "henüz desteklenmiyor: değerini SystemVerilog üreticisinin katlayamadığı '{enum_name}::{name}' enum varyantı"
+            ),
+            LabeledSpan::primary(self.ast.exprs[value].span, ""),
+            lstr!(
+                en: "write the value as an integer literal, for example '{name} = 5' (see volt explain E0003)";
+                tr: "değeri tamsayı literali olarak yazın, örneğin '{name} = 5' (bkz. volt explain E0003)"
+            ),
+        )
+        .with_note(
+            NoteKind::Reason,
+            lstr!(
+                en: "the type checker computes this value, but the SystemVerilog emitter folds constants on its own and cannot fold 'as', '~' or a function call such as 'clog2' yet; without the value it cannot write the variant into the SystemVerilog";
+                tr: "tip denetimi bu değeri hesaplıyor, ama SystemVerilog üreticisi sabitleri kendisi katlar ve 'as', '~' ya da 'clog2' gibi bir fonksiyon çağrısını henüz katlayamaz; değer olmadan varyantı SystemVerilog'a yazamaz"
+            ),
+        );
+        if !self.diagnostics.contains(&diag) {
+            self.diagnostics.push(diag);
+        }
+        true
     }
 
     /// Tipin adlandırdığı enum (takma adlar izlenir).
@@ -92,9 +145,11 @@ impl<'a> Emitter<'a> {
     }
 
     /// Varyant yolunun SV adı `<Enum>_<Varyant>`; kullanım kaydedilir
-    /// (modül başına `localparam`).
+    /// (modül başına `localparam`). Tablosu kurulamayan enum'un varyantı
+    /// `localparam` alamaz: E0003 (#498).
     pub(crate) fn emit_enum_variant(&mut self, path: &Path) -> Option<String> {
         let (decl, idx) = self.enum_variant_of_path(path)?;
+        self.refuse_unfoldable_enum(decl);
         let key = (decl.name.text.clone(), decl.variants[idx].name.text.clone());
         let name = format!("{}_{}", key.0, key.1);
         if !self.enum_used.contains(&key) {

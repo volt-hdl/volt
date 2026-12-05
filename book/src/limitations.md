@@ -79,7 +79,6 @@ bugs of this kind, each with its workaround.
 - [#474](https://github.com/volt-hdl/volt/issues/474): a variable index narrower or wider than the address of its base (`r[i] <= true` with `r : u8` and `i : u2`; `TABLE[i]` with `TABLE : [u8; 4]` and `i : u3`) passes `volt check`, and `volt test` stops with Verilator's `WIDTHEXPAND` or `WIDTHTRUNC`; declare the index at the address width of the base (`i : u3` for a `u8`, `i : u2` for a 4-element array) or convert it, `r[i as u3]` and `TABLE[i as u2]` (the `W2010` of `as u2` says that the upper bit is cut). The help of `E2003` for a `Trit` index writes `as u3`, the address width of a `u8`: on a 4-element array write `TABLE[(t as i3 + 1) as u2]`.
 - [#478](https://github.com/volt-hdl/volt/issues/478): a clock port that clocks nothing but the capture register of a `sync()` (`z = sync(e, b_clk)` with `in e : bool @A` and no `on a_clk` block) gets a false `W1001` ("unused input port: 'a_clk'"); the generated SystemVerilog uses the port, so ignore the warning and do not rename the port as its help says.
 - [#485](https://github.com/volt-hdl/volt/issues/485): a generic `Trit` parameter that the module does not use accepts an argument other than -1, 0 or +1 (`G<2>`) without `E2011`, and a negative generic argument beyond the range of a 128-bit integer gets `E2008` ("must be a compile-time constant") instead of `E2010`; give a `Trit` parameter -1, 0 or +1, and every parameter a value that fits its type.
-- [#498](https://github.com/volt-hdl/volt/issues/498): an enum variant value written with `as`, `clog2` or `~` (`enum E : u8 { A = 5 as u8, B = 9 }`) passes `volt check` and `volt build` with exit code 0, but the generated SystemVerilog declares the enum port one bit wide and uses `E_A` and `E_B` without declaring them, so Verilator rejects it; write the value itself (`A = 5`).
 - [#506](https://github.com/volt-hdl/volt/issues/506): using an instance as a value (`y = s` with `let s = Sub { clk: clk }`) gets an English `E2003` that names the type in Turkish ("expected 'u8', found 'modül örneği'"); the error is right: read an output of the instance, `y = s.q`.
 - [#516](https://github.com/volt-hdl/volt/issues/516): a generic `@mmio` module (`@mmio(...) pub module Pwm<const W : u32>`) gets its AXI4-Lite register block in the SystemVerilog, but `--emit=c,rust,regmap` writes nothing and says that the unit has no `@mmio` module, with exit code 0; keep the generic logic in a generic module and put `@mmio` on a module without generic parameters that instantiates it, as `examples/pwm/` does.
 - [#517](https://github.com/volt-hdl/volt/issues/517): a `[bool; 1]` port or signal (also a generic `[bool; CH]` with `CH = 1`) is declared without a range (`output logic q`) and selected as `q[0 +: 1]`, so `volt check` and `volt build` pass and Verilator stops `volt test` ("Illegal bit or array select"); declare one bit as `bool`, or use two or more elements.
@@ -358,6 +357,10 @@ yet.** They are rejected with `E0003` ("not supported yet"), and
   `bits<N>`, which has no width limit;
 - arrays of structs, arrays of enums, generic structs, enums whose
   variants carry data, and generic enums;
+- an enum variant value that the SystemVerilog emitter cannot fold yet:
+  one written with `as`, `clog2` or `~`, directly or through a `const`
+  (`enum E : u8 { A = 5 as u8, B = 9 }`). Write the value as an integer
+  literal (`A = 5`); a constant name and arithmetic (`A = K + 1`) work;
 - generic functions, contracts on a function, and `for` inside a function
   body;
 - `match` arm guards (`0 if c =>`) and matching a whole struct value.

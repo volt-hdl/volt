@@ -542,6 +542,71 @@ fn port_widths_agree_between_the_type_checker_and_the_ast() {
     );
 }
 
+/// #498: AST'nin değerlendiricisinin katlayamadığı bir enum değeri
+/// (`as`, `clog2`, `~`) port genişliğini değiştirmez. Taban tipli enum'un
+/// genişliği taban tipidir (ADR-0074): iki taraf 8 bit. Generic ve veri
+/// taşıyan enum'un genişliği yoktur (ADR-0074 Karar 1): iki taraf `None`.
+/// Tabansız enum'un genişliği değerlerden gelir; AST onu bu değerlerde
+/// bilemez (tek sabit değerlendiriciye kalan ayrışma), burada sınanmaz.
+#[test]
+fn port_widths_agree_for_enum_values_the_ast_cannot_fold() {
+    let dir = std::env::temp_dir().join(format!("volt-width-enum-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("geçici dizin");
+    let cases: [(&str, &str, &str, Option<u32>); 6] = [
+        ("cast", "enum E : u8 { A = 5 as u8, B = 9 }", "E", Some(8)),
+        (
+            "clog2",
+            "enum E : u8 { A = clog2(32), B = 9 }",
+            "E",
+            Some(8),
+        ),
+        (
+            "not",
+            "const K : u8 = 2\nenum E : u8 { A = ~K & 7, B = 9 }",
+            "E",
+            Some(8),
+        ),
+        ("folded", "enum E : u8 { A = 5, B = 9 }", "E", Some(8)),
+        (
+            "generic",
+            "enum G<T> : u8 { A = 5 as u8, B = 9 }",
+            "G<u8>",
+            None,
+        ),
+        ("payload", "enum P : u8 { A(u8), B }", "P", None),
+    ];
+    let mut seen = Vec::new();
+    for (tag, decl, ty, want) in cases {
+        let path = dir.join(format!("{tag}.volt"));
+        std::fs::write(
+            &path,
+            format!("{decl}\nmodule M {{\n    in  e : {ty}\n    out y : bool\n    y = true\n}}\n"),
+        )
+        .expect("yazılmalı");
+        let a = shadow_corpus::analyze(&path)
+            .unwrap_or_else(|s| panic!("{tag}: {} {:?}", s.reason, s.diagnostics));
+        let ast = &a.unit.parsed.ast;
+        let typeck = &a.analysis.typeck;
+        for &idx in &ast.items {
+            let ItemKind::Module(m) = &ast.items_arena[idx].kind else {
+                continue;
+            };
+            let port = m.ports.iter().find(|p| p.name.text == "e").expect("e");
+            let def = a.analysis.resolve.decl_spans.get(&port.name.span);
+            let ty = *def.and_then(|d| typeck.def_types.get(d)).expect("tip");
+            let checked = typeck.types.bit_width(ty);
+            let from_ast = volt_ast::bit_width::type_ref_bits(ast, port.ty);
+            seen.push((tag, checked, from_ast, want));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(seen.len(), cases.len(), "{seen:?}");
+    for (tag, checked, from_ast, want) in seen {
+        assert_eq!((checked, from_ast), (want, want), "{tag}");
+    }
+}
+
 /// Gölgenin katı kararı (ADR-0136 §2): (a) ve (b) sınıfında ayrışma yok,
 /// (c) sınıfındaki her ayrışmanın gerekçesi [`C_RULES`]'tan. Değilse hata
 /// metni ADR-0125'in üç parçasını taşır: ne oldu (ayrışan ifadeler), neden
