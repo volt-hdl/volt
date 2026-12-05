@@ -183,6 +183,20 @@ fn a_cast_to_a_type_alias_uses_the_alias_target() {
 }
 
 #[test]
+fn a_cast_to_an_integer_type_wider_than_64_bits_cuts_and_wraps() {
+    // `u65` ve üstü ayrıştırıcıdan Path olarak gelir (ADR-0031); kesme ve
+    // sarma `u8` gibidir. -1 as u70 = 2^70 - 1.
+    let src = "const U : uint<70> = (-1) as u70";
+    assert_eq!(int(src, "U"), (1i128 << 70) - 1);
+    // 2^69 i70'in işaret biti: 2^69 - 2^70 = -2^69.
+    let src = "const S : sint<70> = (1 << 69) as i70";
+    assert_eq!(int(src, "S"), -(1i128 << 69));
+    // u70 tipli sabitte `~`: 2^70 - 1 - 5.
+    let src = "const K : u70 = 5\nconst N : uint<70> = ~K";
+    assert_eq!(int(src, "N"), (1i128 << 70) - 6);
+}
+
+#[test]
 fn a_negative_value_cast_to_an_unsigned_type_of_128_bits_or_more_overflows() {
     // 2^128 - 1 i128'e sığmaz: derleme zamanı taşması (E2022, §1, §4).
     let (v, codes) = eval(
@@ -227,6 +241,15 @@ fn bit_not_of_a_signed_constant_and_of_a_literal_is_minus_x_minus_one() {
     // Soneksiz literal: ~0 = -1, & 15 = 15 (#422'nin genişlik biçimi).
     assert_eq!(int("const W : u32 = ~0 & 15", "W"), 15);
     assert_eq!(int("const W : i32 = ~5", "W"), -6);
+}
+
+#[test]
+fn bit_not_of_a_negation_is_signed() {
+    // `-x` işaretlidir (type-inference, tekli eksi): ~(-5) = 5 - 1 = 4.
+    assert_eq!(int("const W : i32 = ~(-5)", "W"), 4);
+    // -K (K : i8 = 5) i9'da -5; ~(-5) = 4. Tip tablosu olmadan da okunur.
+    let src = "const K : i8 = 5\nconst N : i32 = ~(-K)";
+    assert_eq!(int(src, "N"), 4);
 }
 
 #[test]
@@ -377,6 +400,22 @@ fn bit_not_of_a_compound_operand_is_in_the_width_the_type_checker_gives() {
     // Kaydırma miktarı: 505 ≥ 8, sonuç hep 0: W2013 (main'de E2024 "-7").
     let src = k.to_string() + &module(XY, "    y = x >> ~(K + 1)");
     let (c, text) = analysis(&src);
+    assert_eq!(c, ["W2013"]);
+    assert!(text.contains("shift amount 505 exceeds"), "{text}");
+}
+
+#[test]
+fn bit_not_in_a_constant_is_checked_in_its_operand_type_width() {
+    // Üst düzey `const` tip denetiminden önce değerlendirilir; `K + 1`'in
+    // tipi o an bilinmez, `~(K + 1)` değer almaz. Tip denetimi işleneni
+    // tipleyince (9 bit) değer 511 - 6 = 505 olur: denetim önceki "değer
+    // yok" sonucunu değil bunu görmeli.
+    let k = "const K : u8 = 5\nconst M : u8 = 255\n";
+    let (c, text) = analysis(&format!("{k}const N : bool = M[~(K + 1)]\n"));
+    assert_eq!(c, ["E2006"]);
+    assert!(text.contains("index 505 out of bounds"), "{text}");
+    // Kaydırma miktarı 505 ≥ 8: sonuç hep 0, W2013.
+    let (c, text) = analysis(&format!("{k}const N : u8 = M >> ~(K + 1)\n"));
     assert_eq!(c, ["W2013"]);
     assert!(text.contains("shift amount 505 exceeds"), "{text}");
 }

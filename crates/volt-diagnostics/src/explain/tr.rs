@@ -364,7 +364,7 @@ Kaydırma miktarı işaretsiz olmalıdır. SystemVerilog kaydırma miktarını i
         E2005 => Explanation::new(
             "Genişlik ya da uzunluk belirlenemiyor",
             "Derleyici bu değerin kaç bit olduğunu (ya da dizinin kaç elemanı olduğunu) bilemiyor.",
-            "Her donanım değerinin kesin bir genişliği olmalıdır. Literal genişliğini genellikle çevresinden (atandığı port veya register'dan) alır; böyle bir bağlam yoksa tipi açıkça yazın. Aynısı dönüşüm kaynağı, tipsiz let, sync() kaynağı, derleme zamanı sabiti olmayan bits<N> / [T; N] boyu ve indekslenmeden bütün değer olarak kullanılan sabit dizi için geçerlidir. Örnek bağlantı sorunları E4011, sabit olmayan döngü sınırı E2021'dir.",
+            "Her donanım değerinin kesin bir genişliği olmalıdır. Literal genişliğini genellikle çevresinden (atandığı port veya register'dan) alır; böyle bir bağlam yoksa tipi açıkça yazın. Aynısı dönüşüm kaynağı, tipsiz let, sync() kaynağı, derleme zamanı sabiti olmayan bits<N> / [T; N] boyu ve indekslenmeden bütün değer olarak kullanılan sabit dizi için geçerlidir. Örnek bağlantı sorunları E4011, sabit olmayan döngü sınırı E2021'dir. 'as', '~' ya da 'clog2' gibi bir çağrıyla yazılmış genişlik ya da uzunluk sabitini tip denetimi hesaplar, ama SystemVerilog üreticisi onu henüz katlayamaz: tanı hangi işlemi ve hangi sabiti söyler; o sabitin değerini tamsayı literali olarak yazın.",
             "let x = 5               // ✗ E2005: 5 kaç bit?",
             "let x : u8 = 5          // ✓",
         ),

@@ -364,7 +364,7 @@ A shift amount must be unsigned. SystemVerilog reads a shift amount as an unsign
         E2005 => Explanation::new(
             "Width or length cannot be determined",
             "The compiler cannot tell how many bits this value has (or how many elements an array has).",
-            "Every hardware value must have a definite width. A literal usually takes its width from the surrounding context (the port or register it is assigned to); when there is no such context, state the type explicitly. The same applies to the source of a cast, an untyped let, the source of sync(), the N of bits<N> or [T; N] when it is not a compile-time constant, and a constant array used as a whole value instead of indexed. Instance connection problems are E4011, non-constant loop bounds E2021.",
+            "Every hardware value must have a definite width. A literal usually takes its width from the surrounding context (the port or register it is assigned to); when there is no such context, state the type explicitly. The same applies to the source of a cast, an untyped let, the source of sync(), the N of bits<N> or [T; N] when it is not a compile-time constant, and a constant array used as a whole value instead of indexed. Instance connection problems are E4011, non-constant loop bounds E2021. A width or length constant written with 'as', '~' or a call such as 'clog2' is computed by the type checker, but the SystemVerilog emitter cannot fold it yet: the diagnostic says which operation and which constant; write that constant's value as an integer literal.",
             "let x = 5               // ✗ E2005: 5 as how many bits?",
             "let x : u8 = 5          // ✓",
         ),

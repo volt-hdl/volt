@@ -59,6 +59,16 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
     tanısız kabul ediliyordu.
   - `const C : u8 = 1 << (257 as u8)`: miktar 1, `C` = 2 (yalnız
     kesmenin `W2010`'u). 0.1.13'te `E2024` "invalid shift amount: 257".
+  - `enum E : u16 { A = ~(K + 1), B = 9 }` (`K : u8`): yine reddedilir,
+    ama `E2010` "-7 is negative" (yanlış değer) yerine `E2021` "the value
+    of variant 'E::A' is not a compile-time constant" alır. Enum düzeni
+    değeri tip denetiminden önce hesaplar ve bileşik işlenenin tipi orada
+    bilinmez (ADR-0167 Karar 3); ileti nedeni söylemez. Değeri tamsayı
+    literali olarak yazın.
+  - `const J : u32 = ~(K + 1)` ile `x[J]`: yine reddedilir, ama `E2006`
+    "index -7" (yanlış değer) yerine, SystemVerilog üreticisi `~`'li
+    sabiti katlayamadığı için `E0003` alır. Sabitin değeri tip
+    denetiminden önce hesaplanır, bileşik işlenenin tipi orada bilinmez.
 
   Etkilenen: `as` ya da `~` ile yazılmış bir sabiti kaydırma miktarı ya
   da indeks olarak kullanan, ya da değer biti kaybeden bir `<<` yazan
@@ -79,12 +89,26 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Düzeltilen — sabitte `as`, `~` ve `<<` (#422)
 
-- Testler: `crates/volt-hir/tests/const_cast_bitnot_shl_tests.rs`;
+- SystemVerilog üreticisinin katlayamadığı sabitin tanısı nedenini söyler
+  (ADR-0167; #498'in enum `E0003`'ünün kalıbı: ileti, reason, help).
+  `const W : u32 = clog2(16)` ile `bits<W>` önce `E2005` "the width of
+  bits<N> cannot be determined at compile time" ve "N must be a constant
+  expression" alıyordu; şimdi `E2005` "the SystemVerilog emitter cannot
+  fold the width of bits<N> yet", reason "... cannot fold a call to
+  'clog2' yet ...", help "write the value of 'W' as an integer literal in
+  its declaration". Aynı biçim `[T; N]` uzunluğunda (`E2005`) ve tasarımda
+  kullanılan skaler sabitte (`E0003`, ileti aynı; reason `as`'ı, `~`'yi
+  ya da çağrıyı adlandırır). Kabul edilen girdi değişmez: bu sabitler yine
+  reddedilir. `volt explain E2005` bu durumu anlatır.
+- Testler: `crates/volt-hir/tests/const_cast_bitnot_shl_tests.rs`,
+  `crates/volt-driver/tests/unfoldable_const_text_tests.rs`;
   `tests/ui/pass/395_const_cast_cut_value.volt`,
-  `tests/ui/fail/396_shift_amount_loses_a_bit.volt`;
+  `tests/ui/fail/396_shift_amount_loses_a_bit.volt`; gerçek hata derlemi
+  `tests/real_bugs/422_const_cast_bitnot_shl.volt`;
   `divergence_triage_tests`'in satır 2 testleri yeni davranışı sabitler.
-- Açık kalan (#422): `clog2` ya da `~` ile yazılmış bir genişlik sabiti
-  (`bits<W>`) SystemVerilog üreticisinde hâlâ `E2005` alır.
+- Açık kalan (#422): `clog2`, `~` ya da `as` ile yazılmış bir genişlik
+  sabiti (`bits<W>`) SystemVerilog üreticisinde hâlâ `E2005` alır;
+  yalnız metni değişti.
 
 ## [0.1.13] - 2026-12-04
 

@@ -37,6 +37,7 @@ mod sva;
 mod sync_capture;
 mod template;
 mod trit;
+mod unfoldable;
 mod waves;
 // #407 Aşama 1: yalnız testlerin açtığı genişlik gölgesi (ADR-0136).
 #[cfg(feature = "width-shadow")]
@@ -2565,6 +2566,21 @@ impl<'a> Emitter<'a> {
         match self.eval_const(len) {
             Some(n) if n >= 1 => Some((sig, n as u32)),
             _ => {
+                // `as`, `~`, `clog2` (#422): tip denetimi değeri bilir,
+                // üretici katlayamaz; tanı nedenini söyler.
+                if let Some(found) = unfoldable::find(self.ast, &*self, len, None) {
+                    self.refuse_unfoldable(
+                        ErrorCode::E2005,
+                        lstr!(
+                            en: "the SystemVerilog emitter cannot fold the length of [T; N] yet";
+                            tr: "SystemVerilog üreticisi [T; N] uzunluğunu henüz katlayamıyor"
+                        ),
+                        span,
+                        &found,
+                        unfoldable::Target::Length,
+                    );
+                    return None;
+                }
                 self.error(
                     ErrorCode::E2005,
                     lstr!(
@@ -2610,6 +2626,27 @@ impl<'a> Emitter<'a> {
                 match volt_ast::const_eval::width(self.ast, &*self, e) {
                     Ok(width) => Some(Sig { width, signed }),
                     Err(why) => {
+                        // `as`, `~`, `clog2` (#422): tip denetimi değeri
+                        // bilir, üretici katlayamaz; tanı nedenini söyler.
+                        let found = match why {
+                            volt_ast::const_eval::Unknown::NotConstant => {
+                                unfoldable::find(self.ast, &*self, e, None)
+                            }
+                            volt_ast::const_eval::Unknown::TooDeep => None,
+                        };
+                        if let Some(found) = found {
+                            self.refuse_unfoldable(
+                                ErrorCode::E2005,
+                                lstr!(
+                                    en: "the SystemVerilog emitter cannot fold the width of bits<N> yet";
+                                    tr: "SystemVerilog üreticisi bits<N> genişliğini henüz katlayamıyor"
+                                ),
+                                span,
+                                &found,
+                                unfoldable::Target::Width,
+                            );
+                            return None;
+                        }
                         let help = match why {
                             volt_ast::const_eval::Unknown::NotConstant => lstr!(
                                 en: "N must be a constant expression (e.g. bits<8>)";

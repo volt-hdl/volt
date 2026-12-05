@@ -1,7 +1,7 @@
 # ADR-0115: Soneksiz Literalin `as` Dönüşümü — Sığan Literal Değerini Taşır, Sığmayan Kesilir ve W2010 Verir
 
 > Statü: Uygulandı
-> İlgili: ADR-0108 (fark testinin A14 varsayımı: sığan literalin `bits<N>`'e dönüşümü değerini taşır; bu ADR o okumayı karar yapar), ADR-0099 (W2010'un yardım satırı sığan değeri söyler; tanı metninde ADR numarası yok), ADR-0100 (sessiz kesmeyi görünür kılan uyarı son hanede)
+> İlgili: ADR-0108 (fark testinin A14 varsayımı: sığan literalin `bits<N>`'e dönüşümü değerini taşır; bu ADR o okumayı karar yapar), ADR-0099 (W2010'un yardım satırı sığan değeri söyler; tanı metninde ADR numarası yok), ADR-0100 (sessiz kesmeyi görünür kılan uyarı son hanede), ADR-0167 (`as`'ın değeri sabit değerlendirmede de: her denetim kesilmiş değeri görür)
 > Tarih: 2026-11-12
 > Etkilenen: volt-sv-emit (`expr.rs` `emit_cast`: `(-K) as T`), volt-hir (`typeck/cast.rs` `warn_literal_cut`,
 > `typeck/literal_fold.rs` `literal_sign_mag`), volt-diagnostics (W2010

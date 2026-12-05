@@ -937,16 +937,9 @@ impl<'a> ConstEvaluator<'a> {
             ExprKind::IntLit {
                 suffix: Some(s), ..
             } => Some(suffix_not_in(*s)),
-            ExprKind::Unary {
-                op: UnOp::Neg,
-                operand: inner,
-            } if matches!(
-                self.ast.exprs[*inner].kind,
-                ExprKind::IntLit { suffix: None, .. }
-            ) =>
-            {
-                Some(NotIn::Signed)
-            }
+            // `-x` işaretlidir (type-inference §3, tekli eksi: `iN` → `iN+1`,
+            // literal → literal; `uN` reddedilir, `~` Trit'te E2003).
+            ExprKind::Unary { op: UnOp::Neg, .. } => Some(NotIn::Signed),
             ExprKind::Unary {
                 op: UnOp::BitNot,
                 operand: inner,
@@ -967,8 +960,8 @@ impl<'a> ConstEvaluator<'a> {
                 let ty = c.ty;
                 self.int_type(ty).not_in()
             }
-            // Tipi bağlama göre olan bileşik işlenen (`-K`, `K + 1`, `if`)
-            // ve tamsayı vermeyen ifade: genişlik buradan okunmaz.
+            // Tipi bağlama göre olan bileşik işlenen (`K + 1`, `if`) ve
+            // tamsayı vermeyen ifade: genişlik buradan okunmaz.
             ExprKind::Unary { .. }
             | ExprKind::Binary { .. }
             | ExprKind::BoolLit(_)
@@ -994,7 +987,9 @@ impl<'a> ConstEvaluator<'a> {
     fn int_type(&mut self, ty: Idx<TypeRef>) -> IntType {
         let ty = volt_ast::alias::alias_chain_end(self.ast, ty).unwrap_or_else(|last| last);
         match &self.ast.types[ty].kind {
-            TypeRefKind::Path { path, args } if args.is_empty() => match path.segments.as_slice() {
+            // `u65` ve üstü ayrıştırıcıdan tek parçalı, argümansız Path
+            // gelir (`parse_int_type`); başka Path bir tamsayı adı değildir.
+            TypeRefKind::Path { path, .. } => match path.segments.as_slice() {
                 [seg] => match widened_int_width(&seg.text) {
                     Some(Some((width, signed))) => IntType::Known { width, signed },
                     Some(None) => IntType::Unknown,
@@ -1029,7 +1024,6 @@ impl<'a> ConstEvaluator<'a> {
             | TypeRefKind::Trit
             | TypeRefKind::Array { .. }
             | TypeRefKind::Tuple(_)
-            | TypeRefKind::Path { .. }
             | TypeRefKind::Error => IntType::NotInt,
         }
     }
