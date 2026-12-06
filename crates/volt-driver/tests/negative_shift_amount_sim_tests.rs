@@ -171,3 +171,94 @@ fn the_help_code_from_volt_check_shifts_the_other_way_in_verilator() {
     assert!(ok, "{out}");
     assert!(out.contains("test result: ok. 2 passed; 0 failed"), "{out}");
 }
+
+/// #490 (ADR-0167 Karar 5): `const K : u8 = 3` ile `w >> (K - 4)` E2024'tür;
+/// geçici çözüm miktara genişliğini vermektir, `(K - 4) as u9`. `as` ve `~`
+/// değeri tipin genişliğinde verir (ADR-0167 Karar 2 ve 3), bu biçimler
+/// negatif sayılmaz. Değerler spec'ten elle: w'nin yalnız 599. biti 1
+/// (t = true). Kaydırma sol işlenenin tipindedir (type-inference.md §3.3):
+///
+/// | miktar | değer | 1 olan bit |
+/// |---|---|---|
+/// | `(K - 4) as u9` | -1 mod 512 = 511 | 599 - 511 = 88 |
+/// | `S as u8`, S : i8 = -1 | 255 | 599 - 255 = 344 |
+/// | `~B`, B : u8 = 5 | 255 - 5 = 250 | 599 - 250 = 349 |
+///
+/// 87 ve 89. bitler 0'dır; t = false iken her bit 0. Miktar 2^32 - 1
+/// olsaydı (#490'ın SV'si `w >> (-1)`) 88. bit de 0 olurdu.
+const CONST_AMOUNTS: &str = "\
+const K : u8 = 3
+const S : i8 = -1
+const B : u8 = 5
+
+module ConstShiftAmount {
+    in  t   : bool
+    out a87 : bool
+    out a88 : bool
+    out a89 : bool
+    out b   : bool
+    out c   : bool
+
+    let one : uint<600> = if t { 1 } else { 0 }
+    let w : uint<600> = one << 599
+    let a = w >> ((K - 4) as u9)
+    a87 = a[87]
+    a88 = a[88]
+    a89 = a[89]
+    b = (w >> (S as u8))[344]
+    c = (w >> ~B)[349]
+}
+";
+
+const CONST_AMOUNT_TESTS: &str = "
+test \"the cut and inverted amounts shift by 511, 255 and 250\" {
+    let dut = ConstShiftAmount { };
+    dut.t = true;
+    step(1);
+    assert_eq(dut.a87, false);
+    assert_eq(dut.a88, true);
+    assert_eq(dut.a89, false);
+    assert_eq(dut.b, true);
+    assert_eq(dut.c, true);
+}
+
+test \"no bit without t\" {
+    let dut = ConstShiftAmount { };
+    dut.t = false;
+    step(1);
+    assert_eq(dut.a88, false);
+    assert_eq(dut.b, false);
+    assert_eq(dut.c, false);
+}
+";
+
+/// `w >> (K - 4)` reddedilir (E2024, -1); `as u9`'lu, `as u8`'li ve `~`'li
+/// miktarlar tanısız derlenir ve Verilator'da elle hesaplanan bitleri verir.
+#[test]
+fn a_cut_constant_amount_shifts_by_its_unsigned_value_in_verilator() {
+    let rejected = CONST_AMOUNTS.replace("((K - 4) as u9)", "(K - 4)");
+    let (ok, text) = volt("c490", &rejected, &["check", "design.volt"]);
+    assert!(!ok, "{text}");
+    assert_eq!(
+        text.matches("error[E2024]: invalid shift amount: -1")
+            .count(),
+        1,
+        "{text}"
+    );
+    assert!(text.contains("Result 1 error(s), 0 warning(s)"), "{text}");
+
+    let (ok, text) = volt("p490", CONST_AMOUNTS, &["check", "design.volt"]);
+    assert!(ok, "{text}");
+    assert!(text.contains("Result 0 error(s), 0 warning(s)"), "{text}");
+
+    if tools::require(tools::Tool::Verilator).is_none() {
+        return;
+    }
+    let (ok, out) = volt(
+        "s490",
+        &format!("{CONST_AMOUNTS}{CONST_AMOUNT_TESTS}"),
+        &["test", "design.volt", "--target-dir", "build"],
+    );
+    assert!(ok, "{out}");
+    assert!(out.contains("test result: ok. 2 passed; 0 failed"), "{out}");
+}

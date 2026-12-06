@@ -598,3 +598,29 @@ fn explanations_topics_and_code_list_carry_no_adr_or_dead_domain() {
         }
     }
 }
+
+#[test]
+fn e2024_says_negative_amount_and_the_constant_shift_limit_in_both_languages() {
+    // #490 (değeri bilinen negatif miktar, tipi ne olursa olsun) ve #542
+    // (sabit bildiriminde 128 ve üstü miktar). 0.1.13'teki özet "negative or
+    // not smaller than the value's width" diyordu; genişlik ve üstü miktar
+    // tasarımda W2013'tür. Örneğin derleyicideki sınaması:
+    // crates/volt-hir/tests/negative_shift_amount_tests.rs.
+    let en = explanation(Lang::En, ErrorCode::E2024);
+    assert_eq!(
+        en.summary,
+        "The shift amount is known at compile time and is negative, or, in a constant declaration, is 128 or more."
+    );
+    let tr = explanation(Lang::Tr, ErrorCode::E2024);
+    assert_eq!(
+        tr.summary,
+        "Kaydırma miktarı derleme zamanında biliniyor ve negatif ya da bir sabit bildiriminde 128 veya daha büyük."
+    );
+    for ex in [en, tr] {
+        assert!(ex.example.contains("y = x >> (K - 4)"), "{}", ex.example);
+        assert!(ex.fix.contains("(K - 4) as u9"), "{}", ex.fix);
+        assert!(ex.why.contains("'const C : u8 = 5 >> 200'"), "{}", ex.why);
+        let note = ex.note.expect("E2024 notu");
+        assert!(note.contains("W2013") && note.contains("E2003"), "{note}");
+    }
+}

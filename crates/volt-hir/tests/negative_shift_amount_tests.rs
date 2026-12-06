@@ -17,6 +17,10 @@
 //! miktarın değeri tipi gereği negatif olamaz (sabit değerlendirme `as`'ı
 //! uygular, ADR-0167 Karar 2: K = -1 için `K as u8` 255'tir, #422).
 //!
+//! ADR-0167 Karar 5 (#490) literal tipli olma koşulunu kaldırdı: değeri
+//! derleme zamanında bilinen negatif miktar, tipi ne olursa olsun E2024'tür
+//! (`const K : u8 = 3` ile `x >> (K - 4)`); dosyanın sonundaki testler.
+//!
 //! Beklenen kodlar ve metinler ADR-0149 Karar 6'dan ve ADR-0125'ten (ne
 //! oldu, neden, ne yapılabilir) elle yazıldı; iletinin biçimi sabit
 //! değerlendirmedeki negatif miktar tanısınındır (`invalid shift amount:
@@ -378,4 +382,244 @@ module M {
         codes(&module(XY, "    y = x >> ((-1) as u8)")),
         ["W2010", "W2013"]
     );
+}
+
+// ── #490, ADR-0167 Karar 5: miktarın tipi ne olursa olsun ─────────────
+//
+// `const K : u8 = 3` ile `K - 4`'ün tipi esnek `u9`'dur (literal değil);
+// sabit değerlendirme onu kesin -1 okur. Üretici öz-belirlenimli konumda bu
+// değeri çıplak yazıyordu: `w >> (-1)`, SV'de 2^32 - 1 bit (#490; aynı
+// ifade sinyallerle 511). Kural artık tipe bakmaz: sıra yine sayısal,
+// işaretli tip E2003, sonra negatif değer E2024; tek hataya tek tanı.
+
+const W600: &str = "    in  w : uint<600>\n    out y : uint<600>";
+
+/// `const K : u8 = 3` ve 600 bitlik `w` ile tek modül.
+fn with_k(body: &str) -> String {
+    format!("const K : u8 = 3\n\n{}", module(W600, body))
+}
+
+#[test]
+fn a_negative_unsigned_constant_expression_amount_is_e2024() {
+    assert_negative_amount(&with_k("    y = w >> (K - 4)"), "K - 4", -1);
+    assert_negative_amount(&with_k("    y = w << (K - 4)"), "K - 4", -1);
+    // u16 tipli sabit: tip ne olursa olsun (2 - 3 = -1).
+    let src = format!(
+        "const H : u16 = 2\n\n{}",
+        module(W600, "    y = w >> (H - 3)")
+    );
+    assert_negative_amount(&src, "H - 3", -1);
+}
+
+#[test]
+fn a_negative_amount_through_a_chain_of_constants_is_e2024() {
+    // J = K + 1 = 4; J - 6 = -2. L = J (aynı değer); L - 5 = -1.
+    let src = format!(
+        "const K : u8 = 3\nconst J : u8 = K + 1\nconst L : u8 = J\n\n{}",
+        module(W600, "    y = (w >> (J - 6)) | (w << (L - 5))")
+    );
+    let d = diags(&src);
+    let got: Vec<(&str, &str)> = d
+        .iter()
+        .map(|d| (d.code.as_str(), d.message.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("E2024", "invalid shift amount: -2"),
+            ("E2024", "invalid shift amount: -1"),
+        ],
+        "{src}"
+    );
+}
+
+#[test]
+fn a_generic_argument_with_a_typed_constant_is_checked_for_each_argument() {
+    // `M` literal kalır (ADR-0148 Karar 3), `N : u8` tiplidir: `M - N`
+    // tiplidir. G<3> ile -1 (E2024, bir kez); G<5> ile 1 (tanısız).
+    let src = "const N : u8 = 4
+
+module G<const M : u8> {
+    in  x : uint<600>
+    out y : uint<600>
+    y = x >> (M - N)
+}
+
+module Top {
+    in  x : uint<600>
+    out a : uint<600>
+    out b : uint<600>
+    let g = G<3> { x: x }
+    let h = G<5> { x: x }
+    a = g.y
+    b = h.y
+}
+";
+    assert_negative_amount(src, "M - N", -1);
+}
+
+#[test]
+fn the_signed_type_rule_comes_first_and_each_error_has_one_diagnostic() {
+    // İşaretli tipli miktar E2003 alır, değeri negatif olsa da E2024
+    // ayrıca çıkmaz (ADR-0149 Karar 6'nın sırası); işaretsiz olanın
+    // negatif değeri E2024. Kaynak sırasıyla, hata başına bir tanı.
+    let src = "const K : u8 = 3
+const S : i8 = 3
+
+module M {
+    in  w : uint<600>
+    out a : uint<600>
+    out b : uint<600>
+    a = w >> (S - 4)
+    b = w >> (K - 4)
+}
+";
+    let d = diags(src);
+    let got: Vec<(&str, &str)> = d
+        .iter()
+        .map(|d| (d.code.as_str(), d.message.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("E2003", "a shift amount must be unsigned, found 'i9'"),
+            ("E2024", "invalid shift amount: -1"),
+        ],
+        "{src}\n{d:#?}"
+    );
+}
+
+#[test]
+fn a_negative_typed_amount_in_a_const_item_gets_one_diagnostic() {
+    // Üst düzey `const`'ta sabit değerlendirme bildirir; tip denetimi ikinci
+    // tanı eklemez.
+    let src = "const K : u8 = 3
+const C : u8 = 1 >> (K - 4)
+
+module M {
+    out y : u8
+    y = C
+}
+";
+    let d = diags(src);
+    let got: Vec<&str> = d.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(got, ["E2024"], "{src}\n{d:#?}");
+    assert_eq!(d[0].message, "invalid shift amount: -1");
+}
+
+#[test]
+fn cut_and_inverted_constant_amounts_are_not_negative() {
+    // ADR-0167 Karar 2 ve 3: `as` ve `~` değeri tipin genişliğinde verir.
+    // (K - 4) as u9 = -1 mod 512 = 511; S as u8 (S = -1) = 255; ~B (B : u8
+    // = 5) = 255 - 5 = 250. Üçü de 600 ve 300 bitten küçük: W2013 yok.
+    let src = "const K : u8 = 3
+const S : i8 = -1
+const B : u8 = 5
+
+module M {
+    in  w : uint<600>
+    in  x : bits<300>
+    out a : uint<600>
+    out b : bits<300>
+    out c : bits<300>
+    a = w >> ((K - 4) as u9)
+    b = x >> (S as u8)
+    c = x >> ~B
+}
+";
+    assert!(codes(src).is_empty(), "{src}\n{:#?}", diags(src));
+}
+
+#[test]
+fn assignment_comparison_and_index_keep_their_rules() {
+    // Atama ve karşılaştırma sinyalin tip kuralıyla (ADR-0167 Karar 5
+    // yalnız kaydırma miktarına bakar): tanı yok. İndeks bugünkü E2006'sını
+    // korur (-1).
+    let src = "const K : u8 = 3
+
+module M {
+    out e : u16
+    out f : bool
+    e = K - 4
+    f = (K - 4) > 100
+}
+";
+    assert!(codes(src).is_empty(), "{src}\n{:#?}", diags(src));
+    let src = "const K : u8 = 3
+
+module M {
+    in  x : bits<600>
+    out y : bool
+    y = x[K - 4]
+}
+";
+    assert_eq!(codes(src), ["E2006"], "{src}");
+}
+
+#[test]
+fn a_typed_amount_that_overflows_constant_evaluation_is_not_e2022() {
+    // Literal tipli miktarın i128 taşması E2022'dir (ADR-0167 Karar 4);
+    // tipli miktar kendi genişliğinde hesaplanır: A << 127 (A : u8) 0'dır,
+    // iç kaydırma W2013 alır. Değer kuralı onu negatif ya da taşma saymaz.
+    let src = "const A : u8 = 1
+
+module M {
+    in  x : bits<300>
+    out y : bits<300>
+    y = x >> (A << 127)
+}
+";
+    assert_eq!(codes(src), ["W2013"], "{src}\n{:#?}", diags(src));
+    // Literal tipli aynı miktar E2022 (bugünkü gibi).
+    let src = module(
+        "    in  x : bits<300>\n    out y : bits<300>",
+        "    y = x >> (1 << 127)",
+    );
+    assert_eq!(codes(&src), ["E2022"], "{src}\n{:#?}", diags(&src));
+}
+
+/// `volt explain E2024`'ün örneği ve çözümü (iki dil): örneğin `✗` satırı
+/// E2024 alır, çözümün her `✓` satırı tanısız derlenir. 0.1.13'teki örnek
+/// (`const Y : u8 = X << 9`) aslında W2013 alıyordu. Satırlar `const`
+/// satırından sonra 600 bitlik `x`, `y` portlu bir modüle konur.
+#[test]
+fn the_explain_example_is_e2024_and_its_solution_compiles() {
+    use volt_diagnostics::explain::explanation;
+    use volt_diagnostics::{ErrorCode, Lang};
+    let ports = "    in  x : bits<600>\n    out y : bits<600>";
+    for lang in [Lang::En, Lang::Tr] {
+        let ex = explanation(lang, ErrorCode::E2024);
+        let code = |line: &str| line.split("//").next().unwrap_or("").trim().to_string();
+        let consts: Vec<String> = ex
+            .example
+            .lines()
+            .filter(|l| l.starts_with("const "))
+            .map(code)
+            .collect();
+        assert_eq!(consts, ["const K : u8 = 3"], "{lang:?}: {}", ex.example);
+        let wrong: Vec<String> = ex
+            .example
+            .lines()
+            .filter(|l| l.contains("// ✗ E2024"))
+            .map(code)
+            .collect();
+        assert_eq!(wrong.len(), 1, "{lang:?}: {}", ex.example);
+        let src = format!(
+            "{}\n\n{}",
+            consts[0],
+            module(ports, &format!("    {}", wrong[0]))
+        );
+        assert_eq!(codes(&src), ["E2024"], "{lang:?}\n{src}");
+        let fixes: Vec<String> = ex
+            .fix
+            .lines()
+            .filter(|l| l.contains("// ✓"))
+            .map(code)
+            .collect();
+        assert_eq!(fixes.len(), 2, "{lang:?}: {}", ex.fix);
+        for fix in fixes {
+            let src = format!("{}\n\n{}", consts[0], module(ports, &format!("    {fix}")));
+            assert!(codes(&src).is_empty(), "{lang:?}\n{src}\n{:?}", codes(&src));
+        }
+    }
 }

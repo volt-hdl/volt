@@ -480,13 +480,17 @@ let y : u3 = 5 + 2      // ✓",
         ),
         E2024 => Explanation::new(
             "Geçersiz kaydırma miktarı",
-            "Sabit kaydırma miktarı negatif ya da değerin genişliğinden küçük değil.",
-            "Bir u8'i 8 veya daha fazla kaydırmak her zaman 0 üretir (negatif kaydırma tanımsızdır); 0..genişlik dışındaki sabit kaydırma kesinlikle hatadır — genellikle yanlış bir genişlik sabiti ya da bir eksik/fazla (off-by-one).",
-            "const Y : u8 = X << 9;  // ✗ E2024: u8 için 0..7 kaydırılabilir",
-            "const Y : u8 = X << 3;  // ✓",
+            "Kaydırma miktarı derleme zamanında biliniyor ve negatif ya da bir sabit bildiriminde 128 veya daha büyük.",
+            "SystemVerilog kaydırma miktarını işaretsiz bir sayı olarak okur; bu yüzden negatif bir miktar 2^32 - 1 kadar kaydırırdı: 'const K : u8 = 3' ile 'x >> (K - 4)' 600 bitlik x'i 2^32 - 1 kadar kaydırırdı, oysa iki sinyalin aynı çıkarması 511 kadar kaydırır. Kural miktarın tipine değil değerine bakar: 'x >> -1', 'x << (0 - 1)', 'x >> (K - 4)', generic 'const K : i8' ile 'G<-1>' içinde 'x >> K' ve bir for döngüsünde i = 0 için 'x >> (i - 1)' E2024'tür.
+
+Bir sabit bildirimi 128 bitlik tamsayılarla hesaplanır ve 0 ile 127 arasında bir kaydırma miktarı alır: 'const C : u8 = 5 >> 200' de E2024'tür; ileti sonucu biliniyorsa söyler, burada 0.",
+            "const K : u8 = 3
+y = x >> (K - 4)            // ✗ E2024: miktar -1",
+            "y = x << 1                  // ✓ öteki yön
+y = x >> ((K - 4) as u9)    // ✓ 511 kaydırma",
         )
         .with_note(
-            "Bir tasarımda değeri derleme zamanında bilinen negatif bir kaydırma miktarı da E2024'tür: 'x >> -1', 'x << (0 - 1)', generic 'const K : i8' ile 'G<-1>' içinde 'x >> K' ve bir for döngüsünde i = 0 için 'x >> (i - 1)'. SystemVerilog kaydırma miktarını işaretsiz bir sayı olarak okur; bu yüzden 'x >> -1' 2^32 - 1 kadar kaydırır ve 0 verirdi. Negatif olmayan bir miktar yazın ya da öteki yön için öteki kaydırma işlecini kullanın: 'x >> -1' için 'x << 1'. İşaretli bir sabit miktar ('const K : i8 = -1') E2003'tür, çünkü kaydırma miktarı işaretsiz olmalıdır.",
+            "'as' tipin genişliğinde keser, '~' tipin genişliğinde tersler: '(K - 4) as u9' 511'dir, 'const B : u8 = 5' ile '~B' 250'dir; ikisi de negatif değildir. İşaretli bir miktar ('const K : i8 = -1') ise E2003'tür, çünkü kaydırma miktarı işaretsiz olmalıdır. Bir tasarımda değerin genişliğinden küçük olmayan bilinen bir miktar ('x : u8' için 'x << 9') W2013 uyarısıdır: bütün bitler dışarı kayar.",
         ),
         E2025 => Explanation::new(
             "Geçersiz genişlik",
