@@ -392,14 +392,27 @@ fn a_variant_value_with_a_typed_bit_not_is_accepted() {
     assert_eq!(codes(&src), Vec::new(), "{src}");
 }
 
-// ═══ tests/ui/fail/542 ═════════════════════════════════════════════════
+// ═══ tests/ui/fail/542 ve 490 ══════════════════════════════════════════
 
 #[test]
 fn ui_fail_542_reports_one_diagnostic_on_each_marked_line() {
-    // Her `//~^ ERROR <ileti>` satırının üstündeki satırda o iletiyle tam bir
-    // tanı; başka tanı yok. Kodların kümesi dosyanın `//~ <kod>` satırları.
+    assert_marked_lines("542_const_shift_amount_diagnostics.volt", 4);
+}
+
+#[test]
+fn ui_fail_490_reports_one_diagnostic_on_each_marked_line() {
+    // #490 (ADR-0167 Karar 5): tipli negatif sabit miktar E2024; `>>` ve
+    // `<<`, sabit zinciri ve tipli sabitli generic argüman.
+    assert_marked_lines("490_negative_const_shift_amount.volt", 5);
+}
+
+/// Her `//~^ ERROR <ileti>` satırının üstündeki satırda o iletiyle tam bir
+/// tanı; başka tanı yok. Kodların kümesi dosyanın `//~ <kod>` satırları;
+/// `forms` işaretli satırların sayısı.
+fn assert_marked_lines(name: &str, forms: usize) {
     let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/ui/fail/542_const_shift_amount_diagnostics.volt");
+        .join("../../tests/ui/fail")
+        .join(name);
     let src = std::fs::read_to_string(&file).expect("okunmalı");
     let mut want: Vec<(u64, String)> = src
         .lines()
@@ -409,7 +422,7 @@ fn ui_fail_542_reports_one_diagnostic_on_each_marked_line() {
             Some((i as u64, text.trim().to_string()))
         })
         .collect();
-    assert_eq!(want.len(), 4, "dört biçim");
+    assert_eq!(want.len(), forms, "{name}: işaretli biçim sayısı");
     let header: std::collections::BTreeSet<&str> = src
         .lines()
         .map_while(|l| l.strip_prefix("//~ "))

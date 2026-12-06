@@ -126,6 +126,33 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   (`const C : u8 = 0`), işaretli miktarı `E2003`'ün help'indeki gibi
   işaretsize çevirin.
 
+- **Davranış değişikliği.** Değeri derleme zamanında bilinen ve negatif
+  olan bir kaydırma miktarı, tipi ne olursa olsun `E2024` alır (#490;
+  sessiz yanlış düzeltmesi, ADR-0100; ADR-0167 Karar 5, ADR-0149 Karar
+  6'nın "literal tipli miktar" koşulu kalkar). 0.1.13'te `const K : u8 =
+  3` ile `w >> (K - 4)` tanısız derleniyordu: `K - 4`'ün tipi esnek `u9`
+  olduğu için negatif değer kuralı ona bakmıyordu, SystemVerilog üreticisi
+  miktarı çıplak -1 yazıyordu (`w >> (-1)`) ve SystemVerilog bunu 2^32 - 1
+  bit kaydırma okuyordu: 600 bitlik bir `w`'de sonuç, aynı çıkarmanın
+  sinyallerle verdiği 511 bitlik kaydırmadan farklıydı (`volt test` ile
+  ölçüldü). Aynı biçim `<<`'da, sabit zincirinde (`const J : u8 = K + 1`
+  ile `w >> (J - 6)`), tipli bir sabitle kurulan generic ifadede (`const N
+  : u8 = 4`, `G<3>` içinde `x >> (M - N)`) de geçerlidir. Şimdi bunlar
+  `E2024` "invalid shift amount: -1" alır, bir kez; işaretli tipli miktar
+  yine yalnız `E2003` alır, üst düzey bir `const`'taki negatif miktarı yine
+  sabit değerlendirme bildirir. Değeri tipine sığmayan bir `const` adı
+  (`const D : u8 = K - 4` ile `w >> D`; 0.1.13'te `w >> (-8'd1)`, 255 bit)
+  yalnız bildirimdeki `E2010`'u alır (#214); miktar olarak kullanımı
+  ikinci tanı almaz. Etkilenen: kaydırma miktarını sıfırın altına
+  inen bir sabit ifadeyle yazan tasarımlar; korpusta böyle bir dosya yok.
+  Yapılacak: miktara genişliğini verin, `w >> ((K - 4) as u9)` (511 bit
+  kaydırır, 0.1.13'ün kaydırmasından farklı olarak sinyallerle aynı), ya
+  da sıfırın altına inmeyen bir sabit yazın. Değişmeyen: `as`'lı ve
+  `~`'li miktar negatif sayılmaz (`x >> (S as u8)` `S : i8 = -1` ile 255,
+  `x >> ~B` `B : u8 = 5` ile 250); atamada ve karşılaştırmada `K - 4`
+  sinyalle aynı kalır (`e : u16 = K - 4` 65535, `(K - 4) > 100` doğru);
+  `x[K - 4]` yine `E2006` "index -1" alır.
+
 - **Davranış değişikliği.** Türüne sığmayan bir `const` öğesi artık
   `E2010` alır (#214; sessiz yanlış düzeltmesi, ADR-0100; ADR-0167 Karar
   1, const-eval.md §4). 0.1.13'te `const A : u8 = 255` ile `const B : u8
@@ -160,6 +187,29 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   reddedilen dosya yok. Yapılacak: sabiti daha geniş bir tiple bildirin
   ya da tipine sığan bir değer yazın; 0.1.13'ün dar çıkıştaki değeri
   isteniyorsa onu literal olarak yazın (`const B : u8 = 0`).
+
+### Düzeltilen — negatif sabit kaydırma miktarı (#490)
+
+- Testler: `crates/volt-hir/tests/negative_shift_amount_tests.rs` (tipli
+  miktar, sabit zinciri, tipli sabitli generic argüman, kuralların sırası
+  ve tanı sayısı, `as` ve `~`, atama, karşılaştırma ve indeks, tipli
+  miktarın taşması, tipine sığmayan `const`'ın miktar olarak kullanımında
+  yalnız `E2010`); `tests/ui/fail/490_negative_const_shift_amount.volt`
+  (`crates/volt-driver/tests/const_shift_diagnostic_tests.rs`),
+  `tests/ui/pass/490_const_shift_amount_type_rule.volt`; Verilator'da
+  `(K - 4) as u9`'un 511, `S as u8`'in 255, `~B`'nin 250 kaydırması
+  `crates/volt-driver/tests/negative_shift_amount_sim_tests.rs`'te; gerçek
+  hata derlemi `tests/real_bugs/490_negative_const_shift_amount.volt`.
+- `volt explain E2024` düzeltildi: özet "negative or not smaller than the
+  value's width" diyordu ve örneği (`const Y : u8 = X << 9`) aslında
+  `W2013` alıyordu. Şimdi `E2024`'ü değeri bilinen negatif miktar ve sabit
+  bildiriminde 128 ve üstü miktar olarak anlatır; örnek `x >> (K - 4)`,
+  çözüm `x << 1` ya da `x >> ((K - 4) as u9)` (örnek ve çözüm derleyicide
+  sınanır).
+- Kitap: `limitations.md`'deki #490 kayıtları kalktı; `const` öğesinin
+  kesin, tasarımın içindeki aynı ifadenin sinyal kuralıyla hesaplandığı
+  ("Language", `const G : bool = (K - 4) > 100` yanlış, satır içi doğru)
+  bilinçli sınır olarak yazıldı.
 
 ### Düzeltilen — türüne sığmayan const (#214)
 
