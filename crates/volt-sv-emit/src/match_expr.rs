@@ -142,10 +142,29 @@ impl<'a> Emitter<'a> {
             return ("1'b0".to_string(), crate::expr::PREC_ATOM);
         };
         self.ternary_depth += 1;
-        let mut parts = Vec::with_capacity(plan.arms.len());
-        let mut last = String::new();
+        // Kollar bir Yosys bölgesidir (#604): biri daraltan boyut dönüşümü
+        // taşıyorsa öbürleri onun genişliğinde hesaplanırdı.
+        // Sınananın karşılaştırmaları kendi bölgesidir.
+        self.narrowed = 0;
+        let mut values = Vec::with_capacity(plan.arms.len());
         for arm in &plan.arms {
             let value = self.emit_operand(arm.body, ctx, PREC_UNARY, false);
+            values.push((value, std::mem::take(&mut self.narrowed)));
+        }
+        let width = ctx.or_else(|| self.natural_sig(idx));
+        let widths: Vec<u32> = values.iter().map(|&(_, n)| n).collect();
+        let mut parts = Vec::with_capacity(plan.arms.len());
+        let mut last = String::new();
+        for (i, (arm, (value, _))) in plan.arms.iter().zip(values).enumerate() {
+            // Öbür kolların en geniş dönüşümü.
+            let beside = widths
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| j != i)
+                .map(|(_, &n)| n)
+                .max()
+                .unwrap_or(0);
+            let value = self.cut_garbling_operand(arm.body, value, width, beside);
             match &arm.labels {
                 Some(labels) => {
                     let cond = labels
@@ -159,6 +178,7 @@ impl<'a> Emitter<'a> {
             }
         }
         self.ternary_depth -= 1;
+        self.narrowed = widths.into_iter().max().unwrap_or(0);
         if parts.is_empty() {
             return (last, PREC_UNARY);
         }
