@@ -127,6 +127,11 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   Ara değerler kesindir, yalnız sonuç denetlenir: `const C : u8 = (A +
   1) / 2` 128'dir ve kabul edilir. Literal aritmetiğinin `E2010`'u
   (`const B : u8 = 255 + 1`) değişmez; aynı yere ikinci tanı çıkmaz.
+  `E2010` alan bir sabitin (literal aritmetiğininki dahil) değeri sonraki
+  denetimlere verilmez, hata yalnız bildirimde görünür: 0.1.13'te `const
+  L : u8 = 255 + 1` ile `x[L]` ayrıca `E2006` "index 256" alıyordu;
+  değeri ona bağlı sabit, `bits<D>`'nin `E2025`'i, başka bir sabitteki
+  `E2024` ve `E2023` de çıkmaz.
   Etkilenen: başka sabitlerden hesaplanan ve sonucu bildirilen tipine
   sığmayan bir `const` yazan tasarımlar, sabit kullanılmasa da; bunların
   donanımı derleme zamanının değerinden farklıydı. Ayrıca bileşik
@@ -146,6 +151,13 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   −2^(N−1)..2^(N−1) − 1; dizi elemanı ve struct alanı kendi tipine.
   Üretici değişmez; üretilen SystemVerilog kabul edilen her girdide
   aynıdır.
+- Tek hataya tek tanı: `E2010` alan bir sabitin değeri sonraki
+  denetimlere verilmez (`ConstEvaluator::withhold`); başlangıç değeri onu
+  anan sabitin değeri de verilmez, tip denetiminden önce bu değerlere
+  verilmiş tanılar (`E2022`–`E2026`, `E2029`) geri alınır, değeri bu
+  yüzden bilinmeyen aralık sınırı ve parça genişliği `E2008` almaz.
+  Sabitler, andıkları sabitlerden sonra denetlenir (dosyada önce
+  bildirilen bir sabit sonrakini okuyabilir).
 - Testler: `crates/volt-driver/tests/const_fits_type_tests.rs` (iki
   dilde ileti, etiket, reason, help; sığan biçimler; ikinci tanı yok);
   `tests/ui/fail/399_const_does_not_fit_its_type.volt`,

@@ -618,3 +618,239 @@ fn ui_fail_reports_one_diagnostic_on_each_marked_line() {
     assert_eq!(codes, header);
     assert_eq!(exit, Some(1));
 }
+
+// ═══ E2010 alan const'un değeri sonraki denetimlere verilmez ═══════════
+//
+// Bakımcı kuralı (tek hataya tek tanı): E2010 alan bir const değeri
+// bilinmeyen bir sabit gibi davranır; onun değerini okuyan denetim atlanır,
+// kullanıcı hatayı bildirimde görür. `const D : u8 = K - 4` (K : u8 = 3)
+// -1'dir; 0.1.13'ün dalında `x[D]` ayrıca E2006 "index -1" alıyordu.
+
+/// İki bitlik bir modül gövdesiyle tasarım: `x : bits<8>`, `w : u8`.
+fn design(consts: &str, outs: &str, body: &str) -> String {
+    format!("{consts}module Top {{\n    in  x : bits<8>\n    in  w : u8\n{outs}{body}}}\n",)
+}
+
+/// Tanıların kodu ve birincil etiketin altındaki metin, sırasıyla.
+fn codes_under(src: &str) -> Vec<(String, String)> {
+    let (_, diags) = check("en", src);
+    diags
+        .into_iter()
+        .filter(|d| d.code != "W1001")
+        .map(|d| (d.code, d.under))
+        .collect()
+}
+
+const K_D: &str = "const K : u8 = 3\nconst D : u8 = K - 4\n";
+const K_W: &str = "const K4 : u4 = 3\nconst W : u4 = K4 + 14\n";
+
+#[test]
+fn a_const_with_e2010_gives_its_value_to_no_later_check() {
+    let bool_out = "    out y : bool\n";
+    let u8_out = "    out y : u8\n";
+    let cases: Vec<(&str, String)> = vec![
+        // İndeks (0.1.13'ün dalında E2006 "index -1").
+        ("x[D]", design(K_D, bool_out, "    y = x[D]\n")),
+        // Kaydırma miktarı (#601'in E2024'ü bu yoldan).
+        ("w >> D", design(K_D, u8_out, "    y = w >> D\n")),
+        // u4'e sığmayan 17 (dalda W2013 "shift amount 17").
+        ("w << W", design(K_W, u8_out, "    y = w << W\n")),
+        // Dilim (dalda E2006 "range out of bounds").
+        (
+            "x[W + 3:W]",
+            design(K_W, "    out y : bits<4>\n", "    y = x[W + 3:W]\n"),
+        ),
+        // Değeri D'ye bağlı sabit, D'yi iki kez anar (dalda E2006 "index
+        // 8").
+        (
+            "E = D + D + 10",
+            design(
+                &format!("{K_D}const E : u8 = D + D + 10\n"),
+                bool_out,
+                "    y = x[E]\n",
+            ),
+        ),
+        // Dizi elemanı (dalda E2006 "index -1").
+        (
+            "T[0]",
+            design(
+                "const K : u8 = 3\nconst T : [u8; 2] = [K - 4, 1]\n",
+                bool_out,
+                "    y = x[T[0]]\n",
+            ),
+        ),
+        // Struct alanı (dalda E2006 "index -1").
+        (
+            "Q.a",
+            design(
+                "struct P {\n    a : u8,\n}\nconst K : u8 = 3\nconst Q : P = P { a: K - 4 }\n",
+                bool_out,
+                "    y = x[Q.a]\n",
+            ),
+        ),
+        // Tip konumu (dalda E2025 "invalid width: -1", E2010'dan önce).
+        (
+            "bits<D>",
+            design(K_D, "    out y : bits<D>\n", "    y = 0\n"),
+        ),
+        // Dizi boyutu (dalda E2026 "array size out of bounds: -1").
+        (
+            "[u8; D]",
+            design(K_D, "    out y : [u8; D]\n", "    y = [0; 1]\n"),
+        ),
+        // Başka bir sabitteki kaydırma (dalda E2024 "invalid shift amount").
+        (
+            "S = 1 << D",
+            design(
+                &format!("{K_D}const S : u8 = 1 << D\n"),
+                u8_out,
+                "    y = S\n",
+            ),
+        ),
+        // D'yi ondan önce bildirilen sabit okur (dalda ikinci E2010, E'de).
+        (
+            "E = D önce",
+            design(
+                "const K : u8 = 3\nconst E : u8 = D\nconst D : u8 = K - 4\n",
+                u8_out,
+                "    y = E\n",
+            ),
+        ),
+        // Sınırlarından biri W'yi okuyan dilim (dalda E2006 "range out of
+        // bounds").
+        (
+            "x[W:0]",
+            design(K_W, "    out y : bits<4>\n", "    y = x[W:0]\n"),
+        ),
+        // Parça seçiminin genişliği ve başı (dalda E2006 "part-select width
+        // 17", "index 20").
+        (
+            "x[0 +: W]",
+            design(K_W, "    out y : bits<4>\n", "    y = x[0 +: W]\n"),
+        ),
+        (
+            "x[W +: 4]",
+            design(K_W, "    out y : bits<4>\n", "    y = x[W +: 4]\n"),
+        ),
+        // `match` deseni (dalda E2010 "constant 'D' = -1 does not fit").
+        (
+            "match D",
+            design(
+                K_D,
+                bool_out,
+                "    y = match w {\n        D => true,\n        _ => false,\n    }\n",
+            ),
+        ),
+        // Başka bir sabitte sıfıra bölme (dalda E2023).
+        (
+            "Z = 10 / (D + 1)",
+            design(
+                &format!("{K_D}const Z : u8 = 10 / (D + 1)\n"),
+                u8_out,
+                "    y = Z\n",
+            ),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, src) in &cases {
+        let got = codes_under(src);
+        let under = if src.contains("const W") {
+            "K4 + 14"
+        } else {
+            "K - 4"
+        };
+        if got != [("E2010".to_string(), under.to_string())] {
+            wrong.push(format!("{name}: {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Literal aritmetiğinin E2010'unu alan sabit de değerini vermez (dalda
+/// `x[L]` ayrıca E2006 "index 256" alıyordu).
+#[test]
+fn a_literal_e2010_const_gives_its_value_to_no_later_check() {
+    let src = design(
+        "const L : u8 = 255 + 1\n",
+        "    out y : bool\n",
+        "    y = x[L]\n",
+    );
+    assert_eq!(
+        codes_under(&src),
+        [("E2010".to_string(), "255 + 1".to_string())]
+    );
+}
+
+/// Kural yalnız E2010 alan sabitin değerini tutar: sığan sabit
+/// denetimlere değerini verir (E2006 kalır), değerden bağımsız bir tip
+/// hatası (E2001) da kalır.
+#[test]
+fn a_const_that_fits_and_a_type_error_keep_their_diagnostics() {
+    let src = design(
+        &format!("{K_D}const G : u8 = K + 5\n"),
+        "    out y : bool\n",
+        "    y = x[G]\n",
+    );
+    assert_eq!(
+        codes_under(&src),
+        [
+            ("E2010".to_string(), "K - 4".to_string()),
+            ("E2006".to_string(), "x[G]".to_string()),
+        ]
+    );
+    let src = design(
+        &format!("{K_D}const E4 : u4 = D\n"),
+        "    out y : u8\n",
+        "    y = w\n",
+    );
+    let codes: Vec<String> = codes_under(&src).into_iter().map(|(c, _)| c).collect();
+    assert_eq!(codes, ["E2010", "E2001"], "{src}");
+    // Değere dayanmayan tanı kalır: dizi sabiti genişlik olamaz (E2021),
+    // değeri tutulsa da.
+    let src = design(
+        "const K : u8 = 3\nconst T : [u8; 2] = [K - 4, 1]\n",
+        "    out y : bits<T>\n",
+        "    y = 0\n",
+    );
+    assert_eq!(
+        codes_under(&src),
+        [
+            ("E2021".to_string(), "T".to_string()),
+            ("E2010".to_string(), "K - 4".to_string()),
+        ]
+    );
+    // D'den bağımsız bir sabitin sıfıra bölmesi (K - 3 = 0) kalır.
+    let src = design(
+        &format!("{K_D}const Z : u8 = 10 / (K - 3)\n"),
+        "    out y : u8\n",
+        "    y = Z\n",
+    );
+    assert_eq!(
+        codes_under(&src),
+        [
+            ("E2023".to_string(), "10 / (K - 3)".to_string()),
+            ("E2010".to_string(), "K - 4".to_string()),
+        ]
+    );
+}
+
+/// 128 bit ve daha geniş işaretsiz tipte help'in üst sınırı: 128 bitte
+/// kesin sayı, 128'den genişte `2^N - 1`.
+#[test]
+fn the_help_writes_the_upper_bound_of_a_wide_unsigned_type() {
+    for (ty, max) in [
+        ("u128", "340282366920938463463374607431768211455"),
+        ("u200", "2^200 - 1"),
+    ] {
+        let src = format!("const K : u8 = 1\nconst C : {ty} = K - 2\n{MODULE}");
+        let (exit, diags) = check("en", &src);
+        let got: Vec<(&str, &str, &str)> = diags
+            .iter()
+            .map(|d| (d.code.as_str(), d.message.as_str(), d.help.as_str()))
+            .collect();
+        let message = format!("the value -1 of 'C' does not fit in {ty} (minimum 0)");
+        let help = format!("use a value from 0 to {max}, or declare C with a signed type");
+        assert_eq!(got, [("E2010", message.as_str(), help.as_str())], "{src}");
+        assert_eq!(exit, Some(1));
+    }
+}

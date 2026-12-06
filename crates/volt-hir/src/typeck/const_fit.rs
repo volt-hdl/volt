@@ -14,8 +14,17 @@
 //! E2010'u, #144; çıplak literalin E2010'u; E2001, E2002) varsa ikinci tanı
 //! verilmez. Generic argümanın (#262) ve enum değerinin (ADR-0074) sığması
 //! kendi yerlerinde denetlenir.
+//!
+//! E2010 alan bir sabitin değeri sonraki denetimlere verilmez (tek hataya
+//! tek tanı, bakımcı kuralı): değeri bilinmeyen sabit gibi davranır, onu
+//! okuyan denetim (`x[D]`'nin E2006'sı, `w << W`'nin W2013'ü, `bits<D>`'nin
+//! E2025'i) atlanır; kullanıcı hatayı bildirimde görür. Sabitler, andıkları
+//! sabitlerden sonra denetlenir; değer `ConstEvaluator::withhold` ile
+//! tutulur.
 
-use volt_ast::{ArrayLitKind, Expr, ExprKind, Idx, ItemKind, Name};
+use std::collections::HashSet;
+
+use volt_ast::{ArrayLitKind, Expr, ExprKind, Idx, Item, ItemKind, Name};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::Span;
 
@@ -102,8 +111,13 @@ impl Range {
         }
     }
 
-    fn holds(&self, value: i128) -> bool {
-        value >= self.min && (value < 0 || value.unsigned_abs() <= self.max)
+    /// Değer aralığın dışındaysa hangi yanında: `Some(true)` en azdan
+    /// küçük, `Some(false)` en çoktan büyük; sığıyorsa `None`.
+    fn outside(&self, value: i128) -> Option<bool> {
+        match u128::try_from(value) {
+            Ok(v) => (v > self.max).then_some(false),
+            Err(_) => (value < self.min).then_some(true),
+        }
     }
 }
 
@@ -113,6 +127,52 @@ fn within(inner: Span, outer: Span) -> bool {
 }
 
 impl TypeChecker<'_, '_> {
+    /// Bir `const` öğesi: tipi, değeri ve değerin tipe sığması. Değerin
+    /// andığı sabitler önce denetlenir (dosyada sonra bildirilmiş olsalar
+    /// da): E2010 alan bir sabitin değeri onu okuyan sabite verilmez.
+    /// `checked` denetlenen (ya da denetimi süren) öğeler; döngüyü E2020
+    /// söyler, burada yalnız ikinci ziyaret atlanır.
+    pub(super) fn check_const_item(
+        &mut self,
+        item_idx: Idx<Item>,
+        checked: &mut HashSet<Idx<Item>>,
+    ) {
+        let ast = self.ast;
+        let ItemKind::Const(c) = &ast.items_arena[item_idx].kind else {
+            return;
+        };
+        if !checked.insert(item_idx) {
+            return;
+        }
+        let mut read = Vec::new();
+        volt_ast::visit::walk_expr(ast, c.value, |e| {
+            if matches!(ast.exprs[e].kind, ExprKind::Path(_)) {
+                read.extend(
+                    self.res
+                        .resolutions
+                        .get(&e)
+                        .and_then(|def| self.res.item_of_def.get(def)),
+                );
+            }
+        });
+        for item in read {
+            self.check_const_item(item, checked);
+        }
+        let ty = self.resolve_type_ref(c.ty);
+        self.record_def_type(&c.name, ty);
+        self.in_const_item = true;
+        let before = self.diagnostics.len();
+        self.check(c.value, ty);
+        self.in_const_item = false;
+        self.check_const_fits(&c.name, c.value, ty, before);
+        let unfit = self.diagnostics[before..]
+            .iter()
+            .any(|d| d.code == ErrorCode::E2010);
+        if let (true, Some(&def)) = (unfit, self.res.decl_spans.get(&c.name.span)) {
+            self.ev.withhold(def);
+        }
+    }
+
     /// `const <name> : <ty> = <value>`'nun değeri tipine sığıyor mu.
     /// `before`: bu const'un `check`'inden önceki tanı sayısı; ondan sonraki
     /// hatalar aynı konumda ikinci tanıyı önler.
@@ -230,11 +290,10 @@ impl TypeChecker<'_, '_> {
         let Some(value) = self.try_const_eval(expr) else {
             return;
         };
-        if range.holds(value) {
+        let Some(below) = range.outside(value) else {
             return;
-        }
+        };
         let shown = self.show(ty);
-        let below = value < range.min;
         let (min, max) = (range.min, &range.max_text);
         let bound = if below {
             lstr!(en: "minimum {min}"; tr: "en az {min}")
