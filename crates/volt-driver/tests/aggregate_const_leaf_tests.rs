@@ -18,6 +18,8 @@
 //!   yazımıyla (`Q.a`, `T[0]`).
 //! - Alanın değeri bir sabitin adıysa ad sabitin bildiriminin kapsamında
 //!   çözülür: modülün aynı adlı portu okunmaz.
+//! - Tipine sığmayan alan ya da eleman yalnız E2010 alır (#214); üretici
+//!   ona varmaz, E0003 çıkmaz.
 
 mod tools;
 
@@ -439,6 +441,59 @@ module M {
     };
     assert_eq!(d.code, "E0003");
     assert!(d.reason.contains("cannot fold '~' yet"), "{}", d.reason);
+}
+
+/// Tipine sığmayan alan ya da eleman (const-eval.md §4, ADR-0167 Karar 1:
+/// `A + 1` = 256, u8'e sığmaz) yalnız E2010 alır: tip denetimi değeri
+/// sonraki denetimlere vermez (#214) ve üretici yaprağı yazmaya varmaz;
+/// E0003 ya da ikinci bir tanı çıkmaz. Alan her biçimde kullanılır: okuma,
+/// bütün struct, reset değeri, dizi elemanı.
+#[test]
+fn a_field_that_does_not_fit_its_type_gets_e2010_alone() {
+    let src = "struct P {
+    a : u8
+}
+const A : u8 = 255
+const Q : P = P { a: A + 1 }
+const T : [u8; 2] = [A + 1, 1]
+module M {
+    in  clk : clock
+    out y : u8
+    out p : P
+    out z : u8
+    reg r : [u8; 2] = T
+    reg g : u8 = Q.a
+    on clk {
+        r[0] <= r[0]
+        g <= g
+    }
+    y = Q.a
+    p = Q
+    z = T[0] + r[0] + g
+}
+";
+    let (exit, diags) = check("does-not-fit", "en", src);
+    assert_eq!(exit, Some(1));
+    let got: Vec<(&str, u64, &str)> = diags
+        .iter()
+        .map(|d| (d.code.as_str(), d.line, d.message.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "E2010",
+                5,
+                "the value 256 of 'Q.a' does not fit in u8 (maximum 255)"
+            ),
+            (
+                "E2010",
+                6,
+                "the value 256 of 'T[0]' does not fit in u8 (maximum 255)"
+            ),
+        ],
+        "{diags:#?}"
+    );
 }
 
 /// `volt explain E0003` alanın ve dizi elemanının da katlandığını ve
