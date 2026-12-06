@@ -42,8 +42,8 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
     kesmenin `W2010`'u kalır.
   - `x[K as u3]` (`K : i8 = -1`; `E2003`'ün yardımının işaretli indeks
     için verdiği kod): indeks 7, geçerli. 0.1.13'te `E2006` "index -1"
-    ile reddediliyordu. Üretilen SystemVerilog bu biçimde Verilator ve
-    Yosys'te reddedilir (#595, açık; `K : i8 = 1` ile 0.1.13'te de).
+    ile reddediliyordu. Üretilen SystemVerilog bit 7'yi seçer (#595,
+    aşağıda).
   - `const K : u32 = 5 as u2` ile `x[K]` (`x : [u8; 4]`): `E2006` "index 5"
     yerine, SystemVerilog üreticisi `as`'lı sabiti katlayamadığı için
     `E0003` (önceki gibi `x << K`'daki red).
@@ -76,6 +76,24 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   tasarımlar. Yapılacak: yeni bir `W2013` miktarın bütün bitleri dışarı
   attığını söyler (önce de öyleydi); yeni bir `E2022` için daha küçük bir
   değer yazın.
+
+- **Davranış değişikliği.** Bir sabit adının `as` dönüşümü
+  (`x[K as u3]`, `const K : i8`) geçerli SystemVerilog üretir (#595).
+  Sabit SystemVerilog'da literale katlanır; 0.1.13'te üretici dönüşümü
+  bir sinyalinki gibi yazıp o literalden bit seçiyordu:
+  `x[(-8'sd1)[2:0]]` (K = -1), `x[8'sd1[2:0]]` (K = 1), işaretli
+  genişletmede `{{8{(-8'sd1)[7]}}, (-8'sd1)}`. `volt check` ve
+  `volt build` çıkış 0 ile geçiyor, Verilator ve Yosys dosyayı
+  reddediyor, `volt test` ve `volt verify` orada duruyordu. Şimdi
+  dönüşüm boyut dönüşümüyle yazılır (`x[$unsigned(3'((-8'sd1)))]`, değer
+  7; `16'((-8'sd1))`, değer -1), bileşik sabit ifadenin (`(K + 0) as u3`)
+  zaten aldığı biçimle. Etkilenen: bir sabiti, bir fonksiyona sabit
+  argümanı ya da bir sabite katlanan başka bir adı `as` ile daraltan ya da
+  işaretli kaynaktan genişleten tasarımlar; indeks, parça seçimi, aralık,
+  kaydırma miktarı, atama, karşılaştırma, aritmetik, reset değeri, port
+  bağlaması. Bunların çıktısı derlenmiyordu. Yapılacak bir şey yok;
+  `E2003`'ün işaretli indeks için önerdiği `x[K as u3]` artık uçtan uca
+  çalışır. Sinyalin dönüşümü (`a as u3` → `a[2:0]`) değişmez.
 
 - **Davranış değişikliği.** Bir `const`'taki kaydırmanın tanıları (#542;
   yanlış tanı düzeltmesi, ADR-0100; ADR-0149 Karar 2 ve 6, ADR-0167).
@@ -164,6 +182,20 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `tests/ui/pass/214_computed_const_fits_its_type.volt`; gerçek hata
   derlemi `tests/real_bugs/214_const_does_not_fit_its_type.volt`.
 - Known bugs'taki #214 satırı kalktı.
+
+### Düzeltilen — sabitin `as` dönüşümü SystemVerilog'da (#595)
+
+- Gerçek hata derlemi: `tests/real_bugs/595_const_cast_index.volt`
+  (`volt test` ile K = -1 ve K = 1 için bit 7 ve bit 1).
+  `tests/ui/pass/395_const_cast_cut_value.volt` `x[K as u3]` satırını geri
+  alır; `tests/ui/pass/595_const_cast_select.volt` konumları toplar
+  (Verilator lint ve Yosys okur); değerler, parça seçimi genişliği ve
+  aralık sınırı dahil, `crates/volt-driver/tests/const_cast_select_sim_tests.rs`'te.
+- Açık kalan: parça seçimi genişliği ya da aralık sınırı `as` ile
+  yazılmış bir sabitse (`x[0 +: P as u2]`, `x[K as u3 : 4]`) üretici
+  seçimin genişliğini bilmez; seçim doğru yazılır, ama genişliği gereken
+  bir dönüşümde (`x[0 +: P as u2] as u2`) `volt build` `E2005` ile durur
+  (0.1.13'te de).
 
 ### Düzeltilen — sabitte 128 ve üstü kaydırmanın tanısı (#542)
 

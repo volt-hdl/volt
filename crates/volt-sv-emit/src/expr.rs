@@ -1612,7 +1612,12 @@ impl<'a> Emitter<'a> {
             let inner = self.emit_prec(operand, Some(target), PREC_TERNARY, false);
             return format!("{}'({inner})", target.width);
         }
-        let simple = matches!(&self.ast.exprs[operand].kind, ExprKind::Path(_));
+        // Basit ad SV'de seçilebilen addır: literale katlanan ad (const,
+        // döngü değişkeni, ikame edilen argüman) bileşik işlenen gibi boyut
+        // dönüşümüyle yazılır; SV literalden bit seçemez (#595:
+        // `(-8'sd1)[2:0]` geçersiz, `3'(-8'sd1)` 7).
+        let simple = matches!(&self.ast.exprs[operand].kind, ExprKind::Path(_))
+            && self.is_selectable_base(operand);
         // Kaynak doğal genişliğindedir (ADR-0025: `as` aralığı doğal
         // genişliğe sabitler): bileşik işlenen o genişlikte hesaplanır,
         // `(a - b) as u16` borç bitini, `(x + x) as u7` taşmayı görür (#117).
