@@ -717,7 +717,7 @@ impl<'a> ConstEvaluator<'a> {
                     }
                     BinOp::Shl => {
                         if b >= 128 {
-                            self.shift_overflow(span, b);
+                            self.shift_overflow(op, a, b, span);
                             return Error;
                         }
                         // Değer biti kaybeden kaydırma taşmadır (ADR-0167
@@ -728,7 +728,7 @@ impl<'a> ConstEvaluator<'a> {
                     }
                     BinOp::Shr => {
                         if b >= 128 {
-                            self.shift_overflow(span, b);
+                            self.shift_overflow(op, a, b, span);
                             return Error;
                         }
                         a.checked_shr(b as u32)
@@ -1227,9 +1227,33 @@ impl<'a> ConstEvaluator<'a> {
         ));
     }
 
-    /// i128 aritmetiğinin kaydıramayacağı miktar (128 ve üstü). Negatif
-    /// miktar buraya gelmez: `negative_shift_amount` (#491).
-    fn shift_overflow(&mut self, span: Span, amount: i128) {
+    /// Sabit değerlendirmenin kaydıramayacağı miktar (128 ve üstü): 128
+    /// bitlik tamsayıyla hesaplar, miktarı 0..127'dir. Kod E2024 kalır;
+    /// metin nedeni söyler (#542, ADR-0125). Sonuç bilindiğinde (`>>`: 0,
+    /// negatif değerde -1, ADR-0120; `0 << n`: 0) help onu kaydırmanın
+    /// yerine yazdırır: `const C : u8 = 5 >> 200` için `const C : u8 = 0`.
+    /// Sıfır olmayan değerin `<<`'si 128 bite sığmaz. Negatif miktar buraya
+    /// gelmez: `negative_shift_amount` (#491).
+    fn shift_overflow(&mut self, op: BinOp, value: i128, amount: i128, span: Span) {
+        let result = if op == BinOp::Shr {
+            Some(if value < 0 { -1 } else { 0 })
+        } else {
+            (value == 0).then_some(0)
+        };
+        let (reason, help) = match result {
+            Some(r) => (
+                lstr!(en: "constant evaluation computes with 128-bit integers; the result of this shift would be {r}";
+                      tr: "sabit değerlendirme 128 bitlik tamsayılarla hesaplar; bu kaydırmanın sonucu {r} olurdu"),
+                lstr!(en: "write the result in place of the shift: {r}";
+                      tr: "kaydırmanın yerine sonucunu yazın: {r}"),
+            ),
+            None => (
+                lstr!(en: "constant evaluation computes with 128-bit integers; the result of this shift does not fit in 128 bits";
+                      tr: "sabit değerlendirme 128 bitlik tamsayılarla hesaplar; bu kaydırmanın sonucu 128 bite sığmaz"),
+                lstr!(en: "use a shift amount from 0 to 127";
+                      tr: "0 ile 127 arasında bir kaydırma miktarı kullanın"),
+            ),
+        };
         self.diagnostics.push(
             Diagnostic::error(
                 ErrorCode::E2024,
@@ -1240,20 +1264,62 @@ impl<'a> ConstEvaluator<'a> {
                 LabeledSpan::primary(
                     span,
                     lstr!(
-                        en: "shift must be in the range 0..128";
-                        tr: "kaydırma 0..128 aralığında olmalı"
+                        en: "constant evaluation takes a shift amount from 0 to 127";
+                        tr: "sabit değerlendirme 0 ile 127 arasında bir kaydırma miktarı alır"
                     ),
                 ),
-                lstr!(
-                    en: "use a smaller shift amount";
-                    tr: "daha küçük bir kaydırma miktarı kullanın"
-                ),
+                help,
             )
-            .with_note(
-                NoteKind::Reason,
-                lstr!(en: "the result exceeds the i128 range"; tr: "sonuç i128 aralığını aşıyor"),
-            ),
+            .with_note(NoteKind::Reason, reason),
         );
+    }
+
+    /// Tip denetimi bir kaydırmanın miktarını reddettiyse (işaretli tip,
+    /// E2003; ADR-0149 Karar 1) sabit değerlendirmenin aynı kaydırmaya
+    /// verdiği E2024 geri alınır: tek hataya tek tanı (#542; ADR-0149 Karar
+    /// 6'nın sırası). Üst düzey `const` bildirimi tip denetiminden önce
+    /// değerlendirilir; negatif miktarın E2024'ü miktarın (`amount`), 128
+    /// ve üstünün E2024'ü kaydırmanın (`shift`) üstündedir.
+    pub(crate) fn withdraw_shift_amount_error(&mut self, shift: Span, amount: Span) {
+        self.diagnostics
+            .retain(|d| !(d.code == ErrorCode::E2024 && (at(d, shift) || at(d, amount))));
+    }
+
+    /// Sabit değerlendirmenin bu kaydırmaya E2024 verip vermediği (128 ve
+    /// üstü miktar, [`Self::shift_overflow`]): verdiyse miktar reddedilmiştir
+    /// ve tip denetimi W2013'ü ayrıca vermez (#542; ADR-0149 Karar 2).
+    pub(crate) fn rejected_shift(&self, shift: Span) -> bool {
+        self.diagnostics
+            .iter()
+            .any(|d| d.code == ErrorCode::E2024 && at(d, shift))
+    }
+
+    /// `root`'ta, işleneni sabit bir tamsayı olan ama tipi bilinmeyen bir
+    /// `~` (ADR-0167 Karar 3): değeri işlenenin tipinin genişliğine bağlıdır
+    /// ve verilmez. Enum varyantının değeri tip denetiminden önce
+    /// hesaplanır; E2021 bu durumda "sabit değil" yerine nedeni söyler
+    /// (#542). Dönen değer o `~`'nin işlenenidir.
+    pub(crate) fn bit_not_without_operand_type(&mut self, root: Idx<Expr>) -> Option<Idx<Expr>> {
+        let ast = self.ast;
+        let mut operands = Vec::new();
+        volt_ast::visit::walk_expr(ast, root, |e| {
+            if let ExprKind::Unary {
+                op: UnOp::BitNot,
+                operand,
+            } = ast.exprs[e].kind
+            {
+                operands.push(operand);
+            }
+        });
+        operands.into_iter().find(|&operand| {
+            if self.bit_not_in(operand).is_some() {
+                return false;
+            }
+            let before = self.diagnostics.len();
+            let value = self.const_eval(operand);
+            self.diagnostics.truncate(before);
+            matches!(value, ConstValue::Int(_))
+        })
     }
 }
 
@@ -1283,6 +1349,11 @@ pub(crate) fn negative_shift_amount(op: BinOp, value: i128, amount: Span) -> Dia
         lstr!(en: "SystemVerilog reads a shift amount as an unsigned number, so a negative amount shifts by a large amount";
               tr: "SystemVerilog kaydırma miktarını işaretsiz bir sayı olarak okur; bu yüzden negatif bir miktar büyük bir miktar kadar kaydırır"),
     )
+}
+
+/// Tanının birincil konumu `span` mı.
+fn at(d: &Diagnostic, span: Span) -> bool {
+    d.primary_span().is_some_and(|s| s.span == span)
 }
 
 fn describe_def_kind(kind: DefKind) -> String {

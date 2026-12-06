@@ -317,7 +317,9 @@ impl TypeChecker<'_, '_> {
             );
             return self.types.error();
         }
-        if self.reject_shift_amount(op, lt, rhs, rt, span) {
+        // Sabit değerlendirmenin 128 ve üstü miktara verdiği E2024 de
+        // miktarı reddeder: W2013 ayrıca çıkmaz (#542; ADR-0149 Karar 2).
+        if self.reject_shift_amount(op, lt, rhs, rt, span) || self.ev.rejected_shift(span) {
             // Spec: sonuç yine sol operandın tipidir.
             return lt;
         }
@@ -378,6 +380,11 @@ impl TypeChecker<'_, '_> {
             };
             if self.types.is_signed(rt) {
                 self.signed_shift_amount_error(op, lt, rhs, rt, u32::from(width));
+                // Üst düzey `const`'ta sabit değerlendirme aynı miktara
+                // E2024 vermiş olabilir (negatif ya da 128 ve üstü); tek
+                // hataya tek tanı (#542, ADR-0149 Karar 6'nın sırası).
+                let amount = self.ast.exprs[rhs].span;
+                self.ev.withdraw_shift_amount_error(span, amount);
                 return true;
             }
             return false;

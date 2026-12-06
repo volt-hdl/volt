@@ -427,8 +427,16 @@ fn e2024_sees_the_cut_amount_in_a_constant() {
     // 255 as i8 = -1: negatif miktar, E2024 "-1" (önce 255 ≥ 128).
     let (v, c) = eval("const C : u8 = 1 << (255 as i8)", "C");
     assert_eq!((v, c), (ConstValue::Error, vec!["E2024".to_string()]));
-    let (_, text) = analysis("const C : u8 = 1 << (255 as i8)\n");
-    assert!(text.contains("invalid shift amount: -1"), "{text}");
+    // Tam analizde miktarın tipi `i8`'dir: işaretli tipli miktar E2003
+    // alır, sabit değerlendirmenin E2024'ü ikinci tanı olarak çıkmaz
+    // (#542; ADR-0149 Karar 6'nın sırası). W2010 kesmeyi bildirir.
+    let (c, text) = analysis("const C : u8 = 1 << (255 as i8)\n");
+    assert_eq!(c, ["E2003", "W2010"], "{text}");
+    assert!(
+        text.contains("a shift amount must be unsigned, found 'i8'"),
+        "{text}"
+    );
+    assert!(!text.contains("invalid shift amount"), "{text}");
 }
 
 #[test]

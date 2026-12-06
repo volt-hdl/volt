@@ -12,7 +12,7 @@
 
 use volt_ast::enum_layout::{self, LayoutIssue, Repr};
 use volt_ast::{EnumDecl, ItemKind};
-use volt_diagnostics::{lstr, ErrorCode};
+use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 
 use super::TypeChecker;
 use crate::resolve::{DefId, DefKind};
@@ -94,6 +94,34 @@ impl TypeChecker<'_, '_> {
             LayoutIssue::NonConst(i) => {
                 let v = variant(i);
                 let name = v.name.text.clone();
+                // Değer, tipi bilinmeyen bir `~` yüzünden yok (ADR-0167
+                // Karar 3): enum düzeni tip denetiminden önce hesaplar.
+                // Tanı "sabit değil" yerine nedeni söyler (#542).
+                let untyped = v
+                    .discriminant
+                    .and_then(|e| self.ev.bit_not_without_operand_type(e));
+                if let Some(operand) = untyped {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            ErrorCode::E2021,
+                            lstr!(en: "the value of variant '{enum_name}::{name}' depends on the type of the operand of '~', which the enum layout does not know yet";
+                                  tr: "'{enum_name}::{name}' varyantının değeri '~' işleneninin tipine bağlı ve enum düzeni bu tipi henüz bilmiyor"),
+                            LabeledSpan::primary(
+                                ast.exprs[operand].span,
+                                lstr!(en: "the type of this operand decides the width of '~'";
+                                      tr: "bu işlenenin tipi '~'nin genişliğini belirler"),
+                            ),
+                            lstr!(en: "write the value as an integer literal";
+                                  tr: "değeri tamsayı literali olarak yazın"),
+                        )
+                        .with_note(
+                            NoteKind::Reason,
+                            lstr!(en: "'~' inverts every bit in the width of its operand's type, and the enum layout computes variant values before the types of expressions are checked";
+                                  tr: "'~' işleneninin tipinin genişliğindeki her biti çevirir ve enum düzeni varyant değerlerini ifadelerin tipleri denetlenmeden önce hesaplar"),
+                        ),
+                    );
+                    return;
+                }
                 self.error(
                     ErrorCode::E2021,
                     v.span,
