@@ -16,6 +16,7 @@
 //! | `structs`  | struct bildirimi, literal, `as` (ADR-0077)     | §3.2, §3.6   |
 //! | `select`   | indeks, aralık, parça ve alan seçimi           | §3.5         |
 //! | `check`    | kontrol modu, literal çözümleme, atanabilirlik | §4, §5       |
+//! | `const_fit` | const öğesinin değeri tipine sığar (E2010)    | const-eval §4 |
 //! | `stmt`     | modül gövdesi, reg/let, bloklar, atama         | §6           |
 //! | `instance` | modül ve yerleşik primitif örneklemesi         | §6           |
 //! | `output_register` | çıkış portuna `on` içinde `<=`, E0020   | ADR-0098 eki 2 |
@@ -33,6 +34,7 @@ mod cast;
 mod check;
 mod checked;
 mod compare_width;
+mod const_fit;
 mod contract;
 mod diag;
 mod enums;
@@ -234,8 +236,11 @@ impl TypeChecker<'_, '_> {
                 let ty = self.resolve_type_ref(c.ty);
                 self.record_def_type(&c.name, ty);
                 self.in_const_item = true;
+                let before = self.diagnostics.len();
                 self.check(c.value, ty);
                 self.in_const_item = false;
+                // #214 (ADR-0167 Karar 1): değer bildirilen tipe sığmalı.
+                self.check_const_fits(&c.name, c.value, ty, before);
             }
         }
         // Port tipleri gövdelerden ÖNCE: reset bağlama kuralı (E2003)

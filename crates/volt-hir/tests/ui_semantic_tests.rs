@@ -636,8 +636,9 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #495 (ADR-0159): 176 Volt modülünün saat çıkışı (`co = ci`, `on co`),
     // 177 PLL sarmalayıcısının saat çıkışı, iki seviye.
     // #422 (ADR-0167): 395 kaydırma miktarı ve indeks `as`'ın kesilmiş
-    // değeriyle denetlenir.
-    assert_eq!(checked, 163);
+    // değeriyle denetlenir. #214 (ADR-0167 Karar 1): 214 ara değeri taşan
+    // ama sonucu tipine sığan hesaplanmış const'lar.
+    assert_eq!(checked, 164);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
