@@ -155,6 +155,29 @@ fn starts_with_size_cast(text: &str) -> bool {
     digits > 0 && text[digits..].starts_with("'(")
 }
 
+/// Metnin tamamı tek bir boyut dönüşümü mü (`4'($unsigned(~p))`; `4'(x) -
+/// 4'(y)` değil)? Dönüşümün parantezi metnin son karakterinde kapanır.
+fn is_whole_size_cast(text: &str) -> bool {
+    if !starts_with_size_cast(text) {
+        return false;
+    }
+    let open = text.find("'(").expect("starts_with_size_cast") + 1;
+    let mut depth = 0usize;
+    for (i, b) in text.bytes().enumerate().skip(open) {
+        match b {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1 == text.len();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn is_arith(op: BinOp) -> bool {
     matches!(
         op,
@@ -580,7 +603,7 @@ impl<'a> Emitter<'a> {
             // genişliğini taşıyan ifade (kaydırma, seçim, dönüşüm) de: SV'de
             // geniş işlenen bağlamı genişletirdi (`(p | q << 4) == t`, #117).
             Some(src) if src.width > target.width && src.signed == target.signed => {
-                format!("{}'({text})", target.width)
+                self.size_cast(target.width, src.width, &text)
             }
             _ => text,
         }
@@ -700,6 +723,15 @@ impl<'a> Emitter<'a> {
     /// İndeks/aralık/kaydırma miktarı gibi konumlar: literal ve sabit
     /// ifadeler çıplak yazılır (`taps_r[i - 1]` → `taps_r[3]`).
     pub(crate) fn emit_plain(&mut self, idx: Idx<Expr>) -> String {
+        // Öz-belirlenimli konum kendi Yosys bölgesidir: içindeki daraltan
+        // boyut dönüşümü dış ifadenin bayrağına geçmez (#604).
+        let outer = std::mem::take(&mut self.narrowed);
+        let text = self.emit_plain_text(idx);
+        self.narrowed = outer;
+        text
+    }
+
+    fn emit_plain_text(&mut self, idx: Idx<Expr>) -> String {
         match &self.ast.exprs[idx].kind {
             ExprKind::IntLit { value, .. } => value.to_string(),
             // Döngü değişkeni çıplak sayı; başka her ad (yerel, modül adı,
@@ -800,6 +832,10 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// `narrowed` (#604): düğüm yazılmadan önce sıfırlanır, işlenenlerin boyut
+    /// dönüşümleri onu kurar, düğümden sonra dış bölgeninkiyle birleşir.
+    /// Sonucu 1 bit olan düğüm (karşılaştırma, mantık işlemi, `!`)
+    /// işlenenlerini kendi bölgesinde hesaplar: genişlik üst bölgeye geçmez.
     pub(crate) fn emit_prec(
         &mut self,
         idx: Idx<Expr>,
@@ -820,6 +856,7 @@ impl<'a> Emitter<'a> {
                 None => inner,
             };
         }
+        let outer = std::mem::take(&mut self.narrowed);
         // #144: literal aritmetiği tam değeriyle katlanır ve bağlamın
         // literali olarak yazılır; işlenenler ayrı ayrı kesilmez.
         let folded = self.fold_literal_arith(idx);
@@ -912,13 +949,14 @@ impl<'a> Emitter<'a> {
             ExprKind::Unary { op, operand } => {
                 let operand = *operand;
                 let sym = op.symbol();
+                let mut own = None;
                 let inner = if matches!(op, UnOp::Not) {
                     self.emit_prec(operand, None, PREC_UNARY, false)
                 } else if matches!(op, UnOp::BitNot) {
                     // `~x` x'in genişliğindedir: daha geniş bağlam içeri
                     // itilmez (`~(12'(a))` üst bitleri de çevirirdi); dış
                     // genişletme `widen_if_narrow`'da (ADR-0106 §6).
-                    let own = self.natural_sig(operand);
+                    own = self.natural_sig(operand);
                     let inner_ctx = match (own, ctx) {
                         (Some(o), Some(c)) if c.width > o.width => Some(o),
                         _ => ctx,
@@ -932,10 +970,18 @@ impl<'a> Emitter<'a> {
                 // negative size" ile reddeder; parantez anlamı değiştirmez
                 // (ADR-0079 §1.3).
                 // `-(-x)` SV'de `--` (azaltma) olurdu (#118).
-                if starts_with_size_cast(&inner) || (sym == "-" && inner.starts_with('-')) {
-                    (format!("{sym}({inner})"), PREC_UNARY)
-                } else {
-                    (format!("{sym}{inner}"), PREC_UNARY)
+                let text =
+                    if starts_with_size_cast(&inner) || (sym == "-" && inner.starts_with('-')) {
+                        format!("{sym}({inner})")
+                    } else {
+                        format!("{sym}{inner}")
+                    };
+                // `~` işleneninin genişliğindedir; işlenen daha geniş bir
+                // işleneni daraltan boyut dönüşümü taşıyorsa Yosys onu o
+                // genişlikte hesaplardı (#604).
+                match self.cut_if_narrowed(idx, &text, own) {
+                    Some(cut) => (cut, PREC_ATOM),
+                    None => (text, PREC_UNARY),
                 }
             }
             ExprKind::Binary { op, lhs, rhs } => {
@@ -946,7 +992,7 @@ impl<'a> Emitter<'a> {
                     .and_then(|c| self.try_emit_trit_mul(lhs, rhs, c));
                 match mul_ctx {
                     Some(text) => (text, PREC_TERNARY),
-                    None => (self.emit_binary(idx, op, lhs, rhs, ctx), sv_prec(op)),
+                    None => self.emit_binary(idx, op, lhs, rhs, ctx),
                 }
             }
             ExprKind::Index { base, index } => {
@@ -1073,13 +1119,21 @@ impl<'a> Emitter<'a> {
                     signed: false,
                 });
                 let c = self.emit_prec(cond, one_bit, PREC_UNARY, false);
+                // Koşul kendi Yosys bölgesidir; iki kol bir bölgedir (#604).
+                self.narrowed = 0;
                 let t = self.emit_operand(then_expr, ctx, PREC_UNARY, false);
+                let t_narrowed = std::mem::take(&mut self.narrowed);
                 // İç içe ternary parantezlenir (§5.4)
                 let e = if matches!(ast.exprs[else_expr].kind, ExprKind::If { .. }) {
                     format!("({})", self.emit_prec(else_expr, ctx, PREC_TERNARY, false))
                 } else {
                     self.emit_operand(else_expr, ctx, PREC_UNARY, false)
                 };
+                let e_narrowed = self.narrowed;
+                let width = ctx.or_else(|| self.natural_sig(idx));
+                let t = self.cut_garbling_operand(then_expr, t, width, e_narrowed);
+                let e = self.cut_garbling_operand(else_expr, e, width, t_narrowed);
+                self.narrowed = t_narrowed.max(e_narrowed);
                 (format!("{c} ? {t} : {e}"), PREC_TERNARY)
             }
             // İç konum → üçlü zincir (ADR-0083 Karar 10.2).
@@ -1163,6 +1217,14 @@ impl<'a> Emitter<'a> {
             }
         };
 
+        let kind = &ast.exprs[idx].kind;
+        if matches!(kind, ExprKind::Binary { op, .. } if is_comparison_or_logical(*op))
+            || matches!(kind, ExprKind::Unary { op: UnOp::Not, .. })
+        {
+            self.narrowed = 0;
+        }
+        self.narrowed = self.narrowed.max(outer);
+
         // Sol-birleşmeli operatörlerde eşit öncelikli SAĞ operand parantezlenir
         let needs_paren =
             my_prec < parent_prec || (my_prec == parent_prec && is_right_operand && my_prec > 0);
@@ -1176,6 +1238,7 @@ impl<'a> Emitter<'a> {
     /// İkili operatör. Aritmetikte etkin bağlam = max(kendi genişliğim,
     /// dış bağlam) — SV bağlam-belirlenimli semantiğin metne dökümü;
     /// dar atom operandlar `W'(x)` ile açıkça genişletilir (ADR-0041).
+    /// Metin ve önceliği: #604'ün kestiği işlem bir boyut dönüşümüdür.
     fn emit_binary(
         &mut self,
         idx: Idx<Expr>,
@@ -1183,7 +1246,7 @@ impl<'a> Emitter<'a> {
         lhs: Idx<Expr>,
         rhs: Idx<Expr>,
         ctx: Option<Sig>,
-    ) -> String {
+    ) -> (String, u8) {
         let prec = sv_prec(op);
         let operand_ctx = match op {
             // Karşılaştırma iki yanın doğal genişliğinde (ADR-0106).
@@ -1211,7 +1274,7 @@ impl<'a> Emitter<'a> {
         if op == BinOp::Imp {
             let l = self.emit_prec(lhs, operand_ctx, PREC_UNARY, false);
             let r = self.emit_prec(rhs, operand_ctx, prec, true);
-            return format!("!{l} || {r}");
+            return (format!("!{l} || {r}"), prec);
         }
         let widen = is_arith(op) || is_comparison(op);
         let l = if widen {
@@ -1223,6 +1286,7 @@ impl<'a> Emitter<'a> {
             let text = self.paren_comparison_under_bitwise(op, lhs, text);
             self.fit_bitwise_operand(op, lhs, text, operand_ctx)
         };
+        let l_narrowed = std::mem::take(&mut self.narrowed);
         let r = if let Some(k) = self.clamped_signed_shift(op, lhs, rhs) {
             k.to_string()
         } else if matches!(op, BinOp::Shl | BinOp::Shr) {
@@ -1242,6 +1306,19 @@ impl<'a> Emitter<'a> {
             let text = self.paren_comparison_under_bitwise(op, rhs, text);
             self.fit_bitwise_operand(op, rhs, text, operand_ctx)
         };
+        let r_narrowed = std::mem::take(&mut self.narrowed);
+        // #604: iki işlenen bir Yosys bölgesidir; biri daraltan boyut
+        // dönüşümü taşıyorsa öbürü onun genişliğinde hesaplanırdı. Kaydırma
+        // miktarı kendi bölgesidir (`emit_plain`, r_narrowed 0).
+        let (l, r) = if matches!(op, BinOp::Shl | BinOp::Shr) {
+            (l, r)
+        } else {
+            (
+                self.cut_garbling_operand(lhs, l, operand_ctx, r_narrowed),
+                self.cut_garbling_operand(rhs, r, operand_ctx, l_narrowed),
+            )
+        };
+        self.narrowed = l_narrowed.max(r_narrowed);
         // İşaretli sağ kaydırma aritmetiktir (ADR-0036): SV'de
         // `>>` her zaman mantıksal; işaret ancak `>>>` ile korunur.
         let sym = if op == BinOp::Shr && self.width_of(lhs).is_some_and(|s| s.signed) {
@@ -1249,7 +1326,11 @@ impl<'a> Emitter<'a> {
         } else {
             op.symbol()
         };
-        format!("{l} {sym} {r}")
+        let text = format!("{l} {sym} {r}");
+        match self.cut_if_narrowed(idx, &text, operand_ctx) {
+            Some(cut) => (cut, PREC_ATOM),
+            None => (text, prec),
+        }
     }
 
     /// İşaretli `>>`'nin genişlik kadar ya da fazla sabit miktarı (ADR-0120,
@@ -1480,7 +1561,8 @@ impl<'a> Emitter<'a> {
         } else {
             format!("({value}) >> {shift}")
         };
-        let cut = format!("{width}'({shifted})");
+        // Doğal genişliği bilinmeyen değer en geniş sayılır (#604).
+        let cut = self.size_cast(width, natural.map_or(u32::MAX, |s| s.width), &shifted);
         if natural.is_some_and(|s| s.signed) {
             format!("$unsigned({cut})")
         } else {
@@ -1610,7 +1692,8 @@ impl<'a> Emitter<'a> {
         // atama bağlamında (hedef genişlikte) değerlendirir.
         if self.inline_notes.sized_casts.contains(&cast_idx) {
             let inner = self.emit_prec(operand, Some(target), PREC_TERNARY, false);
-            return format!("{}'({inner})", target.width);
+            let source = self.natural_sig(operand).map_or(0, |s| s.width);
+            return self.size_cast(target.width, source, &inner);
         }
         // Basit ad SV'de seçilebilen addır: literale katlanan ad (const,
         // döngü değişkeni, ikame edilen argüman) bileşik işlenen gibi boyut
@@ -1780,7 +1863,8 @@ impl<'a> Emitter<'a> {
             // daraltma: basit isim dilimlenir
             fix_sign(format!("{inner}[{}:0]", target.width - 1), false)
         } else {
-            fix_sign(format!("{}'({inner})", target.width), src.signed)
+            let cut = self.size_cast(target.width, src.width, &inner);
+            fix_sign(cut, src.signed)
         }
     }
 
@@ -1868,6 +1952,152 @@ impl<'a> Emitter<'a> {
             | ExprKind::Concat(_)
             | ExprKind::Todo { .. }
             | ExprKind::Error => false,
+        }
+    }
+
+    /// Boyut dönüşümü (#604): `width'(text)`, işlenen `source` bit. IEEE
+    /// 1800 dönüşüme kendi genişliğini verir; Yosys 0.66 işlenenin
+    /// genişliğini de bağlama katar (genişlik tespiti işleneni bağlamla
+    /// birlikte tarar), bağlamın işlemi o genişlikte hesaplanır
+    /// (`~(2'((8'hA5) >> 6))` 8 bitte). Dönüşüm değerini doğru keser.
+    /// `narrowed` o genişliği (işlenenin içindeki daha geniş bir dönüşümün
+    /// genişliği de bağlama geçer) bölgedeki işlemlere taşır: daraltan
+    /// dönüşümde daha geniş hesaplanınca değişen işlem kendi genişliğine
+    /// kesilir (`cut_if_narrowed`, `cut_garbling_operand`). İşlenen
+    /// dönüşümden geniş değilse genişlik bağlamda zaten vardır.
+    fn size_cast(&mut self, width: impl std::fmt::Display, source: u32, text: &str) -> String {
+        self.narrowed = self.narrowed.max(source);
+        format!("{width}'({text})")
+    }
+
+    /// Kendi genişliğinden daha geniş hesaplanınca alt bitlerinin
+    /// genişletilmişi olmayan bir sonuç veren işlem (#604; `width_dependent`
+    /// alt kümesi): işaretsiz `~` (üst bitler 1 olur), işaretsiz `-` (borç
+    /// yukarı taşar), `<<` (dışarı kayan bit kalır), esnek işlenenli `+`,
+    /// `-`, `*` ve Trit çarpımı (doğal genişlikte sarmaz). `>>` sıfır ya da
+    /// işaretle genişletilmiş doğru değeri doğru kaydırır; `&`, `|`, `^`
+    /// genişletilmiş işlenenlerden genişletilmiş sonucu verir; işaretli `~`
+    /// işaret genişletmesinden sonra da aynı değerdir (Yosys 0.66'da
+    /// ölçüldü).
+    fn garbles_wider(&mut self, idx: Idx<Expr>) -> bool {
+        let kind = &self.ast.exprs[idx].kind;
+        if matches!(kind, ExprKind::Binary { op, .. } if *op == BinOp::Shr || is_bitwise(*op)) {
+            return false;
+        }
+        if matches!(
+            kind,
+            ExprKind::Unary {
+                op: UnOp::BitNot,
+                ..
+            }
+        ) {
+            return !self.natural_sig(idx).is_some_and(|s| s.signed);
+        }
+        self.width_dependent(idx)
+    }
+
+    /// `garbles_wider`, ifadenin Yosys bölgesi boyunca: bağlamın içeri
+    /// aktığı işlenenler (aritmetik ve bit işlemi, kaydırmanın sol işleneni,
+    /// `-` ve `~`, `if`/`match` kolları, `as`). Seçim, karşılaştırma,
+    /// birleştirme ve çağrı kendi bölgesidir. `as` yalıtılmadan da
+    /// yazılabildiği için (aynı genişlik, #303) içine bakılır.
+    fn region_garbles(&mut self, idx: Idx<Expr>) -> bool {
+        if self.garbles_wider(idx) {
+            return true;
+        }
+        let ast = self.ast;
+        match &ast.exprs[idx].kind {
+            ExprKind::Binary { op, lhs, rhs } if is_arith(*op) || is_bitwise(*op) => {
+                let (lhs, rhs) = (*lhs, *rhs);
+                self.region_garbles(lhs) || self.region_garbles(rhs)
+            }
+            ExprKind::Binary {
+                op: BinOp::Shl | BinOp::Shr,
+                lhs,
+                ..
+            } => {
+                let lhs = *lhs;
+                self.region_garbles(lhs)
+            }
+            ExprKind::Unary {
+                op: UnOp::Neg | UnOp::BitNot,
+                operand,
+            } => {
+                let operand = *operand;
+                self.region_garbles(operand)
+            }
+            ExprKind::Cast { expr, .. } => {
+                let expr = *expr;
+                self.region_garbles(expr)
+            }
+            ExprKind::If { .. } | ExprKind::Match { .. } => value_arms(&ast.exprs[idx].kind)
+                .unwrap_or_default()
+                .into_iter()
+                .any(|e| self.region_garbles(e)),
+            ExprKind::Binary { .. }
+            | ExprKind::IntLit { .. }
+            | ExprKind::BoolLit(_)
+            | ExprKind::StringLit(_)
+            | ExprKind::Path(_)
+            | ExprKind::Unary { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::Range { .. }
+            | ExprKind::PartSelect { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::StructLit { .. }
+            | ExprKind::ArrayLit(_)
+            | ExprKind::TupleLit(_)
+            | ExprKind::Concat(_)
+            | ExprKind::Todo { .. }
+            | ExprKind::Error => false,
+        }
+    }
+
+    /// Bir bölgeyi paylaşan işlenenlerden biri daraltan boyut dönüşümü
+    /// taşıyorsa Yosys öbürlerini de o dönüşümün işleneninin genişliğinde
+    /// (`beside`, öbür işlenenlerin `narrowed`'ı) hesaplar (#604): bu
+    /// genişlik bölgenin genişliğinden büyükse, daha geniş hesaplanınca
+    /// değişen işlem taşıyan işlenen bölgenin genişliğine kesilir. Boyut
+    /// dönüşümü işlenenini Yosys'te de kendi bölgesinde hesaplar; bütünüyle
+    /// boyut dönüşümü olan metin zaten yalıtılmıştır.
+    pub(crate) fn cut_garbling_operand(
+        &mut self,
+        operand: Idx<Expr>,
+        text: String,
+        width: Option<Sig>,
+        beside: u32,
+    ) -> String {
+        match width {
+            Some(w)
+                if beside > w.width
+                    && !is_whole_size_cast(&text)
+                    && self.region_garbles(operand) =>
+            {
+                format!("{}'({text})", w.width)
+            }
+            _ => text,
+        }
+    }
+
+    /// İşlenenlerindeki daraltan boyut dönüşümü Yosys'te bölgeyi işlemin
+    /// genişliğinden (`width`) daha geniş yapıyorsa (`narrowed`), daha geniş
+    /// hesaplanınca değişen işlem kendi genişliğine kesilir (#604):
+    /// `2'(~(2'((8'hA5) >> 6)))`. Yosys dış dönüşümün içini daha geniş
+    /// hesaplasa da alt bitler doğrudur; dönüşüm onları keser. IEEE 1800'de
+    /// işlem zaten bu genişliktedir, dönüşüm değeri değiştirmez. `None`:
+    /// kesilmez.
+    fn cut_if_narrowed(
+        &mut self,
+        idx: Idx<Expr>,
+        text: &str,
+        width: Option<Sig>,
+    ) -> Option<String> {
+        match width {
+            Some(w) if self.narrowed > w.width && self.garbles_wider(idx) => {
+                Some(format!("{}'({text})", w.width))
+            }
+            _ => None,
         }
     }
 
