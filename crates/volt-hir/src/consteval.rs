@@ -55,6 +55,10 @@ pub struct ConstEvaluator<'a> {
     /// Tip denetiminin bildirdiği `~` işlenen tipleri (ADR-0167 Karar 3):
     /// kaynaktan okunamayan bileşik işlenenin (`~(K + 1)`) genişliği.
     operand_types: HashMap<Idx<Expr>, NotIn>,
+    /// Bir indeksin ya da parça seçimi başlangıcının değerlendirmesi
+    /// sürerken ([`Self::eval_index`]) değerlendirilecek sabitten seçimler
+    /// (ADR-0167 Karar 6); başka her değerlendirmede `None`.
+    selects: Option<HashSet<Idx<Expr>>>,
     /// Değeri verilmeyen sabitler ([`Self::withhold`]): E2010 alanlar ve
     /// başlangıç değeri onları ananlar.
     withheld: HashSet<DefId>,
@@ -71,8 +75,121 @@ impl<'a> ConstEvaluator<'a> {
             in_progress: Vec::new(),
             invalid_widths: HashSet::new(),
             operand_types: HashMap::new(),
+            selects: None,
             withheld: HashSet::new(),
             diagnostics: Vec::new(),
+        }
+    }
+
+    /// Bir indeksin ya da parça seçimi başlangıcının değeri, sınır denetimi
+    /// için (ADR-0167 Karar 6, #500). [`Self::const_eval`] gibidir, ama
+    /// `selects`'teki sabitten seçimler (`K[2:0]`, `K[7:4] +: 2`, `K[3]`)
+    /// değerlendirilir ([`Self::eval_const_select`]). `selects`, tip
+    /// denetiminin kabul ettiği (sınırı geçerli) seçimlerdir; çağıranı
+    /// yalnız `typeck::select`'in indeks ve başlangıç denetimidir. Başka
+    /// sabit konumunda (const öğesi, genişlik, enum değeri) seçim
+    /// değerlendirilmez (E2021): bu değerlendirme önbelleği ne okur ne
+    /// yazar, const tanımları her zamanki yoldan değerlendirilir.
+    pub(crate) fn eval_index(
+        &mut self,
+        expr: Idx<Expr>,
+        selects: HashSet<Idx<Expr>>,
+    ) -> ConstValue {
+        let outer = self.selects.replace(selects);
+        let value = self.const_eval(expr);
+        self.selects = outer;
+        value
+    }
+
+    /// Sabitten seçimin değeri (ADR-0167 Karar 6): tabanın `alt`
+    /// bitinden başlayan `w` biti, `(K >> alt) & (2^w - 1)`; tek bit
+    /// seçimi `bool`'dur (tipi gibi). Taban bir sabittir
+    /// ([`Self::is_constant_base`]); değilse, seçim [`Self::eval_index`]'in
+    /// kümesinde değilse ya da tabanın değeri tamsayı değilse (sabit
+    /// dizinin kendisi) `None`: ifade olağan yoldan değerlendirilir.
+    fn eval_const_select(&mut self, expr: Idx<Expr>) -> Option<ConstValue> {
+        if !self.selects.as_ref()?.contains(&expr) {
+            return None;
+        }
+        /// Seçimin biçimi; `at` indeks, aralığın alt sınırı ya da parça
+        /// seçiminin başlangıcıdır.
+        enum Shape {
+            Bit,
+            Range { hi: Idx<Expr> },
+            Part { width: Idx<Expr>, ascending: bool },
+        }
+        let kind = &self.ast.exprs[expr].kind;
+        let (base, at, shape) = if let ExprKind::Index { base, index } = *kind {
+            (base, index, Shape::Bit)
+        } else if let ExprKind::Range { base, hi, lo } = *kind {
+            (base, lo, Shape::Range { hi })
+        } else if let ExprKind::PartSelect {
+            base,
+            start,
+            width,
+            ascending,
+        } = *kind
+        {
+            (base, start, Shape::Part { width, ascending })
+        } else {
+            return None;
+        };
+        if !self.is_constant_base(base) {
+            return None;
+        }
+        let ConstValue::Int(value) = self.const_eval(base) else {
+            return None;
+        };
+        let ConstValue::Int(at) = self.const_eval(at) else {
+            return Some(ConstValue::Error);
+        };
+        let (low, width) = match shape {
+            Shape::Bit => (at, 1),
+            Shape::Range { hi } => {
+                let ConstValue::Int(h) = self.const_eval(hi) else {
+                    return Some(ConstValue::Error);
+                };
+                (at, h - at + 1)
+            }
+            Shape::Part { width, ascending } => {
+                let ConstValue::Int(w) = self.const_eval(width) else {
+                    return Some(ConstValue::Error);
+                };
+                if ascending {
+                    (at, w)
+                } else {
+                    (at - w + 1, w)
+                }
+            }
+        };
+        let Some(bits) = select_bits(value, low, width) else {
+            return Some(ConstValue::Error);
+        };
+        Some(match shape {
+            Shape::Bit => ConstValue::Bool(bits == 1),
+            Shape::Range { .. } | Shape::Part { .. } => ConstValue::Int(bits),
+        })
+    }
+
+    /// Sabitten seçimin tabanı: `const` adı (`J = K` ise `J[2:0]`), yine
+    /// değerlendirilen bir seçim (`K[7:4][1:0]`, sabit dizinin elemanı
+    /// `ARR[0][2:0]`) ya da bunların `as`'ı (`(K as u8)[2:0]`; kesme
+    /// kesin, ADR-0167 Karar 2). Bunların değeri üreticinin yazdığı bitleri
+    /// verir. Sabit aritmetiği taban olmaz (`((K - 0xA6) >> 1)[8:7]`):
+    /// sıfırın altına inen ara değerde tip denetiminin kesin değeri ile
+    /// SystemVerilog'un 9 bitlik değeri başka bitler verir (#490, Karar 5);
+    /// orada denetim bugünkü gibi atlanır.
+    fn is_constant_base(&self, base: Idx<Expr>) -> bool {
+        let kind = &self.ast.exprs[base].kind;
+        if let ExprKind::Path(_) = kind {
+            self.res
+                .resolutions
+                .get(&base)
+                .is_some_and(|&def| matches!(self.res.def_kind(def), DefKind::Const))
+        } else if let ExprKind::Cast { expr, .. } = *kind {
+            self.is_constant_base(expr)
+        } else {
+            self.selects.as_ref().is_some_and(|s| s.contains(&base))
         }
     }
 
@@ -315,9 +432,14 @@ impl<'a> ConstEvaluator<'a> {
             return ConstValue::Error;
         };
 
+        // Const tanımı bir indeksin değerlendirmesinin içinde de olağan
+        // yoldan değerlendirilir: seçimi değerlendirilmez (ADR-0167 Karar
+        // 6), sonucu önbelleğe girer.
+        let selects = self.selects.take();
         self.in_progress.push(def);
         let result = self.const_eval(init);
         self.in_progress.pop();
+        self.selects = selects;
 
         self.def_cache.insert(def, result.clone());
         result
@@ -326,6 +448,13 @@ impl<'a> ConstEvaluator<'a> {
     // ═══ İfade değerlendirme (§3) ═════════════════════════════════
 
     pub fn const_eval(&mut self, expr: Idx<Expr>) -> ConstValue {
+        // Bir indeksin değerlendirmesi (ADR-0167 Karar 6) önbelleğe girmez:
+        // seçimin değeri başka bir denetimin değerlendirmesine sızmasın.
+        if self.selects.is_some() {
+            return self
+                .eval_const_select(expr)
+                .unwrap_or_else(|| self.const_eval_uncached(expr));
+        }
         if let Some(cached) = self.expr_cache.get(&expr) {
             return cached.clone();
         }
@@ -1540,4 +1669,22 @@ fn wrap_to_width(n: i128, width: u32, signed: bool) -> Option<i128> {
     } else {
         Some(low as i128)
     }
+}
+
+/// `value`'nun (ikiye tümleyen örüntüsü, işaretle genişlemiş) `low`
+/// bitinden başlayan `width` biti, işaretsiz: `(value >> low) & (2^width -
+/// 1)` (ADR-0167 Karar 6). Negatif alt bit ya da 1'den küçük genişlik
+/// geçersizdir; 128 bitlik ve üst biti 1 olan sonuç i128'e sığmaz: `None`.
+fn select_bits(value: i128, low: i128, width: i128) -> Option<i128> {
+    if low < 0 || width < 1 {
+        return None;
+    }
+    // 127'den yukarıdaki bitler işaret bitinin kopyasıdır.
+    let shifted = value >> low.min(127);
+    let mask = if width >= 128 {
+        u128::MAX
+    } else {
+        (1u128 << width) - 1
+    };
+    i128::try_from(shifted as u128 & mask).ok()
 }

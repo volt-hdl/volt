@@ -450,6 +450,18 @@ exclude_re = [
     # (#553, gate run 47074760079).
     # expect: crates/volt-hir/src/manifest.rs:266:11: replace > with >= in looks_like_utf16
     "volt-hir/src/manifest\\.rs:\\d+:11: replace > with >= in looks_like_utf16$",
+    # A2, assumes select_bits gets only selects that the type checker
+    # accepted: const_index (typeck/select.rs) passes only selects whose type
+    # is not the error type, and index_result, range_result and
+    # part_select_result give the error type to every select with a negative
+    # low end, a width below 1 or an end past its base (E2006, E2008). Then
+    # `low < 0 || width < 1` is never true, and `&&` returns the same.
+    # Test of the assumption: const_select_index_tests::
+    # a_select_out_of_its_own_bounds_has_the_error_type (K[0 -: 2], K[0 - 1],
+    # K[0 +: 0] assigned to a u8 get E2006 alone, no E2003; #500, gate run
+    # 47645883829).
+    # expect: crates/volt-hir/src/consteval.rs:1679:16: replace || with && in select_bits
+    "volt-hir/src/consteval\\.rs:\\d+:\\d+: replace \\|\\| with && in select_bits$",
 ]
 
 # Every test of the workspace runs for every mutant: emitter faults are
