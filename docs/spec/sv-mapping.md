@@ -506,6 +506,22 @@ assign busy = u_busy;
 **Kural:** Literal genişliği bağlamdan çıkarılır. Belirsizse
 E2005 hatası verilir.
 
+**Skaler const:** SV'de bildirilmez; kullanıldığı yerde değeriyle,
+bildirilen tipin genişliğinde yazılır, bağlam daha genişse bağlamın
+genişliğinde (`const B : u8 = 200` u8 çıkışta `8'd200`, u16 çıkışta
+`16'd200`). Değer tipine sığdığı için (const-eval.md §4, sığma) iki
+genişlik aynı değeri verir.
+
+**Toplu const:** Struct `const`'unun alanı (iç içe alan ve dizi alanının
+elemanı dahil) ve sabit dizinin elemanı SV'de bildirilmez; kullanıldığı
+her yerde (alan okuma, bütün struct'ın ataması, port bağlantısı,
+karşılaştırması ve reset değeri, bütün dizinin reset değeri) skaler const
+gibi değeriyle, alanın ya da elemanın bildirilen tipinin genişliğinde
+yazılır, bağlam daha genişse bağlamın genişliğinde. Değer kesin
+hesaplanır (const-eval.md §4): `const A : u8 = 255` ile
+`const Q : P = P { a: (A + 1) / 2 }` için `Q.a` u8 çıkışta `8'd128`,
+u16 çıkışta `16'd128`; ifade (`(8'd255 + 8'd1) / 8'd2`) yazılmaz.
+
 ---
 
 ## 11. Üretilmeyecek SV Yapıları (Yasak Liste)

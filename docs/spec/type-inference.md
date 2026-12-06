@@ -170,6 +170,34 @@ module M<const S : Trit> { in x : i8  out y : i12  y = (S * x) as i12 }
 // M<1>:  let p = S * x   // p : i8 (literal kuralıyla i16 olurdu)
 ```
 
+**Sabit adlarıyla kurulan ifade (ADR-0167).** Tipli sabit adlarından
+kurulan bir ifade tasarımın içinde (`y = K - 4`, `x >> (K - 4)`, `(K - 4)
+> 100`) aynı yerdeki sinyal ifadesinin tip kurallarıyla tiplenir ve
+hesaplanır: esnek genişlik (§3.3), bağlamın genişliği (§4). `const K : u8
+= 3` iken `e : u16 = K - 4` 65535'tir, `e9 : uint<9> = K - 4` 511'dir,
+`(K - 4) > 100` 9 bitte karşılaştırılır ve doğrudur (511 > 100); a = 3, b
+= 4 sinyalleriyle `a - b` aynı değerleri verir. Bir `const` öğesinin
+değeri ise kesin hesaplanır (const-eval.md §4): `const G : bool = (K - 4)
+> 100` yanlıştır (-1 > 100). Aynı ifade `const` öğesinde ve tasarımın
+içinde bu yüzden farklı sonuç verebilir; fark bilinçlidir (ADR-0167
+Karar 1), hangi kuralın her yerde geçeceği sonraki bir kararın işidir.
+Öz-belirlenimli konumda (kaydırma miktarı, indeks, parça seçimi
+başlangıcı) değeri derleme zamanında bilinen ve negatif olan ifade
+hatadır: kaydırma miktarında E2024 (§3.3, ADR-0167 Karar 5), indekste ve
+parça seçimi başlangıcında E2006 (§3.5). `x >> (K - 4)`, `x[K - 4]` ve
+`x[(K - 4) +: 2]` -1 okunur ve reddedilir. Miktara ya da indekse
+genişliğini vermek değeri tip kuralıyla yazar: `x >> ((K - 4) as u9)` 511
+kaydırır (§3.6).
+
+```
+const K : u8 = 3
+const G : bool = (K - 4) > 100   // false: const öğesi kesin (-1)
+f = (K - 4) > 100                // true: 9 bitte 511 > 100
+e = K - 4                        // e : u16 = 65535
+y = x >> (K - 4)                 // E2024: miktar -1
+y = x >> ((K - 4) as u9)         // 511 kaydırma
+```
+
 ### 3.3 İkili Operatörler — Kritik Bölüm
 
 ```rust
@@ -355,24 +383,28 @@ sırayla uygulanır ve bir miktar en çok bir tanı alır.
    miktar olur (`-1 as u3` = 7, §3.6) ve genişlik kadar ya da daha fazla
    kaydırmanın sonucu yukarıdaki kuraldır. 64 bitten geniş bir miktar
    `u64`'e çevrilir (yazılı tamsayı tipi en çok 64 bittir).
-2. *Değer kuralı, E2024.* Tipi literal olan miktarın değeri derleme
-   zamanında biliniyorsa (const-eval.md) negatif olamaz: E2024'tür
-   (`invalid shift amount: -1`), sabit değerlendirmenin negatif miktar
-   tanısıyla aynı kod ve biçim. Küme soneksiz literal (`x >> -1`, `x <<
-   -1`), literal aritmetiği olan sabit ifade (`x >> (0 - 1)`, `x >> (2 -
-   3)`), Trit dışı generic const ve onunla kurulan ifade (`G<-1>` ile `x
-   >> K`, `G<3>` ile `x >> (K - 4)`; §3.2, ADR-0148) ve açılan bir `for`
-   döngüsünün değişkeniyle kurulan ifadedir (i = 0 için `x >> (i - 1)`).
+2. *Değer kuralı, E2024.* Değeri derleme zamanında bilinen miktar
+   (const-eval.md), tipi ne olursa olsun, negatif olamaz: E2024'tür
+   (`invalid shift amount: -1`; ADR-0167 Karar 5), sabit değerlendirmenin
+   negatif miktar tanısıyla aynı kod ve biçim. Küme soneksiz literal (`x
+   >> -1`, `x << -1`), literal aritmetiği olan sabit ifade (`x >> (0 -
+   1)`, `x >> (2 - 3)`), Trit dışı generic const ve onunla kurulan ifade
+   (`G<-1>` ile `x >> K`, `G<3>` ile `x >> (K - 4)`; §3.2, ADR-0148),
+   açılan bir `for` döngüsünün değişkeniyle kurulan ifade (i = 0 için `x
+   >> (i - 1)`) ve tipli sabit adlarıyla kurulan ifadedir (`const K : u8 =
+   3` ile `x >> (K - 4)`, `K - 4` esnek `u9` tiplidir; §3.2).
    SV `x >> -1`'in 32 bitlik -1'ini 2^32 − 1 okur: sonuç 0 ya da işaretli
    `>>`'de işaret bitleri olurdu. Yardımın yolu negatif olmayan bir
    miktar ya da öteki yönün işlecidir: `x >> -1` için `x << 1`. Üst düzey
    bir `const` bildiriminde negatif miktarı sabit değerlendirme bildirir
    (E2024, const-eval.md); tanı bir kez çıkar.
 
-`uN`, esnek `uN` ve değeri negatif olmayan ya da derleme zamanında
-bilinmeyen soneksiz literal miktar kabul edilir. `uN` tipli bir miktarın
-değeri tipi gereği negatif değildir; değer kuralı ona bakmaz (`x >> (K as
-u8)`, `const K : i8 = -1`, 255 kaydırır). Trit, `bits<N>` ve `bool` miktar
+Değeri negatif olmayan ya da derleme zamanında bilinmeyen `uN`, esnek
+`uN` ve soneksiz literal miktar kabul edilir. `as` ve `~` değeri tipin
+genişliğinde verir (§3.6, const-eval.md §2, ADR-0167 Karar 2 ve 3); bu
+biçimler negatif değildir: `x >> (S as u8)` (`const S : i8 = -1`) 255,
+`x >> ~B` (`const B : u8 = 5`) 250, `x >> ((K - 4) as u9)` (`const K : u8
+= 3`) 511 kaydırır. Trit, `bits<N>` ve `bool` miktar
 sayısal değildir ve yukarıdaki tanıyı alır. Sol işlenenin işaretliliği bu
 kurallara girmez.
 

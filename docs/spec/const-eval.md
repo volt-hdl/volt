@@ -103,6 +103,24 @@ DEĞERLENDİRİLEBİLİR:
                                  `_`, enum varyantı; muhafız sabit bool
   ✓ Dizi literali                [1, 2, 3]
   ✓ Dizi indeksi (sabit)         ARR[2]
+  ✓ Sabitten seçim               K[3], K[3:0], K[i +: w], K[i -: w]
+                                 yalnız bir indeksin ve parça seçimi
+                                 başlangıcının sınır denetiminde
+                                 (E2006) değerlendirilir; değeri
+                                 `(K >> alt) & (2^w − 1)`, tek bitte
+                                 bool. Taban const adı, yine böyle bir
+                                 seçim (`K[7:4][1:0]`, sabit dizinin
+                                 elemanı `ARR[0][2:0]`) ya da bunların
+                                 `as`'ıdır (`(K as u8)[2:0]`). Sabit
+                                 aritmetiği taban olmaz
+                                 (`((K - 0xA6) >> 1)[8:7]`): denetim
+                                 atlanır. Kendi sınırı dışındaki seçim
+                                 değer vermez, kendi E2006'sını alır.
+                                 Başka sabit konumunda
+                                 değerlendirilmez: const öğesi,
+                                 genişlik, enum değeri E2021; aralık
+                                 sınırı ve parça genişliği E2008
+                                 (ADR-0167)
   ✓ Enum varyantı                State::Idle
   ✓ clog2(N)                     yerleşik
   ✓ Cast (sabit değer)           (8 as u16)
@@ -336,6 +354,23 @@ const W : u32 = 200 * 200;   // 40000, u32'ye sığar ✓
 const X : u8  = 200 + 100;   // 300, u8'e sığmaz ✗ E2010
 const Y : uint<128> = 1 << 127;  // 2^127, değerlendiricinin aralığında değil ✗ E2022
 ```
+
+**Sığma:** Bir `const` öğesinin değeri bildirilen tipe sığmalıdır: `uN`
+ve `uint<N>` için 0..2^N − 1, `iN` ve `sint<N>` için
+−2^(N−1)..2^(N−1) − 1, `bits<N>` için 0..2^N − 1; dizi literalinin
+elemanı ve struct literalinin alanı kendi tipine. Sığmazsa E2010, değeri
+hesaplayan ifadenin üstünde. Ara değerler kesindir, yalnız sonuç
+denetlenir (ADR-0167 Karar 1):
+
+```volt
+const A : u8 = 255
+const C : u8 = (A + 1) / 2   // ara değer 256, sonuç 128 ✓
+const B : u8 = A + 1         // 256, u8'e sığmaz ✗ E2010
+const T : [u8; 2] = [A, A + 1]   // T[1] = 256 ✗ E2010
+```
+
+Literal aritmetiğinin E2010'u (`200 + 100`) aynı konumda ikinci bir tanı
+almaz.
 
 ---
 

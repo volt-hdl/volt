@@ -1,6 +1,6 @@
 # ADR-0167: Sabit Değerlendirmenin Anlamı — Kesin Aritmetik, Türe Sığma, `as` ve `~` Genişliği, Negatif Sabit Miktar
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-06
 > İlgili: ADR-0149 (Karar 5, Karar 6'nın "literal tipli miktar" koşulunu kaldırır), ADR-0115 (Karar 2, `as`'ın satır içi değerini sabit değerlendirmeye taşır), ADR-0151 (reset değeri bir çalışma zamanı değeri okumaz; bu ADR reset değerini değerlendirmez), ADR-0160 (Karar 7: üretici katlayamadığı enum değerinde hataya kapalı), ADR-0083 (katlanamayan sabite E0003; metin nedeni söyler), ADR-0136 ve ADR-0137 (iki sabit değerlendirici; üreticinin değeri tip denetiminden okuması IR'ye kalır), ADR-0025 (esnek tipin genişliği; Karar 3'ün bileşik işleneni), ADR-0142 (`~` Trit'te E2003, değişmez), ADR-0125 (tanının üç parçası), ADR-0117 (gerçek hata derlemi), ADR-0100 (son hane: yanlış tanı ve sessiz yanlış düzeltmesi, yeni kod yok)
 > Issue: #422 (Karar 2, 3, 4 ve üreticinin metni), #498 (Karar 7), #214 (Karar 1), #490 (Karar 5), #500 (Karar 6), #542 (E2024'ün metni)
 > Tarih: 2026-12-06 (bakımcının kararları 2026-12-04, v0.1.14)
