@@ -2470,7 +2470,9 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #422: 395 sabitte `as`'ın kesilmiş değeri.
     // #500: 500 sabitten seçimle yazılmış, sınır içi indeksler.
     // #595: 595 sabit adının `as`'ı her konumda.
-    assert_eq!(total, 165, "ui/pass 165 dosya içermeli");
+    // #214: 214 sonucu tipine sığan hesaplanmış const'lar.
+    // #490: 490 negatif olmayan sabit kaydırma miktarları.
+    assert_eq!(total, 167, "ui/pass 167 dosya içermeli");
     // F1b öncesi 02 ve 19 'out out : u8' yazıyordu (port adı olarak
     // 'out' anahtar kelimesi); fixture'lar 'result' olarak düzeltildi,
     // artık tamamı temiz ayrışmalı. F4b 23_provable_invariant'ı ekledi;
@@ -2548,10 +2550,12 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // 176'yı ve 177'yi (Volt modülünün saat çıkışı, ADR-0159), #422 395'i
     // (sabitte `as`'ın kesilmiş değeri, ADR-0167), #500 500'ü (sabitten
     // seçimle yazılmış indeks, ADR-0167 Karar 6), #595 595'i (sabit
-    // adının `as`'ı her konumda).
+    // adının `as`'ı her konumda), #214 214'ü (sonucu tipine sığan
+    // hesaplanmış const'lar, ADR-0167), #490 490'ı (negatif olmayan
+    // sabit kaydırma miktarları, ADR-0167 Karar 5).
     assert_eq!(
-        clean, 165,
-        "165/165 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
+        clean, 167,
+        "167/167 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
     );
 }
 

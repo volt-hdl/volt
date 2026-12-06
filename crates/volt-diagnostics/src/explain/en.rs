@@ -480,13 +480,17 @@ let y : u3 = 5 + 2      // ✓",
         ),
         E2024 => Explanation::new(
             "Invalid shift amount",
-            "The constant shift amount is negative or not smaller than the value's width.",
-            "Shifting a u8 by 8 or more always yields 0 (and negative shifts are undefined), so a constant shift outside 0..width is certainly a mistake — typically a wrong width constant or an off-by-one.",
-            "const Y : u8 = X << 9;  // ✗ E2024: u8 allows shifts 0..7",
-            "const Y : u8 = X << 3;  // ✓",
+            "The shift amount is known at compile time and is negative, or, in a constant declaration, is 128 or more.",
+            "SystemVerilog reads a shift amount as an unsigned number, so a negative amount would shift by 2^32 - 1: with 'const K : u8 = 3', 'x >> (K - 4)' would shift a 600-bit x by 2^32 - 1, where the same subtraction of two signals shifts by 511. The rule looks at the value, whatever the type of the amount: 'x >> -1', 'x << (0 - 1)', 'x >> (K - 4)', 'x >> K' in 'G<-1>' with a generic 'const K : i8', and 'x >> (i - 1)' in a for loop at i = 0 are all E2024.
+
+A constant declaration is computed with 128-bit integers and takes a shift amount from 0 to 127: 'const C : u8 = 5 >> 200' is E2024 as well, and the message gives the result where it is known, here 0.",
+            "const K : u8 = 3
+y = x >> (K - 4)            // ✗ E2024: the amount is -1",
+            "y = x << 1                  // ✓ the other direction
+y = x >> ((K - 4) as u9)    // ✓ a shift by 511",
         )
         .with_note(
-            "A shift amount in a design whose value is known at compile time and negative is E2024 too: 'x >> -1', 'x << (0 - 1)', 'x >> K' in 'G<-1>' with a generic 'const K : i8', and 'x >> (i - 1)' in a for loop at i = 0. SystemVerilog reads a shift amount as an unsigned number, so 'x >> -1' would shift by 2^32 - 1 and give 0. Write a non-negative amount, or the other shift operator for the other direction: 'x << 1' for 'x >> -1'. A signed constant amount ('const K : i8 = -1') is E2003, since a shift amount must be unsigned.",
+            "'as' cuts and '~' inverts in the width of the type, so '(K - 4) as u9' is 511 and '~B' with 'const B : u8 = 5' is 250: neither amount is negative. A signed amount ('const K : i8 = -1') is E2003 instead, since a shift amount must be unsigned. In a design, a known amount not smaller than the width of the value ('x << 9' for x : u8) is the warning W2013: every bit is shifted out.",
         ),
         E2025 => Explanation::new(
             "Invalid width",

@@ -42,7 +42,6 @@ workaround; the paragraphs below give more detail.
 - [#161](https://github.com/volt-hdl/volt/issues/161): a constant imported with `use … as` is written into the SystemVerilog under its alias, a name that does not exist there, and Verilator then rejects the file; import the constant without `as`.
 - [#210](https://github.com/volt-hdl/volt/issues/210): a secret passes through an unclassified input port of a submodule to a public output without `E3009`; annotate the input ports of submodules with their trust domain (`in x : u8 @Pub`), and the binding of the secret then gets `E3009`.
 - [#211](https://github.com/volt-hdl/volt/issues/211): the trust annotation of a `wire` or a `let` is not read, so a `wire w : u8 @Pub` driven by a secret gets no `E3009` in a module without a clock, and a `wire w : u8 @Sec` gets a false `E3009` in a `@Pub` module; annotate the ports instead.
-- [#214](https://github.com/volt-hdl/volt/issues/214): a `const` that does not fit its type is accepted, and compile time and the hardware see different values (`const B : u8 = A + 1` with `A = 255`: 256 at compile time, 0 in the hardware); make sure every constant computed from other constants fits its declared type.
 - [#217](https://github.com/volt-hdl/volt/issues/217): `E5010` is missed when values of different delays meet in a `comb` block; write the choice as a `let` (`let w = if x[0] { a } else { b }`), which gets `E5010`.
 - [#220](https://github.com/volt-hdl/volt/issues/220): an `@mmio` module accepts an unaligned base address and a repeated argument, and a `*/` in a `///` comment ends the C comment of the generated header; use a base address that is a multiple of 4, each argument once, and no `*/` in the comments of an `@mmio` module.
 - [#229](https://github.com/volt-hdl/volt/issues/229): a port bound twice in one instance takes the last binding, and `@false_path` or `@multicycle` on a struct port constrains nothing; bind each port once, and declare such inputs as plain ports.
@@ -50,7 +49,6 @@ workaround; the paragraphs below give more detail.
 - [#311](https://github.com/volt-hdl/volt/issues/311): in `volt test` with Verilator 5.054, a signed `>>` of a sum wider than 64 bits, whose width is one more than a multiple of 32, by a port that an instance ties to a constant gives `...0001` instead of all ones for a negative value; this is a Verilator bug ([verilator#9256](https://github.com/verilator/verilator/issues/9256)), and synthesis and `volt verify` give all ones. Make the amount a `const` or a generic parameter of the module that shifts; the details are under [Simulation and tests](#simulation-and-tests).
 - [#467](https://github.com/volt-hdl/volt/issues/467): the SystemVerilog generator recognizes a `Trit` by the form of the expression, and it does not recognize a `Trit` output of an instance (`c.t`): in an untyped `let`, `-(c.t * x)` with `x : i8` gets 8 bits where the same expression on a `Trit` port gets 9, so with t = -1 and x = -128 it gives -128 instead of +128 (measured with `volt test`); give such a `let` its type, `let n : i9 = -(c.t * x)`.
 - [#484](https://github.com/volt-hdl/volt/issues/484): a generic `const S : W` whose type is an alias of `Trit` (`type W = Trit`) is still typed as an integer literal, the bug that 0.1.7 fixed for `const S : Trit`: `(-S * x) as i12` gives +2 where a `Trit` signal gives -2, and `x[S]` compiles without `E2003` (measured with `volt test`); declare the parameter with `Trit` itself, `const S : Trit`.
-- [#490](https://github.com/volt-hdl/volt/issues/490): an unsigned constant expression whose value goes below zero (`K - 4` with `const K : u8 = 3`) is written as the 32-bit -1 in a shift amount, which SystemVerilog reads as 2^32 - 1, while the type checker reads 511; on a value wider than 511 bits the shift then gives another result (measured with `volt test`); give the amount its width, `x >> ((K - 4) as u9)`.
 - [#527](https://github.com/volt-hdl/volt/issues/527) (suspected): the cell patterns of a built-in primitive's registers (`fifo_wgray_reg*` of an `AsyncFifo` instance `fifo`) and of a reset synchronizer (`rst_sync_clk_stage0_reg*`) are not checked against the module's registers, and the pattern of a register is not checked against instance names: a register named `fifo_wgray_regx`, or an instance named `slow_reg_u` next to a constrained register `slow` (`get_cells {slow_reg*}`), would get the other constraint too, without `E0017`. This was found by reading the patterns, not measured in a timing tool. Do not start a register name with such a generated name, and do not start an instance name with `<register>_reg` (`slow_u`, not `slow_reg_u`).
 - [#567](https://github.com/volt-hdl/volt/issues/567): in the SystemVerilog body of an `extern`, a variable whose initial value is not a constant (`logic [7:0] snap = a;`, or `initial snap = a;`) gets that value once, at time 0, and `volt test` follows SystemVerilog, but `volt verify` reads it as a continuous assignment that follows `a`, so a contract that `volt test` breaks can be reported verified (measured with Yosys 0.66, the tool that `volt verify` runs); write `assign snap = a;` for a value that follows `a`, and a constant (`logic [7:0] snap = 8'd5;`) for a value at time 0. The details are under [Formal verification](#formal-verification).
 
@@ -159,25 +157,6 @@ checker still reads S as an integer literal, as it read every generic
 parameter with `Trit` itself, `module M<const S : Trit>`: S then follows
 the rules of a `Trit` signal, and the same expression gives -2. Tracked
 in [issue #484](https://github.com/volt-hdl/volt/issues/484).
-
-**An unsigned constant expression below zero becomes a 32-bit -1 in a
-shift amount.** With `const K : u8 = 3`, the type checker reads `K - 4`
-as 511, an unsigned 9-bit value, but in a shift amount the generator
-writes it as the 32-bit -1: `x >> (K - 4)` becomes `x >> (-1)`, which
-SystemVerilog reads as a shift by 2^32 - 1. On a value up to 511 bits
-wide both shifts give 0; on a 600-bit value with its top bit set, bit 88
-of `x >> (K - 4)` is 0 in `volt test`, where a shift by 511 gives 1. In a
-comparison or a sum the generator writes the subtraction itself, not
--1 (`9'd3 - 9'd4 > 9'd100`). Give the amount its width,
-`x >> ((K - 4) as u9)`, which is written as the 9-bit 511 and gives 1,
-or write a constant that does not go below zero. Tracked in
-[issue #490](https://github.com/volt-hdl/volt/issues/490).
-
-**A `const` that does not fit its type is accepted.** With
-`const A : u8 = 255` and `const B : u8 = A + 1`, compile time sees 256 (a
-`bits<B>` port is 256 bits wide) and the hardware sees 0. Make sure every
-constant computed from other constants fits its declared type. Tracked
-in [issue #214](https://github.com/volt-hdl/volt/issues/214).
 
 **`E5010` is missed in a `comb` block.** In an `@strict_timing` module,
 choosing between values of different delays inside a `comb` block
@@ -418,6 +397,20 @@ as in `let d : i64 = a * b - a`: the warning goes away and the value does
 not depend on the rule. A product of two `i64` or `u64` values has no
 wider integer type yet, so before v0.2.0 there is no way around the cut.
 Tracked in [issue #266](https://github.com/volt-hdl/volt/issues/266).
+
+**A `const` and the same expression in the design can give different
+results.** A `const` is computed exactly, while the same expression
+written in the design follows the type rules of signals. With
+`const K : u8 = 3`, `K - 4` in the design is the difference of two `u8`
+values, 9 bits wide: `f = (K - 4) > 100` compares 511 with 100 and sets
+`f` to true, as signals a = 3 and b = 4 would. `const G : bool = (K - 4) >
+100` computes -1 > 100 and is false (both measured with `volt test`).
+A shift amount, an index and the
+start of a part-select take no width from their context, so there a
+negative constant is an error: `x >> (K - 4)` is `E2024` and `x[K - 4]`
+is `E2006`, both for the value -1. Give the amount its width to shift by
+511, `x >> ((K - 4) as u9)`, or write a constant that does not go below
+zero. Which of the two rules applies everywhere will be decided in v0.2.0.
 
 **Combinational loops are not detected.** `volt check` and `volt build`
 accept wires that feed each other (`a = b + x` and `b = a`), a `comb`

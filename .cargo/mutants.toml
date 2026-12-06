@@ -460,7 +460,7 @@ exclude_re = [
     # a_select_out_of_its_own_bounds_has_the_error_type (K[0 -: 2], K[0 - 1],
     # K[0 +: 0] assigned to a u8 get E2006 alone, no E2003; #500, gate run
     # 47645883829).
-    # expect: crates/volt-hir/src/consteval.rs:1585:16: replace || with && in select_bits
+    # expect: crates/volt-hir/src/consteval.rs:1679:16: replace || with && in select_bits
     "volt-hir/src/consteval\\.rs:\\d+:\\d+: replace \\|\\| with && in select_bits$",
 ]
 

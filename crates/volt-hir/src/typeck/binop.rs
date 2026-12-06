@@ -350,13 +350,18 @@ impl TypeChecker<'_, '_> {
     /// miktar E2003, kural tipe bakar; değeri derleme zamanında bilinen
     /// miktar negatif olamaz (#488, ADR-0149 Karar 6): E2024. SV miktarı
     /// işaretsiz okur; negatif bir değer büyük bir miktar kadar kaydırırdı.
-    /// Değer kuralı literal tipli miktara bakar (soneksiz literal, literal
-    /// aritmetiği, Trit dışı generic const): `uN` bir miktarın değeri tipi
-    /// gereği negatif değildir. Değeri i128'e sığmayan literal tipli miktar
-    /// (`x >> (1 << 127)`) derleme zamanı taşmasıdır: sabit
-    /// değerlendirmenin E2022'si bildirilir (ADR-0167 Karar 4, #422).
-    /// Üst düzey `const`'ta negatif miktarı ve taşmayı const-eval bildirir
-    /// (E2024, E2022, `in_const_item`). Reddederse `true`.
+    /// Değer kuralı tipe bakmaz (ADR-0167 Karar 5, #490): `const K : u8 =
+    /// 3` ile `x >> (K - 4)` -1'dir, üretici onu çıplak -1 yazardı (2^32 -
+    /// 1 bit). `as` ve `~` değeri tipin genişliğinde verir (ADR-0167 Karar
+    /// 2 ve 3): `x >> (S as u8)` (S : i8 = -1) 255, `x >> ~B` (B : u8 = 5)
+    /// 250'dir.
+    /// Değeri i128'e sığmayan literal tipli miktar (`x >> (1 << 127)`)
+    /// derleme zamanı taşmasıdır: sabit değerlendirmenin E2022'si bildirilir
+    /// (ADR-0167 Karar 4, #422). Tipli miktarın taşması bildirilmez: tip
+    /// kuralı onu kendi genişliğinde hesaplar (`A << 127`, A : u8, 0'dır;
+    /// W2013 iç kaydırmada). Üst düzey `const`'ta negatif miktarı ve
+    /// taşmayı const-eval bildirir (E2024, E2022, `in_const_item`).
+    /// Reddederse `true`.
     fn reject_shift_amount(
         &mut self,
         op: BinOp,
@@ -368,7 +373,8 @@ impl TypeChecker<'_, '_> {
         if self.types.is_error(rt) {
             return false;
         }
-        if !self.types.is_int_lit(rt) {
+        let literal = self.types.is_int_lit(rt);
+        if !literal {
             let Some((_, _, width)) = self.types.int_range(rt) else {
                 let shown = self.show(rt);
                 self.err_type_mismatch_msg(
@@ -387,12 +393,16 @@ impl TypeChecker<'_, '_> {
                 self.ev.withdraw_shift_amount_error(span, amount);
                 return true;
             }
-            return false;
         }
         if self.in_const_item {
             return false;
         }
-        match self.const_eval_keeping_overflow(rhs) {
+        let value = if literal {
+            self.const_eval_keeping_overflow(rhs)
+        } else {
+            self.try_const_eval(rhs)
+        };
+        match value {
             Some(value) if value < 0 => {
                 // Negatif sabit miktarın E2024'ü (#488, ADR-0149 Karar 6);
                 // metin sabit değerlendirmeyle ortak, tek yerde (#491).

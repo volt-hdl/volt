@@ -468,6 +468,59 @@ fn a_select_of_constant_arithmetic_is_not_evaluated() {
     assert!(errors.is_empty(), "{errors:?}\n{src}");
 }
 
+/// `A = 255` ile `K : <ty> = A + 7` (262 = 1_0000_0110, K[2:0] = 6, K[7:4]
+/// = 0) ve `J : <ty> = K`; seçimleri indeks ve parça seçimi başlangıcı
+/// olan modül.
+fn computed_k(ty: &str) -> String {
+    format!(
+        "const A : u8 = 255\nconst K : {ty} = A + 7\nconst J : {ty} = K\n\nmodule M {{\n    in  b : u4\n    in  c : u8\n    in  a : [u8; 4]\n    out y1 : bool\n    out y2 : u4\n    out y3 : u8\n    out y4 : bool\n    out y5 : u2\n    y1 = b[K[2:0]]\n    y2 = c[K[2:0] +: 4] as u4\n    y3 = a[K[2:0]]\n    y4 = b[J[2:0]]\n    y5 = c[K[7:4] -: 2] as u2\n}}\n"
+    )
+}
+
+#[test]
+fn a_select_of_a_const_that_does_not_fit_gets_only_its_e2010() {
+    // E2010 alan bir sabitin değeri sonraki denetimlere verilmez (#214,
+    // tek hataya tek tanı): ondan seçimle yazılmış indeks ve başlangıç
+    // ikinci bir E2006 almaz. Karşı örnek: aynı sabit u16 olunca 262
+    // tipine sığar ve aynı satırlar seçimin değeriyle E2006 alır (elle:
+    // b[6] genişlik 4; c[6 +: 4] ucu 9, genişlik 8; a[6] uzunluk 4; J = K;
+    // c[0 -: 2] alt ucu -1). Yani testin ilk yarısı denetimin değeri
+    // almadığını gösterir, denetimin hiç çalışmadığını değil.
+    let (_, diags) = check("en", &computed_k("u8"));
+    let got: Vec<(&str, u64, &str)> = diags
+        .iter()
+        .filter(|d| d.code != "W1001")
+        .map(|d| (d.code.as_str(), d.line, d.message.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [(
+            "E2010",
+            2,
+            "the value 262 of 'K' does not fit in u8 (maximum 255)"
+        )],
+        "{diags:#?}"
+    );
+
+    let (_, diags) = check("en", &computed_k("u16"));
+    let got: Vec<(&str, u64, &str)> = diags
+        .iter()
+        .filter(|d| d.code != "W1001")
+        .map(|d| (d.code.as_str(), d.line, d.message.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("E2006", 14, "index 6 out of bounds (width 4)"),
+            ("E2006", 15, "index 9 out of bounds (width 8)"),
+            ("E2006", 16, "index 6 out of bounds (width 4)"),
+            ("E2006", 17, "index 6 out of bounds (width 4)"),
+            ("E2006", 18, "index -1 out of bounds (width 8)"),
+        ],
+        "{diags:#?}"
+    );
+}
+
 // ═══ tests/ui/fail/500 ve tests/ui/pass/500 ════════════════════════════
 
 #[test]

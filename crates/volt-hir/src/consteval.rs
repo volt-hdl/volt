@@ -59,6 +59,9 @@ pub struct ConstEvaluator<'a> {
     /// sürerken ([`Self::eval_index`]) değerlendirilecek sabitten seçimler
     /// (ADR-0167 Karar 6); başka her değerlendirmede `None`.
     selects: Option<HashSet<Idx<Expr>>>,
+    /// Değeri verilmeyen sabitler ([`Self::withhold`]): E2010 alanlar ve
+    /// başlangıç değeri onları ananlar.
+    withheld: HashSet<DefId>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -73,6 +76,7 @@ impl<'a> ConstEvaluator<'a> {
             invalid_widths: HashSet::new(),
             operand_types: HashMap::new(),
             selects: None,
+            withheld: HashSet::new(),
             diagnostics: Vec::new(),
         }
     }
@@ -1417,6 +1421,82 @@ impl<'a> ConstEvaluator<'a> {
     /// Sabit değerlendirmenin bu kaydırmaya E2024 verip vermediği (128 ve
     /// üstü miktar, [`Self::shift_overflow`]): verdiyse miktar reddedilmiştir
     /// ve tip denetimi W2013'ü ayrıca vermez (#542; ADR-0149 Karar 2).
+    /// `def` E2010 aldı (değeri tipine sığmıyor; ADR-0167 Karar 1, #214):
+    /// değeri sonraki denetimlere verilmez, değeri bilinmeyen sabit gibi
+    /// davranır (tek hataya tek tanı, bakımcı kuralı). Başlangıç değeri
+    /// tutulan bir sabiti anan sabitin değeri de verilmez. Önbellekteki
+    /// değerleri silinir; tip denetiminden önce bu değerlerin üstüne
+    /// verilmiş tanılar ([`WITHHELD_VALUE_CODES`]: başka bir sabitteki
+    /// E2024, tip konumundaki E2025/E2026) geri alınır.
+    pub(crate) fn withhold(&mut self, def: DefId) {
+        if !self.withheld.insert(def) {
+            return;
+        }
+        let mut inits: Vec<(DefId, Idx<Expr>)> =
+            self.res.const_inits.iter().map(|(&d, &e)| (d, e)).collect();
+        inits.sort_by_key(|&(d, _)| d.0);
+        loop {
+            let reached: Vec<DefId> = inits
+                .iter()
+                .filter(|&&(d, init)| !self.withheld.contains(&d) && self.reads_withheld(init))
+                .map(|&(d, _)| d)
+                .collect();
+            if reached.is_empty() {
+                break;
+            }
+            self.withheld.extend(reached);
+        }
+        for &d in &self.withheld {
+            self.def_cache.insert(d, ConstValue::Error);
+        }
+        let stale: Vec<Idx<Expr>> = self
+            .expr_cache
+            .keys()
+            .copied()
+            .filter(|&e| self.reads_withheld(e))
+            .collect();
+        for e in stale {
+            self.expr_cache.remove(&e);
+        }
+        let diagnostics = std::mem::take(&mut self.diagnostics);
+        self.diagnostics = diagnostics
+            .into_iter()
+            .filter(|d| !self.on_withheld_value(d))
+            .collect();
+    }
+
+    /// `root` değeri tutulan bir sabitin adını anıyor mu
+    /// ([`Self::withhold`]). Değeri bu yüzden bilinmeyen ifadeye "sabit
+    /// değil" tanısı verilmez.
+    pub(crate) fn reads_withheld(&self, root: Idx<Expr>) -> bool {
+        let mut reads = false;
+        volt_ast::visit::walk_expr(self.ast, root, |e| {
+            if matches!(self.ast.exprs[e].kind, ExprKind::Path(_)) {
+                reads |= self
+                    .res
+                    .resolutions
+                    .get(&e)
+                    .is_some_and(|d| self.withheld.contains(d));
+            }
+        });
+        reads
+    }
+
+    /// Tanı değere dayanıyor ve birincil konumu değeri tutulan bir sabiti
+    /// anan bir ifade.
+    fn on_withheld_value(&self, d: &Diagnostic) -> bool {
+        if !WITHHELD_VALUE_CODES.contains(&d.code) {
+            return false;
+        }
+        let Some(span) = d.primary_span().map(|s| s.span) else {
+            return false;
+        };
+        self.ast
+            .exprs
+            .iter_idx()
+            .any(|(e, expr)| expr.span == span && self.reads_withheld(e))
+    }
+
     pub(crate) fn rejected_shift(&self, shift: Span) -> bool {
         self.diagnostics
             .iter()
@@ -1481,6 +1561,20 @@ pub(crate) fn negative_shift_amount(op: BinOp, value: i128, amount: Span) -> Dia
 }
 
 /// Tanının birincil konumu `span` mı.
+/// Sabit değerlendirmenin bir değere dayanan tanıları: taşma, sıfıra
+/// bölme, kaydırma miktarı, genişlik, dizi boyutu, sabit dizi indeksi.
+/// Değeri tutulan sabitten gelen bir değere verilmişlerse geri alınırlar
+/// ([`ConstEvaluator::withhold`]). Tip ve döngü tanıları (E2003, E2020,
+/// E2021) değere dayanmaz, kalır.
+const WITHHELD_VALUE_CODES: [ErrorCode; 6] = [
+    ErrorCode::E2022,
+    ErrorCode::E2023,
+    ErrorCode::E2024,
+    ErrorCode::E2025,
+    ErrorCode::E2026,
+    ErrorCode::E2029,
+];
+
 fn at(d: &Diagnostic, span: Span) -> bool {
     d.primary_span().is_some_and(|s| s.span == span)
 }
