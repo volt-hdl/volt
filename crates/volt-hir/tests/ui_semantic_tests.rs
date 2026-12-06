@@ -638,7 +638,9 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #422 (ADR-0167): 395 kaydırma miktarı ve indeks `as`'ın kesilmiş
     // değeriyle denetlenir.
     // #595 (ADR-0167): 595 sabit adının `as`'ı her konumda.
-    assert_eq!(checked, 164);
+    // #600 (ADR-0167): 600 toplu sabitin her skaler parçası (struct alanı,
+    // dizi elemanı) tipine sığan değeriyle denetlenir.
+    assert_eq!(checked, 165);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

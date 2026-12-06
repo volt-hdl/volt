@@ -188,6 +188,11 @@ impl Emitter<'_> {
     }
 
     fn int_range(&mut self, idx: Idx<Expr>) -> Option<Range> {
+        // Toplu sabitin yaprağı skaler sabit gibi bildirilen tipindedir,
+        // esnek aralığı yoktur (#600).
+        if self.const_leaves.contains_key(&idx) {
+            return self.width_of(idx).map(Range::exact);
+        }
         if self.is_trit_arith(idx) {
             return self.checked_trit_range(idx);
         }

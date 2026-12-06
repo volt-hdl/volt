@@ -12,6 +12,7 @@ mod builtin_data;
 mod builtin_prim;
 mod child_reset;
 mod const_array;
+mod const_leaf;
 mod enums;
 mod expr;
 mod flop_audit;
@@ -678,6 +679,15 @@ fn new_emitter<'a>(
         helper_taken: HashSet::new(),
         formal_multiclock: false,
         mid_trace: Vec::new(),
+        const_leaves: const_leaf::collect(ast)
+            .into_iter()
+            .chain(
+                struct_notes
+                    .const_leaves
+                    .iter()
+                    .map(|(&e, leaf)| (e, leaf.clone())),
+            )
+            .collect(),
         proc: match_expr::ProcScope::default(),
         ternary_depth: 0,
     }
@@ -1021,6 +1031,9 @@ pub(crate) struct Emitter<'a> {
     /// reset" varsayımları (saat, reset koşulu); düzenek onları tutma
     /// bayraklarıyla kapılayıp yazar (`Emitter::reset_hold`).
     pub(crate) mid_trace: Vec<(ClockPort, String)>,
+    /// Toplu sabitlerin skaler yaprakları ve struct indirgemesinin
+    /// kullanım yerine kopyaladıkları (#600): değerleriyle yazılır.
+    pub(crate) const_leaves: const_leaf::ConstLeaves,
     /// Üretilmekte olan sürecin blok `let` yerelleri (ADR-0083 Karar 11).
     pub(crate) proc: match_expr::ProcScope,
     /// İç içe üçlü match üretimi derinliği (sınırlar en dışta denetlenir).
