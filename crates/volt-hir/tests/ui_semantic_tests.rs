@@ -644,7 +644,9 @@ fn ui_pass_files_have_no_semantic_errors() {
     // sığan hesaplanmış const'lar.
     // #490 (ADR-0167 Karar 5): 490 `as`'lı ve `~`'li sabit miktar negatif
     // sayılmaz; atama ve karşılaştırma sinyal kuralıyla.
-    assert_eq!(checked, 167);
+    // #600 (ADR-0167): 600 toplu sabitin her skaler parçası (struct alanı,
+    // dizi elemanı) tipine sığan değeriyle denetlenir.
+    assert_eq!(checked, 168);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

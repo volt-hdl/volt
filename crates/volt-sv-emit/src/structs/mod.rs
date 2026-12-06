@@ -70,6 +70,9 @@ pub(crate) struct StructNotes {
     /// düğümünün tipi tip denetiminde yoktur, kökteki argümanın tipinden
     /// alan yoluyla okunur.
     pub prev_leaves: HashMap<Idx<Expr>, (Idx<Expr>, Vec<String>)>,
+    /// Toplu sabit yaprağının kullanım yerine kopyalanan düğümü → yaprak
+    /// (#600): üretici onu değeriyle yazar (`const_leaf`).
+    pub const_leaves: crate::const_leaf::ConstLeaves,
 }
 
 impl StructNotes {
@@ -140,12 +143,15 @@ pub(super) struct Lowerer {
     notes: StructNotes,
     changed: bool,
     rewritten: HashSet<Idx<Expr>>,
+    /// Toplu sabitlerin skaler yaprakları (`const_leaf::collect`).
+    const_leaves: crate::const_leaf::ConstLeaves,
 }
 
 impl Lowerer {
     fn new(ast: SourceFile) -> Self {
         Lowerer {
             types: StructTypes::new(&ast),
+            const_leaves: crate::const_leaf::collect(&ast),
             ast,
             env: ModuleSignals::default(),
             module: String::new(),

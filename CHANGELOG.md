@@ -9,6 +9,45 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
+- **Davranış değişikliği.** Bir struct `const`'unun alanı ve bir sabit
+  dizinin elemanı, tasarım onları nerede kullanırsa kullansın, derleme
+  zamanındaki değeriyle ve bildirilen tipinin genişliğinde yazılır; skaler
+  `const` gibi (#600; const-eval.md §4, ADR-0167 Karar 1: ara değerler
+  kesin). 0.1.13'te başka bir sabitten hesaplanan alan üretilen
+  SystemVerilog'a ifadesiyle, kullanıldığı yerin genişliğinde gidiyordu:
+  `const A : u8 = 255`, `const Q : P = P { a: (A + 1) / 2 }` ile derleme
+  zamanı `Q.a`'yı 128 sayıyor, ama `y = Q.a` u8 çıkışta
+  `(8'd255 + 8'd1) / 8'd2` = 0 oluyordu; reset değerinde (`reg g : u8 =
+  Q.a`), struct portunda (`Child { p: Q }`, `p = Q`), bütün struct'ın
+  reset değerinde ve karşılaştırmasında (`Q == P { a: 128 }`) da 0; u16
+  çıkışta, indekste (`x[Q.a]`) ve `Q.a == 128`'de 128. Aynı kökten:
+  iç içe struct (`N.p.a`), başka bir struct sabitinin alanını okuyan alan
+  (`R.b = Q.a + 1`, 0.1.13'te 1), i8 alanı (`(B + 1) / 2`, B = 127:
+  0.1.13'te -64), generic modülde kullanılan alan, dizi alanının
+  struct portu ve reset değeri, bütün sabit dizinin reset değeri
+  (`reg r : [u8; 2] = T`, `T = [(A + 1) / 2, 1]`: 0.1.13'te `r[0]` = 0),
+  değeri `if` ya da `match` olan struct ya da dizi sabiti, değeri `match`
+  olan alan (`P { a: match A == 255 { true => (A + 1) / 2, _ => 0 } }`:
+  atamada `case`'e açılıyor, kolu u8'de hesaplanıyordu); hepsi tanısız. Değeri bir
+  sabitin adı olan alan (`P { a: QA }`) da artık o sabiti okur: 0.1.13'te
+  modülde aynı adlı bir port varsa (`in QA : u8`, yalnız `W1002`) portu
+  okuyordu. Şimdi her kullanım derleme zamanındaki değeri verir. Değeri
+  SystemVerilog üreticisinin henüz katlayamadığı bir alan ya da eleman
+  (`as`, `~` ya da `clog2` gibi bir çağrı içeren; `P { a: 200 as u8 }`,
+  `[7 as u8, 1]`) artık `E0003` alır: "not supported yet: constant 'Q.a'
+  whose value the SystemVerilog emitter cannot fold" (dizi elemanında
+  `'T[0]'`); reason nedenini, help değeri tamsayı literali olarak yazmayı
+  söyler. 0.1.13'te böyle bir alan ifadesiyle yazılıyor (`as` ve `~`
+  çoğu zaman doğru değerle), `clog2`'li olanı başka bir `E0003`
+  ("function calls inside expressions") alıyordu. Etkilenen: alanını ya
+  da elemanını başka bir sabitten hesaplayan struct ve dizi sabitleri
+  kullanan tasarımlar; donanımdaki değerleri değişebilir, derleme
+  zamanındaki değere döner. Bool alanın yazımı `1'b1` yerine `1'd1`
+  olur (değer aynı, skaler bool `const` gibi). Yapılacak: alanı `as`,
+  `~` ya da çağrı içeren tasarımda değeri tamsayı literali olarak yazın
+  (`P { a: 200 }`). Literal ve aritmetikle yazılan alanların değeri
+  değişmez.
+
 - **Davranış değişikliği.** SystemVerilog üreticisinin katlayamadığı bir
   enum varyantı değeri artık `E0003` alır (#498; hataya kapalı üretici,
   ADR-0160; katlanamayan sabite E0003, ADR-0083). Tip denetimi değeri
@@ -218,6 +257,23 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   reddedilen dosya yok. Yapılacak: sabiti daha geniş bir tiple bildirin
   ya da tipine sığan bir değer yazın; 0.1.13'ün dar çıkıştaki değeri
   isteniyorsa onu literal olarak yazın (`const B : u8 = 0`).
+
+### Düzeltilen — struct sabitinin hesaplanmış alanı (#600)
+
+- SystemVerilog üreticisi struct sabitinin alanını ve sabit dizinin
+  elemanını skaler `const`'un yoluyla yazar: ortak sabit değerlendiricinin
+  değeri, bildirilen tipin genişliğinde (ikinci bir değerlendirici yok,
+  ADR-0137). `volt explain E0003` alanı ve elemanı da anlatır.
+- Testler: gerçek hata derlemi
+  `tests/real_bugs/600_struct_const_computed_field.volt` (u8 ve u16 çıkış,
+  reset değeri, struct portu, indeks, karşılaştırma; `volt test`);
+  `tests/ui/pass/600_aggregate_const_leaf_values.volt` (aynı kökten
+  biçimler) ve `tests/ui/fail/600_aggregate_const_leaf_cannot_fold.volt`
+  (`as`, `~`, `clog2`, `if` ya da `match` içinde, dizi elemanı); değerler
+  Verilator'da (değeri `if` ya da `match` olan sabit dizinin reset değeri
+  dahil), metin, ad kapsamı, tipine sığmayan alanın yalnız `E2010`
+  alması (#214) ve `volt explain`
+  `crates/volt-driver/tests/aggregate_const_leaf_tests.rs`'te.
 
 ### Düzeltilen — sabitten seçimle yazılmış indeksin sınır denetimi (#500)
 

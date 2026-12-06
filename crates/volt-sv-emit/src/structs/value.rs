@@ -460,6 +460,16 @@ impl Lowerer {
                     if let Some(origin) = self.notes.prev_leaves.get(&p).cloned() {
                         self.notes.prev_leaves.insert(e, origin);
                     }
+                    // Toplu sabitin yaprağı kopyasında da değeriyle yazılır
+                    // (#600).
+                    let leaf = self
+                        .const_leaves
+                        .get(&p)
+                        .or_else(|| self.notes.const_leaves.get(&p))
+                        .cloned();
+                    if let Some(leaf) = leaf {
+                        self.notes.const_leaves.insert(e, leaf);
+                    }
                 } else {
                     self.unsupported_value(root, &s);
                 }

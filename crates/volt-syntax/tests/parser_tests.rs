@@ -2472,7 +2472,8 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #595: 595 sabit adının `as`'ı her konumda.
     // #214: 214 sonucu tipine sığan hesaplanmış const'lar.
     // #490: 490 negatif olmayan sabit kaydırma miktarları.
-    assert_eq!(total, 167, "ui/pass 167 dosya içermeli");
+    // #600: 600 toplu sabitin her skaler parçası değeriyle.
+    assert_eq!(total, 168, "ui/pass 168 dosya içermeli");
     // F1b öncesi 02 ve 19 'out out : u8' yazıyordu (port adı olarak
     // 'out' anahtar kelimesi); fixture'lar 'result' olarak düzeltildi,
     // artık tamamı temiz ayrışmalı. F4b 23_provable_invariant'ı ekledi;
@@ -2552,10 +2553,11 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // seçimle yazılmış indeks, ADR-0167 Karar 6), #595 595'i (sabit
     // adının `as`'ı her konumda), #214 214'ü (sonucu tipine sığan
     // hesaplanmış const'lar, ADR-0167), #490 490'ı (negatif olmayan
-    // sabit kaydırma miktarları, ADR-0167 Karar 5).
+    // sabit kaydırma miktarları, ADR-0167 Karar 5), #600 600'ü (toplu
+    // sabitin her skaler parçası değeriyle, ADR-0167).
     assert_eq!(
-        clean, 167,
-        "167/167 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
+        clean, 168,
+        "168/168 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
     );
 }
 
