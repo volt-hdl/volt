@@ -60,11 +60,12 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   - `const C : u8 = 1 << (257 as u8)`: miktar 1, `C` = 2 (yalnız
     kesmenin `W2010`'u). 0.1.13'te `E2024` "invalid shift amount: 257".
   - `enum E : u16 { A = ~(K + 1), B = 9 }` (`K : u8`): yine reddedilir,
-    ama `E2010` "-7 is negative" (yanlış değer) yerine `E2021` "the value
-    of variant 'E::A' is not a compile-time constant" alır. Enum düzeni
-    değeri tip denetiminden önce hesaplar ve bileşik işlenenin tipi orada
-    bilinmez (ADR-0167 Karar 3); ileti nedeni söylemez. Değeri tamsayı
-    literali olarak yazın.
+    ama `E2010` "-7 is negative" (yanlış değer) yerine `E2021` alır. Enum
+    düzeni değeri tip denetiminden önce hesaplar ve bileşik işlenenin tipi
+    orada bilinmez (ADR-0167 Karar 3); ileti bu nedeni söyler (#542): "the
+    value of variant 'E::A' depends on the type of the operand of '~',
+    which the enum layout does not know yet". Değeri tamsayı literali
+    olarak yazın.
   - `const J : u32 = ~(K + 1)` ile `x[J]`: yine reddedilir, ama `E2006`
     "index -7" (yanlış değer) yerine, SystemVerilog üreticisi `~`'li
     sabiti katlayamadığı için `E0003` alır. Sabitin değeri tip
@@ -75,6 +76,46 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   tasarımlar. Yapılacak: yeni bir `W2013` miktarın bütün bitleri dışarı
   attığını söyler (önce de öyleydi); yeni bir `E2022` için daha küçük bir
   değer yazın.
+
+- **Davranış değişikliği.** Bir `const`'taki kaydırmanın tanıları (#542;
+  yanlış tanı düzeltmesi, ADR-0100; ADR-0149 Karar 2 ve 6, ADR-0167).
+  Kabul edilen girdi ve çıkış kodları değişmez; değişen, tanıların sayısı
+  ve metni:
+  - İşaretli tipli bir sabit miktar (`const K : i8 = -2` ile `const C :
+    u8 = 1 << K`; `const K : i16 = 200` ile `5 >> K`) 0.1.13'te `E2003`'ün
+    yanında `E2024` de alıyordu: tek hataya iki tanı. Şimdi tasarımın
+    içindeki gibi yalnız `E2003` alır (işaretli tip kuralı, negatif değer
+    kuralından önce bakar).
+  - Tipli bir değerin 128 ve üstü kaydırması (`const A : u8 = 5` ile
+    `const C : u8 = A >> 200`, ya da `5u8 >> 200`) 0.1.13'te `E2024`'ün
+    yanında `W2013` de alıyordu. Şimdi yalnız `E2024`: reddedilen miktara
+    `W2013` ayrıca çıkmaz.
+  - `E2024`'ün metni nedeni söyler. 0.1.13'te `const C : u8 = 5 >> 200`
+    "shift must be in the range 0..128", reason "the result exceeds the
+    i128 range", help "use a smaller shift amount" alıyordu; sonuç 0'dır.
+    Şimdi etiket "constant evaluation takes a shift amount from 0 to 127",
+    reason "constant evaluation computes with 128-bit integers; the result
+    of this shift would be 0", help "write the result in place of the
+    shift: 0" (negatif değerin `>>`'sinde -1). Sıfır olmayan değerin `<<`'si
+    (`1 << 200`) 128 bite sığmaz: reason bunu söyler, help "use a shift
+    amount from 0 to 127".
+  - `enum E : u16 { A = ~(K + 1), B = 9 }` yine `E2021` alır; ileti nedeni
+    söyler (yukarıdaki #422 maddesi).
+
+  Etkilenen: `volt check --format json` çıktısında tanı kodlarını sayan
+  araçlar; yukarıdaki biçimlerde bir tanı eksik çıkar. Yapılacak: yok;
+  `const C : u8 = 5 >> 200` için help'in dediği gibi sonucu yazın
+  (`const C : u8 = 0`), işaretli miktarı `E2003`'ün help'indeki gibi
+  işaretsize çevirin.
+
+### Düzeltilen — sabitte 128 ve üstü kaydırmanın tanısı (#542)
+
+- Testler: `crates/volt-driver/tests/const_shift_diagnostic_tests.rs`
+  (iki dilde metin, tanı sayısı, help'in uygulanmış hâli temiz derlenir);
+  `tests/ui/fail/542_const_shift_amount_diagnostics.volt`; gerçek hata
+  derlemi `tests/real_bugs/542_const_shift_diagnostics.volt`.
+- Satır içi kaydırma değişmez: `x >> 200` yine `W2013`, işaretli miktar
+  yine `E2003` alır.
 
 ### Düzeltilen — üreticinin katlayamadığı enum değeri (#498)
 
