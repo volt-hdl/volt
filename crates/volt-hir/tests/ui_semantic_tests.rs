@@ -638,9 +638,11 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #422 (ADR-0167): 395 kaydırma miktarı ve indeks `as`'ın kesilmiş
     // değeriyle denetlenir.
     // #595 (ADR-0167): 595 sabit adının `as`'ı her konumda.
+    // #214 (ADR-0167 Karar 1): 214 ara değeri taşan ama sonucu tipine
+    // sığan hesaplanmış const'lar.
     // #604: 604 değeri genişliğe bağlı işlem, daraltan boyut dönüşümünün
     // üstünde.
-    assert_eq!(checked, 165);
+    assert_eq!(checked, 166);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
