@@ -31,7 +31,7 @@ the cut operand of `+`, `-` and `*`
 ([#266](https://github.com/volt-hdl/volt/issues/266)) are under
 [Language](#language) below.
 
-**Wrong results without a diagnostic.** These open bugs of Volt 0.1.13
+**Wrong results without a diagnostic.** These open bugs of Volt 0.1.14
 compile without an error and give a result other than the one the source
 says. "Suspected" marks a bug that was found by reading the code and has
 not been reproduced by running it yet. Each entry ends with its
@@ -52,7 +52,7 @@ workaround; the paragraphs below give more detail.
 - [#527](https://github.com/volt-hdl/volt/issues/527) (suspected): the cell patterns of a built-in primitive's registers (`fifo_wgray_reg*` of an `AsyncFifo` instance `fifo`) and of a reset synchronizer (`rst_sync_clk_stage0_reg*`) are not checked against the module's registers, and the pattern of a register is not checked against instance names: a register named `fifo_wgray_regx`, or an instance named `slow_reg_u` next to a constrained register `slow` (`get_cells {slow_reg*}`), would get the other constraint too, without `E0017`. This was found by reading the patterns, not measured in a timing tool. Do not start a register name with such a generated name, and do not start an instance name with `<register>_reg` (`slow_u`, not `slow_reg_u`).
 - [#567](https://github.com/volt-hdl/volt/issues/567): in the SystemVerilog body of an `extern`, a variable whose initial value is not a constant (`logic [7:0] snap = a;`, or `initial snap = a;`) gets that value once, at time 0, and `volt test` follows SystemVerilog, but `volt verify` reads it as a continuous assignment that follows `a`, so a contract that `volt test` breaks can be reported verified (measured with Yosys 0.66, the tool that `volt verify` runs); write `assign snap = a;` for a value that follows `a`, and a constant (`logic [7:0] snap = 8'd5;`) for a value at time 0. The details are under [Formal verification](#formal-verification).
 
-**Errors, false warnings and failures.** These open bugs of Volt 0.1.13
+**Errors, false warnings and failures.** These open bugs of Volt 0.1.14
 do not give a wrong result: Volt stops with an error or warns where
 nothing is wrong, a step fails, or a command uses something other than
 what you gave it without saying so. The paragraphs below describe more
@@ -85,6 +85,8 @@ bugs of this kind, each with its workaround.
 - [#550](https://github.com/volt-hdl/volt/issues/550): when the clock output of an instance has no domain annotation (`out c0 : clock` of an `extern` PLL, a domain of its own with a synchronous reset) and shares the automatic reset with an asynchronous domain, the help of `E3003` gives the child clocked by it a raw reset port of the same kind as `rst`, which then gets `E3003` ("raw reset 'rst' is reset(async, active_high) but the domain of 'clk' expects reset(sync, active_high)"), and a `reset(sync, active_high)` port gets `E2003` ("expected 'reset', found 'reset'"); declare the PLL output in a domain with the reset kind of the parent's reset (`out c0 : clock @Core` with `domain Core { clock = posedge, reset = async active_high }`, and `in clk : clock @Core` in the child), then follow the help.
 - [#556](https://github.com/volt-hdl/volt/issues/556): when `VOLT_VERILATOR`, `VOLT_SBY`, `VOLT_DOCKER`, `CC` or `CXX` names a file that does not exist, Volt uses the tool it finds on `PATH`, or Verilator in Docker, without saying so, and `volt doctor` gives that tool a `✓` (measured with a wrong `VOLT_VERILATOR`: `✓ test, run — via Docker`); the results come from a real tool, but not the one you chose, and another version can give another result. Check that the file the variable names exists (`Test-Path $env:VOLT_VERILATOR` prints `True`; `ls "$VOLT_VERILATOR"` on macOS and Linux), and read in `volt doctor` which tool and version Volt uses.
 - [#558](https://github.com/volt-hdl/volt/issues/558): when Volt cannot read `Volt.toml` (invalid TOML, a file saved as UTF-16, a key or value Volt does not read), `volt explain` and `volt doctor` (also `volt new`, `volt init` and the editor's language server) give their messages in English without a note, and `volt doctor` reports `✓ project — Volt.toml in <folder>` for that file (measured with a UTF-16 `Volt.toml` that says `lang = "tr"`); run `volt check` in the project folder: it stops with exit code 4 and points at the line of `Volt.toml` to correct.
+- [#590](https://github.com/volt-hdl/volt/issues/590): an `extern` whose `@source` lists a file with a space in its path (`@source("rtl/rom.sv", "rtl/my rom.hex")`) stops `volt verify` with a tool error, exit code 3: the `.sby` file names the file in its `[files]` section, and SymbiYosys splits that line at the space; `volt test` passes. Give the file a name without a space (`rtl/my_rom.hex`).
+- [#591](https://github.com/volt-hdl/volt/issues/591): in a project whose folder path has a space, `volt test` stops with exit code 3 and the error of Verilator's makefile ("GNU Make cannot build in directories containing spaces"), and Volt does not say that the space is the cause; keep the project in a folder whose path has no space (`C:\work\blinky`, not `C:\My Projects\blinky`).
 
 **A struct `let` whose flattened field name equals another name.** A
 struct `let` in a block becomes one signal per field in the generated
@@ -327,6 +329,10 @@ yet.** They are rejected with `E0003` ("not supported yet"), and
   one written with `as`, `clog2` or `~`, directly or through a `const`
   (`enum E : u8 { A = 5 as u8, B = 9 }`). Write the value as an integer
   literal (`A = 5`); a constant name and arithmetic (`A = K + 1`) work;
+- a field of a struct `const` or an element of a const array that the
+  design uses and that is written the same way (`P { a: 200 as u8 }`,
+  `[7 as u8, 1]`): `E0003` names it (`'Q.a'`, `'T[0]'`). Write the value
+  as an integer literal (`P { a: 200 }`);
 - generic functions, contracts on a function, and `for` inside a function
   body;
 - `match` arm guards (`0 if c =>`) and matching a whole struct value.

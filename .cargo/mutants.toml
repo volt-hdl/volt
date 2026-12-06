@@ -215,15 +215,16 @@ exclude_re = [
     # expect: crates/volt-sv-emit/src/expr.rs:164:64: replace + with - in is_whole_size_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:64: replace \\+ with [*-] in is_whole_size_cast$",
     # A2 (#604), assumes cut_garbling_operand is is_whole_size_cast's one
-    # caller and uses the answer only to skip a cut: these mutants never
-    # answer true (the function returns false, the depth never comes back
-    # to 0, or the end test is never met), so an operand that is already a
-    # whole size cast `W'(e)` is cut again at the same width, `W'(W'(e))`.
-    # A size cast of a W-bit value to W bits is that value in IEEE 1800 and
-    # in Yosys (the inner cast truncates; its operand's width reaches the
-    # context either way), so no value changes in Verilator, Yosys or
-    # `volt verify`, only the text (AGENTS.md: such a mutant is classified,
-    # not killed with a text test).
+    # caller and uses the answer for nothing but skipping a cut: these
+    # mutants never answer true (the function returns false, the depth
+    # never comes back to 0, or the end test is never met), so an operand
+    # that is already a whole size cast `W'(e)` is cut again at the same
+    # width, `W'(W'(e))`. A size cast of a W-bit value to W bits is that
+    # value in IEEE 1800 and in Yosys (the inner cast truncates; its
+    # operand's width reaches the context either way), so no value changes
+    # in Verilator, Yosys or `volt verify`; the text alone changes
+    # (AGENTS.md: such a mutant is classified, not killed with a text
+    # test).
     # expect: crates/volt-sv-emit/src/expr.rs:161:5: replace is_whole_size_cast -> bool with false
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace is_whole_size_cast -> bool with false$",
     # A2 (#604), the reason above: the depth never comes back to 0.
