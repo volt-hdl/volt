@@ -336,6 +336,55 @@ fn a_select_that_is_itself_out_of_bounds_keeps_its_own_e2006_alone() {
 }
 
 #[test]
+fn a_select_out_of_its_own_bounds_has_the_error_type() {
+    // Seçimin değeri yalnız tipi hata olmayan seçimler için hesaplanır
+    // (const_index). Bu test, bunun dayandığı varsayımı sınar: alt ucu
+    // negatif, genişliği 1'den küçük ya da üst ucu tabanın dışında kalan
+    // seçim E2006 alır ve tipi hatadır, yani select_bits'e negatif alt uç
+    // ya da sıfır genişlik hiç gelmez (.cargo/mutants.toml, select_bits'in
+    // A2 girdisi). Hata tipi gözlenebilir: `y : u8`'e atanınca ikinci bir
+    // tanı (E2003) çıkmaz. Sınır içindeki seçim kendi tipini taşır ve E2003
+    // alır: aradaki farkı gösteren karşı örnek.
+    for (expr, want) in [
+        ("K[0 -: 2]", "index -1 out of bounds (width 8)"),
+        ("K[0 - 1]", "index -1 out of bounds (width 8)"),
+        (
+            "K[0 +: 0]",
+            "part-select width 0 out of bounds (base width 8)",
+        ),
+        ("K[9]", "index 9 out of bounds (width 8)"),
+    ] {
+        let src = format!("{CONSTS}\nmodule M {{\n    out y : u8\n    y = {expr}\n}}\n");
+        let (_, diags) = check("en", &src);
+        let got: Vec<(&str, &str)> = diags
+            .iter()
+            .map(|d| (d.code.as_str(), d.message.as_str()))
+            .collect();
+        assert_eq!(got, [("E2006", want)], "{expr}");
+    }
+    for (expr, found) in [
+        ("K[1:0]", "bits<2>"),
+        ("K[0 +: 2]", "bits<2>"),
+        ("K[0]", "bool"),
+    ] {
+        let src = format!("{CONSTS}\nmodule M {{\n    out y : u8\n    y = {expr}\n}}\n");
+        let (_, diags) = check("en", &src);
+        let got: Vec<(&str, String)> = diags
+            .iter()
+            .map(|d| (d.code.as_str(), d.message.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            [(
+                "E2003",
+                format!("type mismatch: expected 'u8', found '{found}'")
+            )],
+            "{expr}"
+        );
+    }
+}
+
+#[test]
 fn other_constant_positions_still_do_not_evaluate_a_select() {
     // Karar 6: seçim yalnız indeks ve parça seçimi başlangıcı denetiminde
     // değerlendirilir. Const öğesi, genişlik, enum değeri, aralık sınırı,
