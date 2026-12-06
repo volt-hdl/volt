@@ -234,6 +234,9 @@ impl<'a> Emitter<'a> {
     /// kapsam zinciriyle çözülür (scope.rs). Test dili ve düzenler aynı
     /// fonksiyonu üst düzey kapsamla çağırır (#376, ADR-0132).
     pub(crate) fn eval_const(&self, idx: Idx<Expr>) -> Option<i128> {
+        // Toplu sabitin yaprağı (ya da kullanım yerine kopyası) bildirimdeki
+        // ifadenin değeridir, kök kapsamda (#600).
+        let idx = self.const_leaves.get(&idx).map_or(idx, |leaf| leaf.origin);
         volt_ast::const_eval::eval(self.ast, self, idx).ok()
     }
 
@@ -313,6 +316,10 @@ impl<'a> Emitter<'a> {
 
     fn own_width(&mut self, idx: Idx<Expr>) -> Option<Sig> {
         let ast = self.ast;
+        // Toplu sabitin yaprağı skaler sabit gibi bildirilen tipindedir (#600).
+        if let Some(ty) = self.const_leaves.get(&idx).map(|leaf| leaf.ty) {
+            return self.sig_of_typeref(ty, ast.exprs[idx].span);
+        }
         match &ast.exprs[idx].kind {
             ExprKind::IntLit { suffix, .. } => suffix
                 .map(suffix_sig)
@@ -791,6 +798,10 @@ impl<'a> Emitter<'a> {
     /// bit işlemi ve `-` işlenenlerinde; seçim, dönüşüm, karşılaştırma
     /// kendi sınırıdır.
     pub(crate) fn tree_width_dependent(&mut self, idx: Idx<Expr>) -> bool {
+        // Toplu sabitin yaprağı literal olarak yazılır (#600).
+        if self.const_leaves.contains_key(&idx) {
+            return false;
+        }
         if self.width_dependent(idx) {
             return true;
         }
@@ -857,10 +868,21 @@ impl<'a> Emitter<'a> {
             };
         }
         let outer = std::mem::take(&mut self.narrowed);
+        // #600: toplu sabitin yaprağı skaler sabit gibi değeriyle yazılır.
+        let leaf = self.const_leaves.get(&idx).cloned();
         // #144: literal aritmetiği tam değeriyle katlanır ve bağlamın
         // literali olarak yazılır; işlenenler ayrı ayrı kesilmez.
         let folded = self.fold_literal_arith(idx);
         let (text, my_prec) = match &ast.exprs[idx].kind {
+            _ if leaf.is_some() => {
+                let leaf = leaf.expect("koşul yaprağı denetledi");
+                // Katlanamayan yaprak E0003 aldı; ifade yazılmaz.
+                let text = self
+                    .write_const_value(&leaf.name, leaf.ty, leaf.origin, ctx, span)
+                    .unwrap_or_else(|| "'0".to_string());
+                let prec = lit_prec(&text);
+                (text, prec)
+            }
             _ if folded.is_some() => {
                 let value = folded.expect("koşul katlanmış değeri denetledi");
                 // Generic Trit literaliyle katlanan ağaç (`S * 1`) Trit'tir (#468).
@@ -1643,6 +1665,21 @@ impl<'a> Emitter<'a> {
         }
         // Skaler const SV'de bildirilmez; katlanamazsa çıplak ad tanımsız
         // kalırdı ("Volt tamam, çıktı geçersiz") — açık tanı (ADR-0083).
+        self.write_const_value(name, ty, value_idx, ctx, span)
+    }
+
+    /// Bir sabitin değerini (`value_idx`, kök kapsamda) bildirilen tipi
+    /// `ty`'nin genişliğinde (bağlam daha genişse bağlamınkinde) literal
+    /// olarak yazar: skaler `const` ve toplu sabitin yaprağı (#600) aynı
+    /// yoldan. Katlanamayan değerde E0003 ve `None`.
+    pub(crate) fn write_const_value(
+        &mut self,
+        name: &str,
+        ty: Idx<volt_ast::TypeRef>,
+        value_idx: Idx<Expr>,
+        ctx: Option<Sig>,
+        span: volt_span::Span,
+    ) -> Option<String> {
         let Some(value) = self.eval_const(value_idx) else {
             let what = lstr!(
                 en: "constant '{name}' whose value the SystemVerilog emitter cannot fold";
@@ -1875,6 +1912,10 @@ impl<'a> Emitter<'a> {
     /// geniş olan aritmetik ve bit işlemi (esnek işlenenin kesilen taşması,
     /// ADR-0025). Yerel bakar: iç işlenenler kendi bağlamlarında yalıtılır.
     pub(crate) fn width_dependent(&mut self, idx: Idx<Expr>) -> bool {
+        // Toplu sabitin yaprağı literal olarak yazılır (#600).
+        if self.const_leaves.contains_key(&idx) {
+            return false;
+        }
         let ast = self.ast;
         match &ast.exprs[idx].kind {
             ExprKind::Binary { op, lhs, rhs } => {

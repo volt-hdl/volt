@@ -4,13 +4,16 @@
 //! kuralı (`reject_index_type`; Trit #465, işaretli tamsayı #475) her
 //! seçim yolunun ortak yeridir.
 
-use volt_ast::{Expr, Idx, ItemKind, Name};
+use std::collections::HashSet;
+
+use volt_ast::{Expr, ExprKind, Idx, ItemKind, Name};
 use volt_diagnostics::{
     lstr, Applicability, Diagnostic, ErrorCode, LabeledSpan, NoteKind, Suggestion,
 };
 use volt_span::Span;
 
 use super::TypeChecker;
+use crate::consteval::ConstValue;
 use crate::resolve::DefId;
 use crate::ty::{StructId, Ty, TypeId};
 
@@ -142,6 +145,44 @@ impl TypeChecker<'_, '_> {
         );
     }
 
+    /// Sınır denetimi için indeksin ya da parça seçimi başlangıcının
+    /// değeri (ADR-0167 Karar 6, #500). `try_const_eval` gibi sessizdir,
+    /// ama sabitten seçim (`b[K[2:0]]`, `c[K[7:4] +: 2]`) değerlendirilir:
+    /// önce değeri yoktu, denetim atlanıyor, donanım sınır dışı biti 0
+    /// okuyordu. Değerlendirilen seçimler tip denetiminin kabul ettikleridir
+    /// (tipi hata değil): kendi sınırı dışındaki seçim (`K[9]`) kendi
+    /// E2006'sını almıştır, değer vermez. Başka sabit konumu bu yolu
+    /// kullanmaz.
+    fn const_index(&mut self, index: Idx<Expr>) -> Option<i128> {
+        self.publish_bit_not_operand_types(index);
+        let ast = self.ast;
+        let mut selects = Vec::new();
+        volt_ast::visit::walk_expr(ast, index, |e| {
+            if matches!(
+                ast.exprs[e].kind,
+                ExprKind::Index { .. } | ExprKind::Range { .. } | ExprKind::PartSelect { .. }
+            ) {
+                selects.push(e);
+            }
+        });
+        let selects: HashSet<Idx<Expr>> = selects
+            .into_iter()
+            .filter(|e| {
+                self.expr_types
+                    .get(e)
+                    .is_some_and(|&ty| !self.types.is_error(ty))
+            })
+            .collect();
+        let before = self.ev.diagnostics.len();
+        let value = self.ev.eval_index(index, selects);
+        self.ev.diagnostics.truncate(before);
+        if let ConstValue::Int(n) = value {
+            Some(n)
+        } else {
+            None
+        }
+    }
+
     /// §3.5 — bit/dizi indeksi. Sabit indekste sınır denetimi yapılır.
     pub(super) fn index_result(&mut self, base_ty: TypeId, index: Idx<Expr>, span: Span) -> TypeId {
         if self.reject_index_type(base_ty, index, IndexForm::Index) {
@@ -150,7 +191,7 @@ impl TypeChecker<'_, '_> {
         match *self.types.ty(base_ty) {
             Ty::Error => self.types.error(),
             Ty::Array { elem, len } => {
-                if let Some(i) = self.try_const_eval(index) {
+                if let Some(i) = self.const_index(index) {
                     if i < 0 || i >= i128::from(len) {
                         self.index_out_of_bounds(i, u64::from(len), span);
                         return self.types.error();
@@ -163,7 +204,7 @@ impl TypeChecker<'_, '_> {
             | Ty::Bits { width }
             | Ty::UIntFlex { hi: width, .. }
             | Ty::SIntFlex { hi: width, .. } => {
-                if let Some(i) = self.try_const_eval(index) {
+                if let Some(i) = self.const_index(index) {
                     if i < 0 || i >= i128::from(width) {
                         self.index_out_of_bounds(i, u64::from(width), span);
                         return self.types.error();
@@ -300,7 +341,7 @@ impl TypeChecker<'_, '_> {
         };
         // Başlangıç sabitse tüm seçim aralığı derleme zamanında denetlenir;
         // değişkense denetim çalışma zamanına kalır (kontratla sağlanır).
-        if let Some(s) = self.try_const_eval(start) {
+        if let Some(s) = self.const_index(start) {
             let (lo, hi) = if ascending {
                 (s, s + w - 1)
             } else {

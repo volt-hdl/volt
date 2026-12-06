@@ -9,6 +9,45 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
+- **Davranış değişikliği.** Bir struct `const`'unun alanı ve bir sabit
+  dizinin elemanı, tasarım onları nerede kullanırsa kullansın, derleme
+  zamanındaki değeriyle ve bildirilen tipinin genişliğinde yazılır; skaler
+  `const` gibi (#600; const-eval.md §4, ADR-0167 Karar 1: ara değerler
+  kesin). 0.1.13'te başka bir sabitten hesaplanan alan üretilen
+  SystemVerilog'a ifadesiyle, kullanıldığı yerin genişliğinde gidiyordu:
+  `const A : u8 = 255`, `const Q : P = P { a: (A + 1) / 2 }` ile derleme
+  zamanı `Q.a`'yı 128 sayıyor, ama `y = Q.a` u8 çıkışta
+  `(8'd255 + 8'd1) / 8'd2` = 0 oluyordu; reset değerinde (`reg g : u8 =
+  Q.a`), struct portunda (`Child { p: Q }`, `p = Q`), bütün struct'ın
+  reset değerinde ve karşılaştırmasında (`Q == P { a: 128 }`) da 0; u16
+  çıkışta, indekste (`x[Q.a]`) ve `Q.a == 128`'de 128. Aynı kökten:
+  iç içe struct (`N.p.a`), başka bir struct sabitinin alanını okuyan alan
+  (`R.b = Q.a + 1`, 0.1.13'te 1), i8 alanı (`(B + 1) / 2`, B = 127:
+  0.1.13'te -64), generic modülde kullanılan alan, dizi alanının
+  struct portu ve reset değeri, bütün sabit dizinin reset değeri
+  (`reg r : [u8; 2] = T`, `T = [(A + 1) / 2, 1]`: 0.1.13'te `r[0]` = 0),
+  değeri `if` ya da `match` olan struct ya da dizi sabiti, değeri `match`
+  olan alan (`P { a: match A == 255 { true => (A + 1) / 2, _ => 0 } }`:
+  atamada `case`'e açılıyor, kolu u8'de hesaplanıyordu); hepsi tanısız. Değeri bir
+  sabitin adı olan alan (`P { a: QA }`) da artık o sabiti okur: 0.1.13'te
+  modülde aynı adlı bir port varsa (`in QA : u8`, yalnız `W1002`) portu
+  okuyordu. Şimdi her kullanım derleme zamanındaki değeri verir. Değeri
+  SystemVerilog üreticisinin henüz katlayamadığı bir alan ya da eleman
+  (`as`, `~` ya da `clog2` gibi bir çağrı içeren; `P { a: 200 as u8 }`,
+  `[7 as u8, 1]`) artık `E0003` alır: "not supported yet: constant 'Q.a'
+  whose value the SystemVerilog emitter cannot fold" (dizi elemanında
+  `'T[0]'`); reason nedenini, help değeri tamsayı literali olarak yazmayı
+  söyler. 0.1.13'te böyle bir alan ifadesiyle yazılıyor (`as` ve `~`
+  çoğu zaman doğru değerle), `clog2`'li olanı başka bir `E0003`
+  ("function calls inside expressions") alıyordu. Etkilenen: alanını ya
+  da elemanını başka bir sabitten hesaplayan struct ve dizi sabitleri
+  kullanan tasarımlar; donanımdaki değerleri değişebilir, derleme
+  zamanındaki değere döner. Bool alanın yazımı `1'b1` yerine `1'd1`
+  olur (değer aynı, skaler bool `const` gibi). Yapılacak: alanı `as`,
+  `~` ya da çağrı içeren tasarımda değeri tamsayı literali olarak yazın
+  (`P { a: 200 }`). Literal ve aritmetikle yazılan alanların değeri
+  değişmez.
+
 - **Davranış değişikliği.** SystemVerilog üreticisinin katlayamadığı bir
   enum varyantı değeri artık `E0003` alır (#498; hataya kapalı üretici,
   ADR-0160; katlanamayan sabite E0003, ADR-0083). Tip denetimi değeri
@@ -126,6 +165,64 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   (`const C : u8 = 0`), işaretli miktarı `E2003`'ün help'indeki gibi
   işaretsize çevirin.
 
+- **Davranış değişikliği.** Sabitten bit, aralık ya da parça seçimiyle
+  yazılmış bir indeks ve parça seçimi başlangıcı artık sınır denetimi
+  alır (#500; sessiz yanlış düzeltmesi, ADR-0100; ADR-0167 Karar 6).
+  0.1.13'te tip denetiminin sabit değerlendiricisi sabitten seçimi
+  (`K[2:0]`, `K[7:4] +: 2`) sabit saymıyordu; indeksin değeri olmayınca
+  sınır denetimi atlanıyordu. `const K : u8 = 0xA5` ile `b[K[2:0]]`
+  (`b : u4`, indeks 5) ve `c[K[7:4] +: 2]` (`c : u8`, bitler 10..11)
+  tanısız derleniyor, `volt test`'te 0 okuyordu; aynı indeks literal
+  olunca (`b[5]`) `E2006`'ydı. Dizi indeksinde (`a[K[2:0]]`, `a : [u8;
+  4]`), başlangıcı sınır içinde ama ucu dışında kalan parça seçiminde
+  (`c[K[2:0] +: 4]`) ve atamanın sol tarafında (`w[K[2:0]] = true`)
+  Verilator `volt test`'i `SELRANGE` ya da `WIDTHTRUNC` ile durduruyordu.
+  Şimdi hepsi literal biçimin `E2006`'sını aynı metinle alır: "index 5
+  out of bounds (width 4)", "index 11 out of bounds (width 8)". Seçimin
+  değeri `(K >> alt) & (2^w - 1)`'dir; iç içe seçim (`K[7:4][3:1]`),
+  const adı zinciri (`const J : u8 = K` ile `J[2:0]`), seçimin içinde
+  sabit aritmetik (`(K[2:0] as u3) + 1`), `as`'ın kesmesi ve `~` bu
+  değerle hesaplanır; taban sabitin `as`'ı (`(K as u8)[2:0]`) ya da sabit
+  dizinin elemanı (`ARR[0][2:0]`) da olabilir. Tabanı sabit aritmetiği
+  olan seçim (`((K - 0xA6) >> 1)[8:7]`) 0.1.13'teki gibi denetlenmez:
+  sıfırın altına inen ara değerde tip denetiminin değeri donanımınkinden
+  ayrışabilir (#490). Değişmeyenler: sınır içindeki indeks aynı biti
+  okur, üretilen SystemVerilog aynıdır; sabitten seçim başka bir sabit
+  konumunda (const öğesi `const L : u4 = K[3:0]`, `bits<K[3:0]>`, enum
+  değeri, aralık sınırı `c[K[2:0] : 0]`, parça genişliği) yine
+  değerlendirilmez ve 0.1.13'teki tanıyı alır (`E2021`, `E2008`); kendi
+  sınırı dışındaki seçim (`b[K[9:7]]`) yine yalnız kendi `E2006`'sını
+  alır. Etkilenen: sınır dışı bir indeksi sabitten seçimle yazan
+  tasarımlar; donanımda 0 okuyorlardı. Yapılacak: indeksi düzeltin;
+  `E2006`'nın help'i geçerli aralığı söyler.
+
+- **Davranış değişikliği.** Değeri derleme zamanında bilinen ve negatif
+  olan bir kaydırma miktarı, tipi ne olursa olsun `E2024` alır (#490;
+  sessiz yanlış düzeltmesi, ADR-0100; ADR-0167 Karar 5, ADR-0149 Karar
+  6'nın "literal tipli miktar" koşulu kalkar). 0.1.13'te `const K : u8 =
+  3` ile `w >> (K - 4)` tanısız derleniyordu: `K - 4`'ün tipi esnek `u9`
+  olduğu için negatif değer kuralı ona bakmıyordu, SystemVerilog üreticisi
+  miktarı çıplak -1 yazıyordu (`w >> (-1)`) ve SystemVerilog bunu 2^32 - 1
+  bit kaydırma okuyordu: 600 bitlik bir `w`'de sonuç, aynı çıkarmanın
+  sinyallerle verdiği 511 bitlik kaydırmadan farklıydı (`volt test` ile
+  ölçüldü). Aynı biçim `<<`'da, sabit zincirinde (`const J : u8 = K + 1`
+  ile `w >> (J - 6)`), tipli bir sabitle kurulan generic ifadede (`const N
+  : u8 = 4`, `G<3>` içinde `x >> (M - N)`) de geçerlidir. Şimdi bunlar
+  `E2024` "invalid shift amount: -1" alır, bir kez; işaretli tipli miktar
+  yine yalnız `E2003` alır, üst düzey bir `const`'taki negatif miktarı yine
+  sabit değerlendirme bildirir. Değeri tipine sığmayan bir `const` adı
+  (`const D : u8 = K - 4` ile `w >> D`; 0.1.13'te `w >> (-8'd1)`, 255 bit)
+  yalnız bildirimdeki `E2010`'u alır (#214); miktar olarak kullanımı
+  ikinci tanı almaz. Etkilenen: kaydırma miktarını sıfırın altına
+  inen bir sabit ifadeyle yazan tasarımlar; korpusta böyle bir dosya yok.
+  Yapılacak: miktara genişliğini verin, `w >> ((K - 4) as u9)` (511 bit
+  kaydırır, 0.1.13'ün kaydırmasından farklı olarak sinyallerle aynı), ya
+  da sıfırın altına inmeyen bir sabit yazın. Değişmeyen: `as`'lı ve
+  `~`'li miktar negatif sayılmaz (`x >> (S as u8)` `S : i8 = -1` ile 255,
+  `x >> ~B` `B : u8 = 5` ile 250); atamada ve karşılaştırmada `K - 4`
+  sinyalle aynı kalır (`e : u16 = K - 4` 65535, `(K - 4) > 100` doğru);
+  `x[K - 4]` yine `E2006` "index -1" alır.
+
 - **Davranış değişikliği.** Türüne sığmayan bir `const` öğesi artık
   `E2010` alır (#214; sessiz yanlış düzeltmesi, ADR-0100; ADR-0167 Karar
   1, const-eval.md §4). 0.1.13'te `const A : u8 = 255` ile `const B : u8
@@ -205,6 +302,58 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   (Yosys uyarısız okur, Verilator lint temiz). 24 biçimin elle hesaplanan
   değeri aynı testte sby ve Verilator ile sınanır; tutmayan bir
   sözleşme `E5001` alır.
+
+### Düzeltilen — struct sabitinin hesaplanmış alanı (#600)
+
+- SystemVerilog üreticisi struct sabitinin alanını ve sabit dizinin
+  elemanını skaler `const`'un yoluyla yazar: ortak sabit değerlendiricinin
+  değeri, bildirilen tipin genişliğinde (ikinci bir değerlendirici yok,
+  ADR-0137). `volt explain E0003` alanı ve elemanı da anlatır.
+- Testler: gerçek hata derlemi
+  `tests/real_bugs/600_struct_const_computed_field.volt` (u8 ve u16 çıkış,
+  reset değeri, struct portu, indeks, karşılaştırma; `volt test`);
+  `tests/ui/pass/600_aggregate_const_leaf_values.volt` (aynı kökten
+  biçimler) ve `tests/ui/fail/600_aggregate_const_leaf_cannot_fold.volt`
+  (`as`, `~`, `clog2`, `if` ya da `match` içinde, dizi elemanı); değerler
+  Verilator'da (değeri `if` ya da `match` olan sabit dizinin reset değeri
+  dahil), metin, ad kapsamı, tipine sığmayan alanın yalnız `E2010`
+  alması (#214) ve `volt explain`
+  `crates/volt-driver/tests/aggregate_const_leaf_tests.rs`'te.
+
+### Düzeltilen — sabitten seçimle yazılmış indeksin sınır denetimi (#500)
+
+- Testler: `crates/volt-driver/tests/const_select_index_tests.rs` (iki
+  dilde metin, literal biçimle aynı tanı, kapsam biçimleri, değişmeyen
+  sabit konumları; sınır içindeki biçimlerin donanımdaki değeri
+  Verilator'da); `tests/ui/fail/500_const_select_index_out_of_bounds.volt`,
+  `tests/ui/pass/500_const_select_index_in_bounds.volt`; gerçek hata
+  derlemi `tests/real_bugs/500_const_select_index.volt`.
+- Açık kalan: tek bit seçimi (`K[0]`) tipi gibi `bool`'dur; `bool` bir
+  indeks olunca (`d[K[0]]`, `d[true]`, `d : u1`) sınır denetimi yoktur.
+  `bool` indeksin kuralı #481'de karar bekliyor.
+
+### Düzeltilen — negatif sabit kaydırma miktarı (#490)
+
+- Testler: `crates/volt-hir/tests/negative_shift_amount_tests.rs` (tipli
+  miktar, sabit zinciri, tipli sabitli generic argüman, kuralların sırası
+  ve tanı sayısı, `as` ve `~`, atama, karşılaştırma ve indeks, tipli
+  miktarın taşması, tipine sığmayan `const`'ın miktar olarak kullanımında
+  yalnız `E2010`); `tests/ui/fail/490_negative_const_shift_amount.volt`
+  (`crates/volt-driver/tests/const_shift_diagnostic_tests.rs`),
+  `tests/ui/pass/490_const_shift_amount_type_rule.volt`; Verilator'da
+  `(K - 4) as u9`'un 511, `S as u8`'in 255, `~B`'nin 250 kaydırması
+  `crates/volt-driver/tests/negative_shift_amount_sim_tests.rs`'te; gerçek
+  hata derlemi `tests/real_bugs/490_negative_const_shift_amount.volt`.
+- `volt explain E2024` düzeltildi: özet "negative or not smaller than the
+  value's width" diyordu ve örneği (`const Y : u8 = X << 9`) aslında
+  `W2013` alıyordu. Şimdi `E2024`'ü değeri bilinen negatif miktar ve sabit
+  bildiriminde 128 ve üstü miktar olarak anlatır; örnek `x >> (K - 4)`,
+  çözüm `x << 1` ya da `x >> ((K - 4) as u9)` (örnek ve çözüm derleyicide
+  sınanır).
+- Kitap: `limitations.md`'deki #490 kayıtları kalktı; `const` öğesinin
+  kesin, tasarımın içindeki aynı ifadenin sinyal kuralıyla hesaplandığı
+  ("Language", `const G : bool = (K - 4) > 100` yanlış, satır içi doğru)
+  bilinçli sınır olarak yazıldı.
 
 ### Düzeltilen — türüne sığmayan const (#214)
 

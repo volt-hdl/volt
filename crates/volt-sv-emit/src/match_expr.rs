@@ -82,8 +82,13 @@ impl<'a> Emitter<'a> {
 
     // ═══ Kök konum ════════════════════════════════════════════════
 
-    /// `e` bir match ifadesiyse (sınanan, kollar).
+    /// `e` bir match ifadesiyse (sınanan, kollar). Toplu sabitin match
+    /// değerli yaprağı (`P { a: match … }`) `case`'e açılmaz: değeri
+    /// sabit gibi katlanır (`emit_prec`, #600).
     pub(crate) fn as_match(&self, e: Idx<Expr>) -> Option<(Idx<Expr>, &'a [MatchArm])> {
+        if self.const_leaves.contains_key(&e) {
+            return None;
+        }
         if let ExprKind::Match { scrutinee, arms } = &self.ast.exprs[e].kind {
             Some((*scrutinee, arms.as_slice()))
         } else {
