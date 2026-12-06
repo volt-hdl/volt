@@ -5,7 +5,7 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
-## [Yayımlanmadı]
+## [0.1.14] - 2026-12-06
 
 ### Behavior changes
 
@@ -72,7 +72,7 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 - **Davranış değişikliği.** Tip denetimi, değeri derleme zamanında
   bilinen bir kaydırma miktarını, indeksi ve sabiti `as`'ın kestiği,
   `~`'nin işleneninin tipinde verdiği ve değer biti kaybetmeyen `<<`'nun
-  verdiği değerle denetler (#422; ADR-0167, önerildi). 0.1.13'te sabit
+  verdiği değerle denetler (#422; ADR-0167). 0.1.13'te sabit
   değerlendirme `as`'ı yok sayıyor, `~`'yi sonsuz genişlikte alıyor
   (`~5` = -6) ve `1 << 127`'yi i128'in işaret bitine kaydırıyordu; üretilen
   SystemVerilog doğruydu, tanılar yanlış değeri söylüyordu. Değişen

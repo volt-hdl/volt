@@ -252,6 +252,42 @@ GitHub Release (ADR-0105):
   changed, the section says "None."; it is never left out (ADR-0100 §3).
 - Bugs that the release still has go under a "Known issues" section, as
   in `docs/release-notes/v0.1.2.md`.
+- The summary ends with a trend line (maintainer's decision,
+  2026-12-06). It says how many fixes of silent wrong results the
+  release brings and how many new silent wrong results were found since
+  the previous release. It also says how each of the two "Known bugs"
+  lists of the book changed since the previous release: "Wrong results
+  without a diagnostic" and "Errors, false warnings and failures", each
+  as "from N to M". Nobody writes these numbers by hand. The fixes are
+  the closed issues of the release's milestone with the `silent-wrong`
+  label. The new ones are the issues with that label opened after the
+  previous release commit. The list sizes come from comparing
+  `book/src/limitations.md` as the release has it with the same file at
+  the previous release's tag (`git show v0.1.2:book/src/limitations.md`),
+  entry by entry. Count after 1d has brought "Known bugs" up to date:
+
+```powershell
+$prev = 'v0.1.2'; $milestone = 'v0.1.3'
+function Measure-KnownBugs([string[]]$lines) {
+    $count = [ordered]@{ 'Wrong results without a diagnostic' = 0; 'Errors, false warnings and failures' = 0 }
+    $list = $null
+    foreach ($line in $lines) {
+        if ($line -match '^\*\*(Wrong results without a diagnostic|Errors, false warnings and failures)\.\*\*') { $list = $Matches[1] }
+        elseif ($line -match '^#') { $list = $null }
+        elseif ($list -and $line -match '^- \[#\d+\]') { $count[$list]++ }
+    }
+    $count
+}
+$before = Measure-KnownBugs (git show "${prev}:book/src/limitations.md")
+$after = Measure-KnownBugs (Get-Content book/src/limitations.md -Encoding utf8)
+foreach ($k in $after.Keys) { "${k}: from $($before[$k]) to $($after[$k])" }
+$since = git log -1 --format=%cI $prev
+$fixed = gh issue list -R volt-hdl/volt --milestone $milestone --label silent-wrong --state closed --json number --jq 'length'
+$found = gh issue list -R volt-hdl/volt --label silent-wrong --state all --search "created:>=$since" --json number --jq 'length'
+"fixes of silent wrong results: $fixed; new silent wrong results found: $found"
+```
+
+Then check the notes:
 
 ```powershell
 python scripts/release/notes.py --check
