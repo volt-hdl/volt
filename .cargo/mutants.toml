@@ -207,6 +207,70 @@ exclude_re = [
     # Pinned: emit_cast has several `==`.
     # expect: crates/volt-sv-emit/src/expr.rs:1831:38: replace == with != in Emitter<'a>::emit_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:38: replace == with != in Emitter<'a>::emit_cast$",
+    # A1 (#604). `find("'(") + 1` is the index of the `(`; `* 1` and `- 1`
+    # start the scan at the `'` or at the last digit of the width
+    # (starts_with_size_cast: at least one digit), neither of them a
+    # parenthesis, so the depth count is the same.
+    # expect: crates/volt-sv-emit/src/expr.rs:164:64: replace + with * in is_whole_size_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:164:64: replace + with - in is_whole_size_cast
+    "volt-sv-emit/src/expr\\.rs:\\d+:64: replace \\+ with [*-] in is_whole_size_cast$",
+    # A2 (#604), assumes cut_garbling_operand is is_whole_size_cast's one
+    # caller and uses the answer only to skip a cut: these mutants never
+    # answer true (the function returns false, the depth never comes back
+    # to 0, or the end test is never met), so an operand that is already a
+    # whole size cast `W'(e)` is cut again at the same width, `W'(W'(e))`.
+    # A size cast of a W-bit value to W bits is that value in IEEE 1800 and
+    # in Yosys (the inner cast truncates; its operand's width reaches the
+    # context either way), so no value changes in Verilator, Yosys or
+    # `volt verify`, only the text (AGENTS.md: such a mutant is classified,
+    # not killed with a text test).
+    # expect: crates/volt-sv-emit/src/expr.rs:161:5: replace is_whole_size_cast -> bool with false
+    "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace is_whole_size_cast -> bool with false$",
+    # A2 (#604), the reason above: the depth never comes back to 0.
+    # expect: crates/volt-sv-emit/src/expr.rs:169:13: delete match arm b')' in is_whole_size_cast
+    "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: delete match arm b'\\)' in is_whole_size_cast$",
+    # A2 (#604), the reason above: the depth never comes back to 0.
+    # expect: crates/volt-sv-emit/src/expr.rs:170:23: replace -= with += in is_whole_size_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:170:23: replace -= with /= in is_whole_size_cast
+    "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace -= with (\\+=|/=) in is_whole_size_cast$",
+    # A2 (#604), the reason above: with `!=` a `)` that closes to depth 0
+    # goes on, and one that leaves the depth above 0 answers whether it is
+    # the last character; in balanced text the `)` at the end closes every
+    # parenthesis, so the answer is never true. Pinned: the function has
+    # two `==`.
+    # expect: crates/volt-sv-emit/src/expr.rs:171:26: replace == with != in is_whole_size_cast
+    "volt-sv-emit/src/expr\\.rs:\\d+:26: replace == with != in is_whole_size_cast$",
+    # A2 (#604), the reason above: `i * 1` and `i - 1` are below
+    # text.len(), so the end test is never met. Pinned: the function has
+    # two `+`.
+    # expect: crates/volt-sv-emit/src/expr.rs:172:30: replace + with * in is_whole_size_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:172:30: replace + with - in is_whole_size_cast
+    "volt-sv-emit/src/expr\\.rs:\\d+:30: replace \\+ with [*-] in is_whole_size_cast$",
+    # A2 (#604), assumes every #604 cut is `W'(op)` at the operation's own
+    # IEEE 1800 width (cut_if_narrowed, cut_garbling_operand), which
+    # changes no value. With `&&` a comparison and `!` no longer reset
+    # `narrowed`, so the width of a narrowing cast under them reaches the
+    # operation around them, which can then be cut at its own width. A
+    # comparison and `!` are 1 bit in Yosys too: what sits above them was
+    # right without the cut.
+    # expect: crates/volt-sv-emit/src/expr.rs:1244:13: replace || with && in Emitter<'a>::emit_prec
+    "volt-sv-emit/src/expr\\.rs:\\d+:13: replace \\|\\| with && in Emitter<'a>::emit_prec$",
+    # A2 (#604), the assumption above: with `true` the arm takes every
+    # binary operation, so region_garbles also looks into a shift amount
+    # and into the operands of a comparison or a logical operation, and can
+    # say yes where nothing garbles. The operand is then cut at the
+    # region's width, which it already has.
+    # expect: crates/volt-sv-emit/src/expr.rs:2051:50: replace match guard is_arith(*op) || is_bitwise(*op) with true in Emitter<'a>::region_garbles
+    "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace match guard is_arith\\(\\*op\\) \\|\\| is_bitwise\\(\\*op\\) with true in Emitter<'a>::region_garbles$",
+    # A2 (#604), the assumption above: `>=` also cuts when the width beside
+    # equals the region's width, where Yosys already runs the operand at
+    # that width.
+    # expect: crates/volt-sv-emit/src/expr.rs:2114:27: replace > with >= in Emitter<'a>::cut_garbling_operand
+    "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace > with >= in Emitter<'a>::cut_garbling_operand$",
+    # A2 (#604), the same for the operation itself: `>=` also cuts when
+    # the narrowed width equals the operation's width.
+    # expect: crates/volt-sv-emit/src/expr.rs:2138:38: replace > with >= in Emitter<'a>::cut_if_narrowed
+    "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace > with >= in Emitter<'a>::cut_if_narrowed$",
     # A2, assumes demand()'s two readers (flex_demand in let_width.rs,
     # Local::read in match_expr.rs) compare its result with `>= width` or
     # `< width` alone: returning c.width >= width instead of width for a

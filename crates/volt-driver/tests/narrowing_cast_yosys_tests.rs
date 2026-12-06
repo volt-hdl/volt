@@ -79,7 +79,7 @@ const CONSTS: &str = "const K : u8 = 0xA5\nconst U : u8 = 250\n";
 /// "Yosys 0.66 wrong" were folded to another value by Yosys before the fix
 /// (measured on 0.1.13 with `volt verify` and `sat -prove`); the others were
 /// right there and stay as a guard of the same positions.
-const FORMS: [(&str, &str); 24] = [
+const FORMS: [(&str, &str); 25] = [
     // ~K[7:6] = 01 (Yosys 0.66 wrong: ~ at 8 bits).
     ("cmp", "~K[7:6] == (1 as bits<2>)"),
     // The index is ~K[7:6] = 1: bit 1 of b (Yosys 0.66 wrong: index 253, x).
@@ -160,6 +160,14 @@ const FORMS: [(&str, &str); 24] = [
     (
         "beside_match",
         "((match c { true => ~b, _ => (x + y) as u4 }) == (15 as u4)) == (if c { b == (0 as u4) } else { (x + y)[3:0] == (15 as bits<4>) })",
+    ),
+    // ~b inside a bitwise operation beside the narrowing cast: ~b | 5 has
+    // the low four bits of (b ^ 1111) | 0101 at any width, but Yosys 0.66
+    // ran ~b at the 9 bits of the sum, so its high bits were 1 and the left
+    // comparison was false for every input.
+    (
+        "beside_or",
+        "((~b | (5 as u4)) == ((x + y) as u4)) == (((b ^ (15 as u4)) | (5 as u4)) == ((x + y) as u4))",
     ),
 ];
 

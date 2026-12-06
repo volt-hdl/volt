@@ -299,7 +299,7 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   (Verilator ile `volt test`, sby ile
   `crates/volt-driver/tests/narrowing_cast_yosys_tests.rs`).
   `tests/ui/pass/604_narrowing_cast_width_dependent.volt` konumları toplar
-  (Yosys uyarısız okur, Verilator lint temiz). 24 biçimin elle hesaplanan
+  (Yosys uyarısız okur, Verilator lint temiz). 25 biçimin elle hesaplanan
   değeri aynı testte sby ve Verilator ile sınanır; tutmayan bir
   sözleşme `E5001` alır.
 
