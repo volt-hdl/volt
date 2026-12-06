@@ -213,6 +213,9 @@ impl TypeChecker<'_, '_> {
         };
         match (self.try_const_eval(hi), self.try_const_eval(lo)) {
             (Some(h), Some(l)) => self.const_range_result(h, l, width, span, (hi, lo)),
+            // Sınır E2010 alan bir sabiti okuyor: değeri verilmez (#214),
+            // hata bildirimdedir.
+            _ if self.ev.reads_withheld(hi) || self.ev.reads_withheld(lo) => self.types.error(),
             _ => {
                 self.error(
                     ErrorCode::E2008,
@@ -314,6 +317,9 @@ impl TypeChecker<'_, '_> {
     /// genişliği aralığında (E2006) olmalı.
     fn part_select_width(&mut self, width: Idx<Expr>, base_width: u16, span: Span) -> Option<i128> {
         let Some(w) = self.try_const_eval(width) else {
+            if self.ev.reads_withheld(width) {
+                return None; // E2010 alan sabit (#214)
+            }
             self.error(
                 ErrorCode::E2008,
                 span,

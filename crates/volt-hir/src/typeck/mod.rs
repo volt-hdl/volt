@@ -16,6 +16,7 @@
 //! | `structs`  | struct bildirimi, literal, `as` (ADR-0077)     | §3.2, §3.6   |
 //! | `select`   | indeks, aralık, parça ve alan seçimi           | §3.5         |
 //! | `check`    | kontrol modu, literal çözümleme, atanabilirlik | §4, §5       |
+//! | `const_fit` | const öğesinin değeri tipine sığar (E2010)    | const-eval §4 |
 //! | `stmt`     | modül gövdesi, reg/let, bloklar, atama         | §6           |
 //! | `instance` | modül ve yerleşik primitif örneklemesi         | §6           |
 //! | `output_register` | çıkış portuna `on` içinde `<=`, E0020   | ADR-0098 eki 2 |
@@ -33,6 +34,7 @@ mod cast;
 mod check;
 mod checked;
 mod compare_width;
+mod const_fit;
 mod contract;
 mod diag;
 mod enums;
@@ -53,7 +55,7 @@ mod width;
 
 pub use gated::gated_enum_exhaustiveness;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use volt_ast::{Expr, ExprKind, Idx, ItemKind, Name, SourceFile, TypeRef, UnOp};
 use volt_diagnostics::{Diagnostic, ErrorCode};
@@ -229,14 +231,11 @@ impl TypeChecker<'_, '_> {
         let ast = self.ast;
         self.check_enum_decls();
         self.check_struct_decls();
+        // #214 (ADR-0167 Karar 1): değer bildirilen tipe sığmalı; andığı
+        // sabitler önce denetlenir (`check_const_item`).
+        let mut checked = HashSet::new();
         for &item_idx in &ast.items {
-            if let ItemKind::Const(c) = &ast.items_arena[item_idx].kind {
-                let ty = self.resolve_type_ref(c.ty);
-                self.record_def_type(&c.name, ty);
-                self.in_const_item = true;
-                self.check(c.value, ty);
-                self.in_const_item = false;
-            }
+            self.check_const_item(item_idx, &mut checked);
         }
         // Port tipleri gövdelerden ÖNCE: reset bağlama kuralı (E2003)
         // dosyada sonra bildirilen çocuğun portunu da sınıflar (#234).

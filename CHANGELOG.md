@@ -126,6 +126,63 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   (`const C : u8 = 0`), işaretli miktarı `E2003`'ün help'indeki gibi
   işaretsize çevirin.
 
+- **Davranış değişikliği.** Türüne sığmayan bir `const` öğesi artık
+  `E2010` alır (#214; sessiz yanlış düzeltmesi, ADR-0100; ADR-0167 Karar
+  1, const-eval.md §4). 0.1.13'te `const A : u8 = 255` ile `const B : u8
+  = A + 1` kabul ediliyordu: derleme zamanı `B`'yi 256 görüyordu (`const
+  BIG : bool = B > 255` doğru, `bits<B>` 256 bit), üretilen
+  SystemVerilog ise `B`'yi kullanıldığı yerin genişliğinde yazıyordu: 8
+  bitlik çıkışta ve reset değerinde 0, 16 bitlik çıkışta 256; `x[B]` (`x
+  : bits<300>`) sınır denetimini 256 ile geçip bit 0'ı okuyordu. Şimdi
+  `volt check` ve `volt build` çıkış 1 ile durur; tanı değeri hesaplayan
+  ifadenin üstündedir: "the value 256 of 'B' does not fit in u8 (maximum
+  255)", etiket "evaluates to 256 at compile time", help "use a value
+  from 0 to 255, or declare B with a wider type". İşaretsiz tipte negatif
+  değer "(minimum 0)" ve "or declare C with a signed type" der; işaretli
+  tipte help aralığı verir ("from -128 to 127"). Dizi elemanı ve struct
+  alanı kendi tipine sığmalıdır (ileti `'T[1]'`, `'Q.a'`; struct alanında
+  help alanın bildirimini adlandırır: "declare P.a with a wider type").
+  Ara değerler kesindir, yalnız sonuç denetlenir: `const C : u8 = (A +
+  1) / 2` 128'dir ve kabul edilir. Literal aritmetiğinin `E2010`'u
+  (`const B : u8 = 255 + 1`) değişmez; aynı yere ikinci tanı çıkmaz.
+  `E2010` alan bir sabitin (literal aritmetiğininki dahil) değeri sonraki
+  denetimlere verilmez, hata yalnız bildirimde görünür: 0.1.13'te `const
+  L : u8 = 255 + 1` ile `x[L]` ayrıca `E2006` "index 256" alıyordu;
+  değeri ona bağlı sabit, `bits<D>`'nin `E2025`'i, başka bir sabitteki
+  `E2024` ve `E2023` de çıkmaz.
+  Etkilenen: başka sabitlerden hesaplanan ve sonucu bildirilen tipine
+  sığmayan bir `const` yazan tasarımlar, sabit kullanılmasa da; bunların
+  donanımı derleme zamanının değerinden farklıydı. Ayrıca bileşik
+  işlenenli `~` ile yazılmış bir `const` (`const NK : u8 = ~(K + 1)`, `K
+  : u8 = 5`) 505 değeriyle `E2010` alır (ADR-0167 Karar 3: `K + 1` dokuz
+  bittir); 0.1.13'te `volt check`'ten geçiyor, tasarımda kullanılınca
+  `E0003` alıyordu. Örneklerde, şablonlarda, kitapta ve `tests/ui/pass`'te
+  reddedilen dosya yok. Yapılacak: sabiti daha geniş bir tiple bildirin
+  ya da tipine sığan bir değer yazın; 0.1.13'ün dar çıkıştaki değeri
+  isteniyorsa onu literal olarak yazın (`const B : u8 = 0`).
+
+### Düzeltilen — türüne sığmayan const (#214)
+
+- Tip denetimi her `const` öğesinin değerini bildirilen tipin aralığıyla
+  karşılaştırır (`crates/volt-hir/src/typeck/const_fit.rs`): `uN`,
+  `uint<N>`, `bits<N>` için 0..2^N − 1, `iN`, `sint<N>` için
+  −2^(N−1)..2^(N−1) − 1; dizi elemanı ve struct alanı kendi tipine.
+  Üretici değişmez; üretilen SystemVerilog kabul edilen her girdide
+  aynıdır.
+- Tek hataya tek tanı: `E2010` alan bir sabitin değeri sonraki
+  denetimlere verilmez (`ConstEvaluator::withhold`); başlangıç değeri onu
+  anan sabitin değeri de verilmez, tip denetiminden önce bu değerlere
+  verilmiş tanılar (`E2022`–`E2026`, `E2029`) geri alınır, değeri bu
+  yüzden bilinmeyen aralık sınırı ve parça genişliği `E2008` almaz.
+  Sabitler, andıkları sabitlerden sonra denetlenir (dosyada önce
+  bildirilen bir sabit sonrakini okuyabilir).
+- Testler: `crates/volt-driver/tests/const_fits_type_tests.rs` (iki
+  dilde ileti, etiket, reason, help; sığan biçimler; ikinci tanı yok);
+  `tests/ui/fail/399_const_does_not_fit_its_type.volt`,
+  `tests/ui/pass/214_computed_const_fits_its_type.volt`; gerçek hata
+  derlemi `tests/real_bugs/214_const_does_not_fit_its_type.volt`.
+- Known bugs'taki #214 satırı kalktı.
+
 ### Düzeltilen — sabitin `as` dönüşümü SystemVerilog'da (#595)
 
 - Gerçek hata derlemi: `tests/real_bugs/595_const_cast_index.volt`
