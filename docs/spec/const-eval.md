@@ -82,6 +82,19 @@ DEĞERLENDİRİLEBİLİR:
                                  const K: uint<W>>` için `G<4, 16>`)
   ✓ Aritmetik                    +, -, *, /, %
   ✓ Bit işlemleri                &, |, ^, ~, <<, >>
+                                 `~x`, x'in tipinin genişliğindedir:
+                                 uN, bits<N>, uint<N> için
+                                 2^N − 1 − x; işaretli tipte ve
+                                 soneksiz literalde −x − 1 (`~0 & 15`
+                                 = 15). Bileşik işlenenin tipi tip
+                                 denetiminden gelir; esnek tipte üst
+                                 genişlik kullanılır (K : u8 = 5 iken
+                                 `~(K + 1)` 9 bitte 505; SV işleneni o
+                                 genişlikte yazar). Tipi bilinmeyen
+                                 bileşik işlenende (enum varyantının
+                                 değeri, değeri böyle bir `~` olan
+                                 `const`'un adı) değer yoktur, o değeri
+                                 okuyan denetim atlanır (ADR-0167)
   ✓ Karşılaştırma                ==, !=, <, >, <=, >=
   ✓ Mantıksal                    &&, ||, !
   ✓ Koşullu                      if c { a } else { b }
@@ -93,6 +106,17 @@ DEĞERLENDİRİLEBİLİR:
   ✓ Enum varyantı                State::Idle
   ✓ clog2(N)                     yerleşik
   ✓ Cast (sabit değer)           (8 as u16)
+                                 genişletme değeri korur; `as uN`,
+                                 `as bits<N>`, `as uint<N>` alt N biti
+                                 bırakır (2^N modu), `as iN`,
+                                 `as sint<N>` ikiye tümleyende sarar;
+                                 işaretli değerin işaretsiz hedefi bit
+                                 örüntüsünü okur (`(-1 as i8) as u16`
+                                 = 65535; type-inference §3.6,
+                                 ADR-0115). Kesme W2010 ile bildirilir;
+                                 denetimler (W2013, E2006, E2024,
+                                 E2010) kesilmiş değeri görür
+                                 (ADR-0167)
 
 DEĞERLENDİRİLEMEZ:
   ✗ Port referansı               in data — çalışma zamanı
@@ -253,7 +277,10 @@ fn eval_binop(&mut self, op: BinOp, l: ConstValue, r: ConstValue,
                     if !(0..128).contains(&b) {
                         return Err(EvalError::ShiftOverflow { span, amount: b });
                     }
-                    a.checked_shl(b as u32)
+                    // ADR-0167: `<<` değer biti kaybederse taşmadır
+                    // (E2022): sonuç geri kaydırılınca işlenen çıkmalı.
+                    // `1 << 127` i128'in işaret bitine düşer: E2022.
+                    a.checked_shl(b as u32).filter(|r| r >> b == a)
                 }
                 BinOp::Shr => {
                     if !(0..128).contains(&b) {
@@ -307,6 +334,7 @@ Derleme zamanı: sarma sessiz hata üretir
 
 const W : u32 = 200 * 200;   // 40000, u32'ye sığar ✓
 const X : u8  = 200 + 100;   // 300, u8'e sığmaz ✗ E2010
+const Y : uint<128> = 1 << 127;  // 2^127, değerlendiricinin aralığında değil ✗ E2022
 ```
 
 ---
@@ -548,14 +576,14 @@ error[E2021]: sabit ifade bekleniyor
 ```
 
 ```
-error[E2022]: derleme zamanı taşması
-  ┌─ design.volt:3:25
+error[E2024]: geçersiz kaydırma miktarı: 200
+  ┌─ design.volt:3:20
   │
 3 │ const HUGE : u32 = 1 << 200;
-  │                    ^^^^^^^^ 200 bit kaydırma
+  │                    ^^^^^^^^ sabit değerlendirme 0 ile 127 arasında bir kaydırma miktarı alır
   │
-  = neden: sonuç i128 aralığını aşıyor
-  = çözüm: daha küçük bir kaydırma miktarı kullanın
+  = neden: sabit değerlendirme 128 bitlik tamsayılarla hesaplar; bu kaydırmanın sonucu 128 bite sığmaz
+  = çözüm: 0 ile 127 arasında bir kaydırma miktarı kullanın
 ```
 
 ---
