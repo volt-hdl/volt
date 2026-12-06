@@ -646,7 +646,9 @@ fn ui_pass_files_have_no_semantic_errors() {
     // sayılmaz; atama ve karşılaştırma sinyal kuralıyla.
     // #600 (ADR-0167): 600 toplu sabitin her skaler parçası (struct alanı,
     // dizi elemanı) tipine sığan değeriyle denetlenir.
-    assert_eq!(checked, 168);
+    // #604: 604 değeri genişliğe bağlı işlem, daraltan boyut dönüşümünün
+    // üstünde.
+    assert_eq!(checked, 169);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

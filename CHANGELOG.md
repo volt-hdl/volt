@@ -258,6 +258,51 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   ya da tipine sığan bir değer yazın; 0.1.13'ün dar çıkıştaki değeri
   isteniyorsa onu literal olarak yazın (`const B : u8 = 0`).
 
+- **Davranış değişikliği.** Daraltan bir boyut dönüşümünün üstündeki,
+  değeri genişliğe bağlı işlem Yosys'te de IEEE 1800'ün verdiği değeri
+  alır (#604; sessiz yanlış düzeltmesi, ADR-0100). Üretici bir sabitin
+  aralık seçimini (`K[7:6]` → `2'((8'hA5) >> 6)`), bir sabit adının
+  `as`'ını (`3'(8'd250)`, #595) ve bileşik bir değerin seçimini ya da
+  `as`'ını (`4'(9'(x) + 9'(y))`) daraltan bir boyut dönüşümüyle yazar.
+  Yosys 0.66 böyle bir dönüşümün işleneninin genişliğini çevresindeki
+  bağlama da katar. 0.1.13'te `const K : u8 = 0xA5` ile
+  `~K[7:6] == (1 as bits<2>)` için yazılan `~(2'((8'hA5) >> 6)) == 2'd1`'i
+  Yosys `~`'yi 8 bitte hesaplayıp 0'a katlıyordu, Verilator 1 veriyordu;
+  `b[~K[7:6]]`'yi Yosys aralık dışından okuyordu ("Range select out of
+  bounds" uyarısı). `volt verify` tutan bir sözleşmeye `E5001` veriyor,
+  tutmayanı (`invariant: !z`) doğruluyordu; Yosys ile sentez aynı yanlış
+  devreyi çıkarıyordu; tanı yoktu. Şimdi böyle bir işlem kendi
+  genişliğinde ikinci bir boyut dönüşümüyle yazılır:
+  `2'(~(2'((8'hA5) >> 6))) == 2'd1`. Aynı Yosys bölgesindeki öbür işlenen
+  de kesilir: `~b == (x + y) as u4` artık `4'(~b) == 4'((x + y))`.
+  Kesilen işlemler: işaretsiz `~`, işaretsiz `-`, `<<`, genişlikleri
+  farklı işlenenli `+`, `-`, `*`; işaretli `~`, tekli `-`, `>>`, `&`,
+  `|`, `^` ve `!` Yosys'te zaten doğruydu ve değişmez. Konumlar:
+  karşılaştırma, indeks, parça seçimi başlangıcı, kaydırma miktarı,
+  `>>`'nin sol işleneni, aritmetik, genişletme, `if` ve `match` kolları;
+  atama, port bağlaması ve reset değeri de aynı biçimi alır (bunlar
+  Yosys'te doğruydu). Verilator'ün değerleri değişmez: IEEE 1800'de işlem
+  zaten o genişliktedir. Etkilenen: bu biçimleri yazıp `volt verify`'ı ya
+  da Yosys ile sentezi kullanan tasarımlar. Yapılacak: SystemVerilog'u
+  yeniden üretin, 0.1.13 çıktısıyla alınan `volt verify` sonuçlarını ve
+  sentezi yineleyin. Dönüşümün işleneni işlemden geniş değilse çıktı
+  değişmez (örnekler, şablonlar, test korpusu ve kitabın `volt` blokları
+  aynı SystemVerilog'u alır).
+
+### Düzeltilen — daraltan boyut dönüşümünün üstündeki işlem Yosys'te (#604)
+
+- 0.1.13'te Yosys 0.66 sabitin aralık seçiminin bit tersini
+  (`~K[7:6]`) ve aynı kökten biçimleri yanlış genişlikte katlıyordu;
+  `volt verify` ve sentez etkileniyordu (yukarıdaki madde). Verilator ve
+  `volt test` doğruydu.
+- Gerçek hata derlemi: `tests/real_bugs/604_const_range_select_bit_not.volt`
+  (Verilator ile `volt test`, sby ile
+  `crates/volt-driver/tests/narrowing_cast_yosys_tests.rs`).
+  `tests/ui/pass/604_narrowing_cast_width_dependent.volt` konumları toplar
+  (Yosys uyarısız okur, Verilator lint temiz). 25 biçimin elle hesaplanan
+  değeri aynı testte sby ve Verilator ile sınanır; tutmayan bir
+  sözleşme `E5001` alır.
+
 ### Düzeltilen — struct sabitinin hesaplanmış alanı (#600)
 
 - SystemVerilog üreticisi struct sabitinin alanını ve sabit dizinin

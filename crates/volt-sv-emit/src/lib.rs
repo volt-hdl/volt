@@ -672,6 +672,7 @@ fn new_emitter<'a>(
         checked: None,
         inline_headers_done: HashSet::new(),
         self_sizing: HashSet::new(),
+        narrowed: 0,
         module_name: String::new(),
         sv_name_reported: HashSet::new(),
         sync_bridges: Vec::new(),
@@ -1008,6 +1009,10 @@ pub(crate) struct Emitter<'a> {
     pub(crate) inline_headers_done: HashSet<(String, String)>,
     /// Yazılmakta olan `self_sized` düğümleri (özyinelemede bir kez sar).
     pub(crate) self_sizing: HashSet<Idx<Expr>>,
+    /// Son yazılan ifadenin Yosys bölgesindeki boyut dönüşümlerinin
+    /// Yosys'te bağlama kattığı en büyük işlenen genişliği; 0: yok (#604;
+    /// `expr.rs`, `size_cast`).
+    pub(crate) narrowed: u32,
     /// Üretilmekte olan modülün adı (struct notlarının anahtarı).
     pub(crate) module_name: String,
     /// E1013 verilmiş SV adları (ADR-0078) — güvenlik ağı aynı adı
