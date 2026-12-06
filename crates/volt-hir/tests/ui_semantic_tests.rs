@@ -639,7 +639,8 @@ fn ui_pass_files_have_no_semantic_errors() {
     // değeriyle denetlenir.
     // #500 (ADR-0167 Karar 6): 500 sabitten seçimle yazılmış indeks ve
     // parça seçimi başlangıcı, sınır içinde.
-    assert_eq!(checked, 164);
+    // #595 (ADR-0167): 595 sabit adının `as`'ı her konumda.
+    assert_eq!(checked, 165);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
