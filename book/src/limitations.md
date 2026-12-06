@@ -42,7 +42,6 @@ workaround; the paragraphs below give more detail.
 - [#161](https://github.com/volt-hdl/volt/issues/161): a constant imported with `use … as` is written into the SystemVerilog under its alias, a name that does not exist there, and Verilator then rejects the file; import the constant without `as`.
 - [#210](https://github.com/volt-hdl/volt/issues/210): a secret passes through an unclassified input port of a submodule to a public output without `E3009`; annotate the input ports of submodules with their trust domain (`in x : u8 @Pub`), and the binding of the secret then gets `E3009`.
 - [#211](https://github.com/volt-hdl/volt/issues/211): the trust annotation of a `wire` or a `let` is not read, so a `wire w : u8 @Pub` driven by a secret gets no `E3009` in a module without a clock, and a `wire w : u8 @Sec` gets a false `E3009` in a `@Pub` module; annotate the ports instead.
-- [#214](https://github.com/volt-hdl/volt/issues/214): a `const` that does not fit its type is accepted, and compile time and the hardware see different values (`const B : u8 = A + 1` with `A = 255`: 256 at compile time, 0 in the hardware); make sure every constant computed from other constants fits its declared type.
 - [#217](https://github.com/volt-hdl/volt/issues/217): `E5010` is missed when values of different delays meet in a `comb` block; write the choice as a `let` (`let w = if x[0] { a } else { b }`), which gets `E5010`.
 - [#220](https://github.com/volt-hdl/volt/issues/220): an `@mmio` module accepts an unaligned base address and a repeated argument, and a `*/` in a `///` comment ends the C comment of the generated header; use a base address that is a multiple of 4, each argument once, and no `*/` in the comments of an `@mmio` module.
 - [#229](https://github.com/volt-hdl/volt/issues/229): a port bound twice in one instance takes the last binding, and `@false_path` or `@multicycle` on a struct port constrains nothing; bind each port once, and declare such inputs as plain ports.
@@ -170,12 +169,6 @@ is not silent. Write the index as a literal or as a `const` of its own
 (`const I : u3 = 5`, then `b[I]`): an index out of range then gets
 `E2006`. Tracked in
 [issue #500](https://github.com/volt-hdl/volt/issues/500).
-
-**A `const` that does not fit its type is accepted.** With
-`const A : u8 = 255` and `const B : u8 = A + 1`, compile time sees 256 (a
-`bits<B>` port is 256 bits wide) and the hardware sees 0. Make sure every
-constant computed from other constants fits its declared type. Tracked
-in [issue #214](https://github.com/volt-hdl/volt/issues/214).
 
 **`E5010` is missed in a `comb` block.** In an `@strict_timing` module,
 choosing between values of different delays inside a `comb` block

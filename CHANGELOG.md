@@ -42,8 +42,8 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
     kesmenin `W2010`'u kalır.
   - `x[K as u3]` (`K : i8 = -1`; `E2003`'ün yardımının işaretli indeks
     için verdiği kod): indeks 7, geçerli. 0.1.13'te `E2006` "index -1"
-    ile reddediliyordu. Üretilen SystemVerilog bu biçimde Verilator ve
-    Yosys'te reddedilir (#595, açık; `K : i8 = 1` ile 0.1.13'te de).
+    ile reddediliyordu. Üretilen SystemVerilog bit 7'yi seçer (#595,
+    aşağıda).
   - `const K : u32 = 5 as u2` ile `x[K]` (`x : [u8; 4]`): `E2006` "index 5"
     yerine, SystemVerilog üreticisi `as`'lı sabiti katlayamadığı için
     `E0003` (önceki gibi `x << K`'daki red).
@@ -76,6 +76,24 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   tasarımlar. Yapılacak: yeni bir `W2013` miktarın bütün bitleri dışarı
   attığını söyler (önce de öyleydi); yeni bir `E2022` için daha küçük bir
   değer yazın.
+
+- **Davranış değişikliği.** Bir sabit adının `as` dönüşümü
+  (`x[K as u3]`, `const K : i8`) geçerli SystemVerilog üretir (#595).
+  Sabit SystemVerilog'da literale katlanır; 0.1.13'te üretici dönüşümü
+  bir sinyalinki gibi yazıp o literalden bit seçiyordu:
+  `x[(-8'sd1)[2:0]]` (K = -1), `x[8'sd1[2:0]]` (K = 1), işaretli
+  genişletmede `{{8{(-8'sd1)[7]}}, (-8'sd1)}`. `volt check` ve
+  `volt build` çıkış 0 ile geçiyor, Verilator ve Yosys dosyayı
+  reddediyor, `volt test` ve `volt verify` orada duruyordu. Şimdi
+  dönüşüm boyut dönüşümüyle yazılır (`x[$unsigned(3'((-8'sd1)))]`, değer
+  7; `16'((-8'sd1))`, değer -1), bileşik sabit ifadenin (`(K + 0) as u3`)
+  zaten aldığı biçimle. Etkilenen: bir sabiti, bir fonksiyona sabit
+  argümanı ya da bir sabite katlanan başka bir adı `as` ile daraltan ya da
+  işaretli kaynaktan genişleten tasarımlar; indeks, parça seçimi, aralık,
+  kaydırma miktarı, atama, karşılaştırma, aritmetik, reset değeri, port
+  bağlaması. Bunların çıktısı derlenmiyordu. Yapılacak bir şey yok;
+  `E2003`'ün işaretli indeks için önerdiği `x[K as u3]` artık uçtan uca
+  çalışır. Sinyalin dönüşümü (`a as u3` → `a[2:0]`) değişmez.
 
 - **Davranış değişikliği.** Bir `const`'taki kaydırmanın tanıları (#542;
   yanlış tanı düzeltmesi, ADR-0100; ADR-0149 Karar 2 ve 6, ADR-0167).
@@ -119,12 +137,13 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   sinyallerle verdiği 511 bitlik kaydırmadan farklıydı (`volt test` ile
   ölçüldü). Aynı biçim `<<`'da, sabit zincirinde (`const J : u8 = K + 1`
   ile `w >> (J - 6)`), tipli bir sabitle kurulan generic ifadede (`const N
-  : u8 = 4`, `G<3>` içinde `x >> (M - N)`) ve değeri negatif çıkan bir
-  `const` adında (`const D : u8 = K - 4` ile `w >> D`; 0.1.13'te `w >>
-  (-8'd1)`, 255 bit) de geçerlidir. Şimdi bunlar `E2024` "invalid shift
-  amount: -1" alır, bir kez; işaretli tipli miktar yine yalnız `E2003`
-  alır, üst düzey bir `const`'taki negatif miktarı yine sabit
-  değerlendirme bildirir. Etkilenen: kaydırma miktarını sıfırın altına
+  : u8 = 4`, `G<3>` içinde `x >> (M - N)`) de geçerlidir. Şimdi bunlar
+  `E2024` "invalid shift amount: -1" alır, bir kez; işaretli tipli miktar
+  yine yalnız `E2003` alır, üst düzey bir `const`'taki negatif miktarı yine
+  sabit değerlendirme bildirir. Değeri tipine sığmayan bir `const` adı
+  (`const D : u8 = K - 4` ile `w >> D`; 0.1.13'te `w >> (-8'd1)`, 255 bit)
+  yalnız bildirimdeki `E2010`'u alır (#214); miktar olarak kullanımı
+  ikinci tanı almaz. Etkilenen: kaydırma miktarını sıfırın altına
   inen bir sabit ifadeyle yazan tasarımlar; korpusta böyle bir dosya yok.
   Yapılacak: miktara genişliğini verin, `w >> ((K - 4) as u9)` (511 bit
   kaydırır, 0.1.13'ün kaydırmasından farklı olarak sinyallerle aynı), ya
@@ -134,12 +153,48 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   sinyalle aynı kalır (`e : u16 = K - 4` 65535, `(K - 4) > 100` doğru);
   `x[K - 4]` yine `E2006` "index -1" alır.
 
+- **Davranış değişikliği.** Türüne sığmayan bir `const` öğesi artık
+  `E2010` alır (#214; sessiz yanlış düzeltmesi, ADR-0100; ADR-0167 Karar
+  1, const-eval.md §4). 0.1.13'te `const A : u8 = 255` ile `const B : u8
+  = A + 1` kabul ediliyordu: derleme zamanı `B`'yi 256 görüyordu (`const
+  BIG : bool = B > 255` doğru, `bits<B>` 256 bit), üretilen
+  SystemVerilog ise `B`'yi kullanıldığı yerin genişliğinde yazıyordu: 8
+  bitlik çıkışta ve reset değerinde 0, 16 bitlik çıkışta 256; `x[B]` (`x
+  : bits<300>`) sınır denetimini 256 ile geçip bit 0'ı okuyordu. Şimdi
+  `volt check` ve `volt build` çıkış 1 ile durur; tanı değeri hesaplayan
+  ifadenin üstündedir: "the value 256 of 'B' does not fit in u8 (maximum
+  255)", etiket "evaluates to 256 at compile time", help "use a value
+  from 0 to 255, or declare B with a wider type". İşaretsiz tipte negatif
+  değer "(minimum 0)" ve "or declare C with a signed type" der; işaretli
+  tipte help aralığı verir ("from -128 to 127"). Dizi elemanı ve struct
+  alanı kendi tipine sığmalıdır (ileti `'T[1]'`, `'Q.a'`; struct alanında
+  help alanın bildirimini adlandırır: "declare P.a with a wider type").
+  Ara değerler kesindir, yalnız sonuç denetlenir: `const C : u8 = (A +
+  1) / 2` 128'dir ve kabul edilir. Literal aritmetiğinin `E2010`'u
+  (`const B : u8 = 255 + 1`) değişmez; aynı yere ikinci tanı çıkmaz.
+  `E2010` alan bir sabitin (literal aritmetiğininki dahil) değeri sonraki
+  denetimlere verilmez, hata yalnız bildirimde görünür: 0.1.13'te `const
+  L : u8 = 255 + 1` ile `x[L]` ayrıca `E2006` "index 256" alıyordu;
+  değeri ona bağlı sabit, `bits<D>`'nin `E2025`'i, başka bir sabitteki
+  `E2024` ve `E2023` de çıkmaz.
+  Etkilenen: başka sabitlerden hesaplanan ve sonucu bildirilen tipine
+  sığmayan bir `const` yazan tasarımlar, sabit kullanılmasa da; bunların
+  donanımı derleme zamanının değerinden farklıydı. Ayrıca bileşik
+  işlenenli `~` ile yazılmış bir `const` (`const NK : u8 = ~(K + 1)`, `K
+  : u8 = 5`) 505 değeriyle `E2010` alır (ADR-0167 Karar 3: `K + 1` dokuz
+  bittir); 0.1.13'te `volt check`'ten geçiyor, tasarımda kullanılınca
+  `E0003` alıyordu. Örneklerde, şablonlarda, kitapta ve `tests/ui/pass`'te
+  reddedilen dosya yok. Yapılacak: sabiti daha geniş bir tiple bildirin
+  ya da tipine sığan bir değer yazın; 0.1.13'ün dar çıkıştaki değeri
+  isteniyorsa onu literal olarak yazın (`const B : u8 = 0`).
+
 ### Düzeltilen — negatif sabit kaydırma miktarı (#490)
 
 - Testler: `crates/volt-hir/tests/negative_shift_amount_tests.rs` (tipli
   miktar, sabit zinciri, tipli sabitli generic argüman, kuralların sırası
   ve tanı sayısı, `as` ve `~`, atama, karşılaştırma ve indeks, tipli
-  miktarın taşması); `tests/ui/fail/490_negative_const_shift_amount.volt`
+  miktarın taşması, tipine sığmayan `const`'ın miktar olarak kullanımında
+  yalnız `E2010`); `tests/ui/fail/490_negative_const_shift_amount.volt`
   (`crates/volt-driver/tests/const_shift_diagnostic_tests.rs`),
   `tests/ui/pass/490_const_shift_amount_type_rule.volt`; Verilator'da
   `(K - 4) as u9`'un 511, `S as u8`'in 255, `~B`'nin 250 kaydırması
@@ -155,6 +210,42 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   kesin, tasarımın içindeki aynı ifadenin sinyal kuralıyla hesaplandığı
   ("Language", `const G : bool = (K - 4) > 100` yanlış, satır içi doğru)
   bilinçli sınır olarak yazıldı.
+
+### Düzeltilen — türüne sığmayan const (#214)
+
+- Tip denetimi her `const` öğesinin değerini bildirilen tipin aralığıyla
+  karşılaştırır (`crates/volt-hir/src/typeck/const_fit.rs`): `uN`,
+  `uint<N>`, `bits<N>` için 0..2^N − 1, `iN`, `sint<N>` için
+  −2^(N−1)..2^(N−1) − 1; dizi elemanı ve struct alanı kendi tipine.
+  Üretici değişmez; üretilen SystemVerilog kabul edilen her girdide
+  aynıdır.
+- Tek hataya tek tanı: `E2010` alan bir sabitin değeri sonraki
+  denetimlere verilmez (`ConstEvaluator::withhold`); başlangıç değeri onu
+  anan sabitin değeri de verilmez, tip denetiminden önce bu değerlere
+  verilmiş tanılar (`E2022`–`E2026`, `E2029`) geri alınır, değeri bu
+  yüzden bilinmeyen aralık sınırı ve parça genişliği `E2008` almaz.
+  Sabitler, andıkları sabitlerden sonra denetlenir (dosyada önce
+  bildirilen bir sabit sonrakini okuyabilir).
+- Testler: `crates/volt-driver/tests/const_fits_type_tests.rs` (iki
+  dilde ileti, etiket, reason, help; sığan biçimler; ikinci tanı yok);
+  `tests/ui/fail/399_const_does_not_fit_its_type.volt`,
+  `tests/ui/pass/214_computed_const_fits_its_type.volt`; gerçek hata
+  derlemi `tests/real_bugs/214_const_does_not_fit_its_type.volt`.
+- Known bugs'taki #214 satırı kalktı.
+
+### Düzeltilen — sabitin `as` dönüşümü SystemVerilog'da (#595)
+
+- Gerçek hata derlemi: `tests/real_bugs/595_const_cast_index.volt`
+  (`volt test` ile K = -1 ve K = 1 için bit 7 ve bit 1).
+  `tests/ui/pass/395_const_cast_cut_value.volt` `x[K as u3]` satırını geri
+  alır; `tests/ui/pass/595_const_cast_select.volt` konumları toplar
+  (Verilator lint ve Yosys okur); değerler, parça seçimi genişliği ve
+  aralık sınırı dahil, `crates/volt-driver/tests/const_cast_select_sim_tests.rs`'te.
+- Açık kalan: parça seçimi genişliği ya da aralık sınırı `as` ile
+  yazılmış bir sabitse (`x[0 +: P as u2]`, `x[K as u3 : 4]`) üretici
+  seçimin genişliğini bilmez; seçim doğru yazılır, ama genişliği gereken
+  bir dönüşümde (`x[0 +: P as u2] as u2`) `volt build` `E2005` ile durur
+  (0.1.13'te de).
 
 ### Düzeltilen — sabitte 128 ve üstü kaydırmanın tanısı (#542)
 

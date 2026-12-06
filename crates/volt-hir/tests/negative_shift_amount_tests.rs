@@ -623,3 +623,127 @@ fn the_explain_example_is_e2024_and_its_solution_compiles() {
         }
     }
 }
+
+// ── #214 ile birlikte: tipine sığmayan const (ADR-0167 Karar 1) ───────
+//
+// `const D : u8 = K - 4` -1'dir ve u8'e sığmaz: bildirimde E2010 alır ve
+// değeri sonraki denetimlere verilmez (tek hataya tek tanı, #214). Bu
+// sabitle yazılan kaydırma miktarı bu yüzden E2024 almaz: hata bir tane,
+// yeri bildirim. Beklenen tanılar elle yazıldı.
+
+/// Tasarımın tanıları (kod, ileti, birincil konumdaki kaynak metni).
+fn located(src: &str) -> Vec<(String, String, String)> {
+    diags(src)
+        .iter()
+        .map(|d| {
+            let span = d.primary_span().expect("birincil konum").span;
+            (
+                d.code.as_str().to_string(),
+                d.message.clone(),
+                src[span.start as usize..span.end as usize].to_string(),
+            )
+        })
+        .collect()
+}
+
+/// `D`'nin bildirimdeki E2010'u, tek tanı.
+fn assert_only_the_declaration_e2010(src: &str) {
+    assert_eq!(
+        located(src),
+        [(
+            "E2010".to_string(),
+            "the value -1 of 'D' does not fit in u8 (minimum 0)".to_string(),
+            "K - 4".to_string(),
+        )],
+        "{src}"
+    );
+}
+
+const K_AND_D: &str = "const K : u8 = 3\nconst D : u8 = K - 4\n";
+
+#[test]
+fn a_constant_that_does_not_fit_its_type_is_e2010_alone_as_a_shift_amount() {
+    for body in [
+        "    y = w >> D",
+        "    y = w << D",
+        "    y = (w >> D) | (w << D)",
+        "    y = w >> (D + 0)",
+    ] {
+        assert_only_the_declaration_e2010(&format!("{K_AND_D}\n{}", module(W600, body)));
+    }
+    // Değeri D'den gelen sabit de tutulur (E = D): yine tek tanı.
+    let src = format!(
+        "{K_AND_D}const E : u8 = D\n\n{}",
+        module(W600, "    y = w >> E")
+    );
+    assert_only_the_declaration_e2010(&src);
+    // Modülden sonra bildirilen sabit.
+    let src = format!("{}\n{K_AND_D}", module(W600, "    y = w << D"));
+    assert_only_the_declaration_e2010(&src);
+}
+
+#[test]
+fn a_constant_that_does_not_fit_its_type_is_e2010_alone_in_a_generic_module() {
+    // Generic modülün gövdesindeki `M - D` ve `x << D`: G<3> ile örneklenir;
+    // tek tanı D'nin bildirimindeki E2010.
+    let src = format!(
+        "{K_AND_D}
+module G<const M : u8> {{
+    in  x : uint<600>
+    out y : uint<600>
+    y = x >> (M - D)
+}}
+
+module H<const M : u8> {{
+    in  x : uint<600>
+    out y : uint<600>
+    y = x << D
+}}
+
+module Top {{
+    in  x : uint<600>
+    out a : uint<600>
+    out b : uint<600>
+    let g = G<3> {{ x: x }}
+    let h = H<3> {{ x: x }}
+    a = g.y
+    b = h.y
+}}
+"
+    );
+    assert_only_the_declaration_e2010(&src);
+}
+
+#[test]
+fn a_constant_that_does_not_fit_its_type_as_a_generic_argument_gets_no_e2024() {
+    // `G<D>`: argümanın denetimi (ayrıştırmada) -1'i parametrenin tipiyle
+    // karşılaştırır (E2010); gövdedeki `x >> M` E2024 almaz. Bu düzeyde
+    // D'nin bildirimi de E2010 alır (#214); `volt check` ayrıştırma
+    // hatasından sonra durur ve yalnız argümanınkini gösterir. Bu dosyanın
+    // iddiası kaydırma kuralınındır: E2024 yok, tanılar yalnız E2010.
+    let src = format!(
+        "{K_AND_D}
+module G<const M : u8> {{
+    in  x : uint<600>
+    out y : uint<600>
+    y = x >> M
+}}
+
+module Top {{
+    in  x : uint<600>
+    out a : uint<600>
+    let g = G<D> {{ x: x }}
+    a = g.y
+}}
+"
+    );
+    let parsed = parse(FileId(0), &src);
+    let all: Vec<String> = parsed
+        .diagnostics
+        .iter()
+        .chain(analyze(&parsed.ast).diagnostics.iter())
+        .map(|d| d.code.as_str().to_string())
+        .collect();
+    assert!(!all.is_empty(), "{src}");
+    assert!(all.iter().all(|c| c == "E2010"), "{all:?}\n{src}");
+}
