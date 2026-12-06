@@ -637,7 +637,9 @@ fn ui_pass_files_have_no_semantic_errors() {
     // 177 PLL sarmalayıcısının saat çıkışı, iki seviye.
     // #422 (ADR-0167): 395 kaydırma miktarı ve indeks `as`'ın kesilmiş
     // değeriyle denetlenir.
-    assert_eq!(checked, 163);
+    // #500 (ADR-0167 Karar 6): 500 sabitten seçimle yazılmış indeks ve
+    // parça seçimi başlangıcı, sınır içinde.
+    assert_eq!(checked, 164);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

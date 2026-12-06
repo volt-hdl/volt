@@ -51,7 +51,6 @@ workaround; the paragraphs below give more detail.
 - [#467](https://github.com/volt-hdl/volt/issues/467): the SystemVerilog generator recognizes a `Trit` by the form of the expression, and it does not recognize a `Trit` output of an instance (`c.t`): in an untyped `let`, `-(c.t * x)` with `x : i8` gets 8 bits where the same expression on a `Trit` port gets 9, so with t = -1 and x = -128 it gives -128 instead of +128 (measured with `volt test`); give such a `let` its type, `let n : i9 = -(c.t * x)`.
 - [#484](https://github.com/volt-hdl/volt/issues/484): a generic `const S : W` whose type is an alias of `Trit` (`type W = Trit`) is still typed as an integer literal, the bug that 0.1.7 fixed for `const S : Trit`: `(-S * x) as i12` gives +2 where a `Trit` signal gives -2, and `x[S]` compiles without `E2003` (measured with `volt test`); declare the parameter with `Trit` itself, `const S : Trit`.
 - [#490](https://github.com/volt-hdl/volt/issues/490): an unsigned constant expression whose value goes below zero (`K - 4` with `const K : u8 = 3`) is written as the 32-bit -1 in a shift amount, which SystemVerilog reads as 2^32 - 1, while the type checker reads 511; on a value wider than 511 bits the shift then gives another result (measured with `volt test`); give the amount its width, `x >> ((K - 4) as u9)`.
-- [#500](https://github.com/volt-hdl/volt/issues/500): an index or part-select start written as a bit or range select of a constant (`b[K[2:0]]`, `c[K[7:4] +: 2]`) is not bounds-checked, and out of range it reads 0 (measured with `volt test`), where the same index written as a literal is `E2006`; write the index as a literal or as a `const` of its own (`const I : u3 = 5`, then `b[I]`), which an index out of range turns into `E2006`.
 - [#527](https://github.com/volt-hdl/volt/issues/527) (suspected): the cell patterns of a built-in primitive's registers (`fifo_wgray_reg*` of an `AsyncFifo` instance `fifo`) and of a reset synchronizer (`rst_sync_clk_stage0_reg*`) are not checked against the module's registers, and the pattern of a register is not checked against instance names: a register named `fifo_wgray_regx`, or an instance named `slow_reg_u` next to a constrained register `slow` (`get_cells {slow_reg*}`), would get the other constraint too, without `E0017`. This was found by reading the patterns, not measured in a timing tool. Do not start a register name with such a generated name, and do not start an instance name with `<register>_reg` (`slow_u`, not `slow_reg_u`).
 - [#567](https://github.com/volt-hdl/volt/issues/567): in the SystemVerilog body of an `extern`, a variable whose initial value is not a constant (`logic [7:0] snap = a;`, or `initial snap = a;`) gets that value once, at time 0, and `volt test` follows SystemVerilog, but `volt verify` reads it as a continuous assignment that follows `a`, so a contract that `volt test` breaks can be reported verified (measured with Yosys 0.66, the tool that `volt verify` runs); write `assign snap = a;` for a value that follows `a`, and a constant (`logic [7:0] snap = 8'd5;`) for a value at time 0. The details are under [Formal verification](#formal-verification).
 
@@ -173,17 +172,6 @@ comparison or a sum the generator writes the subtraction itself, not
 `x >> ((K - 4) as u9)`, which is written as the 9-bit 511 and gives 1,
 or write a constant that does not go below zero. Tracked in
 [issue #490](https://github.com/volt-hdl/volt/issues/490).
-
-**An index written as a select of a constant is not bounds-checked.**
-With `const K : u8 = 0xA5`, `b[K[2:0]]` on a `u4` reads bit 5 of a
-four-bit value, and `c[K[7:4] +: 2]` on a `u8` starts at bit 10: both
-compile without a diagnostic and read 0 in `volt test`, where `b[5]` is
-`E2006` ("index 5 out of bounds (width 4)"). On an array (`a[K[2:0]]` with
-`a : [u8; 4]`) Verilator stops `volt test` with `SELRANGE`, so that form
-is not silent. Write the index as a literal or as a `const` of its own
-(`const I : u3 = 5`, then `b[I]`): an index out of range then gets
-`E2006`. Tracked in
-[issue #500](https://github.com/volt-hdl/volt/issues/500).
 
 **A `const` that does not fit its type is accepted.** With
 `const A : u8 = 255` and `const B : u8 = A + 1`, compile time sees 256 (a

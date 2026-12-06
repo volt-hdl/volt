@@ -108,6 +108,49 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   (`const C : u8 = 0`), işaretli miktarı `E2003`'ün help'indeki gibi
   işaretsize çevirin.
 
+- **Davranış değişikliği.** Sabitten bit, aralık ya da parça seçimiyle
+  yazılmış bir indeks ve parça seçimi başlangıcı artık sınır denetimi
+  alır (#500; sessiz yanlış düzeltmesi, ADR-0100; ADR-0167 Karar 6).
+  0.1.13'te tip denetiminin sabit değerlendiricisi sabitten seçimi
+  (`K[2:0]`, `K[7:4] +: 2`) sabit saymıyordu; indeksin değeri olmayınca
+  sınır denetimi atlanıyordu. `const K : u8 = 0xA5` ile `b[K[2:0]]`
+  (`b : u4`, indeks 5) ve `c[K[7:4] +: 2]` (`c : u8`, bitler 10..11)
+  tanısız derleniyor, `volt test`'te 0 okuyordu; aynı indeks literal
+  olunca (`b[5]`) `E2006`'ydı. Dizi indeksinde (`a[K[2:0]]`, `a : [u8;
+  4]`), başlangıcı sınır içinde ama ucu dışında kalan parça seçiminde
+  (`c[K[2:0] +: 4]`) ve atamanın sol tarafında (`w[K[2:0]] = true`)
+  Verilator `volt test`'i `SELRANGE` ya da `WIDTHTRUNC` ile durduruyordu.
+  Şimdi hepsi literal biçimin `E2006`'sını aynı metinle alır: "index 5
+  out of bounds (width 4)", "index 11 out of bounds (width 8)". Seçimin
+  değeri `(K >> alt) & (2^w - 1)`'dir; iç içe seçim (`K[7:4][3:1]`),
+  const adı zinciri (`const J : u8 = K` ile `J[2:0]`), seçimin içinde
+  sabit aritmetik (`(K[2:0] as u3) + 1`), `as`'ın kesmesi ve `~` bu
+  değerle hesaplanır; taban sabitin `as`'ı (`(K as u8)[2:0]`) ya da sabit
+  dizinin elemanı (`ARR[0][2:0]`) da olabilir. Tabanı sabit aritmetiği
+  olan seçim (`((K - 0xA6) >> 1)[8:7]`) 0.1.13'teki gibi denetlenmez:
+  sıfırın altına inen ara değerde tip denetiminin değeri donanımınkinden
+  ayrışabilir (#490). Değişmeyenler: sınır içindeki indeks aynı biti
+  okur, üretilen SystemVerilog aynıdır; sabitten seçim başka bir sabit
+  konumunda (const öğesi `const L : u4 = K[3:0]`, `bits<K[3:0]>`, enum
+  değeri, aralık sınırı `c[K[2:0] : 0]`, parça genişliği) yine
+  değerlendirilmez ve 0.1.13'teki tanıyı alır (`E2021`, `E2008`); kendi
+  sınırı dışındaki seçim (`b[K[9:7]]`) yine yalnız kendi `E2006`'sını
+  alır. Etkilenen: sınır dışı bir indeksi sabitten seçimle yazan
+  tasarımlar; donanımda 0 okuyorlardı. Yapılacak: indeksi düzeltin;
+  `E2006`'nın help'i geçerli aralığı söyler.
+
+### Düzeltilen — sabitten seçimle yazılmış indeksin sınır denetimi (#500)
+
+- Testler: `crates/volt-driver/tests/const_select_index_tests.rs` (iki
+  dilde metin, literal biçimle aynı tanı, kapsam biçimleri, değişmeyen
+  sabit konumları; sınır içindeki biçimlerin donanımdaki değeri
+  Verilator'da); `tests/ui/fail/500_const_select_index_out_of_bounds.volt`,
+  `tests/ui/pass/500_const_select_index_in_bounds.volt`; gerçek hata
+  derlemi `tests/real_bugs/500_const_select_index.volt`.
+- Açık kalan: tek bit seçimi (`K[0]`) tipi gibi `bool`'dur; `bool` bir
+  indeks olunca (`d[K[0]]`, `d[true]`, `d : u1`) sınır denetimi yoktur.
+  `bool` indeksin kuralı #481'de karar bekliyor.
+
 ### Düzeltilen — sabitte 128 ve üstü kaydırmanın tanısı (#542)
 
 - Testler: `crates/volt-driver/tests/const_shift_diagnostic_tests.rs`
