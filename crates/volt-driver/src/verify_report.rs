@@ -38,8 +38,13 @@ pub(crate) struct ModuleOutcome {
     /// FAIL'de karşı örneğe, UNKNOWN'da tümevarım izine eşlenen kontrat:
     /// (sahibi modül, ad) — `("Child", "req_0")`.
     pub(crate) failed_prop: Option<(String, String)>,
-    /// FAIL bir cover'ın ulaşılmamasıdır, karşı örnek değil (#107).
-    pub(crate) not_reached: bool,
+    /// FAIL cover'ların ulaşılmamasıdır, karşı örnek değil (#107): sby'nin
+    /// ulaşılmadı dediği gerçek cover'lar, SV sırasıyla (#611); boşsa FAIL
+    /// bir ihlaldir.
+    pub(crate) not_reached: Vec<(String, String)>,
+    /// Aynı cover koşusunda sby'nin ulaştığı cover'lar (#611): görev FAIL
+    /// olsa da `pass`.
+    pub(crate) reached: Vec<(String, String)>,
     /// Cover kipinde ulaşılmayan, ölü olduğu kanıtlanmamış otomatik
     /// cover'lar (ADR-0086) — başarısızlık değil.
     pub(crate) auto_unreached: Vec<AutoUnreached>,
@@ -108,10 +113,8 @@ impl ModuleOutcome {
                 "not-reached"
             };
         }
-        let named = self
-            .failed_prop
-            .as_ref()
-            .is_some_and(|(m, n)| *m == prop.module && *n == prop.name);
+        let is = |p: &(String, String)| p.0 == prop.module && p.1 == prop.name;
+        let named = self.failed_prop.as_ref().is_some_and(is);
         match &self.status {
             TaskStatus::Done {
                 outcome: SbyOutcome::Pass,
@@ -120,13 +123,16 @@ impl ModuleOutcome {
             // BMC ilk ihlalde durur: aynı modülün diğer kontratları o
             // döngüden sonra denetlenmedi. Tümevarım da bütün kontratları
             // birlikte kanıtlar: biri tümevarımsal değilse diğerleri de
-            // kanıtlanmış sayılmaz.
+            // kanıtlanmış sayılmaz. Cover kipinde sby her cover'ı bildirir
+            // (#611): ulaşılmayan `fail`, ulaşılan `pass`.
             TaskStatus::Done {
                 outcome: SbyOutcome::Fail(_),
                 ..
             } => {
-                if named {
+                if named || self.not_reached.iter().any(is) {
                     "fail"
+                } else if self.reached.iter().any(is) {
+                    "pass"
                 } else {
                     "unproven"
                 }
@@ -165,7 +171,11 @@ impl ModuleOutcome {
     /// Başarısız kontratın rapordaki adı (`Child.req_0`) ve bağlamı:
     /// sahibi görevin tepesi değilse görev eklenir (ADR-0097).
     fn failed_label(&self) -> (String, String) {
-        match &self.failed_prop {
+        self.label_of(self.failed_prop.as_ref())
+    }
+
+    fn label_of(&self, prop: Option<&(String, String)>) -> (String, String) {
+        match prop {
             Some((m, n)) if *m != self.module => (
                 format!("{m}.{n}"),
                 lstr!(en: " (in {})", self.module; tr: " ({} içinde)", self.module),
@@ -270,7 +280,13 @@ pub(crate) fn summary_block(
     total: Duration,
 ) -> String {
     let props: usize = outcomes.iter().map(ModuleOutcome::checked).sum();
-    let fails = outcomes.iter().filter(|m| m.is_fail()).count();
+    // Başarısız ÖZELLİK sayısı (#611): ihlal görevi bir, cover kipinde
+    // ulaşılmayan her cover bir.
+    let fails: usize = outcomes
+        .iter()
+        .filter(|m| m.is_fail())
+        .map(|m| m.not_reached.len().max(1))
+        .sum();
     let unknowns = outcomes.iter().filter(|m| m.is_unknown()).count();
     let timeouts = outcomes.iter().filter(|m| m.is_timeout()).count();
     let errors = outcomes.iter().filter(|m| m.is_error()).count();
@@ -329,12 +345,15 @@ pub(crate) fn summary_block(
                 } => f.step,
                 _ => None,
             };
-            if m.not_reached {
+            if !m.not_reached.is_empty() {
                 let depth = opts.depth;
-                out.push_str(&lstr!(
-                    en: "      {prop}  E5001 cover not reached within depth {depth}{ctx}\n";
-                    tr: "      {prop}  E5001 cover'a {depth} derinliği içinde ulaşılmadı{ctx}\n"
-                ));
+                for p in &m.not_reached {
+                    let (prop, ctx) = m.label_of(Some(p));
+                    out.push_str(&lstr!(
+                        en: "      {prop}  E5001 cover not reached within depth {depth}{ctx}\n";
+                        tr: "      {prop}  E5001 cover'a {depth} derinliği içinde ulaşılmadı{ctx}\n"
+                    ));
+                }
                 continue;
             }
             let at = match step {
@@ -497,7 +516,8 @@ mod tests {
                 .collect(),
             status,
             failed_prop: failed.map(|n| (module.to_string(), n.to_string())),
-            not_reached: false,
+            not_reached: Vec::new(),
+            reached: Vec::new(),
             auto_unreached: Vec::new(),
         }
     }
@@ -729,7 +749,7 @@ mod tests {
     #[test]
     fn summary_names_an_unreached_cover_not_reached() {
         let mut m = outcome("Occ", &["cov_0"], fail(Some(19)), Some("cov_0"));
-        m.not_reached = true;
+        m.not_reached = vec![("Occ".to_string(), "cov_0".to_string())];
         let opts = SbyOptions {
             mode: volt_sv_emit::SbyMode::Cover,
             depth: 12,
@@ -745,6 +765,61 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("Result 1 of 1 properties failed"), "{text}");
+    }
+
+    /// #611: cover kipinde ulaşılmayan her cover bir başarısızlıktır
+    /// (`fail`, kendi `Failures:` satırı), ulaşılan cover `pass`; sby'nin
+    /// hakkında bir şey demediği kontrat `unproven` kalır. Özet özellik
+    /// sayar: ihlal görevi bir, ulaşılmayan her cover bir.
+    #[test]
+    fn every_unreached_cover_counts_and_reached_covers_pass() {
+        let pair = |m: &str, n: &str| (m.to_string(), n.to_string());
+        let mut c2 = outcome(
+            "C2",
+            &["cov_0", "cov_1", "cov_2", "inv_0"],
+            fail(None),
+            Some("cov_0"),
+        );
+        c2.not_reached = vec![pair("C2", "cov_0"), pair("C2", "cov_1")];
+        c2.reached = vec![pair("C2", "cov_2"), pair("Other", "inv_0")];
+        let mut c3 = outcome("C3", &["cov_0", "cov_1"], fail(None), Some("cov_1"));
+        c3.not_reached = vec![pair("Child", "cov_0"), pair("C3", "cov_1")];
+        let beta = outcome("Beta", &["inv_0", "inv_1"], fail(Some(7)), Some("inv_1"));
+        let outcomes = [c2, c3, beta];
+        let opts = SbyOptions {
+            mode: volt_sv_emit::SbyMode::Cover,
+            depth: 8,
+            ..SbyOptions::default()
+        };
+        let text = summary_block(&outcomes, &opts, 1, Duration::from_secs(1));
+        let lines = [
+            "      C2.cov_0  E5001 cover not reached within depth 8\n",
+            "      C2.cov_1  E5001 cover not reached within depth 8\n",
+            "      Child.cov_0  E5001 cover not reached within depth 8 (in C3)\n",
+            "      C3.cov_1  E5001 cover not reached within depth 8\n",
+            "      Beta.inv_1  E5001 contract violated at cycle 7\n",
+        ];
+        let pos: Vec<usize> = lines
+            .iter()
+            .map(|l| text.find(l).unwrap_or_else(|| panic!("{l:?} yok:\n{text}")))
+            .collect();
+        assert!(pos.windows(2).all(|w| w[0] < w[1]), "{text}");
+        assert!(!text.contains("C2.cov_2"), "{text}");
+        assert!(
+            text.contains("Result 5 of 8 properties failed in"),
+            "{text}"
+        );
+        let v = verify_json(&outcomes, &opts, 1, false);
+        let statuses: Vec<&str> = v["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["status"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            statuses,
+            ["fail", "fail", "pass", "unproven", "unproven", "fail", "unproven", "fail"]
+        );
     }
 
     /// #572: bütün görevler araç hatasıyla bittiyse hiçbir özellik

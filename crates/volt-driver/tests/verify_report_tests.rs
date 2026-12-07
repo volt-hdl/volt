@@ -4,6 +4,9 @@
 //! - #107: cover kipinde ulaşılmayan kullanıcı cover'ı "violated" değil,
 //!   "not reached within depth N" diye yazılır; karşı örnekten söz
 //!   edilmez. Çıkış 6 (ADR-0086, değişmedi).
+//! - #611: cover kipinde sby her cover'ın sonucunu bildirir: ulaşılmayan
+//!   her kullanıcı cover'ı kendi E5001'ini alır (SV sırasıyla), ulaşılan
+//!   cover JSON'da `pass`; özet başarısız özellik sayar, modül değil.
 //! - #108: bir görev başlarken o görevin önceki `<görev>_cex.vcd` ve
 //!   `<görev>_induct.vcd` izleri (ve Volt'un oturumları) silinir:
 //!   `build/formal/`'daki iz her zaman son koşunundur.
@@ -270,6 +273,371 @@ fn assert_failure_in_cover_mode_stays_violated() {
     assert!(err.contains("error[E5001]: contract violated"), "{err}");
     assert!(err.contains("violated at cycle 4"), "{err}");
     assert!(!err.contains("not reached"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ── #611: cover kipinde sby her cover'ın sonucunu bildirir ─────────────
+
+/// Issue #611'in tasarımı. Elle: `r` ve `s` false başlar; `r <= r && a`
+/// ve `s <= s` onları hiçbir zaman true yapmaz, `a` serbest girdidir.
+/// C2: cov_0 (`r`) ve cov_1 (`s`) ulaşılamaz, cov_2 (`a`) ulaşılır.
+/// C3: cov_0 (`a`) ulaşılır, cov_1 (`r`) ve cov_2 (`r && a`) ulaşılamaz.
+const COVERS_C2_C3: &str = "\
+module C2 {
+    in  clk : clock
+    in  a   : bool
+    out q   : bool
+    reg r : bool = false
+    reg s : bool = false
+    on clk {
+        r <= r && a
+        s <= s
+    }
+    q = r
+    cover: r
+    cover: s
+    cover: a
+}
+module C3 {
+    in  clk : clock
+    in  a   : bool
+    out q   : bool
+    reg r : bool = false
+    on clk { r <= r && a }
+    q = r
+    cover: a
+    cover: r
+    cover: r && a
+}
+";
+
+/// Üretilen SV'de `module` başlığından sonraki `marker` satırı (1 tabanlı).
+fn sv_line_in(sv: &str, module: &str, marker: &str) -> usize {
+    let start = sv
+        .lines()
+        .position(|l| l.starts_with(&format!("module {module} ")))
+        .unwrap_or_else(|| panic!("module {module} yok:\n{sv}"));
+    sv.lines()
+        .enumerate()
+        .skip(start)
+        .find(|(_, l)| l.contains(marker))
+        .map(|(i, _)| i + 1)
+        .unwrap_or_else(|| panic!("{module} {marker} yok:\n{sv}"))
+}
+
+/// Gerçek sby 0.36 cover günlüğünün satırları (hdlc/formal:all, ölçüm
+/// 2026-12-07): ulaşılan her cover adımıyla, ulaşılmayanlar sonda; özet
+/// satırları da (küçük harfle) aynı cover'ları sayar.
+fn cover_log(task: &str, module: &str, reached: &[usize], unreached: &[usize]) -> Vec<Step> {
+    let pre = format!("SBY 23:24:32 [{task}]");
+    let mut steps = vec![echo(&format!(
+        "{pre} engine_0: ##   0:00:00  Checking cover reachability in step 0.."
+    ))];
+    for l in reached {
+        steps.push(echo(&format!(
+            "{pre} engine_0: ##   0:00:00  Reached cover statement in step 2 at {module}: c.sv:{l}.21-{l}.30 (_witness_.check_cover_c_sv_{l}_5)"
+        )));
+    }
+    for l in unreached {
+        steps.push(echo(&format!(
+            "{pre} engine_0: ##   0:00:00  Unreached cover statement at {module}: c.sv:{l}.21-{l}.30 (_witness_.check_cover_c_sv_{l}_5)"
+        )));
+    }
+    steps.push(echo(&format!(
+        "{pre} summary: engine_0 (smtbmc boolector) returned FAIL"
+    )));
+    for l in reached {
+        steps.push(echo(&format!(
+            "{pre} summary:   reached cover statement {module}._witness_.check_cover_c_sv_{l}_5 at c.sv:{l}.21-{l}.30 step 2"
+        )));
+    }
+    steps.push(echo(&format!("{pre} summary: unreached cover statements:")));
+    for l in unreached {
+        steps.push(echo(&format!(
+            "{pre} summary:   {module}._witness_.check_cover_c_sv_{l}_5 at c.sv:{l}.21-{l}.30"
+        )));
+    }
+    steps.push(echo(&format!("{pre} DONE (FAIL, rc=2)")));
+    steps
+}
+
+/// C2/C3'ü sahte sby ile koşturur: sby'nin satırları SV'deki gerçek
+/// cover satırlarına işaret eder.
+fn covers_run(tag: &str, extra: &[&str]) -> (Output, PathBuf) {
+    let dir = temp_dir(tag);
+    std::fs::write(dir.join("c.volt"), COVERS_C2_C3).expect("kaynak");
+    sv_line_of(&dir, "c.volt", "c", "volt:cov_0");
+    let sv = std::fs::read_to_string(dir.join("formal").join("c.sv")).expect("SV");
+    let at = |m: &str, c: &str| sv_line_in(&sv, m, &format!("volt:{c}"));
+    let mut steps = cover_log(
+        "c_c2",
+        "C2",
+        &[at("C2", "cov_2")],
+        &[at("C2", "cov_0"), at("C2", "cov_1")],
+    );
+    steps.extend(cover_log(
+        "c_c3",
+        "C3",
+        &[at("C3", "cov_0")],
+        &[at("C3", "cov_1"), at("C3", "cov_2")],
+    ));
+    let sby = write_fake_sby(&dir, &steps, 2);
+    let mut args = vec!["--mode", "cover", "--depth", "8"];
+    args.extend_from_slice(extra);
+    (verify(&dir, "c.volt", &sby, &args), dir)
+}
+
+/// #611 (failed before, passes after): ulaşılmayan her kullanıcı cover'ı
+/// kendi E5001'ini alır, SV sırasıyla; ulaşılan cover başarısızlık
+/// listesinde yoktur; özet başarısız ÖZELLİK sayar (4), modül değil (2).
+#[test]
+fn every_unreached_cover_gets_its_own_e5001() {
+    let (out, dir) = covers_run("cov611", &[]);
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(6), "{err}");
+    assert_eq!(
+        err.matches("error[E5001]: cover not reached").count(),
+        4,
+        "{err}"
+    );
+    // Kaynak satırları: C2'nin cover'ları 12-14, C3'ünkü 23-25.
+    let at: Vec<usize> = ["c.volt:12:", "c.volt:13:", "c.volt:24:", "c.volt:25:"]
+        .iter()
+        .map(|l| err.find(l).unwrap_or_else(|| panic!("{l} yok:\n{err}")))
+        .collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "SV sırası: {err}");
+    for reached in ["c.volt:14:", "c.volt:23:"] {
+        assert!(!err.contains(reached), "{reached} ulaşıldı:\n{err}");
+    }
+    let failures = [
+        "C2.cov_0  E5001 cover not reached within depth 8\n",
+        "C2.cov_1  E5001 cover not reached within depth 8\n",
+        "C3.cov_1  E5001 cover not reached within depth 8\n",
+        "C3.cov_2  E5001 cover not reached within depth 8\n",
+    ];
+    let pos: Vec<usize> = failures
+        .iter()
+        .map(|l| err.find(l).unwrap_or_else(|| panic!("{l} yok:\n{err}")))
+        .collect();
+    assert!(pos.windows(2).all(|w| w[0] < w[1]), "kaynak sırası: {err}");
+    assert!(
+        !err.contains("C2.cov_2  E5001") && !err.contains("C3.cov_0  E5001"),
+        "{err}"
+    );
+    assert!(err.contains("Result 4 of 6 properties failed in"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #611, JSON: ulaşılan cover `pass`, ulaşılmayan her cover `fail` ve
+/// kendi tanısı; hiçbiri `unproven` değil (sby her cover'ı bildirdi).
+#[test]
+fn reached_covers_pass_and_every_unreached_cover_fails_in_json() {
+    let (out, dir) = covers_run("cov611json", &["--format", "json"]);
+    assert_eq!(out.status.code(), Some(6), "{}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON zarfı");
+    assert_eq!(v["success"], false);
+    let props: Vec<(String, String)> = v["verify"]["properties"]
+        .as_array()
+        .expect("dizi")
+        .iter()
+        .map(|p| {
+            (
+                format!(
+                    "{}.{}",
+                    p["module"].as_str().unwrap(),
+                    p["name"].as_str().unwrap()
+                ),
+                p["status"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    let expected = [
+        ("C2.cov_0", "fail"),
+        ("C2.cov_1", "fail"),
+        ("C2.cov_2", "pass"),
+        ("C3.cov_0", "pass"),
+        ("C3.cov_1", "fail"),
+        ("C3.cov_2", "fail"),
+    ];
+    let expected: Vec<(String, String)> = expected
+        .iter()
+        .map(|(n, s)| (n.to_string(), s.to_string()))
+        .collect();
+    assert_eq!(props, expected);
+    let lines: Vec<u64> = v["diagnostics"]
+        .as_array()
+        .expect("tanılar")
+        .iter()
+        .map(|d| {
+            assert_eq!(d["code"], "E5001");
+            assert_eq!(d["message"], "cover not reached");
+            d["spans"][0]["start"]["line"].as_u64().expect("satır")
+        })
+        .collect();
+    assert_eq!(lines, [12, 13, 24, 25]);
+    let mods = v["verify"]["modules"].as_array().expect("modüller");
+    assert!(mods.iter().all(|m| m["status"] == "fail"), "{mods:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// ADR-0086 aynen: derinliği yetmeyen otomatik sayaç cover'ı nottur
+/// (`needs-depth`); yanındaki iki ulaşılmayan kullanıcı cover'ı ayrı
+/// E5001'ler, ulaşılan kullanıcı cover'ı `pass`.
+const COVERS_WITH_AUTO: &str = "\
+module Deep {
+    in  clk : clock
+    in  a   : bool
+    out q   : u8
+    reg c : u8 = 0
+    reg s : bool = false
+    on clk {
+        if c != 255 { c <= c + 1 }
+        s <= s
+    }
+    q = c
+    cover: s
+    cover: a
+    cover: s && a
+}
+";
+
+fn auto_cover_run(tag: &str, extra: &[&str]) -> (Output, PathBuf) {
+    let dir = temp_dir(tag);
+    std::fs::write(dir.join("c.volt"), COVERS_WITH_AUTO).expect("kaynak");
+    sv_line_of(&dir, "c.volt", "c", "volt:cov_0");
+    let sv = std::fs::read_to_string(dir.join("formal").join("c.sv")).expect("SV");
+    assert!(sv.contains("auto counter wrap: c == 255"), "{sv}");
+    let at = |c: &str| sv_line_in(&sv, "Deep", &format!("volt:{c}"));
+    // cov_0..cov_2 kullanıcının, cov_3 otomatik sarma cover'ı.
+    let steps = cover_log(
+        "c_deep",
+        "Deep",
+        &[at("cov_1")],
+        &[at("cov_3"), at("cov_0"), at("cov_2")],
+    );
+    let sby = write_fake_sby(&dir, &steps, 2);
+    let mut args = vec!["--mode", "cover", "--depth", "8"];
+    args.extend_from_slice(extra);
+    (verify(&dir, "c.volt", &sby, &args), dir)
+}
+
+/// #611 (failed before, passes after).
+#[test]
+fn auto_cover_notes_stay_next_to_several_unreached_user_covers() {
+    let (out, dir) = auto_cover_run("cov611auto", &[]);
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(6), "{err}");
+    assert!(
+        err.contains("Note Deep.cov_3: auto cover 'c == 255'") && err.contains("needs --depth"),
+        "{err}"
+    );
+    assert_eq!(
+        err.matches("error[E5001]: cover not reached").count(),
+        2,
+        "{err}"
+    );
+    assert!(
+        err.contains("c.volt:12:") && err.contains("c.volt:14:"),
+        "{err}"
+    );
+    assert!(!err.contains("auto-generated counter wrap"), "{err}");
+    assert!(
+        err.contains("Deep.cov_0  E5001 cover not reached within depth 8\n")
+            && err.contains("Deep.cov_2  E5001 cover not reached within depth 8\n"),
+        "{err}"
+    );
+    assert!(
+        err.contains(
+            "Result 2 of 4 properties failed, 1 auto cover(s) not reached at this depth in"
+        ),
+        "{err}"
+    );
+
+    let (out, dir2) = auto_cover_run("cov611autojson", &["--format", "json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON zarfı");
+    let statuses: Vec<&str> = v["verify"]["properties"]
+        .as_array()
+        .expect("dizi")
+        .iter()
+        .map(|p| p["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(statuses, ["fail", "pass", "fail", "needs-depth"]);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
+/// Yerleşik primitif: SyncFifo'nun otomatik cover'ları (`f_cov_0` dolu,
+/// `f_cov_1` boş) SV'de kullanıcının cover'larından önce gelir. Elle: `s`
+/// false başlar ve `s <= s` onu değiştirmez; cov_0 (`s`) ulaşılamaz.
+const COVERS_WITH_FIFO: &str = "\
+module V {
+    in  clk : clock
+    in  d   : u8
+    in  we  : bool
+    out q   : u8
+    let f = SyncFifo<u8, 2> { clk: clk, wr_data: d, wr_en: we, rd_en: true }
+    q = f.rd_data
+    reg s : bool = false
+    on clk { s <= s }
+    cover: s
+    cover: we
+}
+";
+
+/// #611 (failed before, passes after): ulaşılmayan primitif cover'ı
+/// kullanıcının ulaşılmayan cover'ını gizlemez; ikisi de E5001, SV
+/// sırasıyla (önce primitif).
+#[test]
+fn an_unreached_primitive_cover_does_not_hide_the_users() {
+    let dir = temp_dir("cov611fifo");
+    std::fs::write(dir.join("v.volt"), COVERS_WITH_FIFO).expect("kaynak");
+    sv_line_of(&dir, "v.volt", "v", "volt:cov_0");
+    let sv = std::fs::read_to_string(dir.join("formal").join("v.sv")).expect("SV");
+    let at = |c: &str| sv_line_in(&sv, "V", &format!("// volt:{c}"));
+    assert!(at("f_cov_0") < at("cov_0"), "{sv}");
+    let steps = cover_log(
+        "v_v",
+        "V",
+        &[at("f_cov_1"), at("cov_1")],
+        &[at("f_cov_0"), at("cov_0")],
+    );
+    let sby = write_fake_sby(&dir, &steps, 2);
+    let args = ["--mode", "cover", "--depth", "12"];
+    let out = verify(&dir, "v.volt", &sby, &args);
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(6), "{err}");
+    assert_eq!(
+        err.matches("error[E5001]: cover not reached").count(),
+        2,
+        "{err}"
+    );
+    let fifo = err.find("v.volt:6:").expect("primitifin satırı");
+    let user = err.find("v.volt:10:").expect("kullanıcının cover'ı");
+    assert!(fifo < user, "{err}");
+    assert!(
+        err.contains("V.f_cov_0  E5001 cover not reached within depth 12\n")
+            && err.contains("V.cov_0  E5001 cover not reached within depth 12\n"),
+        "{err}"
+    );
+
+    let json = [&args[..], &["--format", "json"]].concat();
+    let out = verify(&dir, "v.volt", &sby, &json);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON zarfı");
+    let status = |name: &str| {
+        v["verify"]["properties"]
+            .as_array()
+            .expect("dizi")
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap_or_else(|| panic!("{name} yok: {v}"))["status"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(
+        ["f_cov_0", "f_cov_1", "cov_0", "cov_1"].map(status),
+        ["fail", "pass", "fail", "pass"]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -716,6 +1084,46 @@ fn real_sby_unreached_user_cover_is_not_reached() {
         "{err}"
     );
     assert!(!err.contains("violated"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #611 gerçek araçla: sby C2/C3'ün altı cover'ını da bildirir; dört
+/// ulaşılmayan cover dört E5001, iki ulaşılan cover `pass`.
+#[test]
+fn real_sby_reports_every_cover_of_c2_and_c3() {
+    let Some(sby) = tools::require(Tool::Sby) else {
+        return;
+    };
+    let dir = temp_dir("realcov611");
+    std::fs::write(dir.join("c.volt"), COVERS_C2_C3).expect("kaynak");
+    let (code, err) = real(&dir, "c.volt", &sby, &["--mode", "cover", "--depth", "8"]);
+    assert_eq!(code, Some(6), "{err}");
+    assert_eq!(
+        err.matches("error[E5001]: cover not reached").count(),
+        4,
+        "{err}"
+    );
+    for l in ["C2.cov_0", "C2.cov_1", "C3.cov_1", "C3.cov_2"] {
+        assert!(
+            err.contains(&format!("{l}  E5001 cover not reached within depth 8\n")),
+            "{l}:\n{err}"
+        );
+    }
+    assert!(err.contains("Result 4 of 6 properties failed in"), "{err}");
+    let out = verify(
+        &dir,
+        "c.volt",
+        &sby,
+        &["--mode", "cover", "--depth", "8", "--format", "json"],
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON zarfı");
+    let statuses: Vec<&str> = v["verify"]["properties"]
+        .as_array()
+        .expect("dizi")
+        .iter()
+        .map(|p| p["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(statuses, ["fail", "fail", "pass", "pass", "fail", "fail"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

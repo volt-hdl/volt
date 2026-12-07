@@ -9,9 +9,33 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
-- Yok: bu bölümdeki değişiklikler CI'ı, belgeleri ve bir kodun (`W3005`)
-  tanı metnini değiştirir (ADR-0125 §7). Derleyicinin kabul ettiği girdi,
-  tanı kodları ve ürettiği SV aynıdır.
+- **Davranış değişikliği.** `volt verify --mode cover` bir modülde
+  ulaşılmayan her cover'ı raporlar (#611; ADR-0170, ADR-0086). 0.1.14'te
+  bir modülde birden çok cover ulaşılmayınca yalnız üretilen SV'de ilk
+  olana `error[E5001]: cover not reached` veriliyordu; ötekilerin tanısı
+  yoktu, `--format json`'da modülün öteki cover'ları, sby'nin ulaştığı
+  cover'lar da, `unproven`'dı ve özet başarısız modül sayısını
+  "properties failed" diye yazıyordu (iki modülde dört ulaşılmayan
+  cover: `Result 2 of 6 properties failed`). Şimdi ulaşılmayan her cover
+  kendi E5001'ini ve kendi `Failures:` satırını alır (SV sırasıyla;
+  yerleşik bir primitifin ulaşılmayan otomatik cover'ı kullanıcının
+  cover'ını artık gizlemez), aynı koşuda ulaşılan cover JSON'da `pass`,
+  ulaşılmayan `fail`'dir ve özet başarısız özellik sayar (`Result 4 of 6
+  properties failed`). Tanının kodu ve metni, çıkış kodu (6),
+  `modules[].status` ve ADR-0086'nın otomatik cover notları
+  (`needs-depth`, `not-reached`) aynıdır; BMC ve prove kipleri
+  değişmez. Etkilenen: cover kipinin JSON'unu okuyan CI işleri (bir
+  cover'ın durumu `unproven`'dan `pass` ya da `fail`'e döner) ve E5001
+  sayısına ya da özet satırına bakan betikler. Yapılacak: `unproven`'ı
+  cover kipinde "ulaşıldı mı bilinmiyor" diye okuyan bir iş artık
+  `pass`/`fail`'e bakabilir.
+
+### Düzeltilen — cover kipinde her cover'ın raporu (#611)
+
+- `volt verify --mode cover`, sby'nin bildirdiği bütün ulaşılmayan
+  cover'lar için birer E5001 yazar; bir cover'ı düzeltip yeniden koşunca
+  sıradakiyle karşılaşmak gerekmez. Ayrıntı yukarıda, "Behavior
+  changes".
 
 ### Belgeler — yerleşik primitiflerin ölçülmüş davranışı (#613, #614)
 
