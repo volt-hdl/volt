@@ -31,11 +31,11 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   taşıyordu; SystemVerilog'da o atama da `$signed(...)` alır, değer
   değişmez; primitifin girişinde struct'ın yeniden paketlendiği
   birleştirmede de (`{$signed(d[7:4]), d[3:0]}`, birleştirmenin
-  operandı işaretten bağımsızdır, bitler aynı). Etkilenen: işaretli alanlı bir struct'ı bu yedi primitiften
-  geçirip ya da `as` ile struct'a çevirip alanı genişleten,
-  karşılaştıran ya da aritmetikte kullanan tasarımlar. Yapılacak:
-  SystemVerilog'u yeniden üretin, `volt test`, `volt verify` ve sentezi
-  yineleyin. Alanı önce kendi genişliğinde bir `iN` teline alan geçici
+  operandı işaretten bağımsızdır, bitler aynı). Etkilenen: işaretli
+  alanlı bir struct'ı bu yedi primitiften geçirip ya da `as` ile
+  struct'a çevirip alanı genişleten, karşılaştıran ya da aritmetikte
+  kullanan tasarımlar. Yapılacak: SystemVerilog'u yeniden üretin,
+  `volt test`, `volt verify` ve sentezi yineleyin. Alanı önce kendi genişliğinde bir `iN` teline alan geçici
   çözüm artık gerekmez; kalırsa aynı değeri verir.
 - **Davranış değişikliği.** Ad verilmiş bir sinyal olmayan dizi değerinde
   eleman seçimi elemanı seçer (#618; sessiz yanlış düzeltmesi, ADR-0100).
@@ -52,12 +52,32 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `u_o_a[4 * (i) +: 4]`, işaretli eleman `8'($signed(d[4 +: 4]))`;
   register alanının ve portun okunuşuyla aynı. Elemanı 1 bit olan bir
   örnek çıkışı (`examples/pwm`'deki `core_pwm[0]`) artık
-  `core_pwm[0 +: 1]` yazılır; aynı bit, değer değişmez. Etkilenen: struct'ın dizi
-  alanını bu biçimlerde ya da bir örneğin dizi çıkışını indeksle okuyan
-  tasarımlar. Yapılacak: SystemVerilog'u yeniden üretin, `volt test`,
+  `core_pwm[0 +: 1]` yazılır; aynı bit, değer değişmez. Etkilenen:
+  struct'ın dizi alanını bu biçimlerde ya da bir örneğin dizi çıkışını
+  indeksle okuyan tasarımlar. Yapılacak: SystemVerilog'u yeniden üretin, `volt test`,
   `volt verify` ve sentezi yineleyin. Diziyi önce bir register'a ya da
   dizi tipli bir tele alıp oradan indeksleyen geçici çözüm artık
   gerekmez; kalırsa aynı değeri verir.
+- **Davranış değişikliği.** `volt verify --mode cover` bir modülde
+  ulaşılmayan her cover'ı raporlar (#611; ADR-0170, ADR-0086). 0.1.14'te
+  bir modülde birden çok cover ulaşılmayınca yalnız üretilen SV'de ilk
+  olana `error[E5001]: cover not reached` veriliyordu; ötekilerin tanısı
+  yoktu, `--format json`'da modülün öteki cover'ları, sby'nin ulaştığı
+  cover'lar da, `unproven`'dı ve özet başarısız modül sayısını
+  "properties failed" diye yazıyordu (iki modülde dört ulaşılmayan
+  cover: `Result 2 of 6 properties failed`). Şimdi ulaşılmayan her cover
+  kendi E5001'ini ve kendi `Failures:` satırını alır (SV sırasıyla;
+  yerleşik bir primitifin ulaşılmayan otomatik cover'ı kullanıcının
+  cover'ını artık gizlemez), aynı koşuda ulaşılan cover JSON'da `pass`,
+  ulaşılmayan `fail`'dir ve özet başarısız özellik sayar (`Result 4 of 6
+  properties failed`). Tanının kodu ve metni, çıkış kodu (6),
+  `modules[].status` ve ADR-0086'nın otomatik cover notları
+  (`needs-depth`, `not-reached`) aynıdır; BMC ve prove kipleri
+  değişmez. Etkilenen: cover kipinin JSON'unu okuyan CI işleri (bir
+  cover'ın durumu `unproven`'dan `pass` ya da `fail`'e döner) ve E5001
+  sayısına ya da özet satırına bakan betikler. Yapılacak: `unproven`'ı
+  cover kipinde "ulaşıldı mı bilinmiyor" diye okuyan bir iş artık
+  `pass`/`fail`'e bakabilir.
 
 ### Düzeltilen — primitif çıkışındaki struct'ın işaretli alanı (#610)
 
@@ -98,6 +118,13 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `crates/volt-driver/tests/struct_array_field_element_tests.rs`'te,
   işaretli eleman ayrı bir testte (eleman 1 seçilir ve işaretle
   genişler).
+
+### Düzeltilen — cover kipinde her cover'ın raporu (#611)
+
+- `volt verify --mode cover`, sby'nin bildirdiği bütün ulaşılmayan
+  cover'lar için birer E5001 yazar; bir cover'ı düzeltip yeniden koşunca
+  sıradakiyle karşılaşmak gerekmez. Ayrıntı yukarıda, "Behavior
+  changes".
 
 ### Geliştirici notu — LibAFL denemesi: aynı fuzz hedefi ikinci bir motorla yedi gece (#457, ADR-0168, 2026-12-07)
 
