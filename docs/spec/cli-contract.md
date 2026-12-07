@@ -963,7 +963,7 @@ iken askıda kalır (ADR-0082 ölçümü).
   `Result 1 of 4 properties failed, 1 not checked (tool error)`).
 - `-j 0` ya da sayı/`auto` dışı değer kullanım hatasıdır (çıkış 2).
 
-### Başlangıç durumu (ADR-0086, ADR-0163, ADR-0166)
+### Başlangıç durumu (ADR-0086, ADR-0163, ADR-0166, ADR-0169)
 
 Formal düzenek tek saat portlu her kontratlı modülde saatin alanının
 reset koşulunu başlangıçta varsayar (`initial assume (<reset koşulu>)`); ham reset
@@ -1013,7 +1013,27 @@ için varsayım bir kez yazılır; `reset = none` alanın bayrağı yoktur.
 Çift saatli yerleşik primitiflerin "iz ortasında reset yok" varsayımı
 (`always @(<kenar> <saat>) assume (!<reset>)`) bütün bayraklar 0
 olunca başlar. Kontratları yalnız yerleşik primitiflerden gelen modül de
-aynı düzeneği alır. Tek saatli modülün düzeneği değişmez.
+aynı düzeneği alır. Tek saatli modülün düzeneği, aşağıdaki primitif
+varsayımı dışında, değişmez.
+
+Çift saatli yerleşik primitifin iki saat portu aynı saate bağlıysa
+modülün tek saat portu vardır ve görev `multiclock off` ile koşar: her
+adım bir kenardır. Primitifin "iz ortasında reset yok" varsayımı o
+saatin tutma bayrağıyla kapılıdır; bayrak yalnız 0. adımda 1'dir, bu
+yüzden varsayım 0. adımın `initial assume`'uyla çelişmez; 1. adımdan
+başlayarak hiçbir kenarda reset basılı değildir:
+
+```systemverilog
+    // formal: no reset after the first edge of 'clk'
+    logic volt_reset_hold_clk;
+    initial volt_reset_hold_clk = 1'b1;
+    always @(posedge clk) volt_reset_hold_clk <= 1'b0;
+    always @(posedge clk) if (!(volt_reset_hold_clk)) assume (!(rst)); // formal: no mid-trace reset
+```
+
+Ham portla beslenen alanda koşul zincirin çıkışıdır
+(`rst_sync_clk_stage1`); bir örneğe giden ham port aynı bayrağı
+kullanır. Bu varsayım `--sva inline|separate` çıktısında yoktur.
 
 ### Cover kipinde otomatik cover'lar (ADR-0086)
 
@@ -1034,7 +1054,15 @@ unreachable" notu eklenir. Diğerleri başarısızlık değil, nottur:
 ```
 
 Yalnız not varsa görev `ok`, çıkış 0; `--fail-fast` ve ilerleme satırı
-düzeltilmiş sonucu görür. `--depth` önerisi yapısal alt sınırdır (sayaç:
+düzeltilmiş sonucu görür.
+
+Cover kipinde sby durmaz, her cover'ın sonucunu bildirir (ADR-0170,
+#611). Bu ayrımdan sonra ulaşılmayan her cover (kullanıcı cover'ı ya da
+yapısal olarak ölü otomatik cover) kendi E5001'ini ve kendi `Failures:`
+satırını alır, üretilen SV'deki sırasıyla; bir modülde birden çok
+ulaşılmayan cover birden çok tanıdır. Özetin `Result F of N properties
+failed` satırında F başarısız ÖZELLİK sayısıdır: karşı örnekli görev bir,
+ulaşılmayan her cover bir. `--depth` önerisi yapısal alt sınırdır (sayaç:
 sınır − başlangıç; + koşum ofseti 3; kontratın saatinin ham reset'i
 basılı tutuluyorsa + bırakma zincirinin 2 aşaması).
 
@@ -1079,7 +1107,9 @@ Zarfın `success`'i sürecin çıkış kodu 0 iken `true`, başka her kodda
 - `properties[].status`: `pass | fail | unknown | unproven | timeout |
   error | skipped | needs-depth | not-reached`; `unproven` = aynı modülde
   başka bir kontrat ihlal edildi ya da tümevarımsal çıkmadı, bu kontrat
-  kanıtlanmış sayılmaz; `unknown` = tümevarım izinde bozulan kontrat
+  kanıtlanmış sayılmaz; cover kipinde sby her cover'ı bildirir: aynı
+  görevde ulaşılan cover `pass`, ulaşılmayan cover `fail`'dir, `unproven`
+  yalnız sby'nin sonuç bildirmediği kontrattır (ADR-0170); `unknown` = tümevarım izinde bozulan kontrat
   (E5002); `needs-depth` (+ `min_depth`) / `not-reached` = cover kipinde
   ulaşılmayan, ölü olduğu kanıtlanmamış otomatik cover (ADR-0086).
 - `duration_ms`: kontratın ait olduğu GÖREVİN süresi (modülün kontratları

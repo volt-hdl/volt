@@ -1,6 +1,6 @@
 # ADR-0170: Cover Kipinde Her Cover Raporlanır — Ulaşılmayan Her Cover Kendi E5001'ini Alır, Ulaşılan Cover `pass`, Özet Özellik Sayar (#611)
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-07
 > İlgili: ADR-0055 (§6 `unproven` ve "Sınırlar"daki "ilk ihlalde BMC durur; çoklu E5001 kapsam dışı" BMC içindir; bu ADR cover kipi için genişletir, BMC ve prove değişmez), ADR-0086 (otomatik cover'ın `needs-depth` / `not-reached` notları ve yapısal ölü otomatik cover'ın E5001'i aynen kalır; ayrım her ulaşılmayan cover'a uygulanır), ADR-0165 (ulaşılmayan cover'ın sözleri, "cover not reached", her E5001'de aynıdır; JSON `success` çıkış koduyla kalır), ADR-0075 (sby'nin beş durumu ve çıkış kodları değişmez: ulaşılmayan cover 6)
 > Issue: #611
 > Tarih: 2026-12-07
