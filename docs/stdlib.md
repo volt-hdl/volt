@@ -7,12 +7,13 @@ formal kontratlarını getirir. Tek saatli primitiflerin (`SyncFifo`,
 `Ram`, `DualPortRam`, `Counter`, `ShiftRegister`, `RoundRobinArbiter`,
 `PriorityArbiter`, `EdgeDetect`) ve `AsyncDualPortRam`'in kontratları
 `--mode prove` ile kanıtlanır;
-`AsyncFifo`, `HandshakeSync` ve `PulseSync`'in kontratları ise yalnız
-sınırlı derinlikte (`bmc`, varsayılan kip) denetlenir: `--mode prove`
-onlar için `E5002` (tümevarım adımı kapanmadı, çıkış kodu 7) verir, bu
-yüzden bu üçünden birini içeren bir tasarımın `--mode prove`'dan 0
-koduyla çıkmasını beklemeyin (ayrıntı
-[aşağıda](#cdc-primitifleri-adr-0027)). Primitif
+`AsyncFifo`, `HandshakeSync` ve `PulseSync`'in kontratları ise, iki
+saat portu ayrı saatlere bağlıyken, yalnız sınırlı derinlikte (`bmc`,
+varsayılan kip) denetlenir: `--mode prove` onlar için `E5002`
+(tümevarım adımı kapanmadı, çıkış kodu 7) verir, bu yüzden bu üçünden
+birini iki saatle kullanan bir tasarımın `--mode prove`'dan 0 koduyla
+çıkmasını beklemeyin (ayrıntı ve iki portun aynı saate bağlı olduğu
+durum [aşağıda](#cdc-primitifleri-adr-0027)). Primitif
 kontratları primitifin kendi iç tutarlılığını denetler, yanlış
 kullanımını DENETLEMEZ: doluya yazma, boştan okuma, meşgulken `send` ya
 da aynı adrese iki yazma hiçbir primitif kontratını düşürmez. Bunları
@@ -448,14 +449,18 @@ reddeder (E3001/E3013).
 
 ## CDC primitifleri (ADR-0027)
 
-**Kontratlar ve `--mode prove`:** `AsyncFifo`, `HandshakeSync` ve
-`PulseSync`'in invariant'ları `bmc` ile geçer, ama `volt verify --mode
-prove` her biri için `E5002` (tümevarım adımı kapanmadı) verir ve
-çıkış kodu 7 olur. Bu, primitiften başka bir şey içermeyen bir tasarımda
-varsayılan derinlikte (20) ölçüldü; primitifin kontratı her tasarımda
-aynı üretildiğinden, bu üçünden birini içeren bir tasarımın `--mode
-prove`'dan 0 koduyla çıkmasını beklemeyin. Bu üç primitifin kontratları
-sınırlı derinlikte (`bmc`, `--depth`) denetlenmiş sayılmalıdır.
+**Kontratlar ve `--mode prove`:** iki saat portu ayrı saatlere
+bağlıyken `AsyncFifo`, `HandshakeSync` ve `PulseSync`'in invariant'ları
+`bmc` ile geçer, ama `volt verify --mode prove` her biri için `E5002`
+(tümevarım adımı kapanmadı) verir ve çıkış kodu 7 olur. Bu, primitiften
+başka bir şey içermeyen, iki saatli bir tasarımda varsayılan derinlikte
+(20) ölçüldü; primitifin kontratı her iki saatli tasarımda aynı
+üretildiğinden, bu üçünden birini iki saatle kullanan bir tasarımın
+`--mode prove`'dan 0 koduyla çıkmasını beklemeyin. Bu üç primitifin
+kontratları orada sınırlı derinlikte (`bmc`, `--depth`) denetlenmiş
+sayılmalıdır. İki saat portu aynı saate bağlıyken (ADR-0169'un
+ölçümü) `HandshakeSync` ve `PulseSync`'in kontratları `--mode prove`
+ile kanıtlanır, `AsyncFifo`'nunki yine `E5002` verir.
 `AsyncDualPortRam`'in kontratları `--mode prove` ile kanıtlanır.
 
 ### AsyncFifo (CDC)

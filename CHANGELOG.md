@@ -85,8 +85,9 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   yakın darbeler kaybolabilir ya da birleşebilir; `HandshakeSync`'in
   port tablosu, `busy` ve `valid`in tanımı, meşgulken `send`'in yok
   sayılması ve eşit hızdaki süreler; `AsyncFifo`, `HandshakeSync` ve
-  `PulseSync`'in kontratları `--mode prove`'da `E5002` verir (yalnız
-  `bmc`); her primitif için kontratların neyi denetlediği;
+  `PulseSync`'in kontratları iki ayrı saate bağlıyken `--mode
+  prove`'da `E5002` verir (yalnız `bmc`); her primitif için
+  kontratların neyi denetlediği;
   `DualPortRam` iCE40'ta blok RAM'e eşlenmez.
 - `W3005`'in etiket ve help metni ile `volt explain W3005` (EN/TR) aynı
   ölçümü söyler: sık darbeler kaybolabilir ya da birleşebilir, `pulse_in`
