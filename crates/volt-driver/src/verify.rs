@@ -402,7 +402,8 @@ pub(crate) fn verify(
             .chain(plan.assumed.iter().map(|i| info(i, true)))
             .collect();
         let mut failed_prop = None;
-        let mut not_reached = false;
+        let mut not_reached = Vec::new();
+        let mut reached = Vec::new();
         let auto_unreached = auto_unreached_of(&result.log, module, &sv, &compiled, &opts);
         if human {
             for d in &auto_unreached {
@@ -433,18 +434,31 @@ pub(crate) fn verify(
                     == "cover" =>
             {
                 // #107: ulaşılmayan cover; karşı örnek yok, iz kopyalanmaz.
+                // #611: sby cover kipinde her cover'ı bildirir: ulaşılmayan
+                // her gerçek cover kendi E5001'ini alır (SV sırasıyla).
                 any_fail = true;
-                not_reached = true;
-                let (prop, diag) = unreached_cover_diagnostic(
-                    failure,
-                    &sv,
-                    (&compiled.sva_props, &plan.checked, &plan.scope),
-                    opts.depth,
-                );
-                let diag = with_instance_sites(diag, &compiled.ast, (module, &prop.0), &result.log);
-                failed_prop = Some(prop);
-                emit_diagnostic(&diag, &compiled, format);
-                compiled.diagnostics.push(diag);
+                let scope = (&compiled.sva_props[..], &plan.checked[..], &plan.scope[..]);
+                let mut covers = covers_at(&failure.unreached, &sv, scope);
+                if covers.is_empty() {
+                    covers.push(self::failed_prop(failure, &sv, scope));
+                }
+                for prop in covers {
+                    let diag = unreached_cover_diagnostic(prop, opts.depth);
+                    let diag = with_instance_sites(
+                        diag,
+                        &compiled.ast,
+                        (module, &prop.module_name),
+                        &result.log,
+                    );
+                    not_reached.push((prop.module_name.clone(), prop.name.clone()));
+                    emit_diagnostic(&diag, &compiled, format);
+                    compiled.diagnostics.push(diag);
+                }
+                failed_prop = not_reached.first().cloned();
+                reached = covers_at(&reached_cover_lines(&result.log), &sv, scope)
+                    .into_iter()
+                    .map(|p| (p.module_name.clone(), p.name.clone()))
+                    .collect();
             }
             TaskStatus::Done {
                 outcome: SbyOutcome::Fail(failure),
@@ -551,6 +565,7 @@ pub(crate) fn verify(
             status: result.status.clone(),
             failed_prop,
             not_reached,
+            reached,
             auto_unreached,
         });
     }
@@ -1134,6 +1149,23 @@ pub(crate) fn interpret_sby_output(log: &str) -> SbyOutcome {
     }
 }
 
+/// Cover kipi (#611): sby'nin ulaştığı cover'ların SV satırları
+/// (`Reached cover statement in step 2 at C2: c.sv:44.21-44.30`), log
+/// sırasıyla ve tekrarsız. Özetin küçük harfli `reached cover statement`
+/// satırları aynı cover'ları yineler, okunmaz.
+pub(crate) fn reached_cover_lines(log: &str) -> Vec<usize> {
+    let mut lines: Vec<usize> = Vec::new();
+    for line in log
+        .lines()
+        .filter(|l| l.contains("Reached cover statement"))
+    {
+        if let Some(l) = parse_sv_line(line).filter(|l| !lines.contains(l)) {
+            lines.push(l);
+        }
+    }
+    lines
+}
+
 /// "Checking assertions in step 7.." → 7. Satırdaki son `step N`.
 fn parse_step(line: &str) -> Option<u32> {
     let idx = line.rfind("step ")?;
@@ -1234,13 +1266,7 @@ fn counterexample_diagnostic(
 
 /// Cover kipinde ulaşılmayan cover → E5001 (ADR-0086), ulaşılmadığını
 /// söyleyen sözlerle (ADR-0165, #107): karşı örnek yoktur, çevrim yoktur.
-fn unreached_cover_diagnostic(
-    failure: &SbyFailure,
-    sv: &str,
-    props: TaskProps<'_, '_>,
-    depth: u32,
-) -> ((String, String), Diagnostic) {
-    let prop = failed_prop(failure, sv, props);
+fn unreached_cover_diagnostic(prop: &SvaProp, depth: u32) -> Diagnostic {
     let diag = Diagnostic::error(
         ErrorCode::E5001,
         lstr!(en: "cover not reached"; tr: "cover'a ulaşılmadı"),
@@ -1263,8 +1289,7 @@ fn unreached_cover_diagnostic(
             tr: "'requires' ve 'assume' kontratlarını koruyan hiçbir girdi dizisi --depth {depth} içinde bu koşula ulaşmıyor"
         ),
     );
-    let diag = with_origin_and_trace(diag, prop, None);
-    ((prop.module_name.clone(), prop.name.clone()), diag)
+    with_origin_and_trace(diag, prop, None)
 }
 
 /// E5001 nedeni. Kontrat görevin tepesinin değilse altındaki bir örneğin
@@ -1410,20 +1435,40 @@ fn unproven_diagnostic(
 /// dışına düşen satır (sona kıstırılır) ilgisiz bir modüle eşlenmesin.
 /// Eşlenemezse görevin ilk denetlenen kontratı (tanı yine 5 parça taşır).
 fn failed_prop<'p>(failure: &SbyFailure, sv: &str, props: TaskProps<'p, '_>) -> &'p SvaProp {
-    let (props, checked, scope) = props;
-    let by_name = failure.sv_line.and_then(|line| {
-        let name = prop_name_at(sv, line)?;
-        let owner = owner_module_at(sv, line)?;
-        if !scope.contains(&owner) {
-            return None;
-        }
-        props
-            .iter()
-            .find(|p| p.module_name == owner && p.name == name)
-    });
-    by_name
-        .or_else(|| checked.first().map(|&i| &props[i]))
+    let (all, checked, _) = props;
+    failure
+        .sv_line
+        .and_then(|line| prop_at(line, sv, props))
+        .or_else(|| checked.first().map(|&i| &all[i]))
         .expect("görevin en az bir denetlenen kontratı olmalı")
+}
+
+/// SV satırının kontratı: satırın modülü görevin kapsamındaysa o modülün
+/// `// volt:<ad>` işaretli kontratı (ADR-0097).
+fn prop_at<'p>(line: usize, sv: &str, props: TaskProps<'p, '_>) -> Option<&'p SvaProp> {
+    let (props, _, scope) = props;
+    let name = prop_name_at(sv, line)?;
+    let owner = owner_module_at(sv, line)?;
+    if !scope.contains(&owner) {
+        return None;
+    }
+    props
+        .iter()
+        .find(|p| p.module_name == owner && p.name == name)
+}
+
+/// Cover kipi (#611): sby'nin bildirdiği cover satırlarının kontratları,
+/// SV sırasıyla ve tekrarsız; eşlenemeyen satır atlanır.
+fn covers_at<'p>(lines: &[usize], sv: &str, props: TaskProps<'p, '_>) -> Vec<&'p SvaProp> {
+    let mut sorted = lines.to_vec();
+    sorted.sort_unstable();
+    let mut covers: Vec<&SvaProp> = Vec::new();
+    for prop in sorted.into_iter().filter_map(|l| prop_at(l, sv, props)) {
+        if !covers.iter().any(|c| std::ptr::eq(*c, prop)) {
+            covers.push(prop);
+        }
+    }
+    covers
 }
 
 /// Otomatik kontratın kökeni (ADR-0066 §4) ve iz dosyası notu.
@@ -1587,6 +1632,69 @@ SBY 14:36:54 [dead] DONE (FAIL, rc=2)
         assert_eq!(failure.unreached, [59, 55]);
         let sv = "a\nb\n        if (!(rst)) cover (x); // volt:cov_1\n";
         assert_eq!(prop_name_at(sv, 3).as_deref(), Some("cov_1"));
+    }
+
+    /// #611: gerçek sby 0.36 cover günlüğü (hdlc/formal:all, C2 tasarımı).
+    /// Ulaşılan cover satırı okunur; özetin küçük harfli yinelemesi,
+    /// `Unreached` satırları ve `Reached TIMEOUT` okunmaz.
+    const C2_COVER_LOG: &str = "\
+SBY 23:24:32 [c_c2] engine_0: ##   0:00:00  Checking cover reachability in step 2..
+SBY 23:24:32 [c_c2] engine_0: ##   0:00:00  Reached cover statement in step 2 at C2: c.sv:44.21-44.30 (_witness_.check_cover_c_sv_44_11)
+SBY 23:24:32 [c_c2] engine_0: ##   0:00:00  Reached cover statement in step 3 at C2: c.sv:44.21-44.30 (_witness_.check_cover_c_sv_44_11)
+SBY 23:24:32 [c_c2] engine_0: ##   0:00:00  Reached cover statement in step 3 at C2: c.sv:32.21-32.30 (_witness_.check_cover_c_sv_32_11)
+SBY 23:24:32 [c_c2] engine_0: ##   0:00:00  Unreached cover statement at C2: c.sv:40.21-40.30 (_witness_.check_cover_c_sv_40_8)
+SBY 23:24:32 [c_c2] engine_0: ##   0:00:00  Unreached cover statement at C2: c.sv:36.21-36.30 (_witness_.check_cover_c_sv_36_5)
+SBY 23:24:32 [c_c2] summary:   reached cover statement C2._witness_.check_cover_c_sv_48_11 at c.sv:48.21-48.30 step 2
+SBY 23:24:32 [c_c2] summary: unreached cover statements:
+SBY 23:24:32 [c_c2] summary:   C2._witness_.check_cover_c_sv_36_5 at c.sv:36.21-36.30
+SBY 23:24:32 [c_c2] Reached TIMEOUT (2 seconds) at c.sv:52.1-52.2
+SBY 23:24:32 [c_c2] DONE (FAIL, rc=2)
+";
+
+    #[test]
+    fn reached_cover_lines_reads_each_reached_cover_once() {
+        assert_eq!(reached_cover_lines(C2_COVER_LOG), [44, 32]);
+        assert!(reached_cover_lines(SAMPLE_FAIL_LOG).is_empty());
+        let SbyOutcome::Fail(failure) = interpret_sby_output(C2_COVER_LOG) else {
+            panic!("FAIL bekleniyor");
+        };
+        assert_eq!(failure.unreached, [40, 36]);
+    }
+
+    /// #611: cover satırları kontratlarına SV sırasıyla, tekrarsız eşlenir;
+    /// görev kapsamı dışındaki modülün satırı ve işaretsiz satır atlanır.
+    #[test]
+    fn covers_at_maps_lines_in_sv_order_once_each() {
+        let sv = "module C2 (\n\
+                  if (!(rst)) cover (r); // volt:cov_0\n\
+                  if (!(rst)) cover (s); // volt:cov_1\n\
+                  // tail of cov_1\n\
+                  endmodule\n\
+                  module D (\n\
+                  if (!(rst)) cover (t); // volt:cov_0\n\
+                  endmodule\n";
+        let span = volt_span::Span::new(volt_span::FileId(0), 0, 1);
+        let prop = |module: &str, name: &str| SvaProp {
+            module_name: module.to_string(),
+            name: name.to_string(),
+            keyword: "cover",
+            span,
+            primitive: None,
+            auto: None,
+        };
+        let props = [prop("C2", "cov_0"), prop("C2", "cov_1"), prop("D", "cov_0")];
+        let scope = ["C2".to_string()];
+        let task = (&props[..], &[0usize, 1][..], &scope[..]);
+        let names = |lines: &[usize]| -> Vec<String> {
+            covers_at(lines, sv, task)
+                .iter()
+                .map(|p| format!("{}.{}", p.module_name, p.name))
+                .collect()
+        };
+        // 4. satır cov_1'in altında: yukarı taranınca yine cov_1.
+        assert_eq!(names(&[4, 3, 2, 7]), ["C2.cov_0", "C2.cov_1"]);
+        assert!(names(&[1, 7]).is_empty());
+        assert_eq!(prop_at(3, sv, task).map(|p| p.name.as_str()), Some("cov_1"));
     }
 
     #[test]

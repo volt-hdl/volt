@@ -2,7 +2,7 @@
 
 > Statü: Uygulandı
 > Önceki karar: ADR-0018 — W4001/W4002 sürülen-ama-okunmayan uyarıları
-> İlgili: ADR-0165 (verify raporu: cover kipinde ulaşılmayan cover'ın sözleri, araç hatasında Yosys satırları ve denetlenmeyen özelliklerin özeti, JSON `success` çıkış koduyla; durumlar ve çıkış kodları değişmez)
+> İlgili: ADR-0165 (verify raporu: cover kipinde ulaşılmayan cover'ın sözleri, araç hatasında Yosys satırları ve denetlenmeyen özelliklerin özeti, JSON `success` çıkış koduyla; durumlar ve çıkış kodları değişmez), ADR-0170 (cover kipinde ulaşılmayan her cover raporlanır; durumlar ve çıkış kodları değişmez; #611)
 > Tarih: 2026-09-24
 > Etkilenen: volt-driver (`verify.rs`, `verify_report.rs`, `main.rs` —
 > sby durumları, E5002, `--timeout`, çıkış kodları 7/8), volt-sv-emit
