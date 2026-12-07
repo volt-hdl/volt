@@ -5,7 +5,7 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
-## [Yayımlanmadı]
+## [0.1.15] - 2026-12-07
 
 ### Behavior changes
 
@@ -113,7 +113,7 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `crates/volt-driver/tests/verify_same_clock_cdc_tests.rs` (araç işinde
   zorunlu; her primitif otomatik ve ham reset'le, yanlış bir kontratla
   negatif denetim); üreticinin biçimi `same_clock_cdc_formal_tests.rs`.
-- `docs/spec/cli-contract.md` §8a için yama bakımcıda (başlangıç
+- `docs/spec/cli-contract.md` §8a bu davranışı yazar (#623; başlangıç
   durumu: aynı saatli primitifin varsayımı).
 
 ### Düzeltilen — primitif çıkışındaki struct'ın işaretli alanı (#610)

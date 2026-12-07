@@ -35,8 +35,8 @@ Commands are for PowerShell on Windows unless a step says "Git Bash".
 | `publish` job: provenance attestation (public Sigstore log) | **no** | yes |
 | `publish` job: draft GitHub Release with every file | **no** | yes |
 
-The `publish` job runs only when `DRY_RUN` is `false`, and it is the one
-job with write permissions.
+The `publish` job runs when `DRY_RUN` is `false` and is skipped
+otherwise, and it is the one job with write permissions.
 
 ## Which branch a patch release comes from
 
@@ -148,6 +148,7 @@ The number appears in these files:
 | `crates/volt-driver/tests/golden/Table.sv` | the `// Version:` line |
 | `Cargo.lock` | the version of every workspace crate |
 | `fuzz/Cargo.lock` | the version of the four crates the fuzzer uses: `volt-span`, `volt-diagnostics`, `volt-ast`, `volt-syntax` |
+| `fuzz-libafl/Cargo.lock` | the version of the same four crates, for the LibAFL trial (ADR-0168) |
 
 `release.yml` checks that the Cargo version, the VS Code extension's
 version and the tag agree; a `cli_tests` test checks that
@@ -174,10 +175,11 @@ foreach ($name in $edits.Keys) {
 }
 cargo update --workspace --offline
 cargo update --manifest-path fuzz/Cargo.toml --offline --workspace
+cargo update --manifest-path fuzz-libafl/Cargo.toml --offline --workspace
 git diff --stat
 ```
 
-No `not found` line, and `git diff --stat` shows nine files with one line
+No `not found` line, and `git diff --stat` shows ten files with one line
 per occurrence. With 13 workspace crates:
 
 ```text
@@ -188,17 +190,22 @@ per occurrence. With 13 workspace crates:
  editors/vscode/README.md                 |  4 ++--
  editors/vscode/package-lock.json         |  4 ++--
  editors/vscode/package.json              |  2 +-
+ fuzz-libafl/Cargo.lock                   |  8 ++++----
  fuzz/Cargo.lock                          |  8 ++++----
  tests/fixtures/counter.expected.sv       |  2 +-
- 9 files changed, 26 insertions(+), 26 deletions(-)
+ 10 files changed, 30 insertions(+), 30 deletions(-)
 ```
+
+`fuzz-libafl-nightly.yml` reads `fuzz-libafl/Cargo.lock` with
+`cargo metadata --locked`, which fails while the lock file holds the
+previous version.
 
 A larger count in `editors/vscode/package-lock.json` means that a
 dependency has the old number as its own version: undo that line.
 
 ```powershell
 just check
-git add Cargo.toml Cargo.lock fuzz/Cargo.lock crates/volt-sv-emit/src/lib.rs `
+git add Cargo.toml Cargo.lock fuzz/Cargo.lock fuzz-libafl/Cargo.lock crates/volt-sv-emit/src/lib.rs `
     editors/vscode/package.json editors/vscode/package-lock.json editors/vscode/README.md `
     tests/fixtures/counter.expected.sv crates/volt-driver/tests/golden/Table.sv
 git commit -m "chore(release): bump the version to 0.1.3"
@@ -345,8 +352,8 @@ record, and start it again.
 
 An agent does not quit Docker Desktop on the maintainer's machine. When
 Docker Desktop is not running at the start (`docker info` fails), the
-agent starts it, waits until `docker info` succeeds, records the first
-output, leaves it running and says so in the pull request. It records
+agent starts it, waits until `docker info` succeeds, records the
+output with Docker Desktop running, leaves it running and says so in the pull request. It records
 the second output with Docker Desktop running, pointing
 `DOCKER_HOST` at a named pipe that does not exist for that one command:
 
