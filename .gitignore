@@ -5,6 +5,9 @@
 /fuzz/target
 /fuzz/corpus
 /fuzz/artifacts
+/fuzz-libafl/target
+/fuzz-libafl/corpus
+/fuzz-libafl/artifacts
 **/*.rs.bk
 .DS_Store
 Thumbs.db

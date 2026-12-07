@@ -5,6 +5,28 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+- Yok: bu bölümdeki değişiklikler yalnız CI'ı değiştirir.
+
+### Geliştirici notu — LibAFL denemesi: aynı fuzz hedefi ikinci bir motorla yedi gece (#457, ADR-0168, 2026-12-07)
+
+- Yeni gece işi `fuzz-libafl-nightly.yml` (19:23 UTC, zorunlu denetim
+  değil) `parse_never_panics`'i, hedef dosyası değişmeden, LibAFL'ın
+  `libafl_libfuzzer` çalışma zamanıyla (ayrı paket `fuzz-libafl/`,
+  sürüm =0.16.1) 30 dk fuzz eder. Kendi derlem zinciri vardır; libFuzzer
+  zincirini salt okur. `ci.yml`'in fuzz işi ve `fuzz-nightly.yml`
+  değişmez.
+- `scripts/ci/fuzz_health.py check --engine libafl` ADR-0143'ün
+  kurallarını LibAFL'ın loguna uygular; `compare` her gece iki motorun
+  tablosunu (aynı libFuzzer ikilisiyle cov/ft, derlem, LibAFL'ın
+  libFuzzer derlemine eklediği kapsam, exec/s, bulunanlar) özete yazar,
+  eksik parçada düşer. libFuzzer işlerinin çıktısı aynı kalır.
+- Yedi geçerli geceden sonra ADR-0168'in ölçütleriyle karar verilir; iş
+  2026-12-31'den sonra fuzz etmeden kırmızı olur.
+
 ## [0.1.14] - 2026-12-06
 
 ### Behavior changes
