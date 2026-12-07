@@ -1,0 +1,339 @@
+name: Fuzz LibAFL trial (nightly)
+
+# The LibAFL trial (ADR-0168, #457): the fuzz target of fuzz-nightly.yml,
+# unchanged, built against the LibAFL runtime (libafl_libfuzzer, package
+# fuzz-libafl/) and fuzzed every night for seven nights with the libFuzzer
+# night's budget. Not a required check; it removes nothing and changes
+# neither ci.yml's fuzz job nor fuzz-nightly.yml.
+#
+# Its own corpus chain (fuzz-libafl-corpus-parse_never_panics-*). The first
+# night, with no LibAFL corpus yet, starts from the libFuzzer chain's newest
+# corpus. The libFuzzer chain is restored read only and never saved here.
+# LibAFL 0.16.1 has neither -max_total_time, -max_len nor
+# -report_slow_units, and its -merge=1 panics on this target (ADR-0168,
+# "Bayraklar"): GNU timeout stops it at the budget (SIGINT), the step writes
+# FUZZ-START and FUZZ-END around it, and the libFuzzer binary of the same
+# commit shrinks the corpus (-merge=1), replays it (-runs=0, which reports
+# slow inputs) and measures what it adds to the libFuzzer corpus.
+#
+# Fails closed (ADR-0143 for LibAFL, scripts/ci/fuzz_health.py --engine
+# libafl): red when LibAFL did not start, its import of the corpus did not
+# end ("We imported N inputs from disk."), it stopped before the budget (a
+# crash, a timeout, an error, a killed step), it reports an objective, or it
+# fuzzed for less than half the budget. The comparison step is red when one
+# of its pieces is missing: a night without its comparison is no data.
+#
+# 19:23 UTC (ADR-0123, ADR-0168): 43 minutes after fuzz-nightly.yml (18:40),
+# whose steady-state night takes ~35 minutes, so the libFuzzer corpus of the
+# same evening is usually saved when this job restores it (the job summary
+# names the key it compared with). GitHub delays scheduled runs set on the
+# same day by about the same time (ADR-0123). Not :00 or :30.
+on:
+  schedule:
+    - cron: "23 19 * * *" # every day, 19:23 UTC
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Fuzz duration in seconds"
+        required: false
+        default: "1800"
+
+permissions:
+  contents: read
+  actions: read # gh run view --log of the libFuzzer night the comparison reads
+
+# One trial night at a time: two runs would save two corpora of one chain.
+concurrency:
+  group: fuzz-libafl-nightly
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: Fuzz parse_never_panics with LibAFL (trial, nightly)
+    runs-on: ubuntu-24.04
+    # Measured in Docker on ubuntu:24.04 with 2 build jobs (ADR-0168): the
+    # libFuzzer build 45 s, the LibAFL build 198 s. Merge at most 35 min,
+    # fuzz at most 45 (the budget, the import and the kill margin), the
+    # replay at most 30, the comparison at most 75.
+    timeout-minutes: 195
+    defaults:
+      run:
+        # bash -eo pipefail: a failing fuzzer is not hidden by the pipe into
+        # fuzz_health.py stamp.
+        shell: bash
+    env:
+      FUZZ_SECONDS: ${{ inputs.seconds || '1800' }}
+      # Pinned (#457: "Versions are pinned"): the nightly, cargo-fuzz, and
+      # libafl_libfuzzer =0.16.1 with fuzz-libafl/Cargo.lock.
+      TOOLCHAIN: nightly-2026-12-01
+      CORPUS: fuzz-libafl/corpus/parse_never_panics
+      ARTIFACTS: fuzz-libafl/artifacts/parse_never_panics
+      # The libFuzzer chain's cache path; the restore needs the same path.
+      LF_CORPUS: fuzz/corpus/parse_never_panics
+      LF_BIN: fuzz/target/x86_64-unknown-linux-gnu/release/parse_never_panics
+      LA_BIN: fuzz-libafl/target/x86_64-unknown-linux-gnu/release/parse_never_panics
+      # fuzz-nightly.yml's FUZZ_FLAGS (ADR-0080 §6, ADR-0143) for every run
+      # of the libFuzzer binary. LibAFL understands -timeout alone of them.
+      LF_FLAGS: -max_len=4096 -timeout=10 -report_slow_units=2
+      LA_FLAGS: -timeout=10
+    steps:
+      # The trial has an end (ADR-0168): after TRIAL_END the job fuzzes
+      # nothing and is red, so a forgotten trial does not run on unnoticed.
+      - name: Trial window (ADR-0168)
+        env:
+          TRIAL_END: "2026-12-31"
+        run: |
+          today=$(date -u +%F)
+          if [[ "$today" > "$TRIAL_END" ]]; then
+            echo "::error::the LibAFL trial ended on $TRIAL_END (ADR-0168): record the decision in #457, then remove this workflow or make it permanent with a new ADR"
+            exit 1
+          fi
+          echo "LibAFL trial: the night of $today; the trial ends after $TRIAL_END (UTC)"
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.TOOLCHAIN }}
+          # libafl_libfuzzer's build script renames the runtime's symbols
+          # with the toolchain's llvm-nm and llvm-objcopy.
+          components: llvm-tools
+      # No rust-cache: the LibAFL build's target directory is ~4.4 GB, and
+      # the repository's cache quota (10 GB) is shared with main's Rust and
+      # tool caches (ADR-0123). Both builds start cold.
+      - name: Install the LibAFL build's packages
+        # bindgen in libafl_targets needs libclang and compiler-rt's
+        # sanitizer headers (sanitizer/allocator_interface.h).
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-18-dev libclang-rt-18-dev
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked --version 0.13.2
+      - name: Fuzz health self-test (scripts/ci/fuzz_health.py)
+        run: python3 scripts/ci/fuzz_health.py --self-test
+      - name: Build the libFuzzer and the LibAFL binary
+        run: |
+          # The lock files are used as committed: a stale one fails here.
+          cargo metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml > /dev/null
+          cargo metadata --locked --format-version 1 --manifest-path fuzz-libafl/Cargo.toml > /dev/null
+          cargo fuzz build parse_never_panics
+          cargo fuzz build --fuzz-dir fuzz-libafl parse_never_panics
+          ls -l "$LF_BIN" "$LA_BIN"
+          mkdir -p "$ARTIFACTS"
+      - name: Restore the LibAFL corpus
+        id: la_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CORPUS }}
+          key: fuzz-libafl-corpus-parse_never_panics-${{ github.run_id }}
+          restore-keys: fuzz-libafl-corpus-parse_never_panics-
+      # Read only: there is no save step for this path in this workflow.
+      - name: Restore the libFuzzer corpus (read only)
+        id: lf_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.LF_CORPUS }}
+          key: fuzz-corpus-parse_never_panics-${{ github.run_id }}
+          restore-keys: fuzz-corpus-parse_never_panics-
+      # The corpus to merge: the LibAFL chain's, or on the first night the
+      # libFuzzer chain's. Inputs longer than -max_len are cut to it, as in
+      # fuzz-nightly.yml: the merge and the replays read that prefix alone.
+      - name: Restored corpus
+        id: restored
+        env:
+          LA_KEY: ${{ steps.la_cache.outputs.cache-matched-key }}
+          LF_KEY: ${{ steps.lf_cache.outputs.cache-matched-key }}
+        run: |
+          [[ "$FUZZ_SECONDS" =~ ^[1-9][0-9]*$ ]] || { echo "::error::seconds must be a positive integer: $FUZZ_SECONDS"; exit 1; }
+          mkdir -p "$CORPUS" "$LF_CORPUS"
+          OLD="$RUNNER_TEMP/corpus-restored"
+          if [ -n "$LA_KEY" ]; then
+            mv "$CORPUS" "$OLD"
+            source="LibAFL chain: $LA_KEY"
+          else
+            mkdir -p "$OLD"
+            cp -r "$LF_CORPUS"/. "$OLD"/
+            source="first night: the libFuzzer chain's corpus ${LF_KEY:-(none)}"
+          fi
+          mkdir -p "$CORPUS"
+          files=$(find "$OLD" -type f | wc -l)
+          bytes=$(find "$OLD" -type f -printf '%s\n' | awk '{ s += $1 } END { print s + 0 }')
+          over=$(find "$OLD" -type f -size +4096c | wc -l)
+          find "$OLD" -type f -size +4096c -exec truncate -s 4096 {} +
+          lf_run=""
+          if [[ "$LF_KEY" =~ ^fuzz-corpus-parse_never_panics-([0-9]+)- ]]; then lf_run=${BASH_REMATCH[1]}; fi
+          echo "source: $source; $files files, $bytes bytes, $over longer than 4096 bytes (cut to 4096)"
+          echo "libFuzzer corpus: ${LF_KEY:-(none)}, $(find "$LF_CORPUS" -type f | wc -l) files, run ${lf_run:-(unknown)}"
+          {
+            echo "files=$files"; echo "bytes=$bytes"; echo "over=$over"; echo "dir=$OLD"
+            echo "source=$source"; echo "lf_key=${LF_KEY:-(none)}"; echo "lf_run=$lf_run"
+          } >> "$GITHUB_OUTPUT"
+      # LibAFL's own -merge=1 panics on this target (ADR-0168); the libFuzzer
+      # binary of this commit merges, as fuzz-nightly.yml does.
+      - name: Shrink the corpus (libFuzzer -merge=1)
+        id: merge
+        if: steps.restored.outputs.files != '0'
+        timeout-minutes: 35
+        env:
+          OLD: ${{ steps.restored.outputs.dir }}
+        run: |
+          set -o pipefail
+          read -ra flags <<< "$LF_FLAGS"
+          start=$(date +%s)
+          "$LF_BIN" "$CORPUS" "$OLD" -merge=1 "${flags[@]}" -artifact_prefix="$GITHUB_WORKSPACE/$ARTIFACTS/merge-" \
+            2>&1 | python3 scripts/ci/fuzz_health.py stamp --out "$RUNNER_TEMP/merge.log"
+          echo "merge: $(( $(date +%s) - start )) s; corpus files after the merge: $(find "$CORPUS" -type f | wc -l)"
+      # GNU timeout stops LibAFL with SIGINT at the budget (exit 124) and
+      # kills it 60 s later if it is still running (exit 137). LibAFL has no
+      # -max_len: it gets copies of tests/ui and tests/fuzz_regressions cut to
+      # 4096 bytes, what libFuzzer reads of them. The leading corpus dir
+      # receives new inputs and LibAFL's copies of the seeds.
+      - name: parse_never_panics with LibAFL (${{ env.FUZZ_SECONDS }} s)
+        id: fuzz
+        timeout-minutes: 45
+        run: |
+          set -o pipefail
+          read -ra flags <<< "$LA_FLAGS"
+          SEEDS="$RUNNER_TEMP/seeds"
+          mkdir -p "$SEEDS"
+          cp -r tests/ui "$SEEDS/ui"
+          cp -r tests/fuzz_regressions "$SEEDS/fuzz_regressions"
+          find "$SEEDS" -type f -size +4096c -exec truncate -s 4096 {} +
+          {
+            echo "FUZZ-START"
+            code=0
+            # Case (a): the exit code is captured, written as FUZZ-END and
+            # checked below and in "Fuzz health".
+            timeout --signal=INT --kill-after=60 "$FUZZ_SECONDS" "$LA_BIN" \
+              "$GITHUB_WORKSPACE/$CORPUS" "$SEEDS/ui" "$SEEDS/fuzz_regressions" \
+              "${flags[@]}" -artifact_prefix="$GITHUB_WORKSPACE/$ARTIFACTS/" 2>&1 || code=$?
+            echo "FUZZ-END exit=$code"
+          } | python3 scripts/ci/fuzz_health.py stamp --out "$RUNNER_TEMP/fuzz.log"
+          code=$(sed -n 's/^[0-9.]* FUZZ-END exit=//p' "$RUNNER_TEMP/fuzz.log")
+          [ "$code" = 124 ] || { echo "::error::LibAFL stopped before its budget: exit ${code:-(none)}"; exit 1; }
+      # LibAFL grows inputs past 4 KB and copies the seeds (up to 60 KB) into
+      # the corpus; the saved corpus is cut like the restored one.
+      - name: Cut LibAFL's corpus to -max_len
+        if: ${{ !cancelled() }}
+        run: |
+          over=$(find "$CORPUS" -type f -size +4096c | wc -l)
+          max=$(find "$CORPUS" -type f -printf '%s\n' | sort -n | tail -n 1)
+          find "$CORPUS" -type f -size +4096c -exec truncate -s 4096 {} +
+          echo "LibAFL's corpus: $(find "$CORPUS" -type f | wc -l) files; $over longer than 4096 bytes (cut to 4096), the longest ${max:-0} bytes"
+      # The libFuzzer binary's replay (-runs=0) of LibAFL's corpus: the cov/ft
+      # the corpus is saved on, and its slow inputs (-report_slow_units,
+      # which LibAFL lacks), written as replay-slow-unit-* files.
+      - name: Replay LibAFL's corpus with the libFuzzer binary
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          read -ra flags <<< "$LF_FLAGS"
+          "$LF_BIN" "$CORPUS" -runs=0 "${flags[@]}" -artifact_prefix="$GITHUB_WORKSPACE/$ARTIFACTS/replay-" \
+            2>&1 | python3 scripts/ci/fuzz_health.py stamp --out "$RUNNER_TEMP/replay-libafl.log"
+      # Runs unless the run was cancelled, so a failed or skipped step still
+      # gets its verdict: this step fails when a log is missing or incomplete
+      # (ADR-0143, ADR-0168).
+      - name: Fuzz health (fail closed)
+        id: health
+        if: ${{ !cancelled() }}
+        env:
+          FILES: ${{ steps.restored.outputs.files }}
+          BYTES: ${{ steps.restored.outputs.bytes }}
+          OVER: ${{ steps.restored.outputs.over }}
+          SOURCE: ${{ steps.restored.outputs.source }}
+        run: |
+          merge=()
+          if [ "$FILES" != "" ]; then
+            merge=(--merge-log "$RUNNER_TEMP/merge.log"
+                   --restored-files "$FILES" --restored-bytes "$BYTES" --restored-over "$OVER")
+          fi
+          python3 scripts/ci/fuzz_health.py check --engine libafl \
+            --log "$RUNNER_TEMP/fuzz.log" --budget "$FUZZ_SECONDS" "${merge[@]}" \
+            --replay-log "$RUNNER_TEMP/replay-libafl.log" \
+            --corpus "$CORPUS" --artifacts "$ARTIFACTS" \
+            --title "Fuzz parse_never_panics with LibAFL (trial, nightly, ${FUZZ_SECONDS} s; $SOURCE)"
+      - name: Save the LibAFL corpus
+        if: ${{ !cancelled() && steps.health.outputs.corpus_ok == 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CORPUS }}
+          key: fuzz-libafl-corpus-parse_never_panics-${{ github.run_id }}-${{ github.run_attempt }}
+      # The comparison (ADR-0168): both corpora replayed by the same libFuzzer
+      # binary with the seeds (the libFuzzer night does not copy the seeds
+      # into its corpus, LibAFL does), and LibAFL's corpus merged into a copy
+      # of libFuzzer's corpus and the seeds: what LibAFL adds. libFuzzer's
+      # corpus merged the same way into a copy of itself gives the floor: the
+      # target's coverage is not quite deterministic, and that merge "adds"
+      # files too (in Docker 33 edges for a 2273-file corpus).
+      - name: Replay libFuzzer's corpus, merge LibAFL's into it
+        if: ${{ !cancelled() }}
+        timeout-minutes: 75
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LF_RUN: ${{ steps.restored.outputs.lf_run }}
+          LF_KEY: ${{ steps.restored.outputs.lf_key }}
+        run: |
+          set -o pipefail
+          read -ra flags <<< "$LF_FLAGS"
+          seeds=("$GITHUB_WORKSPACE/tests/ui" "$GITHUB_WORKSPACE/tests/fuzz_regressions")
+          if [ -z "$(find "$LF_CORPUS" -type f | head -n 1)" ]; then
+            echo "::error::no libFuzzer corpus was restored (fuzz-corpus-parse_never_panics-*): nothing to compare with"
+            exit 1
+          fi
+          "$LF_BIN" "$LF_CORPUS" "${seeds[@]}" -runs=0 "${flags[@]}" -artifact_prefix="$RUNNER_TEMP/" \
+            2>&1 | python3 scripts/ci/fuzz_health.py stamp --out "$RUNNER_TEMP/replay-libfuzzer.log"
+          "$LF_BIN" "$CORPUS" "${seeds[@]}" -runs=0 "${flags[@]}" -artifact_prefix="$RUNNER_TEMP/" \
+            2>&1 | python3 scripts/ci/fuzz_health.py stamp --out "$RUNNER_TEMP/replay-libafl-seeds.log"
+          U="$RUNNER_TEMP/union"
+          mkdir -p "$U/seeds-ui" "$U/seeds-regressions"
+          cp -r "$LF_CORPUS"/. "$U"/
+          cp -r tests/ui/. "$U/seeds-ui"/
+          cp -r tests/fuzz_regressions/. "$U/seeds-regressions"/
+          "$LF_BIN" "$U" "$GITHUB_WORKSPACE/$CORPUS" -merge=1 "${flags[@]}" -artifact_prefix="$RUNNER_TEMP/" \
+            2>&1 | python3 scripts/ci/fuzz_health.py stamp --out "$RUNNER_TEMP/union.log"
+          N="$RUNNER_TEMP/noise"
+          mkdir -p "$N/seeds-ui" "$N/seeds-regressions"
+          cp -r "$LF_CORPUS"/. "$N"/
+          cp -r tests/ui/. "$N/seeds-ui"/
+          cp -r tests/fuzz_regressions/. "$N/seeds-regressions"/
+          "$LF_BIN" "$N" "$GITHUB_WORKSPACE/$LF_CORPUS" -merge=1 "${flags[@]}" -artifact_prefix="$RUNNER_TEMP/" \
+            2>&1 | python3 scripts/ci/fuzz_health.py stamp --out "$RUNNER_TEMP/noise.log"
+          [[ "$LF_RUN" =~ ^[0-9]+$ ]] || { echo "::error::the libFuzzer corpus' key names no run: $LF_KEY"; exit 1; }
+          gh run view "$LF_RUN" --repo "$GITHUB_REPOSITORY" --log > "$RUNNER_TEMP/libfuzzer-night.log"
+      - name: Engine comparison (ADR-0168)
+        if: ${{ !cancelled() }}
+        env:
+          LF_KEY: ${{ steps.restored.outputs.lf_key }}
+          LF_RUN: ${{ steps.restored.outputs.lf_run }}
+          SOURCE: ${{ steps.restored.outputs.source }}
+        run: |
+          python3 scripts/ci/fuzz_health.py compare \
+            --libfuzzer-corpus "$LF_CORPUS" --libfuzzer-replay "$RUNNER_TEMP/replay-libfuzzer.log" \
+            --libfuzzer-run-log "$RUNNER_TEMP/libfuzzer-night.log" \
+            --libfuzzer-source "$LF_KEY (run $LF_RUN)" \
+            --libafl-corpus "$CORPUS" --libafl-replay "$RUNNER_TEMP/replay-libafl-seeds.log" \
+            --libafl-log "$RUNNER_TEMP/fuzz.log" --libafl-artifacts "$ARTIFACTS" \
+            --libafl-source "this run ($SOURCE)" \
+            --union-log "$RUNNER_TEMP/union.log" --noise-log "$RUNNER_TEMP/noise.log" \
+            --title "libFuzzer and LibAFL on parse_never_panics, $(date -u +%Y-%m-%d) (ADR-0168)"
+      # Every run, green or red. An empty directory uploads nothing.
+      - name: Upload fuzz artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-libafl-artifacts-parse_never_panics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.ARTIFACTS }}/
+          if-no-files-found: ignore
+          retention-days: 30
+      # The stamped logs: the data of the seven-night table (ADR-0168).
+      - name: Upload the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-libafl-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/*.log
+          if-no-files-found: ignore
+          retention-days: 30

@@ -75,6 +75,23 @@ MERGE_ATTEMPT_RE = re.compile(r"^MERGE-OUTER: attempt (\d+)")
 MERGE_END_RE = re.compile(
     r"^MERGE-OUTER: (\d+) new files with (\d+) new features added; (\d+) new coverage edges"
 )
+ARTIFACT_LINE_RE = re.compile(r"Test unit written to \S*?(crash|timeout|oom|leak|slow-unit)-")
+
+# LibAFL (libafl_libfuzzer, the trial of ADR-0168). It has no -max_total_time
+# and prints no INITED or Done line, so the step writes FUZZ-START before it
+# starts the fuzzer and FUZZ-END with the exit code of GNU timeout after it,
+# both through `stamp`. Exit 124 is timeout's "the command ran until the
+# budget"; LibAFL stops on SIGINT without writing an artifact (probe of
+# 2026-12-07). "We imported N inputs from disk." ends LibAFL's replay of the
+# corpus; its status lines count the executions and LibAFL's own edges.
+LIBAFL_START_RE = re.compile(r"^FUZZ-START\b")
+LIBAFL_END_RE = re.compile(r"^FUZZ-END exit=(-?\d+)")
+LIBAFL_IMPORT_RE = re.compile(r"^We imported (\d+) inputs from disk\.")
+LIBAFL_GLOBAL_RE = re.compile(r"\(GLOBAL\) run time: .*?\bcorpus: (\d+), objectives: (\d+), executions: (\d+)")
+LIBAFL_EDGES_RE = re.compile(r"\(CLIENT\).*?(?<![\w])edges: (\d+)/\d+")
+LIBAFL_TIMEOUT_RE = re.compile(r"Timeout in fuzz run")
+BUDGET_REACHED = 124  # GNU timeout's exit code when the command ran until the budget
+FOUND_KINDS = ("crash", "timeout", "oom", "slow-unit")
 
 
 def parse_lines(text: str) -> list[tuple[float, str]]:
@@ -121,6 +138,12 @@ class FuzzLog:
     done_runs: int | None = None
     slow: list[int] = field(default_factory=list)
     timeouts: int = 0
+    # LibAFL only (read_libafl): a status line was seen, FUZZ-END's exit code,
+    # the objectives (crash, timeout, oom inputs) of the last status line.
+    engine: str = "libfuzzer"
+    started: bool = False
+    end_exit: int | None = None
+    objectives: int = 0
 
     @property
     def replay(self) -> float | None:
@@ -162,6 +185,46 @@ def read_fuzz(lines: list[tuple[float, str]]) -> FuzzLog:
         if TIMEOUT_RE.search(text):
             r.timeouts += 1
     return r
+
+
+def read_libafl(lines: list[tuple[float, str]]) -> FuzzLog:
+    """A LibAFL run in FuzzLog's terms: FUZZ-START is the start, the import
+    line is INITED, FUZZ-END with exit 124 is Done; cov is LibAFL's edge count."""
+    r = FuzzLog(engine="libafl")
+    edges: int | None = None
+    for t, raw in lines:
+        text = raw.strip()
+        if r.start is None and LIBAFL_START_RE.match(text):
+            r.start = t
+        elif m := LIBAFL_IMPORT_RE.match(text):
+            if r.inited is None:
+                runs = r.last.runs if r.last is not None else 0
+                r.inited = Status(t, runs, edges, None, int(m[1]))
+        elif m := LIBAFL_GLOBAL_RE.search(text):
+            r.started = True
+            r.objectives = int(m[2])
+            r.last = Status(t, int(m[3]), edges, None, int(m[1]))
+        elif m := LIBAFL_EDGES_RE.search(text):
+            edges = int(m[1])
+            if r.last is not None:
+                r.last.cov = edges
+        elif m := LIBAFL_END_RE.match(text):
+            r.end_exit = int(m[1])
+            if r.end_exit == BUDGET_REACHED:
+                r.done_t = t
+                r.done_runs = r.last.runs if r.last is not None else None
+        if LIBAFL_TIMEOUT_RE.search(text):
+            r.timeouts += 1
+    return r
+
+
+def artifact_lines(lines: list[tuple[float, str]]) -> dict[str, int]:
+    """Files a libFuzzer run wrote, counted from its log ('Test unit written to')."""
+    counts = dict.fromkeys(ARTIFACT_KINDS, 0)
+    for _, text in lines:
+        if m := ARTIFACT_LINE_RE.search(text):
+            counts[m[1]] += 1
+    return counts
 
 
 @dataclass
@@ -245,8 +308,13 @@ def judge(
     corpus: DirStats | None = None,
     artifacts: dict[str, int] | None = None,
     tolerance: float = DEFAULT_TOLERANCE,
+    replay: FuzzLog | None = None,
 ) -> Verdict:
-    """Fail closed: every missing piece is a failure, never a pass."""
+    """Fail closed: every missing piece is a failure, never a pass.
+
+    `replay` is used for a LibAFL run only: the libFuzzer binary's replay
+    (-runs=0) of the corpus LibAFL leaves, the cov/ft the corpus is saved on.
+    """
     failures: list[str] = []
     corpus_problems: list[str] = []
     rows: list[tuple[str, str]] = []
@@ -281,6 +349,8 @@ def judge(
     if fuzz is None:
         failures.append("fuzz: no log (the fuzz step did not run)")
         corpus_problems.append("no fuzz log")
+    elif fuzz.engine == "libafl":
+        judge_libafl(fuzz, budget, merge, replay, tolerance, rows, failures, corpus_problems)
     else:
         if fuzz.seed_files is not None:
             rows.append(("Corpus at start (seeds included)", f"{fuzz.seed_files} files, {mb(fuzz.seed_bytes)}"))
@@ -343,6 +413,173 @@ def judge(
     return Verdict(failures, corpus_ok, rows)
 
 
+def judge_libafl(
+    fuzz: FuzzLog,
+    budget: int,
+    merge: MergeLog | None,
+    replay: FuzzLog | None,
+    tolerance: float,
+    rows: list[tuple[str, str]],
+    failures: list[str],
+    corpus_problems: list[str],
+) -> None:
+    """ADR-0143's rules for a LibAFL run (ADR-0168): it started, the replay
+    ended, it ran until the budget and found nothing, it fuzzed for at least
+    half the budget."""
+    rows.append(("Replay (FUZZ-START → 'We imported')", secs(fuzz.replay)))
+    share = "" if fuzz.fuzz is None else f" ({100 * fuzz.fuzz / budget:.0f} % of the budget)"
+    rows.append(("Real fuzz ('We imported' → FUZZ-END)", f"{secs(fuzz.fuzz)} of {budget} s{share}"))
+    eps = fuzz.execs_per_s
+    rows.append(("exec/s after the import", "—" if eps is None else f"{eps:.0f}"))
+    rows.append(("Slow units", "not reported by LibAFL (no -report_slow_units); see the replay of the corpus"))
+    if fuzz.inited is not None:
+        rows.append(("Import", f"{fuzz.inited.corp} inputs, LibAFL edges {fuzz.inited.cov}, executions {fuzz.inited.runs}"))
+    if fuzz.last is not None:
+        rows.append(
+            ("At the end", f"corpus {fuzz.last.corp}, LibAFL edges {fuzz.last.cov}, executions {fuzz.last.runs}, "
+                           f"objectives {fuzz.objectives}")
+        )
+    rows.append(("FUZZ-END", "—" if fuzz.end_exit is None else f"exit {fuzz.end_exit}"))
+
+    if fuzz.start is None:
+        failures.append("fuzz: no FUZZ-START line (the step did not start LibAFL)")
+    if not fuzz.started:
+        failures.append("fuzz: no (GLOBAL) status line (LibAFL did not start)")
+    if fuzz.inited is None:
+        failures.append("fuzz: no 'We imported N inputs from disk.' line (the replay of the corpus did not end)")
+        corpus_problems.append("no import line")
+    if fuzz.end_exit is None:
+        failures.append("fuzz: no FUZZ-END line (the step was killed or cancelled)")
+    elif fuzz.end_exit != BUDGET_REACHED:
+        why = f"; {fuzz.timeouts} timeout(s)" if fuzz.timeouts else ""
+        failures.append(
+            f"fuzz: LibAFL stopped before its budget with exit {fuzz.end_exit} "
+            f"(55: an input timed out; another code: a crash, an abort or an error{why})"
+        )
+    if fuzz.objectives:
+        failures.append(f"fuzz: LibAFL reports {fuzz.objectives} objective(s) (crash, timeout or oom inputs in the artifact)")
+    if fuzz.fuzz is not None and fuzz.fuzz < MIN_FUZZ_SHARE * budget:
+        failures.append(
+            f"fuzz: real fuzz time {fuzz.fuzz:.0f} s is below half the budget ({budget} s); "
+            f"the import took {secs(fuzz.replay)}"
+        )
+
+    if replay is not None:
+        slow = f"{len(replay.slow)}" + (f", slowest {max(replay.slow)} s" if replay.slow else "")
+        cov = "—" if replay.inited is None else f"cov {replay.inited.cov}, ft {replay.inited.ft}"
+        rows.append(("Replay of the corpus with the libFuzzer binary (-runs=0)", f"{cov}; slow units {slow}"))
+    if merge is not None and merge.end is not None:
+        if replay is None or replay.inited is None:
+            corpus_problems.append("no replay of the corpus with the libFuzzer binary (no INITED)")
+        else:
+            for name, before, after in (("cov", merge.cov, replay.inited.cov), ("ft", merge.ft, replay.inited.ft)):
+                if before is None or after is None:
+                    corpus_problems.append(f"{name} unknown")
+                elif after < before * (1 - tolerance):
+                    corpus_problems.append(
+                        f"{name} fell from {before} (merge of the restored corpus) to {after} (replay of LibAFL's corpus)"
+                    )
+            rows.append(
+                ("Coverage kept", f"cov {merge.cov} → {replay.inited.cov}, ft {merge.ft} → {replay.inited.ft} "
+                                  f"(tolerance {tolerance:.1%})")
+            )
+
+
+@dataclass
+class Side:
+    """One engine's side of the night's comparison (ADR-0168)."""
+
+    label: str
+    corpus: DirStats | None
+    replay: FuzzLog | None  # the libFuzzer binary's replay (-runs=0) of the corpus
+    run: FuzzLog | None  # the engine's own fuzz run of the night
+    found: dict[str, int] | None  # files the run wrote: crash, timeout, oom, slow-unit
+
+
+def compare(
+    lf: Side, la: Side, union: MergeLog | None, noise: MergeLog | None
+) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """The comparison table of one night; every missing piece is named.
+
+    `union`: LibAFL's corpus merged into a copy of libFuzzer's and the seeds.
+    `noise`: libFuzzer's corpus merged the same way into a copy of itself;
+    what it "adds" is the target's own nondeterminism, the floor under which
+    `union` says nothing (ADR-0168).
+    """
+    failures: list[str] = []
+    for s in (lf, la):
+        if s.corpus is None:
+            failures.append(f"{s.label}: no corpus")
+        if s.replay is None or s.replay.inited is None:
+            failures.append(f"{s.label}: no replay of the corpus with the libFuzzer binary (no INITED)")
+        if s.run is None or s.run.inited is None or s.run.done_t is None:
+            failures.append(f"{s.label}: no fuzz log of the night, or the run did not end at its budget")
+        if s.found is None:
+            failures.append(f"{s.label}: no count of the files the run wrote")
+    if union is None or union.end is None:
+        failures.append("no merge of the two corpora (no 'MERGE-OUTER: N new files' line)")
+    if noise is None or noise.end is None:
+        failures.append("no merge of libFuzzer's corpus into a copy of itself (no 'MERGE-OUTER: N new files' line)")
+
+    def both(f: Callable[[Side], str]) -> tuple[str, str]:
+        return f(lf), f(la)
+
+    def corpus(s: Side) -> str:
+        return "—" if s.corpus is None else f"{s.corpus.files} files, {mb(s.corpus.bytes)}"
+
+    def cov(s: Side) -> str:
+        i = s.replay.inited if s.replay is not None else None
+        return "—" if i is None else f"{i.cov} / {i.ft}"
+
+    def slow(s: Side) -> str:
+        return "—" if s.replay is None else str(len(s.replay.slow))
+
+    def eps(s: Side) -> str:
+        e = s.run.execs_per_s if s.run is not None else None
+        return "—" if e is None else f"{e:.0f}"
+
+    def gained(s: Side) -> str:
+        # libFuzzer counts features (ft); LibAFL counts its own edges, another
+        # measure: the two figures are each engine's progress, not comparable.
+        r = s.run
+        if r is None or r.inited is None or r.last is None:
+            return "—"
+        if r.engine == "libafl":
+            return "—" if r.inited.cov is None or r.last.cov is None else f"LibAFL edges +{r.last.cov - r.inited.cov}"
+        return "—" if r.inited.ft is None or r.last.ft is None else f"ft +{r.last.ft - r.inited.ft}"
+
+    def fuzz_time(s: Side) -> str:
+        return secs(s.run.fuzz if s.run is not None else None)
+
+    def found(s: Side) -> str:
+        return "—" if s.found is None else ", ".join(str(s.found.get(k, 0)) for k in FOUND_KINDS)
+
+    def added(m: MergeLog | None) -> str:
+        return "—" if m is None or m.end is None else f"{m.files} files, {m.ft} features, {m.cov} coverage edges"
+
+    rows = [
+        ("Corpus", *both(corpus)),
+        ("Replay with the libFuzzer binary: cov / ft", *both(cov)),
+        ("Slow inputs in the corpus (replay, -report_slow_units=2)", *both(slow)),
+        ("LibAFL's corpus adds to libFuzzer's (-merge=1)", "—", added(union)),
+        ("Noise: libFuzzer's corpus merged into a copy of itself (-merge=1)", added(noise), "—"),
+        ("exec/s after the replay (the engine's own count)", *both(eps)),
+        ("Gained in the night's run (INITED → end)", *both(gained)),
+        ("Real fuzz time of the night", *both(fuzz_time)),
+        ("Found in the run (crash, timeout, oom, slow-unit)", *both(found)),
+    ]
+    return rows, failures
+
+
+def compare_markdown(title: str, rows: list[tuple[str, str, str]], failures: list[str]) -> str:
+    out = [f"### {title}", "", "| | libFuzzer | LibAFL |", "|---|---|---|"]
+    out += [f"| {k} | {a} | {b} |" for k, a, b in rows]
+    if failures:
+        out += ["", "**Incomplete** (ADR-0168: a night without its comparison is red):", ""]
+        out += [f"- {f}" for f in failures]
+    return "\n".join(out) + "\n"
+
+
 def markdown(title: str, v: Verdict) -> str:
     out = [f"### {title}", "", "| | |", "|---|---|"]
     out += [f"| {k} | {val} |" for k, val in v.rows]
@@ -378,7 +615,12 @@ def read_log(path: Path | None) -> list[tuple[float, str]] | None:
 
 def check(a: argparse.Namespace) -> int:
     fuzz_lines = read_log(a.log)
-    fuzz = read_fuzz(fuzz_lines) if fuzz_lines is not None else None
+    read = read_libafl if a.engine == "libafl" else read_fuzz
+    fuzz = read(fuzz_lines) if fuzz_lines is not None else None
+    replay = None
+    if a.replay_log is not None:
+        replay_lines = read_log(a.replay_log)
+        replay = read_fuzz(replay_lines) if replay_lines is not None else None
     merge = None
     merge_expected = a.merge_log is not None
     if merge_expected:
@@ -392,15 +634,12 @@ def check(a: argparse.Namespace) -> int:
         restored = (a.restored_files, a.restored_bytes or 0, a.restored_over or 0)
     corpus = dir_stats(a.corpus, a.max_len) if a.corpus is not None and a.corpus.is_dir() else None
     artifacts = artifact_counts(a.artifacts) if a.artifacts is not None else None
-    v = judge(fuzz, a.budget, merge, merge_expected, restored, corpus, artifacts, a.tolerance)
+    v = judge(fuzz, a.budget, merge, merge_expected, restored, corpus, artifacts, a.tolerance, replay)
     if a.merge_log is not None and not merge_expected:
         v.corpus_ok = fuzz is not None and fuzz.inited is not None
-    text = markdown(a.title, v)
-    print(text)
-    summary = a.summary or os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with open(summary, "a", encoding="utf-8") as f:
-            f.write(text + "\n")
+        if a.engine == "libafl":
+            v.corpus_ok = v.corpus_ok and replay is not None and replay.inited is not None
+    write_summary(markdown(a.title, v), a.summary)
     output = os.environ.get("GITHUB_OUTPUT")
     if output and v.corpus_ok is not None:
         with open(output, "a", encoding="utf-8") as f:
@@ -432,6 +671,37 @@ def merge_log(inputs: int, files: int, ft: int, cov: int, attempts: int = 1, end
     if end:
         pairs.append((912.0, f"MERGE-OUTER: {files} new files with {ft} new features added; {cov} new coverage edges"))
     return read_merge(stamped(*pairs))
+
+
+def libafl_log(
+    import_t: float | None = 400.0,
+    end_t: float = 1800.4,
+    end_exit: int = 124,
+    objectives: int = 0,
+    end: bool = True,
+    start: bool = True,
+    status: bool = True,
+) -> FuzzLog:
+    """A LibAFL night as the step stamps it, with the lines libafl_libfuzzer 0.16.1 prints."""
+    g = "[{kind}   #0]  (GLOBAL) run time: {s}s, clients: 1, corpus: {c}, objectives: {o}, executions: {x}, exec/sec: 26.34, edges_stability: 99.564%, edges: 20.409%, size_edges: 20.409%"
+    c = "      (CLIENT) corpus: {c}, objectives: {o}, executions: {x}, exec/sec: 26.34, size_edges: {e}/74436 (20%), edges_stability: 15085/15151 (99%), edges: {e}/74436 (20%)"
+    pairs: list[tuple[float, str]] = []
+    if start:
+        pairs.append((0.0, "FUZZ-START"))
+    pairs.append((0.2, "INFO: inferred grimoire mutator (found 628/628 UTF-8 inputs); if this is undesired, set -grimoire=0"))
+    if status:
+        pairs += [(0.3, g.format(kind="UserStats", s=0, c=0, o=0, x=1)), (0.3, c.format(c=0, o=0, x=1, e=2230))]
+    if import_t is not None:
+        if status:
+            pairs += [(import_t - 0.5, g.format(kind="Testcase ", s=int(import_t), c=1255, o=0, x=1554)),
+                      (import_t - 0.5, c.format(c=1255, o=0, x=1554, e=15085))]
+        pairs.append((import_t, "We imported 1255 inputs from disk."))
+    if status:
+        pairs += [(end_t - 0.4, g.format(kind="UserStats", s=int(end_t), c=1321, o=objectives, x=141554)),
+                  (end_t - 0.4, c.format(c=1321, o=objectives, x=141554, e=15192))]
+    if end:
+        pairs.append((end_t, f"FUZZ-END exit={end_exit}"))
+    return read_libafl(stamped(*pairs))
 
 
 def self_test() -> int:
@@ -556,6 +826,81 @@ def self_test() -> int:
         expect("artifacts", counts == {"crash": 1, "timeout": 1, "oom": 0, "leak": 0, "slow-unit": 2}, counts)
         expect("artifacts: missing dir", artifact_counts(root / "none") == dict.fromkeys(ARTIFACT_KINDS, 0))
 
+    # 10. LibAFL (ADR-0168): lines as libafl_libfuzzer 0.16.1 prints them
+    #     (the probe of 2026-12-07); the step writes FUZZ-START and FUZZ-END.
+    #     A healthy night: 400 s of import, the budget reached (exit 124 of
+    #     GNU timeout). Green, and the figures land in the summary.
+    la = libafl_log(import_t=400.0, end_t=1800.4)
+    expect("libafl: replay", round(la.replay or 0) == 400, la.replay)
+    expect("libafl: fuzz", round(la.fuzz or 0) == 1400, la.fuzz)
+    expect("libafl: exec/s", round(la.execs_per_s or 0) == 100, la.execs_per_s)  # 140000 executions / 1400 s
+    expect("libafl: import", la.inited is not None and (la.inited.corp, la.inited.cov) == (1255, 15085), la.inited)
+    expect("libafl: end", la.last is not None and (la.last.corp, la.last.cov, la.last.runs) == (1321, 15192, 141554), la.last)
+    v = judge(la, 1800)
+    expect("libafl: green", v.failures == [], v.failures)
+    md = markdown("t", v)
+    for needle in ("| Replay (FUZZ-START → 'We imported') | 400 s |",
+                   "| Real fuzz ('We imported' → FUZZ-END) | 1400 s of 1800 s (78 % of the budget) |",
+                   "| exec/s after the import | 100 |", "| Result | pass |"):
+        expect(f"libafl: summary has {needle!r}", needle in md, md)
+
+    # 11. LibAFL logs that must be red, each for its own reason.
+    for name, log, needle in (
+        ("libafl: an input timed out (exit 55)", libafl_log(end_exit=55, objectives=1), "exit 55"),
+        ("libafl: objective reported", libafl_log(objectives=1), "1 objective(s)"),
+        ("libafl: killed step (no FUZZ-END)", libafl_log(end=False), "no FUZZ-END line"),
+        ("libafl: import never ended", libafl_log(import_t=None), "no 'We imported"),
+        ("libafl: import ate the budget", libafl_log(import_t=901.0), "below half the budget"),
+        ("libafl: no FUZZ-START", libafl_log(start=False), "no FUZZ-START line"),
+        ("libafl: never printed a status", libafl_log(status=False), "LibAFL did not start"),
+        ("libafl: a libFuzzer log", read_libafl(stamped(*good_pairs)), "no FUZZ-START line"),
+    ):
+        red(name, judge(log, 1800), needle)
+    expect("libafl: exactly half passes", judge(libafl_log(import_t=900.4), 1800).failures == [],
+           judge(libafl_log(import_t=900.4), 1800).failures)
+
+    # 12. The LibAFL corpus is saved when the libFuzzer binary's replay of it
+    #     (-runs=0) reaches the cov/ft the merge measured; LibAFL's own edge
+    #     counter is another measure and is never compared with cov.
+    replay = read_fuzz(stamped((0, START[1]), (240, INITED), (240.1, "Done 116192 runs in 240 second(s)")))
+    v = judge(la, 1800, m, True, None, corpus, None, DEFAULT_TOLERANCE, replay)
+    expect("libafl merge: saved", v.failures == [] and v.corpus_ok is True, v.failures)
+    expect("libafl merge: coverage row", "| Coverage kept | cov 22655 → 22655, ft 134473 → 134473 (tolerance 1.0%) |"
+           in markdown("t", v), markdown("t", v))
+    v = judge(la, 1800, m, True, None, corpus)
+    expect("libafl merge without a replay: not saved", v.corpus_ok is False, v.corpus_ok)
+    red("libafl merge without a replay", v, "no replay of the corpus")
+    v = judge(la, 1800, merge_log(115692, 14158, 140000, 22655), True, None, corpus, None, DEFAULT_TOLERANCE, replay)
+    red("libafl merge lost coverage", v, "ft fell from 140000")
+
+    # 13. The night's comparison table (ADR-0168): both corpora replayed with
+    #     one libFuzzer binary, LibAFL's corpus merged into libFuzzer's.
+    lf_night = read_fuzz(parse_lines(gh))  # a libFuzzer night read from GitHub's log format
+    lf_night_found = artifact_lines(parse_lines(
+        "2026-11-26T18:21:52.1Z artifact_prefix='fuzz/artifacts/parse_never_panics/'; "
+        "Test unit written to fuzz/artifacts/parse_never_panics/slow-unit-abc\n"))
+    expect("artifact lines", lf_night_found == {**dict.fromkeys(ARTIFACT_KINDS, 0), "slow-unit": 1}, lf_night_found)
+    union = merge_log(28000, 37, 412, 9)
+    lf_side = Side("libFuzzer", DirStats(14234, 15_400_000, 0), replay, lf_night, lf_night_found)
+    la_side = Side("LibAFL", DirStats(9000, 7_000_000, 0), replay, la, dict.fromkeys(ARTIFACT_KINDS, 0))
+    noise = merge_log(28000, 5, 40, 2)
+    rows, cfail = compare(lf_side, la_side, union, noise)
+    expect("compare: complete", cfail == [], cfail)
+    table = compare_markdown("t", rows, cfail)
+    for needle in ("| Corpus | 14234 files, 15.4 MB | 9000 files, 7.0 MB |",
+                   "| Replay with the libFuzzer binary: cov / ft | 22655 / 134473 | 22655 / 134473 |",
+                   "| LibAFL's corpus adds to libFuzzer's (-merge=1) | — | 37 files, 412 features, 9 coverage edges |",
+                   "| Noise: libFuzzer's corpus merged into a copy of itself (-merge=1) "
+                   "| 5 files, 40 features, 2 coverage edges | — |",
+                   "| exec/s after the replay (the engine's own count) | — | 100 |",
+                   "| Gained in the night's run (INITED → end) | ft +0 | LibAFL edges +107 |",
+                   "| Found in the run (crash, timeout, oom, slow-unit) | 0, 0, 0, 1 | 0, 0, 0, 0 |"):
+        expect(f"compare: table has {needle!r}", needle in table, table)
+    _, cfail = compare(lf_side, Side("LibAFL", None, None, None, None), None, None)
+    for needle in ("LibAFL: no corpus", "LibAFL: no replay", "LibAFL: no fuzz log", "no merge of the two corpora",
+                   "no merge of libFuzzer's corpus into a copy of itself"):
+        expect(f"compare: missing piece {needle!r}", any(needle in f for f in cfail), cfail)
+
     if failures:
         for f in failures:
             print(f"fuzz_health self-test FAIL {f}")
@@ -563,9 +908,56 @@ def self_test() -> int:
     print(
         "fuzz_health self-test: ok (night 45739110046 and PR 45873059789 red; healthy run green; "
         "half the budget; log cut before INITED and before Done, timeout, empty log red; "
-        "merge kept, broken merges not saved; stamp round trip)"
+        "merge kept, broken merges not saved; stamp round trip; LibAFL: healthy night green, "
+        "timeout exit, objective, killed step, unfinished or late import, no FUZZ-START red, "
+        "corpus saved on the libFuzzer replay; comparison table complete with its noise row, missing pieces named)"
     )
     return 0
+
+
+def write_summary(text: str, summary: str | None) -> None:
+    print(text)
+    summary = summary or os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write(text + "\n")
+
+
+def compare_cmd(a: argparse.Namespace) -> int:
+    """The night's comparison of the two engines (ADR-0168); red when a piece is missing."""
+
+    def fuzz_of(path: Path | None, reader: Callable[[list[tuple[float, str]]], FuzzLog]) -> FuzzLog | None:
+        lines = read_log(path)
+        return reader(lines) if lines is not None else None
+
+    def corpus_of(path: Path) -> DirStats | None:
+        return dir_stats(path, a.max_len) if path.is_dir() else None
+
+    night_lines = read_log(a.libfuzzer_run_log)
+    lf = Side(
+        "libFuzzer",
+        corpus_of(a.libfuzzer_corpus),
+        fuzz_of(a.libfuzzer_replay, read_fuzz),
+        read_fuzz(night_lines) if night_lines is not None else None,
+        artifact_lines(night_lines) if night_lines is not None else None,
+    )
+    la = Side(
+        "LibAFL",
+        corpus_of(a.libafl_corpus),
+        fuzz_of(a.libafl_replay, read_fuzz),
+        fuzz_of(a.libafl_log, read_libafl),
+        artifact_counts(a.libafl_artifacts) if a.libafl_artifacts.is_dir() else None,
+    )
+    union_lines = read_log(a.union_log)
+    union = read_merge(union_lines) if union_lines is not None else None
+    noise_lines = read_log(a.noise_log)
+    noise = read_merge(noise_lines) if noise_lines is not None else None
+    rows, failures = compare(lf, la, union, noise)
+    rows.insert(0, ("Source", a.libfuzzer_source, a.libafl_source))
+    write_summary(compare_markdown(a.title, rows, failures), a.summary)
+    for f in failures:
+        print(f"::error title=Engine comparison::{f}")
+    return 1 if failures else 0
 
 
 def main() -> int:
@@ -590,11 +982,35 @@ def main() -> int:
     c.add_argument("--tolerance", type=float, default=DEFAULT_TOLERANCE)
     c.add_argument("--title", default="Fuzz")
     c.add_argument("--summary", help="markdown file to append to (default: $GITHUB_STEP_SUMMARY)")
+    c.add_argument("--engine", choices=("libfuzzer", "libafl"), default="libfuzzer",
+                   help="libafl: --log is a LibAFL run between FUZZ-START and FUZZ-END lines (ADR-0168)")
+    c.add_argument("--replay-log", type=Path,
+                   help="libafl: the libFuzzer binary's replay (-runs=0) of the corpus LibAFL left")
+    k = sub.add_parser("compare", help="the night's comparison of libFuzzer and LibAFL (ADR-0168)")
+    k.add_argument("--libfuzzer-corpus", type=Path, required=True)
+    k.add_argument("--libfuzzer-replay", type=Path, required=True, help="the libFuzzer binary's -runs=0 log of it")
+    k.add_argument("--libfuzzer-run-log", type=Path, required=True,
+                   help="the log of the libFuzzer night that saved that corpus (gh run view --log)")
+    k.add_argument("--libfuzzer-source", default="?", help="where the libFuzzer corpus came from (its cache key)")
+    k.add_argument("--libafl-corpus", type=Path, required=True)
+    k.add_argument("--libafl-replay", type=Path, required=True, help="the libFuzzer binary's -runs=0 log of it")
+    k.add_argument("--libafl-log", type=Path, required=True, help="the stamped LibAFL run of this job")
+    k.add_argument("--libafl-artifacts", type=Path, required=True)
+    k.add_argument("--libafl-source", default="?", help="where the LibAFL corpus came from")
+    k.add_argument("--union-log", type=Path, required=True,
+                   help="libFuzzer -merge=1 of LibAFL's corpus into a copy of libFuzzer's")
+    k.add_argument("--noise-log", type=Path, required=True,
+                   help="libFuzzer -merge=1 of libFuzzer's corpus into a copy of itself: the floor")
+    k.add_argument("--max-len", type=int, default=4096)
+    k.add_argument("--title", default="libFuzzer and LibAFL")
+    k.add_argument("--summary", help="markdown file to append to (default: $GITHUB_STEP_SUMMARY)")
     a = ap.parse_args()
     if a.cmd == "stamp":
         with open(a.out, "w", encoding="utf-8") as log:
             stamp(sys.stdin.buffer, log, sys.stdout.buffer)
         return 0
+    if a.cmd == "compare":
+        return compare_cmd(a)
     if a.budget <= 0:
         ap.error(f"--budget must be positive: {a.budget}")
     return check(a)

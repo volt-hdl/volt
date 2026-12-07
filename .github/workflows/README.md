@@ -4,6 +4,7 @@
 |---|---|---|
 | `ci.yml` | push (main), PR, elle (`workflow_dispatch`; tek girdisi `ccache`, aşağıda "ccache") | biçim + clippy + test, Verilator, tutarlılık, formal, OpenSTA, coverage, **120 sn fuzz** (yalnız tohumlardan, ADR-0143) |
 | `fuzz-nightly.yml` | her gün 18:40 UTC (ADR-0123), elle (`workflow_dispatch`) | derlemi `-merge=1` ile küçültür, **30 dk fuzz**; corpus geceden geceye taşınır (ADR-0143) |
+| `fuzz-libafl-nightly.yml` | her gün 19:23 UTC (ADR-0168), elle (`workflow_dispatch`); 2026-12-31'den sonra fuzz etmeden kırmızı | **LibAFL denemesi** (#457, ADR-0168): aynı hedef `libafl_libfuzzer` ile (`fuzz-libafl/`), 30 dk; kendi derlem zinciri, libFuzzer'ın derlemini salt okur; her gece iki motorun karşılaştırma tablosu özete yazılır (aşağıda "Fuzz"). Zorunlu denetim değildir |
 | `release.yml` | yalnız tam `vX.Y.Z` tag'i (`-rc`, aşama ve önekli tag'ler tetiklemez; tutarlılık kontrolü 18), elle (`workflow_dispatch` = kuru koşu, herhangi bir daldan) | 4 platform arşivi + her platformda duman testi + kurulum betikleri bu arşivlerle + `.vsix` + `SHA256SUMS` + sürüm notu (`docs/release-notes/vX.Y.Z.md`); yalnız tag'de `publish` işi: derleme kaynağı kaydı ve **taslak** Release (ADR-0093, ADR-0105). Kuru koşu yalnız artifact yükler. PR'da koşmaz |
 | `book.yml` | push (main), `vX.Y.Z` tag'i, PR, elle | kitap (`book/`, mdBook): denetleyicinin öz-testi, her ```` ```volt ```` bloğu `volt check`'ten, her test bloğu Verilator'dan geçer; mdbook uyarısız derlenir; site kökü ve `/dev/` birleştirilir (aşağıda "Kitap ve Pages düzeni"). Yalnız main'de GitHub Pages'e yayımlar (https://volthdl.org/; depo ayarı Settings → Pages → Source: GitHub Actions gerekir). Tag'de yayımlamaz, main'de yeni bir koşu başlatır |
 | `mutants.yml` | PR (kapı; `opened`, `synchronize`, `reopened`, `edited`'da değil), elle (`workflow_dispatch`), push (main; yalnız `cache-warm` işi, aşağıda "Rust önbelleği"); özet işi "Mutation test summary" 2026-11-23'ten beri main için zorunlu kontroldür ("main protection" ruleset'i, #366), adı değişirse ruleset de güncellenir; özet başarısızlıkta kapalı kalır (#398, ADR-0134): koşu iptal edilmedikçe koşar, tools işi geçmediyse ya da planladığı temel koşu ve parçalardan biri geçmediyse (ya da parça planlanmadığı hâlde biri koştuysa) ne olduğunu, nedenini ve ne yapılacağını yazıp düşer (`mutants_summary.py --needs`) | **mutasyon testi** (ADR-0109): cargo-mutants, kapsam `.cargo/mutants.toml` (her crate'in `src/`'i; dışarıda kalan dosya `exclude_globs`'ta adıyla ve gerekçesiyle, tutarlılık kontrolü 19). **PR kapısı** (ADR-0109 eki "PR kapısı", #253): her PR'da PR'ın değiştirdiği Rust satırlarındaki mutantlar (`cargo mutants --in-diff`, birleştirme commit'inin ilk ebeveynine göre fark), parça sayısı ölçülen t = 600 sn ile §3'ün hesabından; `exclude_re`'nin kapsamadığı her missed mutant özet işini düşürür, özet onları ve sınıflandırma kurallarını listeler; kapsamdaki Rust'a dokunmayan PR'da iş bir şey denemeden yeşil biter ve nedenini yazar; aynı PR'a yeni push eski koşuyu iptal eder (`concurrency`). Aynı PR'ın daha önce temiz geçmiş bir kapı koşusunun anahtarı aynıysa parça koşmaz, karar o koşunun sonuçlarından verilir ve özet "reused: run …" der (aşağıda "Mutasyon kapısının önceki sonucu", #318). Elle kapı: `-f gate_base=<revizyon>`. Hariç tutma denetimi `mutants-exclusions.yml`'dedir (aşağıda); kapı özeti C kayıtlarının dışarıda tuttuğu mutantları issue numarasıyla listeler. Elle koşu (ölçüm): `MUTANTS_SHARDS` parça (`--shard k/N`; N ilk işte ADR-0109 §3'ün hesabıyla koşunun mutant sayısından bulunur, `shards` girdisi onu ezer), temel koşu koşu başına tek bir iştir ve parçalarla paralel koşar (ADR-0128 §2: "Mutation baseline" işi; geçmezse özet mutant kararı vermeden düşer; aşağıda "Mutasyon kapısının temel koşusu ve zaman aşımı"), temel koşu işinde ve her parçada araçlı işin OSS CAD Suite'i ve `VOLT_REQUIRE_TOOLS=all`, testler nextest ile, `mutants` profilinin sırasıyla (`.config/nextest.toml`, ADR-0128: PR'ın dokunduğu test ikilileri önce, yavaş Verilator ikilileri en sonda; aşağıda "Mutasyon kapısının test sırası"); temel koşunun ve her parçanın derleme ve testleri `scripts/ci/mutants_watchdog.py` altında koşar: süreç ağacı `MUTANTS_MEMORY_LIMIT_MIB`'i aşınca en büyük süreç öldürülür, mutant "memory limit" (yakalandı) diye raporlanır, parça sürer (#160); temel koşunun derleme ve testlerinin en yüksek belleği (`--peak`) özetin temel koşu tablosundadır, sınırın yarısını aşarsa uyarı (#253); mutant başına test zaman aşımı max(2 × temel koşu, `MUTANTS_TIMEOUT_FLOOR_SECONDS` = 3610 sn) (ADR-0128 §3); ilk iş her parçanın mutant listesini `mutants-list` artifact'ı olarak yükler, her parça `mutants-out-<k>` artifact'ını kesilse de yükler (`if: always()`), son iş toplam/caught/missed/timeout/memory limit/unviable ve missed listesini iş özetine yazar (`mutants-summary` artifact'ı; tek parçalı koşunun düz yapıtını da okur, #179). Elle koşuda missed mutant işi düşürmez; tamamlanmayan parça (artifact'ı yok ya da 300 dakikada bitmedi; iş sınırı 330 dakika) özetin başında test edilmeyen mutantlarıyla "NOT COMPLETED" diye adlandırılır ve özet işini düşürür. Tetik: `gh workflow run mutants.yml --ref <dal>`. Hedefli koşu (ADR-0109, "Hedefli koşu"): `-f re=<regex>` yalnız adı eşleşen mutantları dener; cargo-mutants `--re` ile alan silme mutantlarını süzmediğinden liste `scripts/ci/mutants_target.py`'nin yazdığı satır diff'iyle (`--in-diff`) ikinci kez daraltılır ve son listede eşleşmeyen bir mutant varsa ya da liste `-f expect=<n>` (regex'in yazıldığı mutant sayısı; `re` ile zorunlu, #253) kadar mutant tutmuyorsa ilk iş düşer; `-f shards=<1-20>` parça sayısı |
@@ -28,6 +29,7 @@ aralarındaki sıra ve boşluklar korunur, :00 ve :30 kullanılmaz:
 | `difftest.yml` | her gün 17:03 | 20:03 | 04:03 | 1 (tohum, 2 s), sonra 4 parça; kırmızı gecede +1 | duvar saati 7 dk 10 s; parçalar 325-423 s, toplam ≈ 24 iş-dakikası (koşu 44237991576) |
 | `metamorphic-nightly.yml` | her gün 18:21 | 21:21 | 05:21 | 1; kırmızı gecede +1 | ~2 dk (koşu 44070588184) |
 | `fuzz-nightly.yml` | her gün 18:40 | 21:40 | 05:40 | 1 | ilk birleştirme gecesi ~46 dk (koşu 45890666881), sürekli durum ~35 dk (koşu 45896419608); küçültmeden önce ~31 dk (koşu 45739110046) |
+| `fuzz-libafl-nightly.yml` (deneme, ADR-0168) | her gün 19:23 | 22:23 | 06:23 | 1 | ölçülmedi; Docker'daki ölçümlerden tahmin ~75 dk (ADR-0168 karar 10) |
 | `known-failures.yml` | her gün 03:17 | | | 1 | ~10 s |
 | `install.yml` | pazartesi 05:17 | | | 3 platform | |
 
@@ -514,6 +516,24 @@ yeniden oynatmaya gidiyordu (gece 45739110046: 1800 s'nin 1530'u; PR
   gösterir).
 - Elle tetikleme: `gh workflow run fuzz-nightly.yml -f seconds=1800`
   (`seconds` isteğe bağlı, varsayılan 1800).
+- **LibAFL denemesi** (`fuzz-libafl-nightly.yml`, ADR-0168, #457): aynı
+  hedef dosyası, ayrı paket `fuzz-libafl/` (`libafl_libfuzzer` =0.16.1,
+  kendi `Cargo.lock`'u) ile derlenir; yedi geçerli gece koşar.
+  LibAFL 0.16.1 `-max_len`, `-max_total_time` ve `-report_slow_units`'i
+  tanımaz, `-merge=1`'i bu hedefte paniğe gider: GNU `timeout` bütçede
+  durdurur (çıkış 124), iş `FUZZ-START`/`FUZZ-END exit=<kod>` satırlarını
+  yazar, tohumların 4096 bayta kesilmiş kopyalarını verir; birleştirmeyi,
+  yeniden oynatmayı ve yavaş girdileri aynı commit'in libFuzzer ikilisi
+  yapar. "Fuzz health" `--engine libafl` ile ADR-0143'ün kurallarını
+  LibAFL'ın loguna uygular (`We imported N inputs` = `INITED`). Zincir
+  `fuzz-libafl-corpus-parse_never_panics-*`; ilk gece libFuzzer zincirinin
+  en yeni derleminden başlar, libFuzzer zincirine hiç yazmaz. "Engine
+  comparison" adımı her gece iki derlemi aynı libFuzzer ikilisiyle
+  (tohumlarla) yeniden oynatır, LibAFL'ınkini libFuzzer'ınkine `-merge=1`
+  ile katar, gürültü için libFuzzer'ınkini aynı biçimde kendi kopyasına
+  katar ve tabloyu özete yazar; bir parça eksikse kırmızıdır. Karar
+  ölçütleri ADR-0168 karar 9'dadır. Elle: `gh workflow run
+  fuzz-libafl-nightly.yml -f seconds=1800`.
 
 ## Sürüm yayımlama (ADR-0093, ADR-0105)
 

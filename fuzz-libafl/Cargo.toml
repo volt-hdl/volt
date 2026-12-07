@@ -1,0 +1,32 @@
+# The LibAFL trial (ADR-0168, #457): the fuzz target of fuzz/ built against
+# the LibAFL runtime instead of libFuzzer. The target file is the same file
+# (fuzz/fuzz_targets/parse_never_panics.rs); only the runtime differs:
+# libafl_libfuzzer is a drop-in replacement for libfuzzer-sys, renamed to
+# that name so that the target's `use libfuzzer_sys::fuzz_target;` compiles
+# unchanged. A package of its own, with its own Cargo.lock and target
+# directory, so the libFuzzer build of fuzz/ (the PR fuzz job and
+# fuzz-nightly.yml) does not change. Linux only; built and run by
+# .github/workflows/fuzz-libafl-nightly.yml.
+[package]
+name = "volt-syntax-fuzz-libafl"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = { package = "libafl_libfuzzer", version = "=0.16.1" }
+volt-syntax = { path = "../crates/volt-syntax" }
+volt-span = { path = "../crates/volt-span" }
+
+[[bin]]
+name = "parse_never_panics"
+path = "../fuzz/fuzz_targets/parse_never_panics.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]
