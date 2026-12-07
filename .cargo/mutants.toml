@@ -5,7 +5,7 @@
 # (`cargo mutants --list`) or try one small file with `-j 1`.
 
 # Scope (ADR-0109 appendix "PR kapısı ve varsayılan kapsam", #253): every
-# crate's src/ is mutated. A file stays out only by name, in exclude_globs
+# crate's src/ is mutated. A file stays out by name alone, in exclude_globs
 # below, with its own reason in the comment right above it. The consistency
 # check (scripts/check-consistency.{sh,ps1}, check 19) fails when a .rs
 # file in the src/ of a workspace member (root Cargo.toml) is neither
@@ -80,7 +80,7 @@ exclude_globs = [
 # an entry that pins a line, matches nothing, misses an expected mutant or
 # matches another one (an ambiguity) fails it, and the error shows the
 # mutants with the same file, change and function. In an `# expect:` line
-# the line number is information only: when the code moves, the check
+# the line number is informative and not compared: when the code moves, the check
 # passes and names the new line; `python
 # scripts/ci/mutants_exclusions.py check --fix-lines` writes it.
 # Source: run 41905442445 (952 mutants, 157 missed).
@@ -97,7 +97,7 @@ exclude_re = [
     # expect: crates/volt-syntax/src/parser/auto_contract/scan.rs:199:13: delete match arm StmtKind::Assign(a) in scan_module
     "parser/auto_contract/scan\\.rs:\\d+:\\d+: delete match arm StmtKind::Assign\\(a\\) in scan_module$",
     # A1. `a == b || (a < b && ...)`: with `<=`, a == b is already true from
-    # the first disjunct.
+    # the leading disjunct.
     # expect: crates/volt-hir/src/typeck/check.rs:381:33: replace < with <= in TypeChecker<'_, '_>::expect_assignable
     "typeck/check\\.rs:\\d+:\\d+: replace < with <= in TypeChecker<'_, '_>::expect_assignable$",
     # A1. `lhi > rhi`: lhi == rhi returns on the line before, so `>=` and `>`
@@ -105,36 +105,36 @@ exclude_re = [
     # expect: crates/volt-hir/src/typeck/compare_width.rs:83:47: replace > with >= in TypeChecker<'_, '_>::check_comparison_widths
     "typeck/compare_width\\.rs:\\d+:\\d+: replace > with >= in TypeChecker<'_, '_>::check_comparison_widths$",
     # A1. `v >= min && (v < 0 || v.unsigned_abs() <= max)`: `<=` differs
-    # only at v == 0, where `0 <= max` holds for every max (a u128) and
+    # at v == 0 alone, where `0 <= max` holds for every max (a u128) and
     # `0 >= min` is the same in both forms (#272, targeted run 43227504453).
     # expect: crates/volt-hir/src/typeck/literal_fold.rs:256:35: replace < with <= in TypeChecker<'_, '_>::check_literal_expr
     "typeck/literal_fold\\.rs:\\d+:\\d+: replace < with <= in TypeChecker<'_, '_>::check_literal_expr$",
     # A1. Sig is {width, signed}; with equal sign and equal width, c == d, so
     # returning c instead of d returns the same value.
-    # expect: crates/volt-sv-emit/src/expr.rs:100:63: replace > with >= in widen_sig
+    # expect: crates/volt-sv-emit/src/expr.rs:109:63: replace > with >= in widen_sig
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace > with >= in widen_sig$",
-    # A1. `l.hi > r.hi` runs only after the arm for l.hi == r.hi.
+    # A1. `l.hi > r.hi` runs in no arm but the one after l.hi == r.hi.
     # expect: crates/volt-sv-emit/src/let_width.rs:174:64: replace > with >= in Emitter<'_>::comparison_ctx
     "volt-sv-emit/src/let_width\\.rs:\\d+:\\d+: replace > with >= in Emitter<'_>::comparison_ctx$",
     # A1. demand(): at c.width == width both arms return the same number.
     # expect: crates/volt-sv-emit/src/let_width.rs:448:28: replace < with <= in demand
     "volt-sv-emit/src/let_width\\.rs:\\d+:\\d+: replace < with <= in demand$",
-    # A2, assumes the emitter writes `'(` only after a decimal width (every
+    # A2, assumes the emitter writes `'(` nowhere but after a decimal width (every
     # `{}'(` format in expr.rs): `>=` adds text that starts with a bare `'(`.
-    # expect: crates/volt-sv-emit/src/expr.rs:155:12: replace > with >= in starts_with_size_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:164:12: replace > with >= in starts_with_size_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace > with >= in starts_with_size_cast$",
-    # A2, assumes is_right_operand is true only from the binary-operator
-    # callers, which pass sv_prec 1..=10: then my_prec == parent_prec >= 1
+    # A2, assumes is_right_operand is true from the binary-operator
+    # callers alone, which pass sv_prec 1..=10: then my_prec == parent_prec >= 1
     # and `>= 0` changes nothing.
     # The pins of this entry and the next two moved in #253 (#239): they
     # had matched nothing since 3135ceef (lines added above), and since
     # 63e4ffe7 1605:48 matched another mutant, `sig.width < 127` -> `<=`.
-    # expect: crates/volt-sv-emit/src/expr.rs:1252:93: replace > with >= in Emitter<'a>::emit_prec
+    # expect: crates/volt-sv-emit/src/expr.rs:1333:93: replace > with >= in Emitter<'a>::emit_prec
     "volt-sv-emit/src/expr\\.rs:\\d+:93: replace > with >= in Emitter<'a>::emit_prec$",
     # A2, assumes no caller passes a parent_prec above PREC_ATOM (the
     # highest) and a right operand's parent has 1..=10: an atom never needs
     # parentheses.
-    # expect: crates/volt-sv-emit/src/expr.rs:1253:35: replace < with <= in Emitter<'a>::emit_prec
+    # expect: crates/volt-sv-emit/src/expr.rs:1334:35: replace < with <= in Emitter<'a>::emit_prec
     "volt-sv-emit/src/expr\\.rs:\\d+:35: replace < with <= in Emitter<'a>::emit_prec$",
     # Two of the three `<` -> `<=` mutants of part_select_from_value, both
     # at column 48 (the third, `down < ...`, is another column and is not
@@ -144,21 +144,21 @@ exclude_re = [
     #   fits a u16 (type check, base_width: u16), so need <= 16: the arm
     #   runs when the start is 127+ bits wide or when down >= 2^width (then
     #   need > width); sig.width == need is impossible.
-    # - `sig.width < 127` (the first guard): A1 (#282). `<=` changes the
-    #   guard only at sig.width == 127. There its second operand is
+    # - `sig.width < 127` (the leading guard): A1 (#282). `<=` changes the
+    #   guard at sig.width == 127 alone. There its second operand is
     #   `down < (1i128 << 127)`, and 1i128 << 127 is i128::MIN (a shift by
     #   less than 128 bits does not overflow): no i128 is below it, so the
     #   guard is false, as `127 < 127` makes it. True for every `down`,
     #   whatever calls the function.
-    # expect: crates/volt-sv-emit/src/expr.rs:1562:48: replace < with <= in Emitter<'a>::part_select_from_value
-    # expect: crates/volt-sv-emit/src/expr.rs:1565:48: replace < with <= in Emitter<'a>::part_select_from_value
+    # expect: crates/volt-sv-emit/src/expr.rs:1643:48: replace < with <= in Emitter<'a>::part_select_from_value
+    # expect: crates/volt-sv-emit/src/expr.rs:1646:48: replace < with <= in Emitter<'a>::part_select_from_value
     "volt-sv-emit/src/expr\\.rs:\\d+:48: replace < with <= in Emitter<'a>::part_select_from_value$",
     # A2 (#302, ADR-0120), assumes the referee Verilator simulates a signed
     # `a >>> w` correctly. `w - 1` -> `w / 1` writes the amount w instead of
     # w - 1; by IEEE 1800-2017 §11.4.10 both fill every bit with the sign.
     # The 5.050-5.052 bug needs a constant K >= cppw (32, 64, 32*ceil(w/32))
     # with w not a multiple of cppw, and the 5.054 residual needs K >= cppw
-    # too: K = w reaches cppw only when w is a multiple of it. With the
+    # too: K = w reaches cppw when w is a multiple of it and in no other case. With the
     # mutant, on Verilator 5.052: signed_overshift_sim_tests (8 tests; the
     # sweep has K = w for every width class), difftest_tests, metamorphic_tests
     # and verilator_canary_tests pass, and the SV of the i63, i65 and
@@ -169,7 +169,7 @@ exclude_re = [
     # difftest_tests 1) and the SV (`a >>> 63`, `65'(e) + 65'(f) >>> 65`)
     # is lint-clean: K = w stays below cppw in the residual class too.
     # Re-check when the referee changes (ISSUE_302_MEASURED in the canary).
-    # expect: crates/volt-sv-emit/src/expr.rs:1372:40: replace - with / in Emitter<'a>::clamped_signed_shift
+    # expect: crates/volt-sv-emit/src/expr.rs:1453:40: replace - with / in Emitter<'a>::clamped_signed_shift
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace - with / in Emitter<'a>::clamped_signed_shift$",
     # A2 (#303). Assumption: widen_if_narrow, through is_bare_cast, wraps the
     # bare text of a same-width cast chain in `$signed`/`$unsigned` before it
@@ -182,9 +182,9 @@ exclude_re = [
     # SV differs in 6 designs (same-width signed targets: `$signed((s & t))`),
     # and cast_chain_sim_tests, difftest_tests, metamorphic_tests and the -Wall
     # output net pass. Test of the assumption: with is_bare_cast looking
-    # through one cast only, cast_chain_sim_tests fails (WIDTHEXPAND), the
+    # through a single cast, cast_chain_sim_tests fails (WIDTHEXPAND), the
     # signed same-width chains included. Pinned: emit_cast has several `>`.
-    # expect: crates/volt-sv-emit/src/expr.rs:1827:26: replace > with >= in Emitter<'a>::emit_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:1908:26: replace > with >= in Emitter<'a>::emit_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:26: replace > with >= in Emitter<'a>::emit_cast$",
     # A2 (#303). Assumption: widen_if_narrow, through is_bare_cast, wraps the
     # bare text of a same-width cast chain in `$signed`/`$unsigned` before it
@@ -201,18 +201,18 @@ exclude_re = [
     # a throwaway worktree, Verilator 5.054: the #303 scan has no WIDTH
     # warning and no Icarus value difference, the SV differs in 378 designs,
     # all of these positions; the four tool test binaries pass. Test of the
-    # assumption: with is_bare_cast looking through one cast only, the
+    # assumption: with is_bare_cast looking through a single cast, the
     # mutant makes width_dependent_operands_under_same_width_chains_keep_their_width
     # fail on its values (`(~a) as u8 as u8` in u14 computed at 14 bits).
     # Pinned: emit_cast has several `==`.
-    # expect: crates/volt-sv-emit/src/expr.rs:1831:38: replace == with != in Emitter<'a>::emit_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:1912:38: replace == with != in Emitter<'a>::emit_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:38: replace == with != in Emitter<'a>::emit_cast$",
     # A1 (#604). `find("'(") + 1` is the index of the `(`; `* 1` and `- 1`
     # start the scan at the `'` or at the last digit of the width
     # (starts_with_size_cast: at least one digit), neither of them a
     # parenthesis, so the depth count is the same.
-    # expect: crates/volt-sv-emit/src/expr.rs:164:64: replace + with * in is_whole_size_cast
-    # expect: crates/volt-sv-emit/src/expr.rs:164:64: replace + with - in is_whole_size_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:173:64: replace + with * in is_whole_size_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:173:64: replace + with - in is_whole_size_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:64: replace \\+ with [*-] in is_whole_size_cast$",
     # A2 (#604), assumes cut_garbling_operand is is_whole_size_cast's one
     # caller and uses the answer for nothing but skipping a cut: these
@@ -225,27 +225,27 @@ exclude_re = [
     # in Verilator, Yosys or `volt verify`; the text alone changes
     # (AGENTS.md: such a mutant is classified, not killed with a text
     # test).
-    # expect: crates/volt-sv-emit/src/expr.rs:161:5: replace is_whole_size_cast -> bool with false
+    # expect: crates/volt-sv-emit/src/expr.rs:170:5: replace is_whole_size_cast -> bool with false
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace is_whole_size_cast -> bool with false$",
     # A2 (#604), the reason above: the depth never comes back to 0.
-    # expect: crates/volt-sv-emit/src/expr.rs:169:13: delete match arm b')' in is_whole_size_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:178:13: delete match arm b')' in is_whole_size_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: delete match arm b'\\)' in is_whole_size_cast$",
     # A2 (#604), the reason above: the depth never comes back to 0.
-    # expect: crates/volt-sv-emit/src/expr.rs:170:23: replace -= with += in is_whole_size_cast
-    # expect: crates/volt-sv-emit/src/expr.rs:170:23: replace -= with /= in is_whole_size_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:179:23: replace -= with += in is_whole_size_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:179:23: replace -= with /= in is_whole_size_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace -= with (\\+=|/=) in is_whole_size_cast$",
     # A2 (#604), the reason above: with `!=` a `)` that closes to depth 0
     # goes on, and one that leaves the depth above 0 answers whether it is
     # the last character; in balanced text the `)` at the end closes every
     # parenthesis, so the answer is never true. Pinned: the function has
     # two `==`.
-    # expect: crates/volt-sv-emit/src/expr.rs:171:26: replace == with != in is_whole_size_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:180:26: replace == with != in is_whole_size_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:26: replace == with != in is_whole_size_cast$",
     # A2 (#604), the reason above: `i * 1` and `i - 1` are below
     # text.len(), so the end test is never met. Pinned: the function has
     # two `+`.
-    # expect: crates/volt-sv-emit/src/expr.rs:172:30: replace + with * in is_whole_size_cast
-    # expect: crates/volt-sv-emit/src/expr.rs:172:30: replace + with - in is_whole_size_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:181:30: replace + with * in is_whole_size_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:181:30: replace + with - in is_whole_size_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:30: replace \\+ with [*-] in is_whole_size_cast$",
     # A2 (#604), assumes every #604 cut is `W'(op)` at the operation's own
     # IEEE 1800 width (cut_if_narrowed, cut_garbling_operand), which
@@ -254,23 +254,23 @@ exclude_re = [
     # operation around them, which can then be cut at its own width. A
     # comparison and `!` are 1 bit in Yosys too: what sits above them was
     # right without the cut.
-    # expect: crates/volt-sv-emit/src/expr.rs:1244:13: replace || with && in Emitter<'a>::emit_prec
+    # expect: crates/volt-sv-emit/src/expr.rs:1325:13: replace || with && in Emitter<'a>::emit_prec
     "volt-sv-emit/src/expr\\.rs:\\d+:13: replace \\|\\| with && in Emitter<'a>::emit_prec$",
     # A2 (#604), the assumption above: with `true` the arm takes every
     # binary operation, so region_garbles also looks into a shift amount
     # and into the operands of a comparison or a logical operation, and can
     # say yes where nothing garbles. The operand is then cut at the
     # region's width, which it already has.
-    # expect: crates/volt-sv-emit/src/expr.rs:2051:50: replace match guard is_arith(*op) || is_bitwise(*op) with true in Emitter<'a>::region_garbles
+    # expect: crates/volt-sv-emit/src/expr.rs:2132:50: replace match guard is_arith(*op) || is_bitwise(*op) with true in Emitter<'a>::region_garbles
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace match guard is_arith\\(\\*op\\) \\|\\| is_bitwise\\(\\*op\\) with true in Emitter<'a>::region_garbles$",
     # A2 (#604), the assumption above: `>=` also cuts when the width beside
     # equals the region's width, where Yosys already runs the operand at
     # that width.
-    # expect: crates/volt-sv-emit/src/expr.rs:2114:27: replace > with >= in Emitter<'a>::cut_garbling_operand
+    # expect: crates/volt-sv-emit/src/expr.rs:2195:27: replace > with >= in Emitter<'a>::cut_garbling_operand
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace > with >= in Emitter<'a>::cut_garbling_operand$",
     # A2 (#604), the same for the operation itself: `>=` also cuts when
     # the narrowed width equals the operation's width.
-    # expect: crates/volt-sv-emit/src/expr.rs:2138:38: replace > with >= in Emitter<'a>::cut_if_narrowed
+    # expect: crates/volt-sv-emit/src/expr.rs:2219:38: replace > with >= in Emitter<'a>::cut_if_narrowed
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace > with >= in Emitter<'a>::cut_if_narrowed$",
     # A2 (#618), assumes the one call that reaches the emitter and builds
     # is prev(): a user fn is expanded before emission (ADR-0081 Karar 12)
@@ -296,8 +296,8 @@ exclude_re = [
     # expect: crates/volt-syntax/src/parser/mono/clone.rs:364:27: replace match guard r != 0 with true in Cloner<'a>::fold_binary
     # expect: crates/volt-syntax/src/parser/mono/clone.rs:365:27: replace match guard r != 0 with true in Cloner<'a>::fold_binary
     "parser/mono/clone\\.rs:\\d+:\\d+: replace match guard r != 0 with true in Cloner<'a>::fold_binary$",
-    # A2, assumes the parser never builds ExprKind::Concat: only the SV
-    # emitter's struct lowering does (ADR-0077 Karar 5; volt-ast doc).
+    # A2, assumes the parser never builds ExprKind::Concat: the SV
+    # emitter's struct lowering alone does (ADR-0077 Karar 5; volt-ast doc).
     # expect: crates/volt-syntax/src/parser/mono/clone.rs:811:13: delete match arm ExprKind::Concat(parts) in Cloner<'a>::clone_aggregate_expr
     "parser/mono/clone\\.rs:\\d+:\\d+: delete match arm ExprKind::Concat\\(parts\\) in Cloner<'a>::clone_aggregate_expr$",
     # A2, assumes enums with data-carrying variants stay unsupported (E0003):
@@ -309,7 +309,7 @@ exclude_re = [
     "parser/mono/clone\\.rs:\\d+:\\d+: replace Cloner<'a>::declare_pattern_binding with \\(\\)$",
     # A2 (reachable, same SV), assumes `t` has passed is_trit (a Trit atom,
     # negation, Trit * Trit or `if`: SV precedence 12, 11, 10 or 0) and
-    # emit_prec parenthesizes only when my_prec < parent_prec (is_right is
+    # emit_prec parenthesizes exactly when my_prec < parent_prec (is_right is
     # false here): parent Eq + 1 = 7, Eq * 1 = 6 and Eq - 1 = 5 decide alike.
     # With either mutant the SV of parser_scope_sim_tests::
     # trit_products_of_every_precedence_class_have_their_value is byte
@@ -333,7 +333,7 @@ exclude_re = [
     # 9 missed: 8 are caught by the tests added with this entry).
     # A2 (unreachable), assumes a `match` expression never has a block arm:
     # parse_match_expr parses its arms with parse_match_arm(None), which
-    # gives only MatchArmBody::Expr (a block arm is E0001), and every cloner
+    # never gives anything but MatchArmBody::Expr (a block arm is E0001), and every cloner
     # copies the arm kind it gets (mono/pattern.rs, desugar.rs, visit.rs).
     # Walker::block_reads is called from that arm alone; `comb`, `if` and
     # `match` statements go through Walker::block. summary.rs::tests::
@@ -345,7 +345,7 @@ exclude_re = [
     # Source: run 42888144192 (the five files of the module summary in full,
     # 228 mutants; ADR-0109 appendix "#189, #193").
     # A2 (unreachable), assumes the summaries are computed after a clean name
-    # resolution (pipeline.rs) and an instance binding reads only outputs of
+    # resolution (pipeline.rs) and an instance binding reads no outputs but those of
     # instances declared before it: reading a later instance or its own is
     # E1002. The expansion of an instance output then never re-enters an
     # open (instance, output), so the cut counter never moves; a loop through
@@ -367,13 +367,13 @@ exclude_re = [
     # A2 (unreachable), assumes a binding to a port the target lacks is E1009
     # in name resolution (Volt module and built-in primitive) and the
     # compiler stops before domain inference after a resolve error
-    # (pipeline.rs): propagate_binding then runs only through the ungated
+    # (pipeline.rs): propagate_binding then runs through no path but the ungated
     # volt_hir::analyze, which the tests alone call.
     # domain::instance::tests::a_binding_to_a_missing_port_is_e1009_in_name_resolution.
     # expect: crates/volt-hir/src/domain/instance.rs:686:9: replace Inferencer<'a>::propagate_binding with ()
     "volt-hir/src/domain/instance\\.rs:\\d+:\\d+: replace Inferencer<'a>::propagate_binding with \\(\\)$",
     # A1. `FieldTy::Bits(8)` is the arm before `Bits(w) if w > 8`, so the
-    # `>=` mutant differs only at w == 8, which never reaches its guard
+    # `>=` mutant differs at w == 8 alone, which never reaches its guard
     # (#206 targeted run 43021294446).
     # expect: crates/volt-syntax/src/parser/mmio.rs:129:35: replace > with >= in FieldTy::zero
     "parser/mmio\\.rs:\\d+:\\d+: replace > with >= in FieldTy::zero$",
@@ -404,15 +404,15 @@ exclude_re = [
     "parser/mmio\\.rs:\\d+:\\d+: delete ! in render_contracts$",
     # A2, assumes a parse error stops the build before name resolution: after
     # E5015 the mutant drops the cyclic lets instead of the placeholders, which
-    # only resolution would show. desugar_blind_spot_tests::
-    # e5015_names_the_values_on_the_cycle checks that E5015 is the only
+    # name resolution alone would show. desugar_blind_spot_tests::
+    # e5015_names_the_values_on_the_cycle checks that E5015 is the sole
     # diagnostic, with an undefined name in the same file. Pinned: the same
     # change at 899 and 905 in order_lets is caught (#206 targeted run;
     # lines of 63e4ffe7). Pin moved from 899:20 in #253 (#239): it had
     # matched nothing since 63e4ffe7, which added 16 lines above it.
     # expect: crates/volt-syntax/src/parser/desugar.rs:916:20: delete ! in Parser<'_>::order_lets
     "parser/desugar\\.rs:\\d+:20: delete ! in Parser<'_>::order_lets$",
-    # A2 (unreachable), assumes stall_name holds stage indices 0..N-1 only
+    # A2 (unreachable), assumes stall_name holds no stage index outside 0..N-1
     # (desugar_pipeline builds it from 0..nstages): at b + 1 == N the `<=`
     # mutant looks up stage N, which is never there.
     # expect: crates/volt-syntax/src/parser/desugar.rs:1090:39: replace < with <= in Parser<'_>::build_on_block
@@ -429,8 +429,8 @@ exclude_re = [
     # (fails with an overlapping layout).
     # expect: crates/volt-syntax/src/parser/mmio.rs:195:39: replace | with ^ in RegInfo::read_mask
     "parser/mmio\\.rs:\\d+:\\d+: replace \\| with \\^ in RegInfo::read_mask$",
-    # A2, assumes the generated text declares every reg and let before its
-    # first other statement (ADR-0044 section 2): the guard then never sees a
+    # A2, assumes the generated text declares every reg and let before any
+    # other statement (ADR-0044 section 2): the guard then never sees a
     # declaration after an `on` or an assignment. desugar_blind_spot_tests::
     # generated_mmio_declarations_come_before_every_other_statement (fails
     # when render puts a let after the logic).
@@ -442,10 +442,10 @@ exclude_re = [
     # expect: crates/volt-syntax/src/parser/desugar.rs:1191:13: delete match arm 0 in Parser<'_>::if_else
     "parser/desugar\\.rs:\\d+:\\d+: delete match arm 0 in Parser<'_>::if_else$",
     # A2, two SV forms of the same register update, assuming build_on_block
-    # tests the bubble only after the next stage's hold:
+    # tests the bubble after the next stage's hold, never before it:
     # - bubble_cond `!=`: the OR of the conditions instead of `stall_<b>`
     #   when they are equal; `stall_<b>` (a superset) when they differ, which
-    #   differs only while a later stage holds, and then the hold wins.
+    #   differs while a later stage holds, never otherwise, and then the hold wins.
     # - if_else guard `false`: `else begin if ... end end` for `else if`.
     # Reachable; with each mutant the stall, bubble and flush values are the
     # hand-computed ones and P.sv, Q.sv pass `verilator --lint-only -Wall`
@@ -456,7 +456,7 @@ exclude_re = [
     # expect: crates/volt-syntax/src/parser/desugar.rs:1192:18: replace match guard matches!(else_stmts[0], BlockStmt::If(_)) with false in Parser<'_>::if_else
     "parser/desugar\\.rs:\\d+:\\d+: replace match guard matches!\\(else_stmts\\[0\\], BlockStmt::If\\(_\\)\\) with false in Parser<'_>::if_else$",
     # A2, assumes ConstEvaluator::const_eval gives ConstValue::Int for a path
-    # only when it names a `const` (DefKind::Const): an enum variant gives
+    # when it names a `const` (DefKind::Const) and never otherwise: an enum variant gives
     # ConstValue::EnumVariant and every other kind (port, wire, register,
     # let, loop or generic parameter) ConstValue::Error, so try_const_eval
     # is None there as the guard's `false` arm is. Reachable (every port
@@ -464,12 +464,12 @@ exclude_re = [
     # arith_cut_property_tests pass with the mutant (#266 targeted run).
     # expect: crates/volt-hir/src/typeck/arith_cut.rs:232:9: replace TypeChecker<'_, '_>::is_const_path -> bool with true
     "typeck/arith_cut\\.rs:\\d+:\\d+: replace TypeChecker<'_, '_>::is_const_path -> bool with true$",
-    # A1. `if x > y` runs only in the arm after `if x == y` (the same
+    # A1. `if x > y` runs in no arm but the one after `if x == y` (the same
     # Exact/Exact pattern), so x != y there and `>=` picks the same side
     # (#232, gate run 44597750883).
     # expect: crates/volt-hir/src/timing.rs:703:55: replace > with >= in ModuleTiming<'a>::combine_operands
     "volt-hir/src/timing\\.rs:\\d+:\\d+: replace > with >= in ModuleTiming<'a>::combine_operands$",
-    # A2, assumes register_write_help is called only for a register whose
+    # A2, assumes register_write_help is called for no register but one whose
     # source does not match its declaration (`n.saturating_add(1) != want`
     # in check_declared, its one caller): holds == want never reaches it, so
     # `<=` takes the same branch wherever it runs. The assumption's test:
@@ -478,8 +478,8 @@ exclude_re = [
     # #232, gate run 44597750883).
     # expect: crates/volt-hir/src/timing.rs:783:18: replace < with <= in ModuleTiming<'a>::register_write_help
     "volt-hir/src/timing\\.rs:\\d+:\\d+: replace < with <= in ModuleTiming<'a>::register_write_help$",
-    # A2, assumes the only caller, ModuleTiming::check_declared, calls
-    # declared_mismatch only when got != want (`if got != want`), so
+    # A2, assumes the sole caller, ModuleTiming::check_declared, calls
+    # declared_mismatch when got != want and never otherwise (`if got != want`), so
     # want == got never reaches `want > got`, where `>=` alone differs. A
     # declaration equal to its value's delay gives no diagnostic at all
     # (timing_tests::let_declared_with_the_right_count_passes,
@@ -494,16 +494,16 @@ exclude_re = [
     # lower_ports, lower_stmt, rewrite_expr, check_collisions, safety_net
     # and note_unused is keyed on env.sigs or a struct-valued expression,
     # and the emitter writes the lowered copy with empty notes. The two
-    # guards only keep such a module off the lowering path; `true` (and a
+    # guards do nothing but keep such a module off the lowering path; `true` (and a
     # guard that also lets multi-segment paths in) lowers it to the same SV. struct_tests::designs_without_struct_signals_emit_the_same_sv
     # (a struct-free module with an instance field read, ==, `as`, `if` and
     # a contract, in a unit with a struct declaration) stayed green with
     # each mutant applied by hand (#373, gate run 44990131975).
-    # expect: crates/volt-sv-emit/src/structs/mod.rs:226:9: replace Lowerer::touches_struct_ports -> bool with true
+    # expect: crates/volt-sv-emit/src/structs/mod.rs:230:9: replace Lowerer::touches_struct_ports -> bool with true
     "volt-sv-emit/src/structs/mod\\.rs:\\d+:\\d+: replace Lowerer::touches_struct_ports -> bool with true$",
-    # expect: crates/volt-sv-emit/src/structs/mod.rs:236:9: replace Lowerer::mentions_struct_values -> bool with true
+    # expect: crates/volt-sv-emit/src/structs/mod.rs:240:9: replace Lowerer::mentions_struct_values -> bool with true
     "volt-sv-emit/src/structs/mod\\.rs:\\d+:\\d+: replace Lowerer::mentions_struct_values -> bool with true$",
-    # expect: crates/volt-sv-emit/src/structs/mod.rs:238:34: replace match guard p.segments.len() == 1 with true in Lowerer::mentions_struct_values
+    # expect: crates/volt-sv-emit/src/structs/mod.rs:242:34: replace match guard p.segments.len() == 1 with true in Lowerer::mentions_struct_values
     "volt-sv-emit/src/structs/mod\\.rs:\\d+:\\d+: replace match guard p\\.segments\\.len\\(\\) == 1 with true in Lowerer::mentions_struct_values$",
     # A2, assumes the gate runs on Linux, where Docker mounts every host
     # directory at the same path (docker_paths::container_path_str is the
@@ -526,9 +526,9 @@ exclude_re = [
     # (#553, gate run 47074760079).
     # expect: crates/volt-hir/src/manifest.rs:266:11: replace > with >= in looks_like_utf16
     "volt-hir/src/manifest\\.rs:\\d+:11: replace > with >= in looks_like_utf16$",
-    # A2, assumes select_bits gets only selects that the type checker
-    # accepted: const_index (typeck/select.rs) passes only selects whose type
-    # is not the error type, and index_result, range_result and
+    # A2, assumes every select that reaches select_bits is one the type checker
+    # accepted: const_index (typeck/select.rs) passes no select whose type
+    # is the error type, and index_result, range_result and
     # part_select_result give the error type to every select with a negative
     # low end, a width below 1 or an end past its base (E2006, E2008). Then
     # `low < 0 || width < 1` is never true, and `&&` returns the same.
