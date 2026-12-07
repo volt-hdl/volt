@@ -659,6 +659,22 @@ the logic of one domain and its contracts in a submodule whose one clock
 port is in that domain. Tracked in
 [issue #565](https://github.com/volt-hdl/volt/issues/565).
 
+**The contracts of `AsyncFifo`, `HandshakeSync` and `PulseSync` are
+checked by `bmc`, not proved, when their two clocks are different.**
+Their invariants pass `volt verify` in its default mode, `bmc`, but
+`volt verify --mode prove` ends with `E5002` (the induction step
+failed) and exit code 7 for each of them. This was measured on a
+design that holds nothing but the component on two clocks, at the
+default depth of 20; the component adds the same contract to every
+design that connects it to two clocks, so do not expect such a design
+to pass `--mode prove`. When both clock ports are connected to the same
+clock, `--mode prove` proves the contracts of `HandshakeSync` and
+`PulseSync` and still reports `E5002` for `AsyncFifo`. Check it with `bmc` and a `--depth` that covers the
+behaviour you care about. The contracts of `AsyncDualPortRam` and of
+the single-clock components are proved by `--mode prove`. The options
+for a later release are listed in
+[issue #614](https://github.com/volt-hdl/volt/issues/614).
+
 **Array literals in contracts are not supported yet.** A contract that
 compares with an array literal (`r == [prev(a), prev(b)]`) is passed to
 the tools as an assignment pattern, and most tools reject it: `volt

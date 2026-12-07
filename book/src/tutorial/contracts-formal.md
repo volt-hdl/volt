@@ -572,6 +572,16 @@ runs. When to use which mode:
 - **`--mode cover`** shows that the covers can be reached, so that a
   passing proof is not passing because nothing can happen.
 
+The built-in components bring contracts of their own, and `volt verify`
+checks them together with yours. The contracts of three of the
+components that join two clock domains, `AsyncFifo`, `HandshakeSync`
+and `PulseSync`, pass `bmc` but are not proved by
+`--mode prove` when the component is connected to two different clocks:
+it reports `E5002` for them and exits with code 7. For a design that
+uses one of them across two clocks, use `bmc` with a `--depth` large
+enough for what you want to check; see
+[Known limitations](../limitations.md#formal-verification).
+
 You are in the `formal` folder.
 
 <div class="box from-sv">

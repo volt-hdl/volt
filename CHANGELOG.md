@@ -67,6 +67,41 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 - `docs/spec/cli-contract.md` §8a için yama bakımcıda (başlangıç
   durumu: aynı saatli primitifin varsayımı).
 
+### Belgeler — yerleşik primitiflerin ölçülmüş davranışı (#613, #614)
+
+- `volt explain stdlib` (EN/TR): `DualPortRam` artık "bir yazma, bir
+  okuma portu" değil, tek saatte iki okuma/yazma portu (A, B);
+  `Counter` satırı `clear` ve `overflow`'u, `ShiftRegister` satırı
+  `shift_en` ve `taps`'i anar. Dil sunucusunun hover ve tamamlama metni
+  bu satırla başlar: tanım tek yerde yazılır, iki liste bir testle aynı
+  tutulur (#613).
+- `docs/stdlib.md`, v0.1.14 primitif incelemesinin ölçümleriyle (bakımcı
+  kararı: bugünkü davranış belgelenir, devreler değişmez; seçenekler
+  v0.2.0 için #614'te): tüm birlerde aynı çevrimde gelen `clear` ve
+  `enable` `overflow` vermez; `EdgeDetect`'in geçmiş register'ı reset'te
+  0'dır ve reset boyunca yüksek bir sinyal reset sonrasında bir `rising`
+  verir; `Ram` ve `DualPortRam` reset sırasında yazmaz,
+  `AsyncDualPortRam` yazar; `PulseSync`'in `pulse_in`'i bir çevrimliktir,
+  yakın darbeler kaybolabilir ya da birleşebilir; `HandshakeSync`'in
+  port tablosu, `busy` ve `valid`in tanımı, meşgulken `send`'in yok
+  sayılması ve eşit hızdaki süreler; `AsyncFifo`, `HandshakeSync` ve
+  `PulseSync`'in kontratları iki ayrı saate bağlıyken `--mode
+  prove`'da `E5002` verir (yalnız `bmc`); her primitif için
+  kontratların neyi denetlediği;
+  `DualPortRam` iCE40'ta blok RAM'e eşlenmez.
+- `W3005`'in etiket ve help metni ile `volt explain W3005` (EN/TR) aynı
+  ölçümü söyler: sık darbeler kaybolabilir ya da birleşebilir, `pulse_in`
+  her olay için bir kaynak çevrimi yüksek tutulur. Tanının kodu ve ne
+  zaman çıktığı değişmez.
+- Kitap: "Contracts and formal verification" ve "Known limitations"
+  (Formal verification) iki saatli üç primitifin kontratlarının
+  `--mode prove` ile kanıtlanmadığını söyler.
+- Testler: `crates/volt-driver/tests/stdlib_documented_behaviour_tests.rs`
+  belgelenen davranışları Verilator'da (`volt test`) ve SymbiYosys'te
+  (`bmc`, `prove`) sabitler; devre değişirse belge ile test birlikte
+  kırılır. `crates/volt-lsp/tests/stdlib_docs_tests.rs` explain listesi
+  ile dil sunucusunun aynı primitifleri aynı satırla anlattığını denetler.
+
 ### Geliştirici notu — LibAFL denemesi: aynı fuzz hedefi ikinci bir motorla yedi gece (#457, ADR-0168, 2026-12-07)
 
 - Yeni gece işi `fuzz-libafl-nightly.yml` (19:23 UTC, zorunlu denetim
