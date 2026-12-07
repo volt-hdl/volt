@@ -70,13 +70,14 @@ module SignedFieldPrims {
     out sr_lt0 : bool
     out sr_ltn : bool
     out sr_add : i8
+    out y_all  : u4
 
     let f = SyncFifo<SP, 2> { clk: clk, wr_data: d as SP, wr_en: true, rd_en: true }
     let m = Ram<SP, 4> { clk: clk, addr: 0 as bits<2>, wr_data: d as SP, wr_en: true }
     let p = DualPortRam<SP, 4> {
         clk: clk,
         a_addr: 0 as bits<2>, a_wr_data: d as SP, a_wr_en: true,
-        b_addr: 1 as bits<2>, b_wr_data: d as SP, b_wr_en: false,
+        b_addr: 0 as bits<2>, b_wr_data: d as SP, b_wr_en: false,
     }
     let s = ShiftRegister<SP, 2> { clk: clk, data_in: d as SP, shift_en: true }
 
@@ -96,6 +97,7 @@ module SignedFieldPrims {
     sr_lt0 = s.data_out.x < (0 as i4)
     sr_ltn = s.data_out.x < ((-2) as i4)
     sr_add = (s.data_out.x as i8) + (1 as i8)
+    y_all  = f.rd_data.y ^ m.rd_data.y ^ p.a_rd_data.y ^ s.data_out.y
 }
 
 module SignedFieldCdc {
@@ -115,6 +117,7 @@ module SignedFieldCdc {
     out ap_lt0 : bool @Rd
     out ap_ltn : bool @Rd
     out ap_add : i8 @Rd
+    out y_all  : u4 @Rd
 
     let f = AsyncFifo<SP, 4> { wr_clk: wclk, wr_data: d as SP, wr_en: true, rd_clk: rclk, rd_en: true }
     let h = HandshakeSync<SP> { src_clk: wclk, data_in: d as SP, send: true, dst_clk: rclk }
@@ -135,6 +138,7 @@ module SignedFieldCdc {
     ap_lt0 = a.rd_data.x < (0 as i4)
     ap_ltn = a.rd_data.x < ((-2) as i4)
     ap_add = (a.rd_data.x as i8) + (1 as i8)
+    y_all  = f.rd_data.y ^ h.data_out.y ^ a.rd_data.y
 }
 
 module SignedFieldForms {
@@ -149,6 +153,9 @@ module SignedFieldForms {
     out nest_w   : i8
     out trit_w   : i8
     out if_w     : i8
+    out y_all    : u4
+    out z7       : u7
+    out z6       : u6
 
     let f  = SyncFifo<SP, 2> { clk: clk, wr_data: d as SP, wr_en: true, rd_en: true }
     let f1 = SyncFifo<S1, 2> { clk: clk, wr_data: d as S1, wr_en: true, rd_en: true }
@@ -163,4 +170,7 @@ module SignedFieldForms {
     nest_w   = fq.rd_data.s.x as i8
     trit_w   = ft.rd_data.t as i8
     if_w     = (if c { f.rd_data.x } else { 0 as i4 }) as i8
+    y_all    = f.rd_data.y ^ fs.rd_data.y ^ fq.rd_data.s.y ^ fq.rd_data.z
+    z7       = f1.rd_data.z
+    z6       = ft.rd_data.z
 }

@@ -70,7 +70,7 @@ module ArrayFieldPrims {
     let p = DualPortRam<UA, 4> {
         clk: clk,
         a_addr: 0 as bits<2>, a_wr_data: d as UA, a_wr_en: true,
-        b_addr: 1 as bits<2>, b_wr_data: d as UA, b_wr_en: false,
+        b_addr: 0 as bits<2>, b_wr_data: d as UA, b_wr_en: false,
     }
     let s = ShiftRegister<UA, 2> { clk: clk, data_in: d as UA, shift_en: true }
 
@@ -133,6 +133,8 @@ module ArrayFieldForms {
     out sf_s    : i8
     out cast_s  : i8
     out inst_s  : i8
+    out rest_t  : u4
+    out rest_s  : i4
 
     reg r  : UA = UA { a: [0, 0] }
     reg r2 : UA = UA { a: [0, 0] }
@@ -158,6 +160,8 @@ module ArrayFieldForms {
     sf_s    = fs.rd_data.a[1] as i8
     cast_s  = (d as SA).a[1] as i8
     inst_s  = u.s[1] as i8
+    rest_t  = fo.rd_data.a[0] ^ fo.rd_data.t
+    rest_s  = fs.rd_data.a[0] ^ u.s[0]
 
     invariant: prev(r).a[1] == prev(r.a[1])
 }
