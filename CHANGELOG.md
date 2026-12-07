@@ -9,7 +9,51 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
-- Yok: bu bölümdeki değişiklikler yalnız CI'ı değiştirir.
+- **Davranış değişikliği.** Yerleşik bir veri primitifinin çıkışından ya
+  da kaynakta yazılmış bir `raw as P` dönüşümünden okunan struct'ın
+  işaretli alanı (`iN`, `sint<N>`, `Trit`) işaretli okunur (#610; sessiz
+  yanlış düzeltmesi, ADR-0100). Primitif struct'ı tek paketlenmiş vektör
+  olarak saklar (ADR-0087) ve çıkışı, `raw as P` gibi, yaprak başına
+  dilimle açılır (ADR-0077 Karar 5 kural 9); SystemVerilog'da dilim
+  işaretsizdir. 0.1.14'te `struct SP { x : i4, y : u4 }`'ü `SyncFifo`,
+  `AsyncFifo`, `HandshakeSync`, `Ram`, `DualPortRam`, `AsyncDualPortRam`
+  ya da `ShiftRegister`'dan geçiren bir tasarımda `f.rd_data.x as i8`
+  sıfırla genişliyordu (`x = -1` 15, `x = -7` 9 okunuyordu),
+  `f.rd_data.x < ((-2) as i4)` işaretsiz karşılaştırılıyordu (`x = +3`
+  için doğru), `f.rd_data.x < (0 as i4)` hiç doğru olmuyordu ve
+  Verilator `volt test`'i `%Warning-UNSIGNED` ile durduruyordu; böyle bir
+  sözleşme `volt verify`'da `E5001` alıyordu; tanı yoktu. Aynı kökten:
+  `(d as SP).x` (kaynakta yazılmış dönüşüm), `i1` ve `sint<N>` alanı, iç
+  içe struct'ın alanı, `Trit` alanı, `if` kolu, tekli `-`, aritmetik.
+  Şimdi alan, port ya da register alanıyla aynı biçimde işaretli okunur:
+  `8'($signed(f_rd_data[7:4]))`, -1 okunur; karşılaştırma işaretlidir.
+  Alanın aynı genişlikte bir `iN`'e atanması zaten doğru bitleri
+  taşıyordu; SystemVerilog'da o atama da `$signed(...)` alır, değer
+  değişmez. Etkilenen: işaretli alanlı bir struct'ı bu yedi primitiften
+  geçirip ya da `as` ile struct'a çevirip alanı genişleten,
+  karşılaştıran ya da aritmetikte kullanan tasarımlar. Yapılacak:
+  SystemVerilog'u yeniden üretin, `volt test`, `volt verify` ve sentezi
+  yineleyin. Alanı önce kendi genişliğinde bir `iN` teline alan geçici
+  çözüm artık gerekmez; kalırsa aynı değeri verir.
+
+### Düzeltilen — primitif çıkışındaki struct'ın işaretli alanı (#610)
+
+- Struct'ın `raw as P` dilimi işaretli yaprakta yaprağın kendi tipine
+  dönüştürülür (`structs/value.rs`, tek yer); primitif çıkışı ve kaynakta
+  yazılmış dönüşüm bu kuraldan geçer (yukarıdaki madde). İşaretli
+  olmayan yaprağın ve işaretli alanı olmayan struct'ın SystemVerilog'u
+  değişmez.
+- Testler: gerçek hata derlemi
+  `tests/real_bugs/610_prim_struct_signed_field.volt` (genişletme, sıfırla
+  ve -2 ile karşılaştırma; `volt test`);
+  `tests/ui/pass/610_prim_struct_signed_field.volt` yedi primitifin her
+  birinde genişletmeyi, iki karşılaştırmayı ve aritmetiği, ayrıca aynı
+  kökten biçimleri toplar (Verilator lint temiz); değerler Verilator'da ve
+  SystemVerilog metni araçsız
+  `crates/volt-driver/tests/prim_struct_signed_field_tests.rs`'te. Tekli
+  `-` aynı testte, satır içi bir tasarımla sınanır: genişlik gölgesi
+  (ADR-0136) her işaretli `x`'in `-x`'ine üreticinin kaba genişliğini
+  kaydeder (#610'dan eski, SystemVerilog'da görünmeyen bir ayrışma).
 
 ### Geliştirici notu — LibAFL denemesi: aynı fuzz hedefi ikinci bir motorla yedi gece (#457, ADR-0168, 2026-12-07)
 

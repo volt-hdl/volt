@@ -2475,7 +2475,9 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #600: 600 toplu sabitin her skaler parçası değeriyle.
     // #604: 604 değeri genişliğe bağlı işlem, daraltan boyut dönüşümünün
     // üstünde.
-    assert_eq!(total, 169, "ui/pass 169 dosya içermeli");
+    // #610: 610 primitif çıkışından ve dönüşümden okunan struct'ın
+    // işaretli alanı.
+    assert_eq!(total, 170, "ui/pass 170 dosya içermeli");
     // F1b öncesi 02 ve 19 'out out : u8' yazıyordu (port adı olarak
     // 'out' anahtar kelimesi); fixture'lar 'result' olarak düzeltildi,
     // artık tamamı temiz ayrışmalı. F4b 23_provable_invariant'ı ekledi;
@@ -2557,10 +2559,12 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // hesaplanmış const'lar, ADR-0167), #490 490'ı (negatif olmayan
     // sabit kaydırma miktarları, ADR-0167 Karar 5), #600 600'ü (toplu
     // sabitin her skaler parçası değeriyle, ADR-0167), #604 604'ü (değeri
-    // genişliğe bağlı işlem, daraltan boyut dönüşümünün üstünde).
+    // genişliğe bağlı işlem, daraltan boyut dönüşümünün üstünde), #610
+    // 610'u (primitif çıkışından ve dönüşümden okunan struct'ın işaretli
+    // alanı).
     assert_eq!(
-        clean, 169,
-        "169/169 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
+        clean, 170,
+        "170/170 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
     );
 }
 

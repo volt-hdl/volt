@@ -648,7 +648,9 @@ fn ui_pass_files_have_no_semantic_errors() {
     // dizi elemanı) tipine sığan değeriyle denetlenir.
     // #604: 604 değeri genişliğe bağlı işlem, daraltan boyut dönüşümünün
     // üstünde.
-    assert_eq!(checked, 169);
+    // #610: 610 primitif çıkışından ve dönüşümden okunan struct'ın
+    // işaretli alanı.
+    assert_eq!(checked, 170);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
