@@ -1,7 +1,7 @@
 # ADR-0055: Paralel Formal Doğrulama — `volt verify -j`, Modül Başına sby Görevi, Kaynak Sıralı Rapor
 
 > Statü: Kısmen yerini aldı: ADR-0097 — görev kümesi (§1 "kontratlı modüller"), görev başına özellik sayımı ve `properties[]` satırları; paralel koşum, rapor sırası ve çıkış kodları değişmedi (ek, 2026-10-01)
-> İlgili: ADR-0082 (varsayılan formal motoru), ADR-0094 (Docker köprüsü: tek sby süreci tek konteynerde, `-j` içeride).
+> İlgili: ADR-0082 (varsayılan formal motoru), ADR-0094 (Docker köprüsü: tek sby süreci tek konteynerde, `-j` içeride), ADR-0170 (cover kipinde §6 ve "Sınırlar" genişler: ulaşılmayan her cover kendi E5001'ini alır, ulaşılan cover `pass`, özet özellik sayar; BMC ve prove değişmez).
 > Tarih: 2026-09-16
 > Etkilenen: volt-sv-emit (`sby.rs`: `SbyTask`, `sby_config_tasks`;
 > `lib.rs` dışa aktarım), volt-driver (`verify.rs` yeniden düzenlendi;
