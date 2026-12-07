@@ -73,6 +73,10 @@ pub(crate) struct StructNotes {
     /// Toplu sabit yaprağının kullanım yerine kopyalanan düğümü → yaprak
     /// (#600): üretici onu değeriyle yazar (`const_leaf`).
     pub const_leaves: crate::const_leaf::ConstLeaves,
+    /// Dizi tipli yaprağın ham değerden dilimi (`raw as P`, primitif
+    /// çıkışı: `raw[7:0]`) → eleman tipi (#618): dilim paketlenmiş bir
+    /// dizidir (ADR-0056), üretici elemanını `raw[lsb + W*i +: W]` seçer.
+    pub array_slices: HashMap<Idx<Expr>, Idx<TypeRef>>,
 }
 
 impl StructNotes {

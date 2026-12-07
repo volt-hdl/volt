@@ -650,7 +650,8 @@ fn ui_pass_files_have_no_semantic_errors() {
     // üstünde.
     // #610: 610 primitif çıkışından ve dönüşümden okunan struct'ın
     // işaretli alanı.
-    assert_eq!(checked, 170);
+    // #618: 618 struct'ın dizi alanının elemanı, örnek çıkışının dizisi.
+    assert_eq!(checked, 171);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

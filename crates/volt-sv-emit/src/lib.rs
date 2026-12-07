@@ -2547,6 +2547,12 @@ impl<'a> Emitter<'a> {
         })
     }
 
+    /// Dizi tipli portun eleman imzası ve eleman sayısı (ADR-0056); dizi
+    /// olmayan port `None`.
+    pub(crate) fn port_array(&mut self, port: &volt_ast::Port) -> Option<(Sig, u32)> {
+        self.array_reg_sig(port.ty, port.span)
+    }
+
     /// `[T; N]` reg tipi (ADR-0035): eleman imzası + eleman sayısı.
     /// Reg bildirimlerinde ve paketlenmiş port/wire dizilerinde
     /// çağrılır; iç içe dizi desteklenmez.
@@ -2806,8 +2812,16 @@ fn collect_written_if(
 /// Paketlenmiş dizi elemanı seçimi (ADR-0056): `[W*i +: W]`; indeks
 /// literalse çarpım katlanır (`[16 +: 8]`).
 pub(crate) fn packed_select(index: &str, width: u32) -> String {
+    format!("[{} +: {width}]", packed_start(index, width, 0))
+}
+
+/// Paketlenmiş dizinin `index` elemanının ilk biti, dizi vektörün
+/// `offset` bitinden başlıyorsa (struct'ın dizi alanı, #618): `offset +
+/// W*i`; literal indekste katlanır.
+pub(crate) fn packed_start(index: &str, width: u32, offset: u32) -> String {
     match index.parse::<u64>() {
-        Ok(i) => format!("[{} +: {width}]", i * u64::from(width)),
-        Err(_) => format!("[{width} * ({index}) +: {width}]"),
+        Ok(i) => (u64::from(offset) + i * u64::from(width)).to_string(),
+        Err(_) if offset == 0 => format!("{width} * ({index})"),
+        Err(_) => format!("{offset} + {width} * ({index})"),
     }
 }

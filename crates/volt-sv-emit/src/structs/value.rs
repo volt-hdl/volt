@@ -293,6 +293,12 @@ impl Lowerer {
                         span,
                     ));
                 }
+                // Dizi yaprağının dilimi paketlenmiş dizidir: eleman seçimi
+                // eleman tipinden (#618, `Emitter::packed_view`).
+                let target = crate::alias::resolve(&self.ast, leaf.ty);
+                if let volt_ast::TypeRefKind::Array { elem, .. } = self.ast.types[target].kind {
+                    self.notes.array_slices.insert(slice, elem);
+                }
                 Some(slice)
             }
             ExprKind::If {
@@ -483,6 +489,10 @@ impl Lowerer {
                         .cloned();
                     if let Some(leaf) = leaf {
                         self.notes.const_leaves.insert(e, leaf);
+                    }
+                    // Dizi yaprağının dilimi de (#618).
+                    if let Some(elem) = self.notes.array_slices.get(&p).copied() {
+                        self.notes.array_slices.insert(e, elem);
                     }
                 } else {
                     self.unsupported_value(root, &s);

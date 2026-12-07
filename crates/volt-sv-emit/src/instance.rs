@@ -28,6 +28,10 @@ pub(crate) struct UserInst {
     pub(crate) module: String,
     /// Çıkış portları: (port adı, imza) — `f_<port>` telleri.
     pub(crate) outputs: Vec<(String, Sig)>,
+    /// Dizi tipli çıkış portları: port adı → (eleman imzası, eleman
+    /// sayısı). `f_<port>` teli paketlenmiş vektördür (ADR-0056), `f.p[i]`
+    /// elemanı seçer (#618).
+    pub(crate) arrays: HashMap<String, (Sig, u32)>,
 }
 
 /// Örneklenebilir kullanıcı hedefi: Volt modülü ya da `extern module`.
@@ -109,6 +113,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             let mut outputs = Vec::new();
+            let mut arrays = HashMap::new();
             for p in target
                 .ports()
                 .iter()
@@ -124,11 +129,15 @@ impl<'a> Emitter<'a> {
                     let line = format!("    {} {wire};", sig.decl_type());
                     self.pre_decls.push((wire, line));
                     outputs.push((p.name.text.clone(), sig));
+                    if let Some(elem) = self.port_array(p) {
+                        arrays.insert(p.name.text.clone(), elem);
+                    }
                 }
             }
             let info = UserInst {
                 module: target_name.to_string(),
                 outputs,
+                arrays,
             };
             self.user_insts.insert(inst.name.text.clone(), info);
         }

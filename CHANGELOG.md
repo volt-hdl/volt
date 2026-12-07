@@ -29,12 +29,35 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `8'($signed(f_rd_data[7:4]))`, -1 okunur; karşılaştırma işaretlidir.
   Alanın aynı genişlikte bir `iN`'e atanması zaten doğru bitleri
   taşıyordu; SystemVerilog'da o atama da `$signed(...)` alır, değer
-  değişmez. Etkilenen: işaretli alanlı bir struct'ı bu yedi primitiften
+  değişmez; primitifin girişinde struct'ın yeniden paketlendiği
+  birleştirmede de (`{$signed(d[7:4]), d[3:0]}`, birleştirmenin
+  operandı işaretten bağımsızdır, bitler aynı). Etkilenen: işaretli alanlı bir struct'ı bu yedi primitiften
   geçirip ya da `as` ile struct'a çevirip alanı genişleten,
   karşılaştıran ya da aritmetikte kullanan tasarımlar. Yapılacak:
   SystemVerilog'u yeniden üretin, `volt test`, `volt verify` ve sentezi
   yineleyin. Alanı önce kendi genişliğinde bir `iN` teline alan geçici
   çözüm artık gerekmez; kalırsa aynı değeri verir.
+- **Davranış değişikliği.** Ad verilmiş bir sinyal olmayan dizi değerinde
+  eleman seçimi elemanı seçer (#618; sessiz yanlış düzeltmesi, ADR-0100).
+  Dizi, eleman 0 alt bitlerde olan paketlenmiş vektördür (ADR-0056).
+  0.1.14'te `struct UA { a : [u4; 2] }`'nin dizi alanında `[i]` seçimi,
+  alan register'da değilse bit seçiyordu: yedi veri primitifinden birinin
+  çıkışında `f.rd_data.a[1]` `4'(1'((f_rd_data[7:0]) >> 1))`, kaynakta
+  yazılmış dönüşümde `(d as UA).a[1]` ve kullanıcı modülü örneğinin dizi
+  çıkışında `u.o.a[1]`, `u.v[1]` (`v : [u4; 2]` çıkış portu) bit 1'i
+  okuyordu; `d = 0xA5` için 10 yerine 0. Aynı kökten: değişken indeks
+  (`a[i]`, bit i), `if` ya da `match` ifadesinin seçtiği struct'ın dizi
+  alanı ve sözleşmede `prev(r).a[1]`. İşaretli eleman (`[i4; 2]`) ayrıca
+  sıfırla genişliyordu. Tanı yoktu. Şimdi `f_rd_data[4 +: 4]`,
+  `u_o_a[4 * (i) +: 4]`, işaretli eleman `8'($signed(d[4 +: 4]))`;
+  register alanının ve portun okunuşuyla aynı. Elemanı 1 bit olan bir
+  örnek çıkışı (`examples/pwm`'deki `core_pwm[0]`) artık
+  `core_pwm[0 +: 1]` yazılır; aynı bit, değer değişmez. Etkilenen: struct'ın dizi
+  alanını bu biçimlerde ya da bir örneğin dizi çıkışını indeksle okuyan
+  tasarımlar. Yapılacak: SystemVerilog'u yeniden üretin, `volt test`,
+  `volt verify` ve sentezi yineleyin. Diziyi önce bir register'a ya da
+  dizi tipli bir tele alıp oradan indeksleyen geçici çözüm artık
+  gerekmez; kalırsa aynı değeri verir.
 
 ### Düzeltilen — primitif çıkışındaki struct'ın işaretli alanı (#610)
 
@@ -54,6 +77,27 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `-` aynı testte, satır içi bir tasarımla sınanır: genişlik gölgesi
   (ADR-0136) her işaretli `x`'in `-x`'ine üreticinin kaba genişliğini
   kaydeder (#610'dan eski, SystemVerilog'da görünmeyen bir ayrışma).
+
+### Düzeltilen — struct'ın dizi alanında ve örnek çıkışında eleman seçimi (#618)
+
+- Eleman seçimi, tabanı paketlenmiş bir dizi olduğunda elemanı seçer
+  (`expr.rs`, `Emitter::packed_view`, tek yer): modülün paketlenmiş
+  dizisi, kullanıcı modülü örneğinin dizi tipli çıkışı (`instance.rs`
+  çıkış portunun eleman imzasını tutar; bu kök `raw as P` dilimine bağlı
+  değildir ve struct'sız `u.v[1]`'de de görünür), struct'ın dizi
+  yaprağının ham değerden dilimi (`structs/value.rs` dilimi not eder),
+  kolları böyle olan `if`/`match` ve `prev()`. Dizi olmayan tabanda ve
+  register alanında SystemVerilog değişmez.
+- Testler: gerçek hata derlemi
+  `tests/real_bugs/618_struct_array_field_element.volt` (FIFO, dönüşüm,
+  register ve örnek çıkışı; `volt test`);
+  `tests/ui/pass/618_struct_array_field_element.volt` yedi primitifin her
+  birinde sabit ve değişken indeksi, dönüşümü, alanın struct içindeki
+  konumunu, örnek çıkışlarını, `if`, `match`, `prev()` ve işaretli
+  elemanı toplar; SystemVerilog metni araçsız ve değerler Verilator'da
+  `crates/volt-driver/tests/struct_array_field_element_tests.rs`'te,
+  işaretli eleman ayrı bir testte (eleman 1 seçilir ve işaretle
+  genişler).
 
 ### Geliştirici notu — LibAFL denemesi: aynı fuzz hedefi ikinci bir motorla yedi gece (#457, ADR-0168, 2026-12-07)
 
