@@ -79,6 +79,43 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   cover kipinde "ulaşıldı mı bilinmiyor" diye okuyan bir iş artık
   `pass`/`fail`'e bakabilir.
 
+- **Davranış değişikliği.** `volt verify`, iki saat portu aynı saate
+  bağlı bir CDC primitifinin (`HandshakeSync`, `PulseSync`, `AsyncFifo`;
+  `src_clk: clk, dst_clk: clk`) kontratlarını denetler (#612; ADR-0169,
+  ADR-0166'yı genişletir). 0.1.14'te primitifin "iz ortasında reset yok"
+  varsayımı ilk adımda başlangıç varsayımıyla (reset basılı) çelişiyordu:
+  `--mode bmc` "SymbiYosys reported a tool error" ile duruyordu (sby
+  `Assumptions are unsatisfiable! Status: PREUNSAT`, çıkış 3), `--mode
+  prove` araç hatası veriyor ya da bitmiyordu (ölçümde `--timeout 120`'ye
+  takıldı), `--mode cover` primitifin cover'larını E5001 sayıyordu (çıkış
+  6); hiçbir kontrat denetlenmiyordu. Varsayım artık o saatin ilk
+  kenarından sonra başlar: primitifin kontratları ve modülün kendi
+  kontratları denetlenir, doğru tasarım bmc'de geçer (çıkış 0), yanlış bir
+  kontrat karşı örnek verir (E5001, çıkış 6). `--mode prove`'da
+  HandshakeSync'in ve PulseSync'in kontratları kanıtlanır; AsyncFifo'nun
+  doluluk kontratı tümevarımla kapanmaz (E5002, çıkış 7). Kimi etkiler: tek saat
+  portlu bir modülde CDC primitifinin iki saatini aynı porta bağlayan ve
+  `volt verify` koşan herkes; araç hatası ya da E5001 yerine gerçek bir
+  sonuç görürler. Yapılacak bir şey yok; tek saatte `Handshake<T>` ya da
+  `SyncFifo` daha az gecikmelidir. `volt check`, `volt build`, iki saatli
+  modüllerin formal SV'si ve öbür tek saatli modüllerinki değişmez.
+
+### Düzeltilen — cover kipinde her cover'ın raporu (#611)
+
+- `volt verify --mode cover`, sby'nin bildirdiği bütün ulaşılmayan
+  cover'lar için birer E5001 yazar; bir cover'ı düzeltip yeniden koşunca
+  sıradakiyle karşılaşmak gerekmez. Ayrıntı yukarıda, "Behavior
+  changes".
+
+### Düzeltilen — aynı saate bağlı CDC primitifinin formal doğrulaması (#612)
+
+- `volt verify`'ı sby ile koşan testler
+  `crates/volt-driver/tests/verify_same_clock_cdc_tests.rs` (araç işinde
+  zorunlu; her primitif otomatik ve ham reset'le, yanlış bir kontratla
+  negatif denetim); üreticinin biçimi `same_clock_cdc_formal_tests.rs`.
+- `docs/spec/cli-contract.md` §8a için yama bakımcıda (başlangıç
+  durumu: aynı saatli primitifin varsayımı).
+
 ### Düzeltilen — primitif çıkışındaki struct'ın işaretli alanı (#610)
 
 - Struct'ın `raw as P` dilimi işaretli yaprakta yaprağın kendi tipine
@@ -119,12 +156,40 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   işaretli eleman ayrı bir testte (eleman 1 seçilir ve işaretle
   genişler).
 
-### Düzeltilen — cover kipinde her cover'ın raporu (#611)
+### Belgeler — yerleşik primitiflerin ölçülmüş davranışı (#613, #614)
 
-- `volt verify --mode cover`, sby'nin bildirdiği bütün ulaşılmayan
-  cover'lar için birer E5001 yazar; bir cover'ı düzeltip yeniden koşunca
-  sıradakiyle karşılaşmak gerekmez. Ayrıntı yukarıda, "Behavior
-  changes".
+- `volt explain stdlib` (EN/TR): `DualPortRam` artık "bir yazma, bir
+  okuma portu" değil, tek saatte iki okuma/yazma portu (A, B);
+  `Counter` satırı `clear` ve `overflow`'u, `ShiftRegister` satırı
+  `shift_en` ve `taps`'i anar. Dil sunucusunun hover ve tamamlama metni
+  bu satırla başlar: tanım tek yerde yazılır, iki liste bir testle aynı
+  tutulur (#613).
+- `docs/stdlib.md`, v0.1.14 primitif incelemesinin ölçümleriyle (bakımcı
+  kararı: bugünkü davranış belgelenir, devreler değişmez; seçenekler
+  v0.2.0 için #614'te): tüm birlerde aynı çevrimde gelen `clear` ve
+  `enable` `overflow` vermez; `EdgeDetect`'in geçmiş register'ı reset'te
+  0'dır ve reset boyunca yüksek bir sinyal reset sonrasında bir `rising`
+  verir; `Ram` ve `DualPortRam` reset sırasında yazmaz,
+  `AsyncDualPortRam` yazar; `PulseSync`'in `pulse_in`'i bir çevrimliktir,
+  yakın darbeler kaybolabilir ya da birleşebilir; `HandshakeSync`'in
+  port tablosu, `busy` ve `valid`in tanımı, meşgulken `send`'in yok
+  sayılması ve eşit hızdaki süreler; `AsyncFifo`, `HandshakeSync` ve
+  `PulseSync`'in kontratları iki ayrı saate bağlıyken `--mode
+  prove`'da `E5002` verir (yalnız `bmc`); her primitif için
+  kontratların neyi denetlediği;
+  `DualPortRam` iCE40'ta blok RAM'e eşlenmez.
+- `W3005`'in etiket ve help metni ile `volt explain W3005` (EN/TR) aynı
+  ölçümü söyler: sık darbeler kaybolabilir ya da birleşebilir, `pulse_in`
+  her olay için bir kaynak çevrimi yüksek tutulur. Tanının kodu ve ne
+  zaman çıktığı değişmez.
+- Kitap: "Contracts and formal verification" ve "Known limitations"
+  (Formal verification) iki saatli üç primitifin kontratlarının
+  `--mode prove` ile kanıtlanmadığını söyler.
+- Testler: `crates/volt-driver/tests/stdlib_documented_behaviour_tests.rs`
+  belgelenen davranışları Verilator'da (`volt test`) ve SymbiYosys'te
+  (`bmc`, `prove`) sabitler; devre değişirse belge ile test birlikte
+  kırılır. `crates/volt-lsp/tests/stdlib_docs_tests.rs` explain listesi
+  ile dil sunucusunun aynı primitifleri aynı satırla anlattığını denetler.
 
 ### Geliştirici notu — LibAFL denemesi: aynı fuzz hedefi ikinci bir motorla yedi gece (#457, ADR-0168, 2026-12-07)
 

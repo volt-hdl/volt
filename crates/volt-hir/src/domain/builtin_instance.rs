@@ -175,12 +175,14 @@ fn pulse_sync_reminder(span: Span) -> Diagnostic {
               tr: "PulseSync kaynak darbeleri arasında aralık gerektirir"),
         LabeledSpan::primary(
             span,
-            lstr!(en: "toggle protocol drops closely spaced pulses";
-                  tr: "toggle protokolü sık darbeleri düşürür"),
+            lstr!(en: "toggle protocol can lose or merge closely spaced pulses";
+                  tr: "toggle protokolü sık darbeleri kaybedebilir ya da birleştirebilir"),
         ),
-        lstr!(en: "guarantee at least 3 destination clock cycles between consecutive \
-                   pulses, or use HandshakeSync/AsyncFifo";
-              tr: "ardışık darbeler arasında en az 3 hedef saat çevrimi bırakın ya da \
+        lstr!(en: "drive pulse_in high for one source cycle per event and keep at least \
+                   3 destination clock cycles between consecutive pulses, or use \
+                   HandshakeSync/AsyncFifo";
+              tr: "pulse_in'i her olay için bir kaynak çevrimi yüksek tutun ve ardışık \
+                   darbeler arasında en az 3 hedef saat çevrimi bırakın ya da \
                    HandshakeSync/AsyncFifo kullanın"),
     )
 }

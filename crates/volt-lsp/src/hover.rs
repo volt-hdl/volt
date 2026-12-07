@@ -98,7 +98,7 @@ port bundle — flattened to:",
 }
 
 fn stdlib_hover(entry: &docs::StdlibDoc) -> String {
-    format!("```volt\n{}\n```\n{}", entry.signature, entry.doc)
+    format!("```volt\n{}\n```\n{}", entry.signature, entry.doc())
 }
 
 /// "count_r : u8" + "@SysDomain (posedge clk)" + doc yorumu.

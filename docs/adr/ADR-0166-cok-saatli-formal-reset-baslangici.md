@@ -1,7 +1,7 @@
 # ADR-0166: Çok Saatli Modülde Formal Düzenek Her Reset'i Bütün Saatlerin İlk Kenarına Dek Basılı Tutar (#581)
 
 > Statü: Uygulandı — 2026-12-04
-> İlgili: ADR-0086 (F4b düzeneğini genişletir: çok saatli modülde `initial assume` yerine tutma bayrakları; cover derinlik alt sınırı değişmez), ADR-0163 (aynı tutma bayraklarını kullanır; "Sınırlar"daki çok saatli maddeyi kapatır), ADR-0027 (çift saatli primitiflerin "iz ortasında reset yok" varsayımı tutma bitince başlar)
+> İlgili: ADR-0086 (F4b düzeneğini genişletir: çok saatli modülde `initial assume` yerine tutma bayrakları; cover derinlik alt sınırı değişmez), ADR-0163 (aynı tutma bayraklarını kullanır; "Sınırlar"daki çok saatli maddeyi kapatır), ADR-0027 (çift saatli primitiflerin "iz ortasında reset yok" varsayımı tutma bitince başlar), ADR-0169 (iki saati aynı saate bağlı primitifte aynı varsayım o saatin tutma bayrağıyla kapılanır)
 > Issue: #581
 > Tarih: 2026-12-04
 > Etkilenen: `crates/volt-sv-emit/src/sva.rs` (YENİ: `is_multiclock`, `ResetHold`, `reset_hold`, `hold_flag`; `RawResetHold` ve `raw_reset_hold` kalktı, ADR-0163'ün bloğu `reset_hold`'un içinde), `crates/volt-sv-emit/src/lib.rs` (`Emitter::formal_multiclock`, `Emitter::mid_trace`; `multiclock_modules` `is_multiclock`'u okur; kontratları yalnız yerleşik primitiflerden gelen modülün düzeneği), `crates/volt-sv-emit/src/builtin_prim.rs` (`builtin_contracts`: çok saatli modülde iz ortası varsayımı düzeneğe bırakılır), `crates/volt-sv-emit/tests/multiclock_reset_formal_tests.rs` (YENİ), `crates/volt-driver/tests/verify_multiclock_reset_tests.rs` (YENİ), `tests/real_bugs/581_two_clock_reset_formal.volt` (YENİ), `CHANGELOG.md`; spec `cli-contract.md` §8a için yama bakımcıda

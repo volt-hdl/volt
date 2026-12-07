@@ -117,7 +117,7 @@ fn stdlib_items() -> Vec<CompletionItem> {
             label: d.name.to_string(),
             kind: Some(CompletionItemKind::MODULE),
             detail: Some(d.signature.to_string()),
-            documentation: Some(Documentation::String(d.doc.to_string())),
+            documentation: Some(Documentation::String(d.doc())),
             ..CompletionItem::default()
         })
         .collect()

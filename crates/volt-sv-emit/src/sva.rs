@@ -397,13 +397,25 @@ impl<'a> Emitter<'a> {
             }
         }
         // Primitifin saati modülün reset'li, kenarlı bir saat portudur
-        // (kenarsız alanda primitif E3016): bayraklar boş değildir.
+        // (kenarsız alanda primitif E3016): çok saatli modülde bayraklar boş
+        // değildir. Tek saatli modülde (çift saatli primitifin iki saati aynı
+        // port, #612, ADR-0169) kapı o saatin kendi bayrağıdır: yalnız 0.
+        // adımda bir, `initial assume` ile aynı adım. Orada tek saat ve tek
+        // reset koşulu vardır: `mid_trace` en çok bir kayıttır.
         for (clock, cond) in std::mem::take(&mut self.mid_trace) {
+            let held = if all.is_empty() {
+                out.push_str(&format!(
+                    "{ind}// formal: no reset after the first edge of '{}'\n",
+                    clock.name
+                ));
+                self.hold_flag(&mut flags, &clock, ind, &mut out)
+            } else {
+                all.join(" || ")
+            };
             out.push_str(&format!(
-                "{ind}always @({} {}) if (!({})) assume (!({cond})); // formal: no mid-trace reset\n",
+                "{ind}always @({} {}) if (!({held})) assume (!({cond})); // formal: no mid-trace reset\n",
                 clock.info.flop_edge(),
                 clock.name,
-                all.join(" || ")
             ));
         }
         if !out.is_empty() {

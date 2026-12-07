@@ -994,12 +994,13 @@ impl<'a> Emitter<'a> {
         // bazlı assume yeterlidir ve `initial assume` ile ÇELİŞMEZ (o,
         // yalnız 0. zaman adımını bağlar).
         //
-        // Kenar bazlı assume YALNIZ çift saatli (clk2fflogic) primitifler
-        // içindir: tek saatli modelde her BMC adımı bir kenar örneklemesi
-        // olduğundan aynı satır 0. adımda `initial assume` ile çelişir
-        // (PREUNSAT) — ve tek alanda "kısmi reset" zaten imkânsızdır.
+        // Kenar bazlı assume YALNIZ çift saatli primitifler içindir. Onu
+        // düzenek (`reset_hold`) tutma bayrağıyla kapılayıp yazar: çok saatli
+        // modülde bütün saatlerin ilk kenarına dek (ADR-0166), iki saati aynı
+        // porta bağlı primitifte o saatin ilk kenarına dek (#612). Tek saatli
+        // modelde her BMC adımı bir kenar örneklemesidir; kapısız satır 0.
+        // adımda `initial assume` ile çelişirdi (PREUNSAT).
         let mut assumed: Vec<String> = Vec::new();
-        let mut edge_assumed: Vec<String> = Vec::new();
         for clock in [&info.src_clock, &info.dst_clock] {
             if formal && !clock.info.reset.is_none() {
                 let cond = clock.info.reset.condition();
@@ -1010,27 +1011,12 @@ impl<'a> Emitter<'a> {
                 if !info.prim.has_dst_clock() {
                     continue;
                 }
-                // ADR-0166: çok saatli modülde düzenek her saatin reset'ini
-                // ilk kenarına dek tutar; bu varsayım ilk kenarda onunla
-                // çelişirdi. Düzenek onu tutma bayraklarıyla kapılayıp yazar.
-                if self.formal_multiclock {
-                    if !self
-                        .mid_trace
-                        .iter()
-                        .any(|(c, k)| c.name == clock.name && *k == cond)
-                    {
-                        self.mid_trace.push((clock.clone(), cond));
-                    }
-                    continue;
-                }
-                let edge = edge_of(clock);
-                let line = format!(
-                    "    always @({edge} {}) assume (!({cond})); // formal: no mid-trace reset\n",
-                    clock.name
-                );
-                if !edge_assumed.contains(&line) {
-                    out.push_str(&line);
-                    edge_assumed.push(line);
+                if !self
+                    .mid_trace
+                    .iter()
+                    .any(|(c, k)| c.name == clock.name && *k == cond)
+                {
+                    self.mid_trace.push((clock.clone(), cond));
                 }
             }
         }
