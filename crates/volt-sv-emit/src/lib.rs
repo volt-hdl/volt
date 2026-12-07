@@ -678,7 +678,6 @@ fn new_emitter<'a>(
         sync_bridges: Vec::new(),
         child_resets: Vec::new(),
         helper_taken: HashSet::new(),
-        formal_multiclock: false,
         mid_trace: Vec::new(),
         const_leaves: const_leaf::collect(ast)
             .into_iter()
@@ -1028,13 +1027,11 @@ pub(crate) struct Emitter<'a> {
     /// Yardımcı adların (`past_*`, `volt_hits_*`) kaçındığı modül adları
     /// (ADR-0090 §2).
     pub(crate) helper_taken: HashSet<String>,
-    /// Üretilmekte olan modül `volt verify`'da çok saatli koşar (Immediate,
-    /// `sva::is_multiclock`): düzenek her saatin reset'ini ilk kenarına dek
-    /// tutar (ADR-0166).
-    pub(crate) formal_multiclock: bool,
-    /// ADR-0166: tutulan modülde çift saatli primitiflerin "no mid-trace
-    /// reset" varsayımları (saat, reset koşulu); düzenek onları tutma
-    /// bayraklarıyla kapılayıp yazar (`Emitter::reset_hold`).
+    /// Formal düzenekte çift saatli primitiflerin "no mid-trace reset"
+    /// varsayımları (saat, reset koşulu); düzenek onları tutma bayraklarıyla
+    /// kapılayıp yazar (`Emitter::reset_hold`): çok saatli modülde bütün
+    /// saatlerin ilk kenarına dek (ADR-0166), tek saatli modülde o saatin
+    /// ilk kenarına dek (#612).
     pub(crate) mid_trace: Vec<(ClockPort, String)>,
     /// Toplu sabitlerin skaler yaprakları ve struct indirgemesinin
     /// kullanım yerine kopyaladıkları (#600): değerleriyle yazılır.
@@ -1250,7 +1247,6 @@ impl<'a> Emitter<'a> {
         // Saat portları ve alan başına reset yapılandırması (§7)
         let clocks = self.collect_clock_ports(module);
         let resets = reset_port_set(&clocks);
-        self.formal_multiclock = self.sva_mode == SvaMode::Immediate && sva::is_multiclock(&clocks);
         self.mid_trace.clear();
         // Yerleşik primitif örnekleri (ADR-0027) — sembol ön geçişi gibi
         // deyimlerden ÖNCE toplanır; alan erişimi çevirisi buna bakar.
