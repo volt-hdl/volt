@@ -49,6 +49,15 @@ impl Sig {
     }
 }
 
+/// Paketlenmiş dizi değeri (`Emitter::packed_view`): eleman imzası, eleman
+/// seçiminin tabanı ve dizinin tabandaki ilk biti.
+#[derive(Debug, Clone, Copy)]
+struct PackedView {
+    elem: Sig,
+    base: Idx<Expr>,
+    offset: u32,
+}
+
 /// Bildirilen imza bağlamdan dar ve aynı işaretliyse bağlam kazanır
 /// (literal doğrudan hedef genişliğiyle boyutlanır — ADR-0041).
 /// Koşullu ifadenin değer kolları: `if`'in iki dalı ya da `match`
@@ -391,10 +400,10 @@ impl<'a> Emitter<'a> {
                     if self.array_dims.contains_key(name) {
                         return self.symbols.get(name).copied();
                     }
-                    // Paketlenmiş port/wire dizisi: eleman imzası (ADR-0056).
-                    if let Some(&(elem, _)) = self.packed_arrays.get(name) {
-                        return Some(elem);
-                    }
+                }
+                // Paketlenmiş dizi: eleman imzası (ADR-0056, `packed_view`).
+                if let Some(view) = self.packed_view(base) {
+                    return Some(view.elem);
                 }
                 if let Some(name) = self.const_array_at(base) {
                     if let Some((sig, _, _)) = self.array_const_info(name) {
@@ -490,6 +499,90 @@ impl<'a> Emitter<'a> {
                 signed: false,
             },
         })
+    }
+
+    // ═══ Paketlenmiş dizi elemanı (ADR-0056) ══════════════════════
+
+    /// `e` paketlenmiş bir dizi değeri mi: modülün paketlenmiş port, tel ve
+    /// register dizisi; kullanıcı modülü örneğinin dizi tipli çıkışı
+    /// (`u.v`, struct çıkışının dizi alanı `u.o_a`); struct'ın dizi
+    /// yaprağının ham değerden dilimi (`raw[7:0]`, struct indirgemesinin
+    /// notu); kolları paketlenmiş dizi olan `if`/`match`; paketlenmiş
+    /// dizinin `prev()`'i. Eleman seçimi bunların hepsinde elemanı
+    /// seçer (#618).
+    fn packed_view(&mut self, e: Idx<Expr>) -> Option<PackedView> {
+        let ast = self.ast;
+        let whole = |elem| PackedView {
+            elem,
+            base: e,
+            offset: 0,
+        };
+        match &ast.exprs[e].kind {
+            ExprKind::Path(_) => {
+                let name = self.module_path(e)?;
+                self.packed_arrays.get(name).map(|&(elem, _)| whole(elem))
+            }
+            ExprKind::Field { base, field } => {
+                let inst = crate::path_single(ast, *base)?;
+                let info = self.user_insts.get(inst)?;
+                info.arrays.get(&field.text).map(|&(elem, _)| whole(elem))
+            }
+            ExprKind::Range { base, lo, .. } => {
+                let elem_ty = *self.struct_notes.array_slices.get(&e)?;
+                let elem = self.sig_of_typeref(elem_ty, ast.exprs[e].span)?;
+                let offset = u32::try_from(self.eval_const(*lo)?).ok()?;
+                Some(PackedView {
+                    elem,
+                    base: *base,
+                    offset,
+                })
+            }
+            kind @ (ExprKind::If { .. } | ExprKind::Match { .. }) => value_arms(kind)
+                .unwrap_or_default()
+                .into_iter()
+                .find_map(|arm| self.packed_view(arm))
+                .map(|view| whole(view.elem)),
+            ExprKind::Call { callee, args } if self.is_prev_call(*callee) => {
+                let view = self.packed_view(*args.first()?)?;
+                Some(whole(view.elem))
+            }
+            ExprKind::IntLit { .. }
+            | ExprKind::BoolLit(_)
+            | ExprKind::StringLit(_)
+            | ExprKind::Binary { .. }
+            | ExprKind::Unary { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::PartSelect { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::Cast { .. }
+            | ExprKind::StructLit { .. }
+            | ExprKind::ArrayLit(_)
+            | ExprKind::TupleLit(_)
+            | ExprKind::Concat(_)
+            | ExprKind::Todo { .. }
+            | ExprKind::Error => None,
+        }
+    }
+
+    /// Paketlenmiş dizinin `index` elemanı (ADR-0056): seçilebilen adda
+    /// `a[W*i +: W]` (literal indekste katlanır), bileşik değerde
+    /// `W'((v) >> W*i)`; işaretli eleman `$signed(...)` ile sarılır ki
+    /// part-select'in işaretsizliği sızmasın.
+    fn emit_packed_element(&mut self, view: PackedView, index: Idx<Expr>) -> String {
+        let width = view.elem.width;
+        let i = self.emit_plain(index);
+        let start = crate::packed_start(&i, width, view.offset);
+        let sel = if self.is_selectable_base(view.base) {
+            let b = self.emit_prec(view.base, None, PREC_ATOM, false);
+            format!("{b}[{start} +: {width}]")
+        } else {
+            self.cut_value(view.base, i128::from(width), start)
+        };
+        if view.elem.signed {
+            format!("$signed({sel})")
+        } else {
+            sel
+        }
     }
 
     // ═══ Açık genişleme (ADR-0041) ════════════════════════════════
@@ -1019,27 +1112,15 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::Index { base, index } => {
                 let (base, index) = (*base, *index);
-                let packed = self
-                    .module_path(base)
-                    .and_then(|n| self.packed_arrays.get(n).copied());
+                let packed = self.packed_view(base);
                 match self.try_emit_const_array_index(base, index, ctx, span) {
                     Some(folded) => {
                         let prec = lit_prec(&folded);
                         (folded, prec)
                     }
-                    // Paketlenmiş port/wire dizisi elemanı (ADR-0056):
-                    // `a[W*i +: W]`; işaretli eleman `$signed(...)` ile
-                    // sarılır ki part-select'in işaretsizliği sızmasın.
                     None if packed.is_some() => {
-                        let (elem, _) = packed.expect("packed");
-                        let b = self.emit_prec(base, None, PREC_ATOM, false);
-                        let i = self.emit_plain(index);
-                        let sel = format!("{b}{}", crate::packed_select(&i, elem.width));
-                        if elem.signed {
-                            (format!("$signed({sel})"), PREC_ATOM)
-                        } else {
-                            (sel, PREC_ATOM)
-                        }
+                        let view = packed.expect("packed");
+                        (self.emit_packed_element(view, index), PREC_ATOM)
                     }
                     None => match self.select_from_value(base, index, None) {
                         Some(text) => (text, PREC_ATOM),

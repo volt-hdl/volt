@@ -56,6 +56,8 @@ const HAND: &[(&str, Hand, &str)] = &[
     ("rdc.drop-raw-reset | tests/ui/pass/28_handshake_sync.volt | HsBridge.rst", Hand::Expect(&["W3010"]), R5S),
     ("rdc.drop-raw-reset | tests/ui/pass/29_pulse_sync.volt | PulseBridge.rst", Hand::Expect(&["W3010"]), R5S),
     ("rdc.drop-raw-reset | tests/ui/pass/74_sdc_multi_clock.volt | Bridge.rst", Hand::Expect(&["W3010"]), R5S),
+    ("rdc.drop-raw-reset | tests/ui/pass/610_prim_struct_signed_field.volt | SignedFieldCdc.rst", Hand::Expect(&["W3010"]), R5S),
+    ("rdc.drop-raw-reset | tests/ui/pass/618_struct_array_field_element.volt | ArrayFieldCdc.rst", Hand::Expect(&["W3010"]), R5S),
     ("rdc.drop-raw-reset | book/src/tutorial/two-clocks.md#sample_bridge.volt@2 | SampleBridge.rst", Hand::Expect(&["W3010"]), R5S),
     ("rdc.drop-raw-reset | book/src/tutorial/two-clocks.md#sample_bridge.volt@3 | SampleBridge.rst", Hand::Expect(&["W3010"]), R5S),
     (

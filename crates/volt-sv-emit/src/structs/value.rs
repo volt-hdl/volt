@@ -272,14 +272,34 @@ impl Lowerer {
                 ) {
                     return None;
                 }
-                if leaf.width == 1 {
+                let slice = if leaf.width == 1 {
                     let index = self.int_lit(leaf.lsb, span);
-                    Some(self.alloc(ExprKind::Index { base: raw, index }, span))
+                    self.alloc(ExprKind::Index { base: raw, index }, span)
                 } else {
                     let hi = self.int_lit(leaf.msb(), span);
                     let lo = self.int_lit(leaf.lsb, span);
-                    Some(self.alloc(ExprKind::Range { base: raw, hi, lo }, span))
+                    self.alloc(ExprKind::Range { base: raw, hi, lo }, span)
+                };
+                // Yaprak alanının tipindedir (kural 3): SV'de işaretsiz olan
+                // dilim işaretli yaprakta (`iN`, `sint<N>`, `Trit`) kendi
+                // tipine dönüştürülür — port ve register yaprağıyla aynı
+                // okuma, `$signed(raw[7:4])` (#610).
+                if leaf.signed {
+                    return Some(self.alloc(
+                        ExprKind::Cast {
+                            expr: slice,
+                            ty: leaf.ty,
+                        },
+                        span,
+                    ));
                 }
+                // Dizi yaprağının dilimi paketlenmiş dizidir: eleman seçimi
+                // eleman tipinden (#618, `Emitter::packed_view`).
+                let target = crate::alias::resolve(&self.ast, leaf.ty);
+                if let volt_ast::TypeRefKind::Array { elem, .. } = self.ast.types[target].kind {
+                    self.notes.array_slices.insert(slice, elem);
+                }
+                Some(slice)
             }
             ExprKind::If {
                 cond,
@@ -469,6 +489,10 @@ impl Lowerer {
                         .cloned();
                     if let Some(leaf) = leaf {
                         self.notes.const_leaves.insert(e, leaf);
+                    }
+                    // Dizi yaprağının dilimi de (#618).
+                    if let Some(elem) = self.notes.array_slices.get(&p).copied() {
+                        self.notes.array_slices.insert(e, elem);
                     }
                 } else {
                     self.unsupported_value(root, &s);

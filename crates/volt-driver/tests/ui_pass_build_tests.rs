@@ -136,8 +136,10 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // (ADR-0167 Karar 5): 490 negatif olmayan sabit miktarlar (`as`, `~`),
     // atama ve karşılaştırma. #600 (ADR-0167): 600 toplu sabitin her skaler
     // parçası değeriyle yazılır. #604: 604 değeri genişliğe bağlı işlem,
-    // daraltan boyut dönüşümünün üstünde.
-    assert_eq!((built, check_only), (169, 0));
+    // daraltan boyut dönüşümünün üstünde. #610: 610 primitif çıkışından ve
+    // dönüşümden okunan struct'ın işaretli alanı. #618: 618 struct'ın dizi
+    // alanının elemanı, örnek çıkışının dizisi.
+    assert_eq!((built, check_only), (171, 0));
 }
 
 #[test]

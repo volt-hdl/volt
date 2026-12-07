@@ -272,6 +272,17 @@ exclude_re = [
     # the narrowed width equals the operation's width.
     # expect: crates/volt-sv-emit/src/expr.rs:2138:38: replace > with >= in Emitter<'a>::cut_if_narrowed
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace > with >= in Emitter<'a>::cut_if_narrowed$",
+    # A2 (#618), assumes the one call that reaches the emitter and builds
+    # is prev(): a user fn is expanded before emission (ADR-0081 Karar 12)
+    # and every other call in an expression is E0003 (sync(), ADR-0090
+    # sec. 3; "function calls inside expressions"). With `true`,
+    # packed_view takes any call whose leading argument is a packed array
+    # as that array, which changes nothing but the SystemVerilog of a design
+    # that E0003 already rejects. Pinned by
+    # tests/ui/fail/618_sync_indexed_array.volt (an element select of
+    # sync()'s array result is E0003).
+    # expect: crates/volt-sv-emit/src/expr.rs:545:48: replace match guard self.is_prev_call(*callee) with true in Emitter<'a>::packed_view
+    "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace match guard self\\.is_prev_call\\(\\*callee\\) with true in Emitter<'a>::packed_view$",
     # A2, assumes demand()'s two readers (flex_demand in let_width.rs,
     # Local::read in match_expr.rs) compare its result with `>= width` or
     # `< width` alone: returning c.width >= width instead of width for a
