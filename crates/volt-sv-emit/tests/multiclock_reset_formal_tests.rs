@@ -369,19 +369,31 @@ fn a_module_whose_contracts_are_all_built_in_gets_the_hold_too() {
 }
 
 #[test]
-fn a_dual_clock_primitive_on_one_clock_keeps_its_assumption() {
-    // Tek saat portlu modülde (iki taraf aynı saat) koşum `multiclock off`:
-    // primitifin varsayımı ve formal SV değişmez.
+fn a_dual_clock_primitive_on_one_clock_gates_its_assumption_by_its_clock() {
+    // Tek saat portlu modülde (iki taraf aynı saat) koşum `multiclock off`;
+    // bu dosyanın çok saatli tutması yoktur. Kapısız varsayım (bu testin
+    // 0.1.14'te beklediği biçim) 0. adımda `initial assume` ile çelişiyordu
+    // (#612, PREUNSAT): ADR-0169 onu o saatin bayrağıyla kapılar.
     let src = "module Top { in clk : clock in din : u8 in push : bool in pop : bool \
                out dout : u8 out full : bool \
                let fifo = AsyncFifo<u8, 4> { wr_clk: clk, wr_data: din, wr_en: push, \
                rd_clk: clk, rd_en: pop } full = fifo.wr_full dout = fifo.rd_data }";
     let sv = formal(src);
     assert!(
-        sv.contains("    always @(posedge clk) assume (!(rst)); // formal: no mid-trace reset\n"),
+        sv.contains(
+            "    always @(posedge clk) if (!(volt_reset_hold_clk)) assume (!(rst)); \
+             // formal: no mid-trace reset\n"
+        ),
         "{sv}"
     );
-    assert!(!sv.contains("volt_reset_hold"), "{sv}");
+    assert!(
+        !sv.contains("always @(posedge clk) assume (!(rst)); // formal: no mid-trace reset"),
+        "{sv}"
+    );
+    assert!(
+        !sv.contains("hold every reset asserted until each clock has had an edge"),
+        "{sv}"
+    );
 }
 
 #[test]
