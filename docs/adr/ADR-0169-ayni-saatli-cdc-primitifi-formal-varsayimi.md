@@ -1,6 +1,6 @@
 # ADR-0169: İki Saati Aynı Saate Bağlı CDC Primitifinin "İz Ortasında Reset Yok" Varsayımı O Saatin İlk Kenarından Sonra Başlar (#612)
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-07
 > İlgili: ADR-0166 (Karar 3'ün kapısını tek saat portlu modüldeki çift saatli primitife taşır; ADR-0166 o durumu "değişmez" diye kapsam dışı bırakmıştı), ADR-0027 (çift saatli primitiflerin "iz ortasında reset yok" varsayımı aynı saatte de korunur)
 > Issue: #612
 > Tarih: 2026-12-07
