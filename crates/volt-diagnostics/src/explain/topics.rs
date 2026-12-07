@@ -699,9 +699,9 @@ fn lookup(name: &str, lang: Lang) -> Option<Topic> {
                     "SINGLE-CLOCK BUILDING BLOCKS",
                     "  SyncFifo<T, DEPTH>      buffer between producer and consumer\n\
                      \x20 Ram<T, DEPTH>           synchronous single-port memory\n\
-                     \x20 DualPortRam<T, DEPTH>   one write port, one read port\n\
-                     \x20 Counter<WIDTH>          up-counter with enable and wrap\n\
-                     \x20 ShiftRegister<T, LEN>   fixed-length delay line\n\
+                     \x20 DualPortRam<T, DEPTH>   two read/write ports, A and B, on one clock\n\
+                     \x20 Counter<WIDTH>          wrap-around counter with enable, clear and overflow\n\
+                     \x20 ShiftRegister<T, LEN>   shifts in on shift_en; data_out and parallel taps\n\
                      \x20 RoundRobinArbiter<N>    fair grant among N requesters\n\
                      \x20 PriorityArbiter<N>      lowest index wins\n\
                      \x20 EdgeDetect              rising/falling edge pulses",
@@ -737,9 +737,9 @@ fn lookup(name: &str, lang: Lang) -> Option<Topic> {
                     "TEK SAATLİ YAPI TAŞLARI",
                     "  SyncFifo<T, DEPTH>      üretici ile tüketici arasında tampon\n\
                      \x20 Ram<T, DEPTH>           senkron tek portlu bellek\n\
-                     \x20 DualPortRam<T, DEPTH>   bir yazma, bir okuma portu\n\
-                     \x20 Counter<WIDTH>          enable ve sarmalı yukarı sayaç\n\
-                     \x20 ShiftRegister<T, LEN>   sabit uzunluklu gecikme hattı\n\
+                     \x20 DualPortRam<T, DEPTH>   tek saatte iki okuma/yazma portu, A ve B\n\
+                     \x20 Counter<WIDTH>          enable, clear ve overflow'lu sarmalı sayaç\n\
+                     \x20 ShiftRegister<T, LEN>   shift_en ile kayar; data_out ve paralel taps\n\
                      \x20 RoundRobinArbiter<N>    N istekçi arasında adil tahsis\n\
                      \x20 PriorityArbiter<N>      en düşük indeks kazanır\n\
                      \x20 EdgeDetect              yükselen/düşen kenar darbeleri",
@@ -806,6 +806,26 @@ pub fn render_topic(name: &str, lang: Lang, width: usize, color: bool) -> Option
         out.push_str(&format!("  {doc}\n"));
     }
     Some(out)
+}
+
+/// `volt explain stdlib` listesinde `name` primitifinin tek satırlık
+/// tanımı: imzadan (`Ram<T, DEPTH>`) sonraki metin. Dil sunucusunun hover
+/// ve tamamlama metni bu satırla başlar; metin tek yerde yaşar (#613).
+/// Primitif listede yoksa `None`.
+pub fn stdlib_summary(name: &str, lang: Lang) -> Option<&'static str> {
+    let topic = lookup("stdlib", lang)?;
+    topic
+        .sections
+        .iter()
+        .flat_map(|(_, body)| body.lines())
+        .find_map(|line| {
+            let rest = line.trim_start().strip_prefix(name)?;
+            let rest = match rest.strip_prefix('<') {
+                Some(generics) => generics.split_once('>')?.1,
+                None => rest,
+            };
+            rest.starts_with(' ').then(|| rest.trim())
+        })
 }
 
 /// Kurulum konusunun (`simulation-setup`, `verify-setup`) INSTALL /

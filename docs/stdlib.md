@@ -3,7 +3,21 @@
 Volt stdlib'i derleyicide yerleşiktir (ADR-0027 Seçenek B, ADR-0029):
 primitifler isim çözümlemede tanınır, SV gövdeleri volt-sv-emit'te
 şablon olarak üretilir ve `volt verify` akışında her primitif kendi
-formal kontratlarını kanıtlar. Kullanım yüzeyi her yerde aynıdır:
+formal kontratlarını getirir. Tek saatli primitiflerin (`SyncFifo`,
+`Ram`, `DualPortRam`, `Counter`, `ShiftRegister`, `RoundRobinArbiter`,
+`PriorityArbiter`, `EdgeDetect`) ve `AsyncDualPortRam`'in kontratları
+`--mode prove` ile kanıtlanır;
+`AsyncFifo`, `HandshakeSync` ve `PulseSync`'in kontratları ise yalnız
+sınırlı derinlikte (`bmc`, varsayılan kip) denetlenir: `--mode prove`
+onlar için `E5002` (tümevarım adımı kapanmadı, çıkış kodu 7) verir, bu
+yüzden bu üçünden birini içeren bir tasarımın `--mode prove`'dan 0
+koduyla çıkmasını beklemeyin (ayrıntı
+[aşağıda](#cdc-primitifleri-adr-0027)). Primitif
+kontratları primitifin kendi iç tutarlılığını denetler, yanlış
+kullanımını DENETLEMEZ: doluya yazma, boştan okuma, meşgulken `send` ya
+da aynı adrese iki yazma hiçbir primitif kontratını düşürmez. Bunları
+yasaklamak için kendi modülünüzde bir kontrat yazın (her primitifin
+"Ne denetler" satırı). Kullanım yüzeyi her yerde aynıdır:
 
 ```volt
 let ornek = PrimitifAdi<T, BOYUT> {
@@ -66,6 +80,11 @@ Tek saat alanında, doluluk sayaçlı FIFO.
   yüzünden zayıflatılmıştır; SyncFifo'da tam haliyle KANITLANIR.
 - `cover: full`, `cover: empty`.
 
+**Ne denetler:** doluluk sayacının sınırını ve iki bayrağın tutarlılığını.
+Doluya yazma ve boştan okuma bir kontrat ihlali değildir (istek yok
+sayılır); bunu yasaklayan bir kullanıcı kontratı, örneğin
+`!(pop && empty)`, serbest girişlerle 2. çevrimde düşer.
+
 **Ne zaman kullanılmalı:** aynı saat alanında üretici/tüketici
 ayrıştırması, ani yük (burst) yumuşatma, boru hattı geri basıncı.
 
@@ -88,7 +107,10 @@ Ram<T, DEPTH>   // DEPTH: iki kuvveti, 2..=65536
 ```
 
 Tek portlu senkron RAM, okuma-önce (read-first): aynı çevrimde yazılan
-adres okunursa ESKİ değer döner. Bellek içeriği resetlenmez.
+adres okunursa ESKİ değer döner. Bellek içeriği resetlenmez. Reset
+etkinken yazma YAPILMAZ: `wr_en` reset boyunca 1 olsa da bellek
+değişmez (`AsyncDualPortRam`'in yazma portu ise reset sırasında da
+yazar).
 
 | Port | Yön | Tip | Açıklama |
 |---|---|---|---|
@@ -101,6 +123,9 @@ adres okunursa ESKİ değer döner. Bellek içeriği resetlenmez.
 **Kontratlar:** `invariant: addr < DEPTH` — DEPTH iki kuvveti
 olduğundan clog2(DEPTH) bitlik adres yapısal olarak aralıktadır;
 kontrat bu garantiyi kanıt olarak belgeler.
+
+**Ne denetler:** hiçbir şeyi; kontrat adresin genişliğinden ötürü her
+zaman doğrudur.
 
 **Ne zaman kullanılmalı:** tablo/tampon depolama, tek erişimcili
 scratchpad. FPGA sentezinde block RAM'e eşlenir.
@@ -124,7 +149,8 @@ okuma-önce davranır. **W3006:** iki port aynı çevrimde AYNI adrese
 yazarsa B portu sessizce kazanır; derleyici adres çakışmasını statik
 dışlayamadığından her örneklemede uyarır. Portların ayrık adres
 bölgelerine yazdığını yapısal olarak garanti edin ya da yazıcıları
-tek portlu `Ram` önünde arbitre edin.
+tek portlu `Ram` önünde arbitre edin. `Ram` gibi, reset etkinken iki
+portun yazması da YAPILMAZ.
 
 | Port | Yön | Tip |
 |---|---|---|
@@ -135,6 +161,19 @@ tek portlu `Ram` önünde arbitre edin.
 | `a_rd_data`, `b_rd_data` | out | `T` |
 
 **Kontratlar:** `invariant: a_addr < DEPTH`, `invariant: b_addr < DEPTH`.
+
+**Ne denetler:** hiçbir şeyi; iki kontrat da adresin genişliğinden ötürü
+her zaman doğrudur. Aynı çevrimde aynı adrese iki yazma (W3006) bir
+kontrat ihlali değildir; bunu yasaklayan bir kullanıcı kontratı, örneğin
+`!(a_we && b_we && a_addr == b_addr)`, serbest girişlerle 2. çevrimde
+düşer.
+
+**Sentez:** blok RAM'inde iki yazma portu olmayan ailelerde DualPortRam
+blok RAM'e EŞLENMEZ, flip-flop ve LUT'a açılır. Ölçülen
+(`DualPortRam<u16, 1024>`, Yosys): `synth_xilinx` tek RAMB18E1 (iki
+port); `synth_ice40` 16.384 flip-flop ve 46.514 LUT4, çünkü iCE40'ın
+blok RAM'i (SB_RAM40_4K) tek yazma portludur. Böyle bir ailede iki
+yazıcıyı tek portlu `Ram` önünde arbitre edin.
 
 **Ne zaman kullanılmalı:** aynı çevrimde iki erişimci (ör. CPU + DMA
 okuması, ping-pong tamponu).
@@ -153,7 +192,9 @@ Counter<WIDTH>   // WIDTH: 1..=64
 
 Enable/clear'lı sarmalı (wrap-around) sayaç; `clear` `enable`'dan
 önceliklidir. `overflow`, sayaç tüm birlerden sıfıra sardığı çevrimde
-BİR çevrim yüksek kalan darbedir.
+BİR çevrim yüksek kalan darbedir. `clear` hiçbir zaman `overflow`
+üretmez: sayaç tüm birlerdeyken `clear` ve `enable` aynı çevrimde
+gelirse `count` 0 olur ve `overflow` 0 kalır.
 
 | Port | Yön | Tip |
 |---|---|---|
@@ -164,6 +205,10 @@ BİR çevrim yüksek kalan darbedir.
 | `overflow` | out | bool |
 
 **Kontratlar:** `invariant: count < (1 << WIDTH)`; `cover: overflow`.
+
+**Ne denetler:** sayacın davranışını denetlemez: invariant WIDTH bitlik
+`count`'un genişliğinden ötürü her zaman doğrudur. Cover, `overflow`'a
+ulaşılabildiğini gösterir.
 
 **Ne zaman kullanılmalı:** olay sayma, zaman bölme, adres üretme.
 
@@ -197,6 +242,9 @@ aşamayı düzleştirilmiş `bits<LEN * width(T)>` olarak sunar
 | `taps` | out | `bits<LEN * width(T)>` |
 
 **Kontratlar:** `cover: shift_en` (kaydırma erişilebilir).
+
+**Ne denetler:** invariant'ı yoktur; cover yalnız kaydırmaya
+ulaşılabildiğini gösterir.
 
 **Ne zaman kullanılmalı:** seri hat alıcıları (UART/SPI benzeri),
 sabit gecikme hatları, örüntü sezimi için pencere.
@@ -234,6 +282,10 @@ bit grant edilince sarar. Düşük indeks önce gelir.
 - `cover: grant[k]` her k için — her istekçi grant alabilir (sınırlı
   erişilebilirlik).
 
+**Ne denetler:** arbiter'ın kendi çıkışını: en çok bir grant ve yalnız
+isteyene grant. İsteklerin biçimi (ör. bir istekçinin isteğini bırakıp
+bırakmadığı) denetlenmez.
+
 **Ne zaman kullanılmalı:** eşit öncelikli çok istekçili paylaşım
 (bellek portu, veri yolu) — açlık (starvation) istenmediğinde.
 
@@ -253,7 +305,7 @@ PriorityArbiter<N>   // N: 2..=64
 
 Sabit öncelikli, tamamen kombinasyonel arbiter: `req[0]` en yüksek
 öncelik. Durum tutmaz; `clk` yalnız kontrat örneklemesi içindir.
-Kontratlar RoundRobinArbiter ile aynıdır.
+Kontratlar ve denetledikleri RoundRobinArbiter ile aynıdır.
 
 **Ne zaman kullanılmalı:** doğal öncelik sırası olan istekler
 (ör. hata işleyici > normal trafik).
@@ -268,7 +320,14 @@ EdgeDetect   // generic argüman yok
 ```
 
 Tek saat alanında kenar algılama: bir çevrimlik geçmiş register'ından
-`rising`/`falling`/`both` türetilir.
+`rising`/`falling`/`both` türetilir. Çıkışlar kombinasyoneldir:
+`rising = signal && !önceki`, `falling = !signal && önceki`.
+
+**Reset:** geçmiş register'ı reset'te 0'a döner. `signal` reset boyunca
+1 ise `rising` reset sürerken ve reset bırakıldıktan sonraki ilk
+çevrimde 1'dir; reset'ten çıkan mantık bu yüzden, sinyal hiç yükselmediği
+halde, BİR `rising` darbesi görür. Bu darbeyi istemiyorsanız reset'ten
+sonraki ilk çevrimin `rising`'ini kendi mantığınızda yok sayın.
 
 | Port | Yön | Tip |
 |---|---|---|
@@ -280,6 +339,9 @@ Tek saat alanında kenar algılama: bir çevrimlik geçmiş register'ından
 
 **Kontratlar:** `invariant: both == (rising | falling)`;
 `cover: rising`, `cover: falling`.
+
+**Ne denetler:** çıkışların kendi arasındaki tutarlılığı; `both` devrede
+`signal ^ önceki` olarak üretildiğinden invariant her zaman doğrudur.
 
 **Ne zaman kullanılmalı:** aynı saat alanındaki bir seviyeden darbe
 türetme (buton, durum değişimi).
@@ -386,6 +448,16 @@ reddeder (E3001/E3013).
 
 ## CDC primitifleri (ADR-0027)
 
+**Kontratlar ve `--mode prove`:** `AsyncFifo`, `HandshakeSync` ve
+`PulseSync`'in invariant'ları `bmc` ile geçer, ama `volt verify --mode
+prove` her biri için `E5002` (tümevarım adımı kapanmadı) verir ve
+çıkış kodu 7 olur. Bu, primitiften başka bir şey içermeyen bir tasarımda
+varsayılan derinlikte (20) ölçüldü; primitifin kontratı her tasarımda
+aynı üretildiğinden, bu üçünden birini içeren bir tasarımın `--mode
+prove`'dan 0 koduyla çıkmasını beklemeyin. Bu üç primitifin kontratları
+sınırlı derinlikte (`bmc`, `--depth`) denetlenmiş sayılmalıdır.
+`AsyncDualPortRam`'in kontratları `--mode prove` ile kanıtlanır.
+
 ### AsyncFifo (CDC)
 
 ```volt
@@ -399,6 +471,10 @@ Gray kod pointer'lı çift saatli FIFO. Portlar: `wr_clk`, `wr_data`,
 senkronizasyon gecikmesi nedeniyle ZAYIFLATILMIŞTIR (ADR-0027) — tek
 saat alanındaysanız bu garantiyi veren `SyncFifo`'yu kullanın.
 
+**Ne denetler:** iki pointer arasındaki farkın DEPTH'i aşmadığını
+(`bmc`, yukarıya bakın). Doluya yazma ve boştan okuma, SyncFifo'daki
+gibi, bir kontrat ihlali değildir.
+
 **Kullanım:** farklı saat alanları arasında veri AKIŞI.
 
 ### HandshakeSync (CDC)
@@ -408,9 +484,36 @@ HandshakeSync<T>
 ```
 
 4-fazlı req/ack ile tek transfer; veri kaynak alanda ack gelene dek
-stabil tutulur. Portlar: `src_clk`, `data_in`, `send`, `busy`;
-`dst_clk`, `data_out`, `valid`. Kontrat: req yüksekken veri stabilite
-invariant'ı; transfer cover'ı.
+stabil tutulur. Kontrat: req yüksekken veri stabilite invariant'ı;
+transfer cover'ı.
+
+| Port | Yön | Alan | Açıklama |
+|---|---|---|---|
+| `src_clk` | in | kaynak | Kaynak saati |
+| `data_in` | in | kaynak | Aktarılacak veri; kabul edildiği kenarda alınır |
+| `send` | in | kaynak | Aktarım isteği; `busy` 0 iken bir kenarda 1 ise kabul edilir |
+| `busy` | out | kaynak | Aktarım sürüyor: `req` ya da kaynağa senkronize edilmiş `ack` yüksek |
+| `dst_clk` | in | hedef | Hedef saati |
+| `data_out` | out | hedef | Son aktarılan veri; bir sonraki aktarıma dek tutulur |
+| `valid` | out | hedef | `data_out` yeni değerini aldığında BİR `dst_clk` çevrimi yüksek darbe |
+
+Davranış (eşit saat hızlarında ölçüldü):
+
+- `busy` 1 iken gelen `send` İZ BIRAKMADAN yok sayılır: kuyruğa girmez,
+  tanı ya da kontrat ihlali vermez. Veriyi kaybetmemek için `send`'i
+  yalnız `busy` 0 iken verin.
+- `send` sürekli 1 tutulursa aktarımlar art arda yinelenir; her aktarım
+  kendi kabul kenarındaki `data_in`'i taşır.
+- Kabul edilen `send`'den sonra `req` hedefte iki flop'tan geçer:
+  `valid` ve yeni `data_out` kabul kenarından sonraki 3. `dst_clk`
+  kenarında gelir.
+  `busy` ise dört fazın hepsini (req ↑, ack ↑, req ↓, ack ↓; her biri
+  karşı alanda iki flop) bekler: eşit hızda 11 çevrim yüksek kalır, yani
+  en sık 12 çevrimde bir aktarım yapılır. `busy` ve `valid`in tanımı
+  sekiz farklı saat oranında da aynı ölçüldü; süreler oranla değişir.
+
+**Ne denetler:** `req` yüksekken tutulan verinin değişmediğini (`bmc`,
+yukarıya bakın). Meşgulken `send` bir kontrat ihlali değildir.
 
 **Kullanım:** seyrek, tek seferlik alanlar arası transferler. Aynı
 saat alanı içinde valid/ready kanalı için `Handshake<T>` bundle'ı
@@ -425,8 +528,30 @@ PulseSync
 Toggle + kenar sezimi ile tek darbe geçişi. Portlar: `src_clk`,
 `pulse_in`; `dst_clk`, `pulse_out`. **W3005:** ardışık kaynak
 darbeleri arasında en az 3 hedef saat çevrimi gerekir; daha sık
-darbeler YUTULUR. Kontrat: toggle bütünlüğü invariant'ı (ADR-0027'de
-zayıflatma gerekçesi).
+darbeler kaybolabilir ya da birleşebilir. Kontrat: toggle bütünlüğü
+invariant'ı (ADR-0027'de zayıflatma gerekçesi).
+
+**`pulse_in` bir çevrimliktir:** devre `pulse_in`'in 1 olduğu HER
+kaynak çevriminde toggle'ı çevirir, yani her olay için `pulse_in`'i BİR
+`src_clk` çevrimi yüksek tutun. Bir seviyeyi taşımak istiyorsanız önce
+kaynak alanda `EdgeDetect` ile darbeye çevirin. `pulse_out`, hedefin
+gördüğü her toggle için bir `dst_clk` çevrimi yüksektir. Ölçülen
+davranış:
+
+- Eşit saat hızlarında iki çevrim yüksek tutulan `pulse_in` iki darbe
+  sayılır: `pulse_out` iki çevrim yüksek kalır (tek yükselen kenar).
+- Hedef her toggle'ı örnekleyecek kadar hızlıysa yakın darbeler
+  kaybolmaz: eşit hızlarda bir çevrim arayla gelen iki darbe iki ayrı
+  `pulse_out` darbesi verir; art arda çevrimlerdeki darbeler ise tek,
+  uzun bir darbeye birleşir.
+- Hedef yavaşsa iki hedef örneği arasına çift sayıda toggle düşerse bu
+  darbelerin hepsi kaybolur, tek sayıda düşerse tek bir darbe çıkar.
+  Kaynak hedeften 3,5 kat hızlı ve darbeler sıkken 77 darbenin 18'i
+  ulaştı. Aralık 3 hedef çevrimi ya da daha fazlaysa ölçülen sekiz saat
+  oranının hiçbirinde darbe kaybolmadı.
+
+**Ne denetler:** toggle'ın yalnız `pulse_in`'e yanıt olarak değiştiğini
+(`bmc`, yukarıya bakın). Darbe aralığını denetlemez; onu W3005 hatırlatır.
 
 **Kullanım:** alanlar arası tek bitlik darbe taşıma. Aynı alan içinde
 kenar/darbe türetmek için `EdgeDetect` yeterlidir ve 2-3 çevrimlik
@@ -445,7 +570,8 @@ ya da FIFO YOKTUR — her portun adresi ve verisi kendi alanında kalır,
 araçlarının gerçek çift saatli (true dual-port) block RAM'e eşlediği
 kalıptır; üretilen SV'de yazma portu resetsiz saf `always_ff`, okuma
 portu bir çevrim gecikmeli register'dır (Yosys `synth_xilinx`: tek
-RAMB18E1, hiç FDRE yok).
+RAMB18E1, hiç FDRE yok). Yazma portu resetsiz olduğundan reset etkinken
+de yazar; `Ram` ve `DualPortRam` reset sırasında yazmaz.
 
 | Port | Yön | Tip | Alan | Açıklama |
 |---|---|---|---|---|
@@ -469,6 +595,10 @@ portlar o haritaya göre denetlenir. Yanlış alandan bağlanan port
 - `cover: wr_en` — okuma portu her çevrim okuduğundan bu "eş zamanlı
   okuma ve yazma"nın erişilebilirliğidir.
 - Alanlar arası kontrat YAZILMAZ (kullanıcı kodunda da E3001 olurdu).
+
+**Ne denetler:** iki invariant da adreslerin genişliğinden ötürü her
+zaman doğrudur; cover yazmaya ulaşılabildiğini gösterir. Aynı adrese
+karşı saatten okuma (W3006) bir kontrat ihlali değildir.
 
 **Eş zamanlı erişim — W3006 (çift saatli biçim):** yazma ile AYNI
 adresin diğer saatten okunması çakışırsa okunan değer TANIMSIZDIR —
@@ -505,8 +635,9 @@ pixel = fb.rd_data
 | Saat | tek `clk` | `wr_clk` + `rd_clk` |
 | Portlar | A ve B: her ikisi okuma+yazma | yazma portu + okuma portu |
 | Aynı adrese aynı çevrimde | tanımlı: B kazanır (W3006) | tanımsız okuma (W3006) |
+| Reset etkinken yazma | yapılmaz | yapılır (yazma portu resetsiz) |
 | CDC | yok — öteki alandan bağlanan port E3001 | bellek dizisi sınırdır; adresler alan denetiminden geçer |
-| Sentez | 1 BRAM (TDP, tek saat) | 1 BRAM (TDP, iki saat) |
+| Sentez | 1 BRAM (TDP, tek saat); iCE40'ta BRAM'e eşlenmez | 1 BRAM (TDP, iki saat) |
 | Kullan | CPU + DMA, ping-pong, aynı saatte iki erişimci | kare tamponu, LUT, bir alanda yaz / ötekinde oku |
 
 Karar kuralı: **portlar aynı saatteyse DualPortRam, değilse
