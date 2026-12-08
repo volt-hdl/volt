@@ -9,10 +9,11 @@
 
 use std::collections::HashMap;
 
-use volt_ast::checked::{CheckedTypes, CheckedValue, StructKey};
+use volt_ast::checked::{CheckedConst, CheckedTypes, CheckedValue, StructKey};
 use volt_ast::SourceFile;
 
 use super::TypeckResult;
+use crate::consteval::ConstValue;
 use crate::ty::{StructId, Ty, TypeArena, TypeId};
 
 impl TypeckResult {
@@ -28,7 +29,31 @@ impl TypeckResult {
                 out.insert_trit(expr, span);
             }
         }
+        // Sabit değerler (RTL IR Aşama 1, ADR-0171): sabit
+        // değerlendiricinin sonucu olduğu gibi; tablo hesap yapmaz.
+        for (&expr, value) in &self.consts {
+            if let Some(value) = checked_const(value) {
+                out.insert_const(expr, ast.exprs[expr].span, value);
+            }
+        }
+        for (&name, codes) in &self.enum_codes {
+            out.insert_enum_codes(name, codes.clone());
+        }
         out
+    }
+}
+
+/// Sabit değerin tablodaki biçimi: skaler değerler; dizi, demet ve struct
+/// değeri taşınmaz (parçaları kendi ifadelerinin kaydıdır, ADR-0171).
+fn checked_const(value: &ConstValue) -> Option<CheckedConst> {
+    match *value {
+        ConstValue::Int(n) => Some(CheckedConst::Int(n)),
+        ConstValue::Bool(b) => Some(CheckedConst::Bool(b)),
+        ConstValue::EnumVariant { discriminant, .. } => Some(CheckedConst::Variant(discriminant)),
+        ConstValue::Array(_)
+        | ConstValue::Tuple(_)
+        | ConstValue::Struct { .. }
+        | ConstValue::Error => None,
     }
 }
 
@@ -96,7 +121,7 @@ fn struct_value(
 
 #[cfg(test)]
 mod tests {
-    use volt_ast::checked::CheckedValue;
+    use volt_ast::checked::{CheckedConst, CheckedValue};
     use volt_ast::{ExprKind, ItemKind};
 
     use crate::typeck::testutil::check;
@@ -198,6 +223,128 @@ module M {
         assert_eq!(table.field(v, &path(&["i", "x"])), Some(bits(3, true)));
         assert_eq!(table.field(v, &path(&["i", "y"])), None);
         let _ = ast;
+    }
+
+    /// Kaynakta `text` metinli ilk ifadenin tablodaki sabit değeri.
+    fn const_of(src: &str, text: &str) -> Option<CheckedConst> {
+        let (ast, result) = check(src);
+        let table = result.checked_types(&ast);
+        let (idx, e) = ast
+            .exprs
+            .iter_idx()
+            .find(|(_, e)| &src[e.span.start as usize..e.span.end as usize] == text)
+            .unwrap_or_else(|| panic!("`{text}` kaynakta yok"));
+        table.const_value(idx, e.span)
+    }
+
+    /// Tablonun her kaynağı (ADR-0171), değerler spec'ten elle: K = 165 =
+    /// 0b1010_0101.
+    const CONSTS: &str = "
+const K : u8 = 165
+const B : bool = true
+enum E : u8 { A = 5, C = 9 }
+const S : E = E::C
+module M {
+    in  clk : clock
+    in  x   : u8
+    in  b   : bits<4>
+    in  p   : bits<clog2(16)>
+    out y   : u8
+    out z   : bool
+    out q   : bool
+    out e   : bool
+    out n   : bits<4>
+    y = x + K
+    z = b[K[1:0]]
+    q = B
+    e = S == E::A
+    n = p
+    let t : u8 = 7 / 3
+    let c = Counter<8> { clk: clk, enable: z, clear: q }
+}
+";
+
+    #[test]
+    fn the_evaluators_values_are_in_the_table() {
+        use CheckedConst::{Bool, Int, Variant};
+        // Tip konumu (önbellek): clog2(16) = 4 (const-eval.md §6).
+        assert_eq!(const_of(CONSTS, "clog2(16)"), Some(Int(4)));
+        // Sabitten seçim indekste (ADR-0167 Karar 6): K[1:0] = 0b01.
+        assert_eq!(const_of(CONSTS, "K[1:0]"), Some(Int(1)));
+        // Literal aritmetiği (`literal_fold`, #144): 7 / 3 = 2, işlenenleri.
+        assert_eq!(const_of(CONSTS, "7 / 3"), Some(Int(2)));
+        assert_eq!(const_of(CONSTS, "3"), Some(Int(3)));
+        // Yerleşik primitifin sabit argümanı.
+        assert_eq!(const_of(CONSTS, "8"), Some(Int(8)));
+        // Sabit adı tanımının değeridir (const-eval.md §3).
+        assert_eq!(const_of(CONSTS, "165"), Some(Int(165)));
+        let (ast, result) = check(CONSTS);
+        let table = result.checked_types(&ast);
+        let uses = |name: &str| -> Vec<Option<CheckedConst>> {
+            ast.exprs
+                .iter_idx()
+                .filter(|(_, e)| &CONSTS[e.span.start as usize..e.span.end as usize] == name)
+                .map(|(i, e)| table.const_value(i, e.span))
+                .collect()
+        };
+        assert_eq!(uses("K"), vec![Some(Int(165)); 2], "iki kullanım");
+        assert_eq!(uses("B"), vec![Some(Bool(true))], "bool sabiti");
+        assert_eq!(uses("S"), vec![Some(Variant(9))], "enum sabiti: kodu");
+        // Çalışma anı değeri tabloda yok.
+        assert_eq!(const_of(CONSTS, "x + K"), None);
+        assert_eq!(const_of(CONSTS, "x"), None);
+    }
+
+    /// Kaynaktaki ilk enum'un adının aralığı.
+    fn enum_name(ast: &volt_ast::SourceFile) -> volt_span::Span {
+        ast.items
+            .iter()
+            .find_map(|&i| {
+                if let volt_ast::ItemKind::Enum(d) = &ast.items_arena[i].kind {
+                    Some(d.name.span)
+                } else {
+                    None
+                }
+            })
+            .expect("enum")
+    }
+
+    /// `prev(x, N)`'in N'i (ADR-0040) tabloda; `prev(x)`'in tek argümanı
+    /// sinyaldir, değeri yoktur.
+    #[test]
+    fn the_depth_of_prev_is_in_the_table() {
+        let src = "module M {
+    in  clk : clock
+    in  s   : bool
+    out y   : bool
+    invariant: y == prev(s, 3)
+    reg r : bool = false
+    on clk { r <= s }
+    y = r
+}
+";
+        assert_eq!(const_of(src, "3"), Some(CheckedConst::Int(3)));
+        assert_eq!(const_of(src, "prev(s, 3)"), None);
+    }
+
+    #[test]
+    fn a_valid_enum_layout_is_in_the_table() {
+        let (ast, result) = check(CONSTS);
+        let table = result.checked_types(&ast);
+        let name = enum_name(&ast);
+        assert_eq!(table.enum_codes(name), Some(&[5, 9][..]));
+        let (ast, result) = check(
+            "enum F { P, Q, R }
+module M {
+    in  f : F
+    out y : bool
+    y = f == F::R
+}
+",
+        );
+        let table = result.checked_types(&ast);
+        let name = enum_name(&ast);
+        assert_eq!(table.enum_codes(name), Some(&[0, 1, 2][..]), "sıra kodları");
     }
 
     #[test]

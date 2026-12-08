@@ -175,6 +175,19 @@ impl TypeChecker<'_, '_> {
             .expect("döngü değişkeni ortamda"))
     }
 
+    /// Döngü değişkensiz literal ifadesinin ve `eval_literal`'in
+    /// değerlendirdiği her alt ifadesinin değeri, sabit değer tablosu için
+    /// ([`TypeckResult::consts`](super::TypeckResult::consts), ADR-0171).
+    fn note_literal_values(&mut self, expr: Idx<Expr>) {
+        let mut nodes = Vec::new();
+        volt_ast::visit::walk_expr(self.ast, expr, |e| nodes.push(e));
+        for e in nodes {
+            if let Ok(v) = self.eval_literal(e, &[]) {
+                self.literal_values.insert(e, v);
+            }
+        }
+    }
+
     /// Döngü değişkenlerinin her değer bileşimi için `f`; `f` `false`
     /// dönerse durur. Bileşim sayısına üst sınır konmaz: şartname koymaz,
     /// üretici blok içi döngünün her bileşimini zaten açar (döngü başına
@@ -266,6 +279,12 @@ impl TypeChecker<'_, '_> {
             // Sıfıra bölme sentez yolunda raporlanır.
             false
         });
+        // Döngü değişkensiz literal ifadesinin tek değeri ve alt
+        // ifadelerininki sabit değer tablosuna (ADR-0171): üretici aynı
+        // değeri yazar (`fold_literal_arith`).
+        if vars.is_empty() {
+            self.note_literal_values(expr);
+        }
         let span = self.ast.exprs[expr].span;
         let (diag, env) = match found {
             None => return,

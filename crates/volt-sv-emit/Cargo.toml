@@ -8,6 +8,9 @@ license.workspace = true
 # #407 Aşama 1 (ADR-0136): üreticinin ifade genişliklerini kaydeder; yalnız
 # volt-driver'ın testleri açar (dev-dependency). Üretilen SV'yi değiştirmez.
 width-shadow = []
+# RTL IR Aşama 1 (#422, ADR-0171): üreticinin okuduğu sabit değerleri
+# kaydeder; yalnız volt-driver'ın testleri açar. Üretilen SV'yi değiştirmez.
+const-shadow = []
 
 [dependencies]
 volt-ast = { path = "../volt-ast" }

@@ -40,6 +40,31 @@ pub enum CheckedValue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StructKey(pub u32);
 
+/// Tip denetiminin sabit değerlendiricisinin bir ifadeye verdiği değer
+/// (RTL IR Aşama 1, #422, ADR-0171). Değer gösterimi `i128`'dir
+/// (ADR-0167). Yalnız skaler değerler taşınır: dizi, demet ve struct
+/// sabitinin skaler parçaları kendi ifadelerinin kaydıdır.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckedConst {
+    /// Tam sayı (boyutsuz literal, `uN`, `iN`, `bits<N>` değerli ifade).
+    Int(i128),
+    /// `bool` değerli ifade.
+    Bool(bool),
+    /// Enum varyantı: kodu (açık değeri ya da bildirim sırası; ADR-0074).
+    Variant(i128),
+}
+
+impl CheckedConst {
+    /// Değerin bitleri bir tam sayı olarak: `bool` 0 ya da 1, varyant
+    /// kodu, tam sayı kendisi.
+    pub fn as_int(self) -> i128 {
+        match self {
+            CheckedConst::Int(n) | CheckedConst::Variant(n) => n,
+            CheckedConst::Bool(b) => i128::from(b),
+        }
+    }
+}
+
 /// Tip denetiminin cevapları ([modül belgesi](self)).
 #[derive(Debug, Clone, Default)]
 pub struct CheckedTypes {
@@ -47,9 +72,39 @@ pub struct CheckedTypes {
     structs: HashMap<StructKey, Vec<(String, CheckedValue)>>,
     /// Tipi Trit olan ifadeler ve konumları.
     trits: HashMap<Idx<Expr>, Span>,
+    /// Sabit değerlendiricinin değer verdiği ifadeler ve konumları.
+    consts: HashMap<Idx<Expr>, (Span, CheckedConst)>,
+    /// Kodlaması geçerli enum'ların varyant kodları, bildirim sırasıyla;
+    /// anahtar enum adının konumu.
+    enum_codes: HashMap<Span, Vec<i128>>,
 }
 
 impl CheckedTypes {
+    /// Kök AST ifadesinin sabit değeri.
+    pub fn insert_const(&mut self, expr: Idx<Expr>, span: Span, value: CheckedConst) {
+        self.consts.insert(expr, (span, value));
+    }
+
+    /// İfadenin sabit değeri: indeksi ve konumu kök AST'de tip denetiminin
+    /// değer verdiği bir ifadeninkiyse. `None`: tip denetimi bu ifadeye
+    /// değer vermedi (değerlendirmedi ya da değer sabit değil).
+    pub fn const_value(&self, expr: Idx<Expr>, span: Span) -> Option<CheckedConst> {
+        match self.consts.get(&expr) {
+            Some(&(s, value)) if s == span => Some(value),
+            _ => None,
+        }
+    }
+
+    /// Enum'un varyant kodları (`name` enum adının konumu).
+    pub fn insert_enum_codes(&mut self, name: Span, codes: Vec<i128>) {
+        self.enum_codes.insert(name, codes);
+    }
+
+    /// Kodlaması geçerli enum'un varyant kodları, bildirim sırasıyla.
+    pub fn enum_codes(&self, name: Span) -> Option<&[i128]> {
+        self.enum_codes.get(&name).map(Vec::as_slice)
+    }
+
     /// Kök AST ifadesinin değeri.
     pub fn insert_expr(&mut self, expr: Idx<Expr>, span: Span, value: CheckedValue) {
         self.exprs.insert(expr, (span, value));
@@ -130,6 +185,37 @@ mod tests {
         assert_eq!(t.expr(x, a[x].span), Some(v));
         assert_eq!(t.expr(x, a[y].span), None, "kopyada başka konumlu düğüm");
         assert_eq!(t.expr(y, a[y].span), None, "kayıtsız ifade");
+    }
+
+    #[test]
+    fn a_constant_is_found_only_at_its_own_span() {
+        let (a, x, y) = exprs();
+        let mut t = CheckedTypes::default();
+        t.insert_const(x, a[x].span, CheckedConst::Int(-7));
+        assert_eq!(t.const_value(x, a[x].span), Some(CheckedConst::Int(-7)));
+        assert_eq!(
+            t.const_value(x, a[y].span),
+            None,
+            "kopyada başka konumlu düğüm"
+        );
+        assert_eq!(t.const_value(y, a[y].span), None, "kayıtsız ifade");
+    }
+
+    #[test]
+    fn a_constant_reads_as_an_integer() {
+        assert_eq!(CheckedConst::Int(-7).as_int(), -7);
+        assert_eq!(CheckedConst::Variant(9).as_int(), 9);
+        assert_eq!(CheckedConst::Bool(true).as_int(), 1);
+        assert_eq!(CheckedConst::Bool(false).as_int(), 0);
+    }
+
+    #[test]
+    fn enum_codes_are_found_by_the_name_span() {
+        let (a, x, y) = exprs();
+        let mut t = CheckedTypes::default();
+        t.insert_enum_codes(a[x].span, vec![5, 9]);
+        assert_eq!(t.enum_codes(a[x].span), Some(&[5, 9][..]));
+        assert_eq!(t.enum_codes(a[y].span), None);
     }
 
     #[test]

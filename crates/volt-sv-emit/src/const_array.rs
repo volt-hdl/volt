@@ -56,14 +56,76 @@ impl<'a> Emitter<'a> {
 
     /// Dizi sabitinin `i`. elemanı (derleme zamanı değeri); `path` dizi
     /// sabitine bağlanmıyorsa, sınır dışı ya da sabit olmayan elemanda None.
+    #[cfg_attr(feature = "const-shadow", track_caller)]
     pub(crate) fn const_array_element(&self, path: Idx<Expr>, i: i128) -> Option<i128> {
-        volt_ast::const_eval::array_element(self.ast, self, path, i)
+        let value = volt_ast::const_eval::array_element(self.ast, self, path, i);
+        #[cfg(feature = "const-shadow")]
+        if let Some(e) = self
+            .const_path(path)
+            .and_then(|(_, _, v)| self.shadow_element(v, i))
+        {
+            self.note_const(
+                e,
+                Some("const_array_element"),
+                std::panic::Location::caller(),
+                value,
+            );
+        }
+        value
     }
 
     /// Dizi literalinin elemanları: `[a, b, c]` ya da `[v; N]`; başka
     /// bir dizi sabitine referans da izlenir.
+    #[cfg_attr(feature = "const-shadow", track_caller)]
     pub(crate) fn const_array_elements(&self, value: Idx<Expr>) -> Option<Vec<i128>> {
-        volt_ast::const_eval::array_elements(self.ast, self, value)
+        let values = volt_ast::const_eval::array_elements(self.ast, self, value);
+        #[cfg(feature = "const-shadow")]
+        if let Some(values) = &values {
+            let caller = std::panic::Location::caller();
+            for (i, &v) in values.iter().enumerate() {
+                if let Some(e) = self.shadow_element(value, i as i128) {
+                    self.note_const(e, Some("const_array_elements"), caller, Some(v));
+                }
+            }
+        }
+        values
+    }
+
+    /// Sabit gölgesi (ADR-0171): dizi değerinin `i`. elemanının ifadesi
+    /// (`[a, b]`'de `b`, `[v; N]`'de `v`; başka bir dizi sabitinin adı
+    /// izlenir). Ortak değerlendiricinin `elements`'iyle aynı yol.
+    #[cfg(feature = "const-shadow")]
+    fn shadow_element(&self, value: Idx<Expr>, i: i128) -> Option<Idx<Expr>> {
+        use volt_ast::{ArrayLitKind, ExprKind};
+        match &self.ast.exprs[value].kind {
+            ExprKind::ArrayLit(ArrayLitKind::List(items)) => {
+                items.get(usize::try_from(i).ok()?).copied()
+            }
+            ExprKind::ArrayLit(ArrayLitKind::Repeat { value, .. }) => Some(*value),
+            ExprKind::Path(_) => {
+                let (_, _, v) = self.const_path(value)?;
+                self.shadow_element(v, i)
+            }
+            // Ortak değerlendiricinin `elements`'i başka biçimde dizi bulmaz.
+            ExprKind::IntLit { .. }
+            | ExprKind::BoolLit(_)
+            | ExprKind::StringLit(_)
+            | ExprKind::Binary { .. }
+            | ExprKind::Unary { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::Range { .. }
+            | ExprKind::PartSelect { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::Cast { .. }
+            | ExprKind::If { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::StructLit { .. }
+            | ExprKind::TupleLit(_)
+            | ExprKind::Concat(_)
+            | ExprKind::Todo { .. }
+            | ExprKind::Error => None,
+        }
     }
 
     /// `COEFFS[k]` üretimi. Taban dizi sabiti değilse None (normal yol).

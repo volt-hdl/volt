@@ -22,8 +22,18 @@ use crate::{Emitter, Sig};
 
 impl<'a> Emitter<'a> {
     /// Geçerli kodlama tablosu (generic/payload'lı/geçersiz enum'da `None`).
+    #[cfg_attr(feature = "const-shadow", track_caller)]
     pub(crate) fn enum_layout(&self, decl: &EnumDecl) -> Option<EnumLayout> {
-        enum_layout::valid_layout(self.ast, decl, &mut |e| self.eval_const(e))
+        let layout = enum_layout::valid_layout(self.ast, decl, &mut |e| self.eval_const(e));
+        #[cfg(feature = "const-shadow")]
+        crate::const_shadow::note_enum(
+            decl.name.span,
+            std::panic::Location::caller(),
+            layout
+                .as_ref()
+                .map(|l| l.values.iter().map(|&v| v as i128).collect()),
+        );
+        layout
     }
 
     /// Enum tipli sinyalin imzası; desteklenmeyen enum E0003.

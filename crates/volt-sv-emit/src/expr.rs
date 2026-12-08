@@ -242,11 +242,32 @@ impl<'a> Emitter<'a> {
     /// ortak değerlendirici (`volt_ast::const_eval`), adlar bu noktanın
     /// kapsam zinciriyle çözülür (scope.rs). Test dili ve düzenler aynı
     /// fonksiyonu üst düzey kapsamla çağırır (#376, ADR-0132).
+    /// `const-shadow` özelliğinde (yalnız testler) sonuç, çağıranın yeriyle
+    /// birlikte tip denetiminin değeriyle karşılaştırılmak üzere kaydedilir
+    /// (ADR-0171); çıktı değişmez.
+    #[cfg_attr(feature = "const-shadow", track_caller)]
     pub(crate) fn eval_const(&self, idx: Idx<Expr>) -> Option<i128> {
         // Toplu sabitin yaprağı (ya da kullanım yerine kopyası) bildirimdeki
         // ifadenin değeridir, kök kapsamda (#600).
         let idx = self.const_leaves.get(&idx).map_or(idx, |leaf| leaf.origin);
-        volt_ast::const_eval::eval(self.ast, self, idx).ok()
+        let value = volt_ast::const_eval::eval(self.ast, self, idx).ok();
+        #[cfg(feature = "const-shadow")]
+        self.note_const(idx, None, std::panic::Location::caller(), value);
+        value
+    }
+
+    /// Sabit gölgesinin kaydı (ADR-0171): fn açılımının kopya düğümü
+    /// özgün düğümüyle.
+    #[cfg(feature = "const-shadow")]
+    pub(crate) fn note_const(
+        &self,
+        idx: Idx<Expr>,
+        site: Option<&'static str>,
+        caller: &'static std::panic::Location<'static>,
+        value: Option<i128>,
+    ) {
+        let origin = self.inline_notes.origins.get(&idx).copied();
+        crate::const_shadow::note(self.ast, idx, origin, site, caller, value);
     }
 
     /// Literal aritmetiğinin tam değeri (#144; type-inference.md §3.3,
@@ -259,11 +280,20 @@ impl<'a> Emitter<'a> {
     /// sınırı yoktur: tip denetimi ağacın tamamını katlayıp denetler,
     /// burada kesilen bir ağaç eski yola (her literal bağlamın genişliğinde)
     /// döner ve yanlış değer verirdi.
+    #[cfg_attr(feature = "const-shadow", track_caller)]
     pub(crate) fn fold_literal_arith(&self, idx: Idx<Expr>) -> Option<i128> {
         if !self.has_literal_binary(idx) {
             return None;
         }
-        self.literal_value(idx)
+        let value = self.literal_value(idx);
+        #[cfg(feature = "const-shadow")]
+        self.note_const(
+            idx,
+            Some("fold_literal_arith"),
+            std::panic::Location::caller(),
+            value,
+        );
+        value
     }
 
     /// Ağaçta (tekli `-`'lerin altında) bir ikili aritmetik işlem var mı.
@@ -1472,7 +1502,15 @@ impl<'a> Emitter<'a> {
             return None;
         }
         // uN en fazla 64 bittir; `min` yalnız i128 kaydırmasını taşmadan korur.
-        Some(k.rem_euclid(1i128 << target.width.min(126)))
+        let k = k.rem_euclid(1i128 << target.width.min(126));
+        #[cfg(feature = "const-shadow")]
+        self.note_const(
+            rhs,
+            Some("shift_amount (as)"),
+            std::panic::Location::caller(),
+            Some(k),
+        );
+        Some(k)
     }
 
     /// Bileşik bir değerin bit ya da aralık seçimi (`(a + 1)[3:0]`,
@@ -1719,6 +1757,13 @@ impl<'a> Emitter<'a> {
         span: volt_span::Span,
     ) -> Option<String> {
         if let Res::Loop(v) = self.resolve(idx) {
+            #[cfg(feature = "const-shadow")]
+            self.note_const(
+                idx,
+                Some("fold_const_path (loop)"),
+                std::panic::Location::caller(),
+                Some(v),
+            );
             return Some(self.fmt_int(v, NumBase::Dec, ctx, span));
         }
         let (name, ty, value_idx) = self.const_path(idx)?;

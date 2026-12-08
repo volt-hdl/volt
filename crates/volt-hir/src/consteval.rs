@@ -62,6 +62,10 @@ pub struct ConstEvaluator<'a> {
     /// Değeri verilmeyen sabitler ([`Self::withhold`]): E2010 alanlar ve
     /// başlangıç değeri onları ananlar.
     withheld: HashSet<DefId>,
+    /// [`Self::eval_index`] sürerken değerlendirilen her ifadenin değeri
+    /// (önbelleğe girmezler): sabit değer tablosu onları da taşır
+    /// ([`Self::values`]).
+    index_values: HashMap<Idx<Expr>, ConstValue>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -77,8 +81,26 @@ impl<'a> ConstEvaluator<'a> {
             operand_types: HashMap::new(),
             selects: None,
             withheld: HashSet::new(),
+            index_values: HashMap::new(),
             diagnostics: Vec::new(),
         }
+    }
+
+    /// Değerlendirilen `const` tanımının değeri (önbellekten). Önbellekte
+    /// yalnız `const` tanımları vardır ([`Self::eval_const_def`]).
+    pub(crate) fn def_value(&self, def: DefId) -> Option<&ConstValue> {
+        self.def_cache.get(&def)
+    }
+
+    /// Değerlendirilen her ifadenin değeri (RTL IR Aşama 1, ADR-0171):
+    /// önbellekteki değerler ve indekslerin değerlendirmesinde görülenler.
+    /// Bir indeksin değerlendirmesinde görülen değer ([`Self::eval_index`]:
+    /// sabitten seçim değerlendirilir) aynı ifadenin olağan
+    /// değerlendirmesinin yerine geçer: sınır denetimi onu gördü.
+    pub(crate) fn values(&self) -> HashMap<Idx<Expr>, ConstValue> {
+        let mut out = self.expr_cache.clone();
+        out.extend(self.index_values.iter().map(|(&e, v)| (e, v.clone())));
+        out
     }
 
     /// Bir indeksin ya da parça seçimi başlangıcının değeri, sınır denetimi
@@ -451,9 +473,11 @@ impl<'a> ConstEvaluator<'a> {
         // Bir indeksin değerlendirmesi (ADR-0167 Karar 6) önbelleğe girmez:
         // seçimin değeri başka bir denetimin değerlendirmesine sızmasın.
         if self.selects.is_some() {
-            return self
+            let value = self
                 .eval_const_select(expr)
                 .unwrap_or_else(|| self.const_eval_uncached(expr));
+            self.index_values.insert(expr, value.clone());
+            return value;
         }
         if let Some(cached) = self.expr_cache.get(&expr) {
             return cached.clone();

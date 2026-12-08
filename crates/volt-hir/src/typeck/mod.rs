@@ -80,6 +80,12 @@ pub struct TypeckResult {
     /// (saat alanı, güven, sıfırlama alanı, el sıkışma, zamanlama) bu
     /// kolların içine girmez (#328, #331, #332).
     pub dead_arms: DeadArms,
+    /// Sabit değerlendiricinin değer verdiği her ifadenin değeri (RTL IR
+    /// Aşama 1, ADR-0171): arka uçlar `checked_types` tablosundan okur.
+    pub consts: HashMap<Idx<Expr>, ConstValue>,
+    /// Kodlaması geçerli enum'ların varyant kodları (enum adının konumu;
+    /// ADR-0074 Karar 2, ADR-0171).
+    pub enum_codes: HashMap<volt_span::Span, Vec<i128>>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -137,13 +143,33 @@ pub fn typecheck<'a>(
         arith_chain: None,
         arith_cuts: Vec::new(),
         width_target: None,
+        enum_codes: HashMap::new(),
+        literal_values: HashMap::new(),
     };
     checker.run();
+    let mut consts = checker.ev.values();
+    consts.retain(|_, v| !matches!(v, ConstValue::Error));
+    for (&e, &v) in &checker.literal_values {
+        consts.entry(e).or_insert(ConstValue::Int(v));
+    }
+    // Sabit adının değeri tanımının değeridir (const-eval.md §3, `Path`
+    // kolu): her kullanım, tanımın önbellekteki değeriyle yazılır (önbellekte
+    // yalnız `const` tanımları vardır).
+    for (&e, &def) in &res.resolutions {
+        match checker.ev.def_value(def) {
+            Some(ConstValue::Error) | None => {}
+            Some(v) => {
+                consts.entry(e).or_insert_with(|| v.clone());
+            }
+        }
+    }
     TypeckResult {
         types: checker.types,
         def_types: checker.def_types,
         expr_types: checker.expr_types,
         dead_arms: checker.dead_arms,
+        consts,
+        enum_codes: checker.enum_codes,
         diagnostics: checker.diagnostics,
     }
 }
@@ -204,6 +230,12 @@ struct TypeChecker<'a, 'ev> {
     /// tiplenir. Önerinin verilip verilmeyeceğine `operand_width_mismatch`
     /// bu bağlamla karar verir.
     width_target: Option<WidthTarget>,
+    /// Geçerli enum kodlamaları ([`TypeckResult::enum_codes`]).
+    enum_codes: HashMap<volt_span::Span, Vec<i128>>,
+    /// Sabit değerlendiricinin dışında hesaplanan değerler: döngü
+    /// değişkensiz literal aritmetiği (`literal_fold`) ve yerleşik
+    /// primitifin sabit argümanı ([`TypeckResult::consts`]).
+    literal_values: HashMap<Idx<Expr>, i128>,
 }
 
 /// E2001 operand uyumsuzluğunun bağlamı (#170, `TypeChecker::width_target`).

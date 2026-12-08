@@ -5,6 +5,34 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+- Yok: bu bölümdeki değişiklikler kullanıcıya görünmez; üretilen dosyalar,
+  tanılar ve komutlar aynıdır.
+
+### Geliştirici notu — tip denetiminin sabit değerleri tabloda, sabit gölgesi (#422, ADR-0171, 2026-12-09)
+
+- `CheckedTypes` tip denetiminin değerlendirdiği her sabit değeri
+  (`const_value`) ve geçerli her enum'un kodlarını (`enum_codes`) taşır.
+  `volt-hir` değerlendirdiği sonucu yazar, tablo hesap yapmaz. RTL IR'nin
+  Aşama 1'inin ilk adımıdır; SV üreticisi tabloyu henüz okumaz.
+- Yalnız testlerin açtığı `const-shadow` özelliği (`volt` ikilisinde
+  kapalı) üreticinin her sabit okumasını tabloyla karşılaştırır
+  (`crates/volt-driver/tests/const_shadow_tests.rs`, `--nocapture` ile
+  tablo). Derlemde (443 birim, üç SVA
+  kipi, 6 735 karşılaştırma): (a) iki değer farklı 0; (b1) tablo değer
+  vermiyor 7 (hepsi literal, donanım aynı); (b2) tablo değer veriyor,
+  üretici vermiyor 138 (135'i ifadeyi SV'ye yazar, 2'si E0003, 1'i enum
+  kodlaması); (c) dilin tanımladığı fark 145 (blok içi `for` değişkeni,
+  fn parametresi); köke eşlenmeyen kopya 418. Sayı aşılırsa ya da yeni
+  bir (a) çıkarsa test düşer. Kayıt üretilen metni değiştirmez.
+- ADR-0171 RTL IR tasarım notunun §10 kararlarını da kaydeder (IR yeni bir
+  crate'te, sabit değer i128, tek değerlendirici tip denetiminin
+  `ConstEvaluator`'ı) ve ikinci PR'ı tanımlar: üretici tablodan okur,
+  #422'nin E0003/E2005 biçimleri kalkar.
+
 ## [0.1.15] - 2026-12-07
 
 ### Behavior changes
