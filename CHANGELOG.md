@@ -21,13 +21,14 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 - Yalnız testlerin açtığı `const-shadow` özelliği (`volt` ikilisinde
   kapalı) üreticinin her sabit okumasını tabloyla karşılaştırır
   (`crates/volt-driver/tests/const_shadow_tests.rs`, `--nocapture` ile
-  tablo). Derlemde (443 birim, üç SVA
-  kipi, 6 735 karşılaştırma): (a) iki değer farklı 0; (b1) tablo değer
-  vermiyor 7 (hepsi literal, donanım aynı); (b2) tablo değer veriyor,
-  üretici vermiyor 138 (135'i ifadeyi SV'ye yazar, 2'si E0003, 1'i enum
-  kodlaması); (c) dilin tanımladığı fark 145 (blok içi `for` değişkeni,
-  fn parametresi); köke eşlenmeyen kopya 418. Sayı aşılırsa ya da yeni
-  bir (a) çıkarsa test düşer. Kayıt üretilen metni değiştirmez.
+  tablo). Derlemde (443 birim, üç SVA kipi, 6 735 karşılaştırma): (a) iki
+  değer farklı 0; (b1) tablo değer vermiyor 7 (hepsi literal, donanım
+  aynı; #632); (b2) tablo değer veriyor, üretici vermiyor 138 (135'i
+  ifadeyi SV'ye yazar, 2'si E0003, 1'i enum kodlaması); bilinen boşluk 143
+  (blok içi `for` değişkeni: tip denetimi açılan döngünün değerini
+  vermiyor, #631); (c) dilin tanımladığı fark 2 (fn parametresi); köke
+  eşlenmeyen kopya 418. Sayı aşılırsa ya da yeni bir (a) çıkarsa test
+  düşer. Kayıt üretilen metni değiştirmez.
 - ADR-0171 RTL IR tasarım notunun §10 kararlarını da kaydeder (IR yeni bir
   crate'te, sabit değer i128, tek değerlendirici tip denetiminin
   `ConstEvaluator`'ı) ve ikinci PR'ı tanımlar: üretici tablodan okur,

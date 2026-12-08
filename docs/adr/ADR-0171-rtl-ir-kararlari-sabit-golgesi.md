@@ -2,7 +2,7 @@
 
 > Statü: Önerildi
 > İlgili: ADR-0136 (Aşama 1'in gölge biçimi; bu ADR aynı biçimi sabit değere uygular ve RTL IR'nin yerini seçer), ADR-0010 (`volt-lower` CIRCT için yer tutucu olarak kalır; ADR-0010 değişmez), ADR-0141 (tablonun kanalı `CheckedTypes`; Karar 5'in "varsayılan yok" kuralı ikinci PR'da sabit değere uygulanır), ADR-0167 (sabit değerlendirmenin anlamı; tasarım notunun §10.5 sorusunun cevabı ve tek değerlendiricinin kuralları)
-> Issue: #422 (sabit kısmı; bu PR "Refs #422", kapatmaz)
+> Issue: #422 (sabit kısmı; bu PR "Refs #422", kapatmaz); gölgenin bilinen boşluğu #631, (b1) #632
 > Tarih: 2026-12-09 (bakımcının §10 kararları 2026-12-08)
 > Etkilenen: `crates/volt-ast/src/checked.rs` (YENİ: `CheckedConst`, `CheckedTypes::insert_const`, `const_value`, `insert_enum_codes`, `enum_codes`), `crates/volt-hir/src/consteval.rs` (YENİ: `index_values`, `values`, `def_value`), `crates/volt-hir/src/typeck/mod.rs` (`TypeckResult::consts`, `enum_codes`), `crates/volt-hir/src/typeck/checked.rs` (`checked_const`), `crates/volt-hir/src/typeck/enums.rs`, `crates/volt-hir/src/typeck/literal_fold.rs` (`note_literal_values`), `crates/volt-hir/src/typeck/instance.rs`, `crates/volt-sv-emit/src/const_shadow.rs` (YENİ, yalnız `const-shadow` özelliğinde), `crates/volt-sv-emit/src/{expr,lib,const_array,enums,builtin_data}.rs` ve `structs/{mod,value}.rs` (okuma yerlerinin kaydı, özellik kapalıyken boş), `crates/volt-sv-emit/Cargo.toml` ve `crates/volt-driver/Cargo.toml` (özellik ve dev-dependency), `crates/volt-driver/tests/const_shadow_tests.rs` (YENİ), `docs/design/rtl-ir-taslagi.md` (§10'a karar satırları)
 > DOKUNULMADI: üretilen SV, SVA, SDC, XDC ve sürücüler; tanılar ve metinleri; `docs/spec/`; kitap
@@ -119,14 +119,16 @@ CheckedTypes::enum_codes(name: Span) -> Option<&[i128]>
   - **(b1)** üretici değer verir, tablo vermez;
   - **(b2)** tablo değer verir, üretici vermez: üretici E0003/E2005 ile
     reddeder ya da ifadeyi SV'ye yazar (SystemVerilog hesaplar);
+  - **bilinen boşluk**: tablonun, issue'su açık bir eksiği (blok içi
+    `for` değişkeni, #631);
   - **(c)** dilin tanımladığı fark, kuralıyla (`C_RULES`);
   - **kökü yok**: kopya düğüm köke eşlenemedi.
   Tablo `--nocapture` ile yazılır (sınıf, okuma yeri başına sayılar,
-  her (a)/(b)/(c) bulgusu yeri ve iki değeriyle).
+  her (a)/(b)/(c)/boşluk bulgusu yeri ve iki değeriyle).
 - **Karar** (`verdict`): bilinen listede (`KNOWN_A`, her girdi bir issue)
   olmayan (a) testi düşürür; listede olmayan (c) gerekçesi düşürür; bir
-  (b) ya da "kökü yok" sayısı bu PR'ın ölçümünü (`LIMITS`, nedenleriyle)
-  geçerse düşer. Hata metni ADR-0125'in biçimindedir: ne oldu, neden, ne
+  (b), bilinen boşluk ya da "kökü yok" sayısı bu PR'ın ölçümünü (`LIMITS`,
+  nedenleri ve issue'larıyla) geçerse düşer. Hata metni ADR-0125'in biçimindedir: ne oldu, neden, ne
   yapılabilir. Sayılar sonraki PR'larda yalnız düşer.
 - İkinci test (`the_refused_constant_forms_of_issue_422_have_a_table_value`)
   #422'nin derlemde bulunmayan reddedilen biçimlerini (§6) satır içi
@@ -136,8 +138,10 @@ CheckedTypes::enum_codes(name: Span) -> Option<&[i128]>
 
 Tasarım notunun §2.3 ve §2.4 tablolarıyla karşılaştırma; sayılar
 derlemde üç kipte, tekrarı ayıklanmış karşılaştırmadır (uyuşan /
-değersiz / (a) / (b1) / (b2) / (c) / kökü yok, yalnız sıfır olmayanlar).
-"TD" sütunu tablonun o değeri hangi hesaptan aldığıdır.
+değersiz / (a) / (b1) / (b2) / (c) ya da bilinen boşluk / kökü yok,
+yalnız sıfır olmayanlar). O sütunda `is_selectable_base`'in 2'si (c)'dir
+(fn parametresi), ötekiler bilinen boşluktur (blok içi `for` değişkeni,
+#631). "TD" sütunu tablonun o değeri hangi hesaptan aldığıdır.
 
 | Okuma yeri | Notta | TD (tablonun kaynağı) | Derlemde |
 |---|---|---|---|
@@ -146,7 +150,7 @@ değersiz / (a) / (b1) / (b2) / (c) / kökü yok, yalnız sıfır olmayanlar).
 | `shift_amount` (`eval_const` yolu) | §2.3 | önbellek | 22 / 8 |
 | `shift_amount`'un `as` yolu (kendi kesmesi) | §2.3 | önbellek (`eval_cast`, ADR-0167 Karar 2 keser) | derlemde görülmedi |
 | `fold_const_path` → `write_const_value` | §2.3 | `const` adı | 157 / – / – / 2 |
-| `fold_const_path`'in döngü kolu | (yok) | yok (c) | (c) 2 |
+| `fold_const_path`'in döngü kolu | (yok) | yok (bilinen boşluk, #631) | boşluk 2 |
 | `match_arm_label` (`lib.rs`) | §2.3 | önbellek | 7 / – / – / – / 1 |
 | `for_bounds` (`generate.rs`) | §2.3 | önbellek | 65 / 1 |
 | `prev_depth` (`past.rs`) | §2.3 | `prev(x, N)`'in literali (`synth_call`) | 20 |
@@ -196,11 +200,11 @@ gölgesinin port testi sınar), ORTAK `struct_signals` (üretici dışı, §10.6
 | uyuşan | aynı değer / aynı enum kodları | 3356 / 43 |
 | iki taraf da değersiz | | 2672 / 2 |
 | (a) | iki değer farklı | **0** |
-| (b1) | tablo değer vermiyor | 7 |
+| (b1) | tablo değer vermiyor (#632) | 7 |
 | (b2) | üretici değeri SV ifadesi olarak yazıyor | 135 |
 | (b2) | üretici reddediyor (E0003/E2005) | 2 |
 | (b2) | üretici enum'u kodlamıyor | 1 |
-| (c) | blok içi `for` değişkeni (const-eval.md §8, ADR-0041) | 143 |
+| bilinen boşluk | blok içi `for` değişkeni, #631 | 143 |
 | (c) | fn parametresi (ADR-0081) | 2 |
 | kökü yok | kopya düğüm | 418 |
 
@@ -216,7 +220,7 @@ Sayılar koşudan koşuya aynıdır (kopya AST'nin adresi anahtarda yoktur).
 değeriyle aynıdır.
 
 **(b1)**, hepsi literal; üreticinin değeri spec'in değeridir, donanım
-yanlış değil, tablo eksik:
+yanlış değil, tablo eksik (issue #632):
 
 - `tests/ui/pass/604_narrowing_cast_width_dependent.volt:63`, `~K[7:6]`'nın
   sınırları `7` ve `6` (`own_width`, `select_from_value`; 4 okuma): TD
@@ -237,14 +241,23 @@ yanlış değil, tablo eksik:
   kipinde değerlendirir, `as`'ın işleneni synth kipindedir. Üretici aynı
   birimde E2005 verir; donanım yoktur.
 
-**(c) kuralları.**
-- *Blok içi `for` değişkeni.* const-eval.md §8: döngü değişkeni her
-  yinelemede başka bir sabittir; ADR-0041'e göre üretici `on`/`comb`
-  bloğundaki `for`'u açar ve değişkenin o yinelemedeki değerini yazar. TD
-  döngüyü açmaz; değişkenin tek bir değeri yoktur.
+**(c) kuralı.**
 - *fn parametresi.* ADR-0081: fn açılımı parametreyi çağrının argümanıyla
   değiştirir; değer çağrı yerine bağlıdır, fn gövdesinin kök düğümüne
   değil.
+
+**Bilinen boşluk: blok içi `for` değişkeni (#631).** Bu satır dilin
+tanımladığı bir fark değildir. Üretici `on`/`comb` içindeki `for`'u açar
+ve değişkenin her yinelemedeki değerini yazar (ADR-0041); tip denetimi
+döngüyü açmaz, gövdeyi değersiz değişkenle bir kez denetler. ADR-0149
+Karar 6 ise açılan döngünün değişkeniyle kurulan ifadenin değerinin tip
+denetiminde bilinmesini ve denetlenmesini ister (`i = 0` için `i - 1`
+E2024). Bu eksik sessiz yanlış #631'in köküdür: `x >> (i - 2)` E2024,
+`r[i - 1]` E2006 almıyor. #631'in düzeltmesi tip denetimine yineleme
+başına değer verdiğinde bu satır düşer. Tablonun anahtarı (ifade indeksi)
+bir düğüme bir değer taşır; o düzeltmenin değeri nasıl yazacağı (ör.
+yineleme başına anahtar) ikinci PR'da ya da #631'in PR'ında karara
+bağlanır.
 
 **(b2), SV ifadesi.** Üretici `K as u3`, `K[7:6]`, `~B`, `K - 1` gibi
 sabit ifadeleri katlamaz, SV'ye ifade olarak yazar; SystemVerilog aynı
@@ -271,6 +284,9 @@ okumaları tabloya bağlar.
   kolundaki toplu sabit yaprağı, `as` işlenenindeki literal aritmetiği);
 - "kökü yok" = 0: struct indirgemesinin kurduğu düğümler ve kökeni
   yazılmamış fn açılımı kopyaları köke eşlenir;
+- bilinen boşluk = 0: blok içi `for` değişkeninin değeri tablodadır (#631
+  kapanmış ve tablo yineleme başına değeri taşıyor); kapanmadıysa geçiş o
+  okumalarda (döngü değişkeniyle kurulan ifadeler) bekler (§1.5);
 - (b2) "reddediyor" = 0 ve §3'ün ikinci testi ters döner (üretici
   reddetmez, tablonun değerini yazar);
 - derlemde çıktı bayt bayt aynıdır; fark yalnız bugün E0003/E2005 alan
@@ -315,7 +331,7 @@ bakımcının kararıdır.
   sınıf tablosu, okuma yeri başına sayılar ve bulgular.
 - `verdict`'in birim testleri: yeni (a) ADR-0125'in üç parçasıyla düşer;
   listede olmayan (c) düşer, listedekiler düşmez; sınırı aşan ve sınırı
-  yazılmamış (b) düşer.
+  yazılmamış (b) ya da bilinen boşluk düşer.
 - Tablonun birim testleri: `volt-ast` (`const_value`'nun aralık şartı,
   `as_int`, `enum_codes`) ve `volt-hir` (önbellek, indeks kipi, literal
   aritmetiği, yerleşik argüman, `const` adı, `bool`, enum sabiti, enum

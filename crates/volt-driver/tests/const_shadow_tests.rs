@@ -6,9 +6,10 @@
 //! Sınıflar (ADR-0171):
 //! - (a) iki taraf değer veriyor ve farklı: sessiz-yanlış adayı;
 //! - (b1) üretici değer veriyor, tablo vermiyor: tip denetiminin görmediği
-//!   bir değer donanıma giriyor (#500'ün biçimi);
+//!   bir değer donanıma giriyor (#500'ün biçimi; bugünküler #632);
 //! - (b2) tablo değer veriyor, üretici vermiyor: bugünkü E0003/E2005
 //!   (#422'nin kalanı);
+//! - bilinen boşluk: tablonun issue'su açık bir eksiği ([`GAP_LOOP`], #631);
 //! - (c) dilin tanımladığı fark: kuralı ve dayandığı madde [`C_RULES`]'ta.
 //!
 //! Test katı değildir (katı hâl Aşama 1'in ikinci PR'ında): tablo
@@ -45,6 +46,8 @@ enum Class {
     B2,
     /// (c) dilin tanımladığı fark.
     C,
+    /// Bilinen boşluk: tablonun, issue'su açık bir eksiği.
+    KnownGap,
     /// Kopya AST'nin kökle eşleşmeyen, kökeni yazılmamış düğümü.
     Unmatched,
 }
@@ -154,12 +157,16 @@ fn root_expr(
     root.get(&o).filter(|e| e.span == span).map(|_| (o, true))
 }
 
-/// (c) kuralı: blok içi `for` değişkeni (const-eval.md §8, ADR-0041).
+/// Bilinen boşluk, dilin kuralı değil: blok içi `for` değişkeni (#631).
 /// `on`/`comb` içindeki `for`'u üretici açar ve döngü değişkenini her
-/// yinelemede değeriyle yazar; tip denetimi gövdeyi bir kez denetler,
-/// ifadeye tek bir değer veremez (literal aritmetiğini her yinelemenin
-/// değeriyle sınar, `literal_fold`).
-const RULE_LOOP: &str = "blok içi for değişkeni (const-eval §8, ADR-0041): değer yinelemeye bağlı";
+/// yinelemede değeriyle yazar (ADR-0041); tip denetimi gövdeyi değersiz
+/// değişkenle bir kez denetler. ADR-0149 Karar 6 açılan değerin tip
+/// denetiminde bilinmesini ve denetlenmesini ister (`i = 0` için `i - 1`
+/// E2024); bu eksik #631'in köküdür (`x >> (i - 2)` E2024, `r[i - 1]` E2006
+/// almıyor). #631'in düzeltmesi tip denetimine yineleme başına değer
+/// verince bu satır düşer.
+const GAP_LOOP: &str =
+    "blok içi for değişkeni (#631): tip denetimi açılan döngünün değerini vermiyor";
 
 /// (c) kuralı: fn parametresi (ADR-0081). Üretici fn çağrısını açar,
 /// parametreyi çağrının argümanıyla ikame eder: argüman sabitse gövdedeki
@@ -169,9 +176,13 @@ const RULE_FN_PARAM: &str = "fn parametresi (ADR-0081): değer çağrının arg�
 
 /// (c) sınıfının izinli gerekçeleri. Yeni bir (c) kuralı dilin bir
 /// kuralına dayanır ve bir ADR ile buraya girer (ADR-0171).
-const C_RULES: [&str; 2] = [RULE_LOOP, RULE_FN_PARAM];
+const C_RULES: [&str; 1] = [RULE_FN_PARAM];
 
-/// İfadenin özellikleri, sınıflamayı dilin kuralıyla açıklayanlar.
+/// (b1)'in gerekçesi: bugünkü yedi okumanın issue'su #632.
+const B1_REASON: &str = "tablo değer vermiyor (#632)";
+
+/// İfadenin özellikleri, sınıflamayı dilin kuralıyla ya da bilinen boşlukla
+/// açıklayanlar.
 #[derive(Debug, Clone, Copy, Default)]
 struct Shape {
     /// Alt ağaçta blok içi `for` değişkeni var.
@@ -185,9 +196,9 @@ fn classify(emitted: Option<i128>, checked: Option<i128>, shape: Shape) -> (Clas
         (Some(e), Some(c)) if e == c => (Class::Agree, "aynı değer"),
         (Some(_), Some(_)) => (Class::A, "farklı değer"),
         (None, None) => (Class::BothNone, "iki taraf da değersiz"),
-        (Some(_), None) if shape.loop_var => (Class::C, RULE_LOOP),
+        (Some(_), None) if shape.loop_var => (Class::KnownGap, GAP_LOOP),
         (Some(_), None) if shape.fn_param => (Class::C, RULE_FN_PARAM),
-        (Some(_), None) => (Class::B1, "tablo değer vermiyor"),
+        (Some(_), None) => (Class::B1, B1_REASON),
         (None, Some(_)) => (Class::B2, "üretici katlamıyor"),
     }
 }
@@ -550,17 +561,19 @@ const SITES: [&str; 15] = [
 /// (a) yoktur.
 const KNOWN_A: [(&str, &str); 0] = [];
 
-/// Bu PR'da ölçülen sayılar (ADR-0171 §"Sonuçlar"); bir sınıfın sayısı
-/// bunu geçerse test düşer. Sonraki PR'lar sayıları yalnız düşürür. (c)
-/// sınırlanmaz: kuralı dilin kuralıdır ve sayısı derlemin döngüleri ve fn
-/// çağrılarıyla büyür; gerekçesi [`C_RULES`]'ta olmalıdır.
-const LIMITS: [(Class, &str, usize); 5] = [
-    // Tablo değer vermiyor: sabitten seçimin aralık sınırları `~`'nin
+/// Bu PR'da ölçülen sayılar (ADR-0171 §5); bir sınıfın sayısı bunu geçerse
+/// test düşer. Sonraki PR'lar sayıları yalnız düşürür. (c) sınırlanmaz:
+/// kuralı dilin kuralıdır ve sayısı derlemin fn çağrılarıyla büyür;
+/// gerekçesi [`C_RULES`]'ta olmalıdır.
+const LIMITS: [(Class, &str, usize); 6] = [
+    // Tablo değer vermiyor (#632): sabitten seçimin aralık sınırları `~`'nin
     // işleneninde (4: tip denetimi değerlendirip önbellekten siler,
     // `forget`), değerlendirilmeyen `if` kolundaki toplu sabit yaprağı (2),
     // `as`'ın işlenenindeki literal aritmetiği (1: `literal_fold` yalnız
     // check kipinde değerlendirir).
-    (Class::B1, "tablo değer vermiyor", 7),
+    (Class::B1, B1_REASON, 7),
+    // Bilinen boşluk (#631): blok içi `for` değişkeniyle kurulan ifade.
+    (Class::KnownGap, GAP_LOOP, 143),
     // Üretici değeri katlamaz, ifadeyi SV'ye yazar (`K as u3`, `K[7:6]`,
     // `~B`, `K - 1`, enum tipli sabit adı): SystemVerilog hesaplar.
     (Class::B2, "üretici değeri SV ifadesi olarak yazıyor", 135),
@@ -594,6 +607,7 @@ fn verdict(totals: &Totals) -> Result<(), String> {
             | Class::B1
             | Class::B2
             | Class::C
+            | Class::KnownGap
             | Class::Unmatched => {}
         }
     }
@@ -607,7 +621,11 @@ fn verdict(totals: &Totals) -> Result<(), String> {
     }
     for (&(class, reason), &n) in &totals.by_class {
         let listed = LIMITS.iter().any(|&(c, r, _)| c == class && r == reason);
-        if matches!(class, Class::B1 | Class::B2 | Class::Unmatched) && !listed {
+        if matches!(
+            class,
+            Class::B1 | Class::B2 | Class::KnownGap | Class::Unmatched
+        ) && !listed
+        {
             what.push(format!("  {class:?} \"{reason}\": {n}, sınırı yok"));
         }
     }
@@ -622,7 +640,7 @@ fn verdict(totals: &Totals) -> Result<(), String> {
          değerin farkıdır: donanım tip denetiminin denetlediğinden başka bir \
          değerle çalışır. (b1) tip denetiminin görmediği bir değerin donanıma \
          girmesi, (b2) tip denetiminin kabul ettiğini üreticinin katlayamamasıdır; \
-         sayıları RTL IR Aşama 1'in geçişinden önce yalnız düşer (ADR-0171).\n\
+         bilinen boşluk tablonun issue'su açık bir eksiğidir. Sayıları RTL IR Aşama 1'in geçişinden önce yalnız düşer (ADR-0171).\n\
          ne yapabilirsin: spec'e göre doğru değeri bul (const-eval.md, ADR-0167). \
          Yeni bir (a) bir \"silent-wrong\" issue'sudur: issue'yu aç ve bulguyu \
          KNOWN_A'ya issue numarasıyla ekle; susturan bir istisna eklenmez. Sayı \
@@ -708,6 +726,13 @@ fn a_count_above_the_measured_limit_fails() {
     );
     let message = verdict(&totals_with(Class::B1, "yeni bir boşluk", "y.volt:1:1"))
         .expect_err("sınırı olmayan gerekçe düşürmeli");
+    assert!(message.contains("sınırı yok"), "{message}");
+    let message = verdict(&totals_with(
+        Class::KnownGap,
+        "issue'suz boşluk",
+        "y.volt:1:1",
+    ))
+    .expect_err("sınırı olmayan bilinen boşluk düşürmeli");
     assert!(message.contains("sınırı yok"), "{message}");
 }
 
