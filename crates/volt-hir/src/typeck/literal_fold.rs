@@ -258,6 +258,20 @@ impl TypeChecker<'_, '_> {
         let Some((min, max)) = self.literal_range(expected) else {
             return;
         };
+        self.check_literal_in_range(expr, expected, min, max);
+    }
+
+    /// Literal ifadesinin değeri `min..=max` aralığında olmalı (E2010,
+    /// `i128` taşması E2022); `expected` iletide gösterilen tiptir.
+    /// `check_literal_expr` aralığı beklenen tipten alır; `bits<N>` ve
+    /// `bool` sınananda `-K` deseni aralığı desen kuralından (ADR-0173).
+    pub(super) fn check_literal_in_range(
+        &mut self,
+        expr: Idx<Expr>,
+        expected: TypeId,
+        min: i128,
+        max: u128,
+    ) {
         let Some(vars) = self.literal_vars(expr) else {
             return;
         };

@@ -2478,7 +2478,8 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #610: 610 primitif çıkışından ve dönüşümden okunan struct'ın
     // işaretli alanı.
     // #618: 618 struct'ın dizi alanının elemanı, örnek çıkışının dizisi.
-    assert_eq!(total, 171, "ui/pass 171 dosya içermeli");
+    // #630: 630 `bits<N>` ve `bool` sınanana sığan değer desenleri.
+    assert_eq!(total, 172, "ui/pass 172 dosya içermeli");
     // F1b öncesi 02 ve 19 'out out : u8' yazıyordu (port adı olarak
     // 'out' anahtar kelimesi); fixture'lar 'result' olarak düzeltildi,
     // artık tamamı temiz ayrışmalı. F4b 23_provable_invariant'ı ekledi;
@@ -2563,10 +2564,11 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // genişliğe bağlı işlem, daraltan boyut dönüşümünün üstünde), #610
     // 610'u (primitif çıkışından ve dönüşümden okunan struct'ın işaretli
     // alanı), #618 618'i (struct'ın dizi alanının elemanı, örnek çıkışının
-    // dizisi).
+    // dizisi), #630 630'u (`bits<N>` ve `bool` sınanana sığan değer
+    // desenleri, ADR-0173).
     assert_eq!(
-        clean, 171,
-        "171/171 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
+        clean, 172,
+        "172/172 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
     );
 }
 

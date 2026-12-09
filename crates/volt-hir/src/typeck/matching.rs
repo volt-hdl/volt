@@ -19,11 +19,12 @@
 //! + sayısal sınanan) desen E2003 alır ve parser'ın E0014'ü aynen verilir.
 
 use volt_ast::match_cover::{ArmCover, Leaf, Unreachable};
-use volt_ast::{Expr, Idx, MatchArm, MatchStmt, Pattern, PatternKind};
+use volt_ast::{Expr, ExprKind, Idx, MatchArm, MatchStmt, Pattern, PatternKind};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::Span;
 
 use super::reset_binding::ResetRead;
+use super::width::{uint_fits, uint_max};
 use super::TypeChecker;
 use crate::resolve::{DefId, DefKind};
 use crate::ty::{EnumId, Ty, TypeId};
@@ -168,7 +169,10 @@ impl TypeChecker<'_, '_> {
     /// literal sınananın tipine sığmalı (E2010 — `u8` üzerinde `300`
     /// SV'de `8'd300` = 44 olurdu), `const` adı sınanana atanabilir olmalı
     /// (E2001/E2002), enum tipli `const` adı yol deseniyle aynı E2003'ü
-    /// alır. Tamsayı olmayan sınanan (bits, bool) eski kuralda kalır.
+    /// alır. `bits<N>` ve `bool` sınananda (ADR-0173) literal ve sayı
+    /// tipli `const` adının değeri 0..2^N − 1 (bool 0..=1) aralığına
+    /// sığmalı (E2010 — `bits<3>` üzerinde `9` SV'de `3'h1` olurdu, #630);
+    /// desen tipi bu sınananlarda öteki bakımlardan eski kuralda kalır.
     fn check_value_pattern(&mut self, pat: volt_ast::Idx<Pattern>, scrut_ty: TypeId) {
         let ast = self.ast;
         match &ast.patterns[pat].kind {
@@ -183,6 +187,8 @@ impl TypeChecker<'_, '_> {
                 if !matches!(ast.exprs[lit].kind, volt_ast::ExprKind::Path(_)) {
                     if numeric {
                         self.check(lit, scrut_ty);
+                    } else if let Some(width) = self.bit_pattern_width(scrut_ty) {
+                        self.check_bit_pattern_literal(lit, scrut_ty, width);
                     }
                     return;
                 }
@@ -197,6 +203,14 @@ impl TypeChecker<'_, '_> {
                     );
                 } else if numeric {
                     self.check_const_pattern_fits(lit, t, scrut_ty, ast.patterns[pat].span);
+                } else if let Some(width) = self.bit_pattern_width(scrut_ty) {
+                    self.check_bit_const_pattern_fits(
+                        lit,
+                        t,
+                        scrut_ty,
+                        width,
+                        ast.patterns[pat].span,
+                    );
                 }
             }
             // Yol desenleri `check_value_match`ta (collect_paths) denetlenir.
@@ -229,9 +243,104 @@ impl TypeChecker<'_, '_> {
         let Some(value) = self.try_const_eval(lit) else {
             return; // sabit değil: E1015 ad çözümlemede
         };
-        if int_fits(value, signed, width) {
+        if !int_fits(value, signed, width) {
+            self.const_pattern_overflow(lit, value, scrut_ty, span);
+        }
+    }
+
+    /// `bits<N>` sınananda desenin genişliği N, `bool`'da 1 (ADR-0173);
+    /// başka sınananda `None`.
+    fn bit_pattern_width(&self, scrut_ty: TypeId) -> Option<u16> {
+        match *self.types.ty(scrut_ty) {
+            Ty::Bits { width } => Some(width),
+            Ty::Bool => Some(1),
+            Ty::UInt { .. }
+            | Ty::SInt { .. }
+            | Ty::Trit
+            | Ty::Clock
+            | Ty::Reset { .. }
+            | Ty::Array { .. }
+            | Ty::Tuple(_)
+            | Ty::Struct(_)
+            | Ty::Enum(_)
+            | Ty::Instance(_)
+            | Ty::Builtin { .. }
+            | Ty::Delayed { .. }
+            | Ty::IntLit
+            | Ty::UIntFlex { .. }
+            | Ty::SIntFlex { .. }
+            | Ty::Error => None,
+        }
+    }
+
+    /// `bits<N>`/`bool` sınananda literal deseni 0..2^N − 1 aralığına
+    /// sığmalı (E2010, ADR-0173). İleti `uN` sınanandakiyle aynıdır:
+    /// çıplak literal `literal_overflow`, `-K` literal ifadesinin iletisi
+    /// (−2^127'nin altı E2022). `true`/`false` desenleri değişmez.
+    fn check_bit_pattern_literal(&mut self, lit: Idx<Expr>, scrut_ty: TypeId, width: u16) {
+        let span = self.ast.exprs[lit].span;
+        match self.ast.exprs[lit].kind {
+            ExprKind::IntLit { value, .. } => {
+                if !uint_fits(value, width) {
+                    self.literal_overflow(value, scrut_ty, span);
+                }
+            }
+            ExprKind::Unary { .. } => {
+                self.check_literal_in_range(lit, scrut_ty, 0, uint_max(width));
+            }
+            // Parser desende yalnız literal, `-literal`, `true`/`false`
+            // ve ad kurar; ad `check_value_pattern`'de ayrılır.
+            ExprKind::BoolLit(_)
+            | ExprKind::StringLit(_)
+            | ExprKind::Path(_)
+            | ExprKind::Binary { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::Range { .. }
+            | ExprKind::PartSelect { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::Cast { .. }
+            | ExprKind::If { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::StructLit { .. }
+            | ExprKind::ArrayLit(_)
+            | ExprKind::TupleLit(_)
+            | ExprKind::Concat(_)
+            | ExprKind::Todo { .. }
+            | ExprKind::Error => {}
+        }
+    }
+
+    /// `bits<N>`/`bool` sınananda sayı tipli `const` adı deseninin değeri
+    /// 0..2^N − 1 aralığında olmalı (E2010, ADR-0173). Sayı olmayan const
+    /// (bool, bits) eski kuralda kalır.
+    fn check_bit_const_pattern_fits(
+        &mut self,
+        lit: Idx<Expr>,
+        t: TypeId,
+        scrut_ty: TypeId,
+        width: u16,
+        span: Span,
+    ) {
+        if self.types.int_range(t).is_none() {
             return;
         }
+        let Some(value) = self.try_const_eval(lit) else {
+            return; // sabit değil: E1015 ad çözümlemede
+        };
+        if !int_fits(value, false, width) {
+            self.const_pattern_overflow(lit, value, scrut_ty, span);
+        }
+    }
+
+    /// E2010: `const` adı deseninin değeri sınananın aralığına sığmıyor.
+    fn const_pattern_overflow(
+        &mut self,
+        lit: Idx<Expr>,
+        value: i128,
+        scrut_ty: TypeId,
+        span: Span,
+    ) {
         let name = if let volt_ast::ExprKind::Path(p) = &self.ast.exprs[lit].kind {
             p.segments[0].text.clone()
         } else {
@@ -1018,6 +1127,167 @@ mod tests {
             "",
         );
         assert_eq!(sorted(&live_outer), ["W2014"]);
+    }
+
+    // ═══ #630, ADR-0173: bits<N> ve bool sınananda değer deseni sığmalı ═══
+
+    fn subject_match(head: &str, ty: &str, arms: &str) -> String {
+        format!("{head}module M {{\n    in  x : {ty}\n    out y : u8\n    y = match x {{ {arms} }}\n}}\n")
+    }
+
+    fn first_message(src: &str) -> String {
+        let d = diagnostics(src);
+        assert_eq!(d.len(), 1, "{d:?}");
+        d[0].message.clone()
+    }
+
+    /// #630: `bits<3>` üzerinde `9` üretici tarafından `3'h1` yazılıyordu
+    /// (bt = 1 kolu seçiyordu). Değer 0..=7 aralığına sığmalı; ileti `u3`
+    /// sınanandakiyle aynı biçimde.
+    #[test]
+    fn issue_630_literal_pattern_must_fit_a_bits_subject() {
+        for arms in [
+            "9 => 1, _ => 2",
+            "0x9 => 1, _ => 2",
+            "0b1001 => 1, _ => 2",
+            "0b1_001 => 1, _ => 2",
+            "-1 => 1, _ => 2",
+            "9 | 1 => 1, _ => 2",
+            "1 | 9 => 1, _ => 2",
+        ] {
+            assert_eq!(
+                codes(&subject_match("", "bits<3>", arms)),
+                ["E2010"],
+                "{arms}"
+            );
+        }
+        assert_eq!(
+            first_message(&subject_match("", "bits<3>", "9 => 1, _ => 2")),
+            "literal 9 does not fit in type bits<3> (maximum 7)"
+        );
+        assert_eq!(
+            first_message(&subject_match("", "bits<3>", "-1 => 1, _ => 2")),
+            "literal expression evaluates to -1, which does not fit in type bits<3> (0..=7)"
+        );
+        assert_eq!(
+            first_message(&subject_match("", "bits<1>", "2 => 1, _ => 2")),
+            "literal 2 does not fit in type bits<1> (maximum 1)"
+        );
+    }
+
+    /// #630: 2^70 `bits<70>` üzerinde `70'h0` yazılıyordu. 128 bit ve
+    /// üstünde her negatif olmayan literal sığar, negatif literal sığmaz.
+    #[test]
+    fn issue_630_wide_bits_subject_range() {
+        assert_eq!(
+            first_message(&subject_match("", "bits<70>", "0x40_0000_0000_0000_0000 => 1, _ => 2")),
+            "literal 1180591620717411303424 does not fit in type bits<70> (maximum 1180591620717411303423)"
+        );
+        let max70 = subject_match("", "bits<70>", "0x3F_FFFF_FFFF_FFFF_FFFF => 1, _ => 2");
+        assert!(codes(&max70).is_empty(), "{:?}", codes(&max70));
+        let max128 = subject_match(
+            "",
+            "bits<128>",
+            "0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF => 1, _ => 2",
+        );
+        assert!(codes(&max128).is_empty(), "{:?}", codes(&max128));
+        assert_eq!(
+            first_message(&subject_match("", "bits<128>", "-1 => 1, _ => 2")),
+            "literal expression evaluates to -1, which does not fit in type bits<128> (0..=340282366920938463463374607431768211455)"
+        );
+        // −2^127'nin altı derleme zamanı aralığının dışındadır: `u3`
+        // sınanandaki gibi E2022.
+        assert_eq!(
+            codes(&subject_match(
+                "",
+                "bits<3>",
+                "-0x8000_0000_0000_0000_0000_0000_0000_0001 => 1, _ => 2"
+            )),
+            ["E2022"]
+        );
+    }
+
+    /// #630: `bool` üzerinde `2` `1'h0` yazılıyordu (b = false `2` kolunu
+    /// seçiyordu). Aralık 0..=1; `true`/`false` desenleri değişmez.
+    #[test]
+    fn issue_630_literal_pattern_must_fit_a_bool_subject() {
+        for arms in ["2 => 1, _ => 2", "-1 => 1, _ => 2", "2 | 0 => 1, _ => 2"] {
+            assert_eq!(codes(&subject_match("", "bool", arms)), ["E2010"], "{arms}");
+        }
+        assert_eq!(
+            first_message(&subject_match("", "bool", "2 => 1, _ => 2")),
+            "literal 2 does not fit in type bool (maximum 1)"
+        );
+        assert_eq!(
+            first_message(&subject_match("", "bool", "-1 => 1, _ => 2")),
+            "literal expression evaluates to -1, which does not fit in type bool (0..=1)"
+        );
+        for arms in [
+            "0 => 1, 1 => 2, _ => 3",
+            "true => 1, false => 2, _ => 3",
+            "-0 => 1, _ => 2",
+        ] {
+            let src = subject_match("", "bool", arms);
+            assert!(codes(&src).is_empty(), "{arms}: {:?}", codes(&src));
+        }
+    }
+
+    /// #630: sığan desenler bugünkü gibi kabul edilir (komut çözücüler).
+    #[test]
+    fn issue_630_fitting_patterns_on_bits_stay_accepted() {
+        for arms in [
+            "0 => 1, 5 => 2, 0x7 => 3, 0b110 => 4, _ => 5",
+            "-0 => 1, _ => 2",
+            "7 | 1 => 1, _ => 2",
+        ] {
+            let src = subject_match("", "bits<3>", arms);
+            assert!(codes(&src).is_empty(), "{arms}: {:?}", codes(&src));
+        }
+    }
+
+    /// #630: `const` adı deseni değeriyle sınanır: bits<N>'de 0..2^N − 1,
+    /// bool'da 0..=1; ileti sayısal sınanandakiyle aynı.
+    #[test]
+    fn issue_630_const_pattern_must_fit_a_bits_or_bool_subject() {
+        let consts = "const NINE : u8 = 9\nconst NEG : i8 = -1\nconst TWO : u8 = 2\nconst SEVEN : u16 = 7\nconst ONE : u8 = 1\nconst ZERO : u1 = 0\nconst T : bool = true\n";
+        assert_eq!(
+            first_message(&subject_match(consts, "bits<3>", "NINE => 1, _ => 2")),
+            "constant 'NINE' = 9 does not fit in type bits<3> of the matched value"
+        );
+        assert_eq!(
+            codes(&subject_match(consts, "bits<3>", "NEG => 1, _ => 2")),
+            ["E2010"]
+        );
+        assert_eq!(
+            codes(&subject_match(consts, "bits<3>", "1 | NINE => 1, _ => 2")),
+            ["E2010"]
+        );
+        assert_eq!(
+            first_message(&subject_match(consts, "bool", "TWO => 1, _ => 2")),
+            "constant 'TWO' = 2 does not fit in type bool of the matched value"
+        );
+        assert_eq!(
+            codes(&subject_match(consts, "bool", "NEG => 1, _ => 2")),
+            ["E2010"]
+        );
+        for (ty, arms) in [
+            ("bits<3>", "SEVEN => 1, ONE => 2, _ => 3"),
+            ("bool", "ONE => 1, ZERO => 2, _ => 3"),
+            ("bool", "T => 1, _ => 2"),
+        ] {
+            let src = subject_match(consts, ty, arms);
+            assert!(codes(&src).is_empty(), "{ty} {arms}: {:?}", codes(&src));
+        }
+    }
+
+    /// #630: generic parametre deseni örneğin değeriyle sınanır.
+    #[test]
+    fn issue_630_generic_pattern_is_checked_with_the_instance_value() {
+        let src = |n: u32| {
+            format!("module G<const N: u8> {{\n    in  x : bits<3>\n    out hit : bool\n    hit = match x {{ N => true, _ => false }}\n}}\nmodule M {{\n    in  bt : bits<3>\n    out y : bool\n    let g = G<{n}> {{ x: bt }}\n    y = g.hit\n}}\n")
+        };
+        assert_eq!(codes(&src(9)), ["E2010"]);
+        assert!(codes(&src(5)).is_empty(), "{:?}", codes(&src(5)));
     }
 
     #[test]
