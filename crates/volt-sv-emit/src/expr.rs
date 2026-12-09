@@ -282,7 +282,10 @@ impl<'a> Emitter<'a> {
     /// döner ve yanlış değer verirdi.
     #[cfg_attr(feature = "const-shadow", track_caller)]
     pub(crate) fn fold_literal_arith(&self, idx: Idx<Expr>) -> Option<i128> {
-        if !self.has_literal_binary(idx) {
+        // Generic Trit literaliyle kurulan ve tipi Trit olmayan ağaç (`S +
+        // 1`, i3) Trit aritmetiğidir: Trit sinyaliyle aynı yoldan yazılır
+        // (#626).
+        if !self.has_literal_binary(idx) || self.is_trit_literal_arith(idx) {
             return None;
         }
         let value = self.literal_value(idx);
@@ -2068,9 +2071,12 @@ impl<'a> Emitter<'a> {
                     | BinOp::BitAnd
                     | BinOp::BitOr
                     | BinOp::BitXor => {
+                        // `S + 1` (S : Trit generic) literal değildir: i3'tür
+                        // (#626); değeri sorulmaz.
                         let is_lit = |e: &Self, o: Idx<Expr>| {
-                            matches!(e.ast.exprs[o].kind, ExprKind::IntLit { .. })
-                                || e.eval_const(o).is_some()
+                            !e.is_trit_literal_arith(o)
+                                && (matches!(e.ast.exprs[o].kind, ExprKind::IntLit { .. })
+                                    || e.eval_const(o).is_some())
                         };
                         if is_lit(self, lhs) || is_lit(self, rhs) {
                             return false;

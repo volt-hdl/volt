@@ -138,8 +138,9 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // parçası değeriyle yazılır. #604: 604 değeri genişliğe bağlı işlem,
     // daraltan boyut dönüşümünün üstünde. #610: 610 primitif çıkışından ve
     // dönüşümden okunan struct'ın işaretli alanı. #618: 618 struct'ın dizi
-    // alanının elemanı, örnek çıkışının dizisi.
-    assert_eq!((built, check_only), (171, 0));
+    // alanının elemanı, örnek çıkışının dizisi. #626: 626 generic Trit
+    // sabitiyle kurulan literal ağacı Trit aritmetiğidir.
+    assert_eq!((built, check_only), (172, 0));
 }
 
 #[test]
