@@ -1932,6 +1932,60 @@ impl<'a> Emitter<'a> {
         // Enum kodu sıfır genişletmeyle çıkar: `N'(e)` (ADR-0074 kural 5).
         if self.enum_of_expr(operand).is_some() {
             return if target.width > src.width {
+                // Genişleten boyut dönüşümü işleneni hedef genişlikte hesaplar.
+                // Tek `?:`'nin kollarını Verilator sessizce genişletir; iç içe
+                // `?:`'de (3+ kollu `match`, `else if`, kolu `if`/`match` olan
+                // koşul) içteki kolun enum sabitine WIDTHEXPAND verir (#634).
+                // Öz-belirlenimli sınır işleneni enum genişliğinde tutar; değer
+                // aynıdır (sıfır genişletme). Tek `?:`'li ve yaprak kollu
+                // (ad, alan, seçim, çağrının teli) işlenenin metni değişmez.
+                let leaf = |e: Idx<Expr>| {
+                    matches!(
+                        self.ast.exprs[e].kind,
+                        ExprKind::Path(_)
+                            | ExprKind::Field { .. }
+                            | ExprKind::Index { .. }
+                            | ExprKind::Call { .. }
+                    )
+                };
+                let single = match &self.ast.exprs[operand].kind {
+                    ExprKind::If {
+                        then_expr,
+                        else_expr,
+                        ..
+                    } => leaf(*then_expr) && leaf(*else_expr),
+                    ExprKind::Match { arms, .. } => {
+                        arms.len() == 2
+                            && arms
+                                .iter()
+                                .all(|a| matches!(a.body, MatchArmBody::Expr(b) if leaf(b)))
+                    }
+                    // Ad (sinyal, varyant), `prev()` ve örnek çıkışı tek
+                    // atomdur; enum dalına başka biçim gelmez.
+                    ExprKind::IntLit { .. }
+                    | ExprKind::BoolLit(_)
+                    | ExprKind::StringLit(_)
+                    | ExprKind::Path(_)
+                    | ExprKind::Binary { .. }
+                    | ExprKind::Unary { .. }
+                    | ExprKind::Index { .. }
+                    | ExprKind::Range { .. }
+                    | ExprKind::PartSelect { .. }
+                    | ExprKind::Field { .. }
+                    | ExprKind::Call { .. }
+                    | ExprKind::Cast { .. }
+                    | ExprKind::StructLit { .. }
+                    | ExprKind::ArrayLit(_)
+                    | ExprKind::TupleLit(_)
+                    | ExprKind::Concat(_)
+                    | ExprKind::Todo { .. }
+                    | ExprKind::Error => true,
+                };
+                let inner = if single {
+                    inner
+                } else {
+                    format!("$unsigned({inner})")
+                };
                 format!("{}'({inner})", target.width)
             } else {
                 inner
