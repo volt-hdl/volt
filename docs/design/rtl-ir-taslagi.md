@@ -919,16 +919,25 @@ Her biri bakımcının bir ADR'de karar vermesi gereken tek bir soru.
 1. **IR'nin yeri:** tipler yeni bir crate'te, kurucu `volt-lower`'da mı
    (ADR-0010'un CIRCT maddesi değişir), hepsi `volt-lower`'da mı, yoksa
    hepsi yeni bir crate'te ve `volt-lower` CIRCT için yer tutucu mu kalır?
+   Karar (2026-12-08): tipler ve kurucu yeni bir crate'te (ör. `volt-ir`),
+   `volt-lower` CIRCT için yer tutucu kalır, ADR-0010 değişmez; ADR-0171.
 2. **`volt-lower`'ın geleceği (#98):** IR'nin kurucusu mu olur, CIRCT
    yer tutucusu olarak mı kalır, yoksa kaldırılır mı?
+   Karar (2026-12-08): CIRCT yer tutucusu olarak kalır (soru 1'in
+   kararı); ADR-0171.
 3. **Sabit değer gösterimi:** i128 mi kalır, `MAX_WIDTH` bitlik keyfi
    genişlikte bir tamsayı mı olur (yeni bağımlılık mı, kendi tipi mi), yoksa
    (genişlik, bit deseni) mi?
+   Karar (2026-12-08): i128 kalır; ADR-0171.
 4. **Tek değerlendiricinin yeri:** TD'nin `ConstEvaluator`'ı mı, yeni bir
    ortak modül mü, yoksa IR kurucusu mu?
+   Karar (2026-12-08): TD'nin `ConstEvaluator`'ı; değerleri
+   `CheckedTypes`'ta, arka uçlar oradan okur; ADR-0171.
 5. **`as`'ın sabitteki anlamı (#422):** TD değerlendiricisi `as uN`'yi 2^N
    modunda mı keser (bugün üreticinin `shift_amount`'u gibi), yoksa değer
    korunup sığma denetimi mi yapılır?
+   Karar (2026-12-08): ADR-0167 Karar 2 cevaplar (`as uN` 2^N modunda
+   keser, her denetim kesilmiş değeri görür); ADR-0171.
 6. **ORTAK `const_eval`'ın kalan çağıranları** (`bit_width`,
    `struct_signals`, test dili, LSP hover): TD'nin sonucunu mu okur, izin
    listesinde mi kalır, yoksa kaldırılır mı?
@@ -953,6 +962,9 @@ Her biri bakımcının bir ADR'de karar vermesi gereken tek bir soru.
 15. **Gölgenin bulduğu yeni ayrışmalar:** IR geçişi her (a) ayrışmasının
     issue'su kapanana kadar o bilgide bekler mi (ADR-0136 §2'nin kuralı),
     yoksa bilinen listeyle mi ilerler?
+   Karar (2026-12-08): yeni ayrışma issue alır (sessiz yanlışsa ADR-0100
+   ve üç günlük pencere), gölge bilinen listeyle ilerler, o bilgi issue
+   kapanana kadar IR'ye taşınmaz; ADR-0171.
 
 ## 11. Yöntem ve dış incelemenin iddiaları
 

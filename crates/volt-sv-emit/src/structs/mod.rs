@@ -27,9 +27,21 @@
 mod prim;
 mod value;
 
-/// Genişlik sabiti (takma ad ve E0003 metni için).
+/// Genişlik sabiti (takma ad ve E0003 metni için). `const-shadow`
+/// özelliğinde sonuç kaydedilir (ADR-0171).
+#[cfg_attr(feature = "const-shadow", track_caller)]
 pub(crate) fn const_int(ast: &SourceFile, e: Idx<Expr>) -> Option<i128> {
-    volt_ast::const_eval::const_int(ast, e)
+    let value = volt_ast::const_eval::const_int(ast, e);
+    #[cfg(feature = "const-shadow")]
+    crate::const_shadow::note(
+        ast,
+        e,
+        None,
+        Some("const_int (top level)"),
+        std::panic::Location::caller(),
+        value,
+    );
+    value
 }
 
 use std::collections::{HashMap, HashSet};

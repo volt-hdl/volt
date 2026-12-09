@@ -244,6 +244,16 @@ impl TypeChecker<'_, '_> {
         // `prev(x)` ve `sync(x, clk)` / `sync3(x, clk)` x'in tipini taşır
         // (ADR-0090 §3: `let s = sync(..)` genişliği denetlenir).
         let mut passes_type = kind == Some(DefKind::Builtin(BuiltinKind::Prev));
+        // `prev(x, N)`'in N'i pozitif bir literaldir (ad çözümleme başka
+        // biçimi E5017 ile reddeder); değeri sabit tablosuna girer
+        // (ADR-0171): üretici aynı literali okur (`prev_depth`).
+        if let (true, Some(&n)) = (passes_type, args.get(1)) {
+            if let ExprKind::IntLit { value, .. } = self.ast.exprs[n].kind {
+                if let Ok(v) = i128::try_from(value) {
+                    self.literal_values.insert(n, v);
+                }
+            }
+        }
         if let Some(DefKind::Builtin(b @ (BuiltinKind::Sync | BuiltinKind::Sync3))) = kind {
             self.check_sync_arity(b, args.len(), span);
             passes_type = args.len() == 2;

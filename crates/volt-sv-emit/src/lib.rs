@@ -40,7 +40,10 @@ mod template;
 mod trit;
 mod unfoldable;
 mod waves;
-// #407 Aşama 1: yalnız testlerin açtığı genişlik gölgesi (ADR-0136).
+// Yalnız testlerin açtığı gölgeler: sabit değer (ADR-0171) ve genişlik
+// (#407 Aşama 1, ADR-0136).
+#[cfg(feature = "const-shadow")]
+pub mod const_shadow;
 #[cfg(feature = "width-shadow")]
 pub mod width_shadow;
 
@@ -2643,7 +2646,15 @@ impl<'a> Emitter<'a> {
                 );
                 // Test dili port genişliğini aynı fonksiyonla hesaplar
                 // (#376, ADR-0132).
-                match volt_ast::const_eval::width(self.ast, &*self, e) {
+                let width = volt_ast::const_eval::width(self.ast, &*self, e);
+                #[cfg(feature = "const-shadow")]
+                self.note_const(
+                    e,
+                    Some("sig_of_typeref (width)"),
+                    std::panic::Location::caller(),
+                    width.as_ref().ok().map(|&w| i128::from(w)),
+                );
+                match width {
                     Ok(width) => Some(Sig { width, signed }),
                     Err(why) => {
                         // `as`, `~`, `clog2` (#422): tip denetimi değeri

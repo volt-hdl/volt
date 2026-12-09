@@ -50,8 +50,16 @@ pub(crate) fn default_literal(ast: &SourceFile, ty: Idx<TypeRef>, width: u32) ->
 /// Enum tipinin ilk varyantının kodu (enum değilse `None`).
 fn first_code(ast: &SourceFile, ty: Idx<TypeRef>) -> Option<u128> {
     let decl = enum_layout::enum_of_type(ast, ty)?;
-    let layout = enum_layout::valid_layout(ast, decl, &mut |e| crate::structs::const_int(ast, e))?;
-    layout.values.first().copied()
+    let layout = enum_layout::valid_layout(ast, decl, &mut |e| crate::structs::const_int(ast, e));
+    #[cfg(feature = "const-shadow")]
+    crate::const_shadow::note_enum(
+        decl.name.span,
+        std::panic::Location::caller(),
+        layout
+            .as_ref()
+            .map(|l| l.values.iter().map(|&v| v as i128).collect()),
+    );
+    layout?.values.first().copied()
 }
 
 fn set(bits: &mut [bool], lsb: u32, width: u32, value: u128) {

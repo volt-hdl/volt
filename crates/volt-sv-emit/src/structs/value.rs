@@ -388,8 +388,8 @@ impl Lowerer {
         let items: Vec<Idx<Expr>> = match &self.ast.exprs[v].kind {
             ExprKind::ArrayLit(volt_ast::ArrayLitKind::List(items)) => items.clone(),
             ExprKind::ArrayLit(volt_ast::ArrayLitKind::Repeat { value, count }) => {
-                let Some(n) = volt_ast::const_eval::const_int(&self.ast, *count)
-                    .and_then(|n| usize::try_from(n).ok())
+                let Some(n) =
+                    super::const_int(&self.ast, *count).and_then(|n| usize::try_from(n).ok())
                 else {
                     return v;
                 };

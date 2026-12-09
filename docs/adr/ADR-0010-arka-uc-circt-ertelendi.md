@@ -1,7 +1,7 @@
 # ADR-0010: Arka Uç — CIRCT Dialect Seçimi Ertelendi, Doğrudan SystemVerilog Üretimi
 
 > Statü: Uygulandı — geriye dönük belgelendi (2026-09-16)
-> İlgili: ADR-0136 (çözümlenmiş ara temsilin yeri için seçeneklerden biri `volt-lower`'dır; o seçilirse `volt-lower` maddesinin yerini alır)
+> İlgili: ADR-0136 (çözümlenmiş ara temsilin yeri için seçeneklerden biri `volt-lower`'dır; o seçilirse `volt-lower` maddesinin yerini alır), ADR-0171 (RTL IR'nin tipleri ve kurucusu yeni bir crate'te; `volt-lower` CIRCT için yer tutucu kalır, bu ADR değişmez)
 > Tarih: 2026-09-03
 > Etkilenen: volt-sv-emit (string template), volt-lower (yer tutucu),
 > scripts/check-consistency kontrol 4, grammar-full.ebnf aşama etiketi [F3]

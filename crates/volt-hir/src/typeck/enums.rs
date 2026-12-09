@@ -38,6 +38,10 @@ impl TypeChecker<'_, '_> {
                 Ok(layout) => {
                     let width = u16::try_from(layout.width).unwrap_or(u16::MAX);
                     self.types.set_enum_width(EnumId(def.0), width);
+                    // Kodlar negatif olmayan `i128` değerlerden ya da
+                    // sıradan gelir (`layout`), `i128`'e sığar.
+                    let codes = layout.values.iter().map(|&v| v as i128).collect();
+                    self.enum_codes.insert(decl.name.span, codes);
                 }
                 Err(issues) => {
                     for issue in issues {
