@@ -12,7 +12,7 @@
 //! gruptaki sürücü ancak aralıkları kesişirse çakışır. Aralığı derleme
 //! zamanında bilinmeyen hedef bütün sinyali sürüyor sayılır.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use volt_ast::{GenerateInfo, ModuleDecl, PortDir};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
@@ -21,7 +21,7 @@ use volt_span::Span;
 use crate::resolve::{DefId, DefKind, ResolveResult};
 
 /// Sinyali süren kaynağın türü (ADR-0073 §2).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DriverKind {
     /// `=`/`<=` ataması (modül seviyesi, `comb` veya `on`).
     Assign,
@@ -34,7 +34,7 @@ pub enum DriverKind {
     SharedLine { instance: String, port: String },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct DriverRecord {
     span: Span,
     /// Aynı gruba (aynı on/comb bloğu) ait sürücüler tek sürücüdür.
@@ -79,6 +79,13 @@ pub struct Coverage {
 #[derive(Debug, Default)]
 pub struct DriverTable {
     drivers: HashMap<DefId, Vec<DriverRecord>>,
+    /// Kaydedilmiş kayıtlar. Blok içi `for`'un gövdesi her yineleme
+    /// değeriyle denetlenir (ADR-0172): değere bağlı olmayan hedef her
+    /// yinelemede aynı kaydı üretir. Özdeş kayıt sonucu değiştirmez
+    /// (çakışma simetriktir; ilk çakışan çift önceki kopyayla bulunur), bir
+    /// kez tutulur; yoksa çift sürücü denetimi yineleme sayısının karesiyle
+    /// büyür.
+    seen: HashSet<(DefId, DriverRecord)>,
 }
 
 impl DriverTable {
@@ -91,7 +98,7 @@ impl DriverTable {
         partial: bool,
         bits: Option<(u32, u32)>,
     ) {
-        self.push(target, span, group, DriverKind::Assign, partial, bits);
+        self.push(target, span, group, DriverKind::Assign, partial, bits, None);
     }
 
     /// Struct alanına atama kaydı (ADR-0077): `field` noktalı alan yolu.
@@ -103,17 +110,23 @@ impl DriverTable {
         bits: Option<(u32, u32)>,
         field: String,
     ) {
-        self.push(target, span, group, DriverKind::Assign, true, bits);
-        if let Some(r) = self.drivers.get_mut(&target).and_then(|rs| rs.last_mut()) {
-            r.field = Some(field);
-        }
+        self.push(
+            target,
+            span,
+            group,
+            DriverKind::Assign,
+            true,
+            bits,
+            Some(field),
+        );
     }
 
     /// Atama dışı sürücü kaydı (`let` başlangıcı, giriş portu, paylaşılan hat).
     pub fn record_kind(&mut self, target: DefId, span: Span, group: u32, kind: DriverKind) {
-        self.push(target, span, group, kind, false, None);
+        self.push(target, span, group, kind, false, None, None);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn push(
         &mut self,
         target: DefId,
@@ -122,15 +135,19 @@ impl DriverTable {
         kind: DriverKind,
         partial: bool,
         bits: Option<(u32, u32)>,
+        field: Option<String>,
     ) {
-        self.drivers.entry(target).or_default().push(DriverRecord {
+        let record = DriverRecord {
             span,
             group,
             kind,
             bits,
             partial,
-            field: None,
-        });
+            field,
+        };
+        if self.seen.insert((target, record.clone())) {
+            self.drivers.entry(target).or_default().push(record);
+        }
     }
 
     /// Kullanıcı ataması var mı (E4002 yalnız atamalara bakar).

@@ -19,6 +19,13 @@ impl TypeChecker<'_, '_> {
     /// (`resolve_sized`); modül düzeyi bildirimlerinkini
     /// check_type_positions önceden verir ve tanı bir kez yazılır.
     pub(super) fn resolve_type_ref(&mut self, ty_idx: Idx<TypeRef>) -> TypeId {
+        // Blok içi `for`'un gövdesinde genişliği ya da uzunluğu döngü
+        // değişkenini okuyan tip E2021'dir (ADR-0172); önbelleğe girmez,
+        // her yinelemede aynı tanı katlanır.
+        if let Some((def, at)) = self.loop_var_in_type(ty_idx) {
+            self.loop_dependent_size(def, at);
+            return self.types.error();
+        }
         if let Some(&cached) = self.type_ref_cache.get(&ty_idx) {
             return cached;
         }

@@ -1,0 +1,634 @@
+//! `comb` ve `on` içindeki `for`'un gövdesi her yineleme değeri için
+//! denetlenir (#631, ADR-0172).
+//!
+//! 0.1.15'te tip denetimi gövdeyi değeri olmayan bir döngü değişkeniyle bir
+//! kez denetliyordu: `i - 2` gibi bir ifadenin değeri bilinmiyor, değeri
+//! okuyan kurallar çalışmıyordu. `r[i] <= r[i - 1]` (i = 0'da `r[-1]`, E2006)
+//! ve `x >> (i - 2)` (E2024) tanısız derleniyor, üretici `r[0] <= r[-1];` ve
+//! `x >> (-2)` yazıyordu; aynı satırlar modül düzeyi `for`'da tanı alıyordu.
+//! Sabit genişlikli `x[i + 3 : i]` ise her zaman E2008 alıyordu.
+//!
+//! Beklenen kodlar ve iletiler ADR-0147'den (E2006), ADR-0149 Karar 6'dan
+//! (E2024), ADR-0120'den (W2013) ve aynı satırların modül düzeyindeki
+//! tanılarından elle yazıldı; not ve etiket modül düzeyi açılımın biçimidir
+//! (ADR-0068, ADR-0056). Genişliği yinelemeye göre değişen seçimin E2008'i
+//! ve döngü değişkenini okuyan tipin E2021'i bakımcının 2026-12-09
+//! kararlarıdır (ADR-0172). Sim testlerinin değerleri dosyalarda elle
+//! hesaplandı.
+
+mod tools;
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use serde_json::Value;
+
+fn temp_dir() -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("volt-blockfor-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("geçici dizin");
+    dir
+}
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Bir tanının okura görünen parçaları.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Shown {
+    code: String,
+    line: u64,
+    message: String,
+    label: String,
+    /// Birincil etiketin altındaki kaynak metni.
+    under: String,
+    help: String,
+    /// (tür, metin) çiftleri.
+    notes: Vec<(String, String)>,
+    /// İkincil etiketler: (altındaki metin, etiket).
+    secondary: Vec<(String, String)>,
+}
+
+/// `volt --lang <lang> check --format json`: çıkış kodu ve tanılar.
+fn check(lang: &str, src: &str) -> (Option<i32>, Vec<Shown>) {
+    let dir = temp_dir();
+    std::fs::write(dir.join("m.volt"), src).expect("yazılmalı");
+    let out = Command::new(env!("CARGO_BIN_EXE_volt"))
+        .current_dir(&dir)
+        .args(["--lang", lang, "check", "--format", "json", "m.volt"])
+        .output()
+        .expect("volt çalışmalı");
+    let _ = std::fs::remove_dir_all(&dir);
+    let env: Value = serde_json::from_slice(&out.stdout).expect("json");
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let diags = env["diagnostics"]
+        .as_array()
+        .expect("tanılar")
+        .iter()
+        .map(|d| {
+            let spans = d["spans"].as_array().cloned().unwrap_or_default();
+            let under = |s: &Value| {
+                let byte = |k: &str| s[k]["byte"].as_u64().expect("bayt") as usize;
+                src[byte("start")..byte("end")].to_string()
+            };
+            let primary = spans
+                .iter()
+                .find(|s| s["primary"] == true)
+                .expect("birincil etiket");
+            Shown {
+                code: text(&d["code"]),
+                line: primary["start"]["line"].as_u64().unwrap_or_default(),
+                message: text(&d["message"]),
+                label: text(&primary["label"]),
+                under: under(primary),
+                help: text(&d["help"]),
+                notes: d["notes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|n| (text(&n["kind"]), text(&n["text"])))
+                    .collect(),
+                secondary: spans
+                    .iter()
+                    .filter(|s| s["primary"] != true)
+                    .map(|s| (under(s), text(&s["label"])))
+                    .collect(),
+            }
+        })
+        .collect();
+    (out.status.code(), diags)
+}
+
+/// (kod, ileti) çiftleri, sırayla.
+fn code_messages(src: &str) -> Vec<(String, String)> {
+    check("en", src)
+        .1
+        .into_iter()
+        .map(|d| (d.code, d.message))
+        .collect()
+}
+
+/// Notun metni (`note` türünde, yineleme notu).
+fn iteration_notes(d: &Shown) -> Vec<&str> {
+    d.notes
+        .iter()
+        .filter(|(k, _)| k == "note")
+        .map(|(_, t)| t.as_str())
+        .collect()
+}
+
+// ═══ tests/ui/fail/6311..6323 ═════════════════════════════════════════
+
+/// Dosyanın işaretli satırları: `//~^ ERROR <ileti>` (ya da `WARNING`) bir
+/// üstteki kod satırını, `//~| ...` bir önceki işaretin satırını gösterir.
+/// Satır numaraları 1'den başlar.
+fn marked(src: &str) -> Vec<(u64, String)> {
+    let mut out = Vec::new();
+    let mut target = 0u64;
+    for (i, l) in src.lines().enumerate() {
+        let t = l.trim_start();
+        let rest = if let Some(r) = t.strip_prefix("//~^ ") {
+            r
+        } else if let Some(r) = t.strip_prefix("//~| ") {
+            r
+        } else {
+            target = i as u64 + 1;
+            continue;
+        };
+        let msg = rest
+            .strip_prefix("ERROR ")
+            .or_else(|| rest.strip_prefix("WARNING "))
+            .expect("ERROR ya da WARNING");
+        out.push((target, msg.trim().to_string()));
+    }
+    out
+}
+
+#[test]
+fn ui_fail_631_files_report_each_marked_line_and_nothing_else() {
+    let dir = root().join("tests/ui/fail");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .expect("ui/fail")
+        .map(|e| e.expect("girdi").path())
+        .filter(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            name.starts_with("63") && name.contains("_block_for_")
+        })
+        .collect();
+    files.sort();
+    assert_eq!(files.len(), 13, "6311..6323: {files:?}");
+    for file in files {
+        let src = std::fs::read_to_string(&file).expect("okunmalı");
+        let header: BTreeSet<&str> = src
+            .lines()
+            .map_while(|l| l.strip_prefix("//~ "))
+            .map(str::trim)
+            .collect();
+        let mut want = marked(&src);
+        let (exit, diags) = check("en", &src);
+        let mut found: Vec<(u64, String)> =
+            diags.iter().map(|d| (d.line, d.message.clone())).collect();
+        want.sort();
+        found.sort();
+        assert_eq!(found, want, "{}\n{diags:#?}", file.display());
+        let codes: BTreeSet<&str> = diags.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(codes, header, "{}", file.display());
+        let errors = header.iter().any(|c| c.starts_with('E'));
+        assert_eq!(exit, Some(i32::from(errors)), "{}", file.display());
+    }
+}
+
+// ═══ Modül düzeyi for ile aynı tanılar ═══════════════════════════════
+
+/// Aynı ifade blok içi `for`'da ve modül düzeyi `for`'da: kodlar ve
+/// iletiler aynı, sırayla (#631'in ölçüm tablosu).
+#[test]
+fn block_and_module_level_loops_report_the_same_codes_and_messages() {
+    let pairs = [
+        // Kaydırma miktarı i = 0'da -2 (E2024).
+        (
+            "module M {\n    in  x : u8\n    out a : u8\n    comb {\n        for i in 0..1 { a = x >> (i - 2) }\n    }\n}\n",
+            "module M {\n    in  x : u8\n    out a : u8\n    for i in 0..1 { a = x >> (i - 2) }\n}\n",
+        ),
+        // i = 2'de miktar 8, genişlik 8 (W2013).
+        (
+            "module M {\n    in  x : u8\n    out a : u8\n    comb {\n        for i in 2..3 { a = x >> (i + 6) }\n    }\n}\n",
+            "module M {\n    in  x : u8\n    out a : u8\n    for i in 2..3 { a = x >> (i + 6) }\n}\n",
+        ),
+        // i = 5'te bit 8 (E2006).
+        (
+            "module M {\n    in  x : u8\n    out a : bits<4>\n    comb {\n        for i in 5..6 { a = x[i +: 4] }\n    }\n}\n",
+            "module M {\n    in  x : u8\n    out a : bits<4>\n    for i in 5..6 { a = x[i +: 4] }\n}\n",
+        ),
+        // i = 3'te eleman 4 (E2006).
+        (
+            "module M {\n    in  xs : [u8; 4]\n    out ys : [u8; 4]\n    comb {\n        for i in 0..4 { ys[i] = xs[i + 1] }\n    }\n}\n",
+            "module M {\n    in  xs : [u8; 4]\n    out ys : [u8; 4]\n    for i in 0..4 { ys[i] = xs[i + 1] }\n}\n",
+        ),
+        // İç içe: (0, 0) ve (1, 1) -1, (0, 1) -2; (1, 1)'de z[8].
+        (
+            "module M {\n    in  x : u8\n    in  z : [u8; 8]\n    out a : [u8; 4]\n    out b : [u8; 4]\n    comb {\n        for i in 0..2 {\n            for j in 0..2 {\n                a[i * 2 + j] = x >> (i - j - 1)\n                b[i * 2 + j] = z[i + j + 6]\n            }\n        }\n    }\n}\n",
+            "module M {\n    in  x : u8\n    in  z : [u8; 8]\n    out a : [u8; 4]\n    out b : [u8; 4]\n    for i in 0..2 {\n        for j in 0..2 {\n            a[i * 2 + j] = x >> (i - j - 1)\n            b[i * 2 + j] = z[i + j + 6]\n        }\n    }\n}\n",
+        ),
+        // Sabit genişlikli aralık: tanı yok.
+        (
+            "module M {\n    in  x : u8\n    out a : bits<4>\n    comb {\n        for i in 0..1 { a = x[i + 3 : i] }\n    }\n}\n",
+            "module M {\n    in  x : u8\n    out a : bits<4>\n    for i in 0..1 { a = x[i + 3 : i] }\n}\n",
+        ),
+        // Ters aralık i = 1'de x[0 : 1] (E2007).
+        (
+            "module M {\n    in  x : u8\n    out a : bits<2>\n    comb {\n        for i in 1..2 { a = x[i - 1 : i] }\n    }\n}\n",
+            "module M {\n    in  x : u8\n    out a : bits<2>\n    for i in 1..2 { a = x[i - 1 : i] }\n}\n",
+        ),
+        // Negatif sınır, geçerli kullanım: tanı yok.
+        (
+            "module M {\n    in  x : u8\n    out a : [u8; 3]\n    comb {\n        for i in (0 - 2)..1 { a[i + 2] = x >> (i + 2) }\n    }\n}\n",
+            "module M {\n    in  x : u8\n    out a : [u8; 3]\n    for i in (0 - 2)..1 { a[i + 2] = x >> (i + 2) }\n}\n",
+        ),
+    ];
+    for (block, module) in pairs {
+        assert_eq!(
+            code_messages(block),
+            code_messages(module),
+            "\n{block}\n{module}"
+        );
+    }
+}
+
+// ═══ Not ve etiket: modül düzeyi açılımın biçimi ═════════════════════
+
+#[test]
+fn the_note_names_the_iteration_and_the_label_points_at_the_loop() {
+    let src = std::fs::read_to_string(
+        root().join("tests/ui/fail/6311_block_for_shift_register_reads_bit_minus_one.volt"),
+    )
+    .expect("okunmalı");
+    let (_, diags) = check("en", &src);
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    let d = &diags[0];
+    assert_eq!(d.under, "r[i - 1]");
+    assert_eq!(
+        iteration_notes(d),
+        ["in the unrolled 'for' iteration i = 0"]
+    );
+    assert_eq!(
+        d.secondary,
+        [(
+            "i in 0..4".to_string(),
+            "'for' loop unrolled at compile time here".to_string()
+        )]
+    );
+    let (_, tr) = check("tr", &src);
+    assert_eq!(
+        iteration_notes(&tr[0]),
+        ["'for' döngüsünün i = 0 yinelemesinde"]
+    );
+}
+
+#[test]
+fn copies_of_one_diagnostic_fold_and_the_note_gives_the_values() {
+    // İç içe döngü: -1 (0, 0) ve (1, 1)'de; -2 yalnız (0, 1)'de. Etiket
+    // en dıştaki döngünün başlığında.
+    let src =
+        std::fs::read_to_string(root().join("tests/ui/fail/6318_block_for_nested_loops.volt"))
+            .expect("okunmalı");
+    let (_, diags) = check("en", &src);
+    let got: Vec<(&str, Vec<&str>)> = diags
+        .iter()
+        .map(|d| (d.message.as_str(), iteration_notes(d)))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "invalid shift amount: -1",
+                vec!["reported once; occurs in 2 unrolled 'for' iterations (i = 0..1, j = 0..1)"]
+            ),
+            (
+                "invalid shift amount: -2",
+                vec!["in the unrolled 'for' iteration i = 0, j = 1"]
+            ),
+            (
+                "index 8 out of bounds (width 8)",
+                vec!["in the unrolled 'for' iteration i = 1, j = 1"]
+            ),
+        ],
+        "{diags:#?}"
+    );
+    for d in &diags {
+        assert_eq!(d.secondary[0].0, "i in 0..2", "{d:#?}");
+    }
+}
+
+#[test]
+fn a_diagnostic_of_every_iteration_is_reported_once() {
+    // `w : u16`'yı `u8` elemana atamak her yinelemede aynı E2001'dir: bir
+    // kez, dört yinelemeyi adlandıran notla.
+    let src = "module M {\n    in  w : u16\n    out ys : [u8; 4]\n    comb {\n        for i in 0..4 { ys[i] = w }\n    }\n}\n";
+    let (_, diags) = check("en", src);
+    let e2001: Vec<&Shown> = diags.iter().filter(|d| d.code == "E2001").collect();
+    assert_eq!(e2001.len(), 1, "{diags:#?}");
+    assert_eq!(
+        iteration_notes(e2001[0]),
+        ["reported once; occurs in 4 unrolled 'for' iterations (i = 0..3)"]
+    );
+    let (_, tr) = check("tr", src);
+    let note = tr
+        .iter()
+        .find(|d| d.code == "E2001")
+        .map(|d| iteration_notes(d).join(""))
+        .unwrap_or_default();
+    assert_eq!(
+        note,
+        "bir kez raporlandı; 4 açılmış 'for' yinelemesinde geçiyor (i = 0..3)"
+    );
+}
+
+#[test]
+fn a_diagnostic_given_twice_in_one_iteration_counts_the_iteration_once() {
+    // Aynı tipin iki kez çözüldüğü yerde (tipli `let`) aynı tanı bir
+    // yinelemede iki kez verilebilir; not yine üç yineleme sayar.
+    let src = "module M {\n    in  x : u8\n    out ys : [u8; 3]\n    comb {\n        for i in 0..3 {\n            let t : uint<i + 1> = 0\n            ys[i] = x + (t as u8)\n        }\n    }\n}\n";
+    let (_, diags) = check("en", src);
+    let e2021: Vec<&Shown> = diags.iter().filter(|d| d.code == "E2021").collect();
+    assert_eq!(e2021.len(), 1, "{diags:#?}");
+    assert_eq!(
+        iteration_notes(e2021[0]),
+        ["reported once; occurs in 3 unrolled 'for' iterations (i = 0..2)"]
+    );
+}
+
+// ═══ Yineleme başına denetimin yan etkileri ═════════════════════════
+
+#[test]
+fn a_block_let_in_the_loop_body_has_one_driver() {
+    // Gövdenin `let`'i her yinelemede aynı tanımdır: başlangıç sürücüsü bir
+    // kez kaydedilir (iki kayıt E4001 olurdu).
+    let src = "module M {\n    in  x : u8\n    out ys : [u8; 4]\n    comb {\n        for i in 0..4 {\n            let t : u8 = x >> i\n            ys[i] = t\n        }\n    }\n}\n";
+    assert!(code_messages(src).is_empty(), "{:#?}", check("en", src).1);
+    // İç içe döngünün ikinci dış yinelemesinde de.
+    let src = "module M {\n    in  x : u8\n    out ys : [u8; 4]\n    comb {\n        for i in 0..2 {\n            for j in 0..2 {\n                let t : u8 = x >> j\n                ys[i * 2 + j] = t\n            }\n        }\n    }\n}\n";
+    assert!(code_messages(src).is_empty(), "{:#?}", check("en", src).1);
+}
+
+#[test]
+fn each_element_written_in_the_loop_counts_as_driven() {
+    // `ys[i + 1]` 1..3'ü, `ys[0]` 0'ı sürer: dizi tam sürülür. Eleman
+    // atlayan döngü E4012 alır (modül düzeyi `for`'daki gibi).
+    let full = "module M {\n    in  x : u8\n    out ys : [u8; 4]\n    comb {\n        ys[0] = x\n        for i in 0..3 { ys[i + 1] = x }\n    }\n}\n";
+    assert!(code_messages(full).is_empty(), "{:#?}", check("en", full).1);
+    let gap = "module M {\n    in  x : u8\n    out ys : [u8; 4]\n    comb {\n        for i in 0..3 { ys[i + 1] = x }\n    }\n}\n";
+    let codes: Vec<String> = check("en", gap).1.into_iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["E4012"]);
+}
+
+#[test]
+fn an_empty_or_unbounded_loop_body_is_checked_once_without_a_value() {
+    // Boş döngü (0..0) ve açma sınırını aşan döngü (E2027'yi üretici verir)
+    // bugünkü gibi bir kez, değersiz denetlenir: değerden bağımsız tanı
+    // yineleme notu almaz.
+    for range in ["0..0", "0..5000"] {
+        let src = format!(
+            "module M {{\n    in  w : u16\n    out y : u8\n    comb {{\n        y = 0\n        for i in {range} {{ y = w }}\n    }}\n}}\n"
+        );
+        let (_, diags) = check("en", &src);
+        let e2001: Vec<&Shown> = diags.iter().filter(|d| d.code == "E2001").collect();
+        assert_eq!(e2001.len(), 1, "{range}: {diags:#?}");
+        assert!(iteration_notes(e2001[0]).is_empty(), "{range}: {diags:#?}");
+    }
+    // 4096 yineleme sınırın içindedir: gövde her değerle denetlenir.
+    let src = "module M {\n    in  w : u16\n    out y : u8\n    comb {\n        y = 0\n        for i in 0..4096 { y = w }\n    }\n}\n";
+    let (_, diags) = check("en", src);
+    let notes: Vec<Vec<&str>> = diags
+        .iter()
+        .filter(|d| d.code == "E2001")
+        .map(iteration_notes)
+        .collect();
+    assert_eq!(
+        notes,
+        [vec![
+            "reported once; occurs in 4096 unrolled 'for' iterations (i = 0..4095)"
+        ]]
+    );
+}
+
+#[test]
+fn nested_loops_are_checked_per_value_up_to_the_budget_of_65535_body_checks() {
+    // İç içe döngülerin yineleme çarpımı modül düzeyi açılımın birim
+    // başına bütçesine (65 535) kadar her değerle denetlenir: 255 × 256 =
+    // 65 280. `i - j - 1` j = i'de -1'dir, 255 yinelemede.
+    let nest = |outer: u32| {
+        format!(
+            "module M {{\n    in  x : u8\n    out y : u8\n    comb {{\n        y = 0\n        for i in 0..{outer} {{\n            for j in 0..256 {{ y = x >> (i - j - 1) }}\n        }}\n    }}\n}}\n"
+        )
+    };
+    let (_, diags) = check("en", &nest(255));
+    let minus_one: Vec<&Shown> = diags
+        .iter()
+        .filter(|d| d.message == "invalid shift amount: -1")
+        .collect();
+    assert_eq!(minus_one.len(), 1, "{:#?}", &diags[..diags.len().min(3)]);
+    assert_eq!(
+        iteration_notes(minus_one[0]),
+        ["reported once; occurs in 255 unrolled 'for' iterations (i = 0..254, j = 0..254)"]
+    );
+    // 256 × 256 = 65 536 bütçeyi aşar: iç döngü 0.1.15'teki gibi bir kez,
+    // `j` değersiz denetlenir (ADR-0172, Sınırlar); miktar sabit değildir.
+    let (_, diags) = check("en", &nest(256));
+    assert!(
+        diags.iter().all(|d| d.code != "E2024"),
+        "{:#?}",
+        &diags[..diags.len().min(3)]
+    );
+}
+
+#[test]
+fn a_literal_that_does_not_fit_is_reported_in_each_failing_iteration() {
+    // `i + 2` u2'ye i = 2'de (4) ve i = 3'te (5) sığmaz: iki E2010, her
+    // biri kendi yinelemesiyle (modül düzeyi `for`'daki gibi).
+    let src = "module M {\n    out ys : [u2; 4]\n    comb {\n        for i in 0..4 { ys[i] = i + 2 }\n    }\n}\n";
+    let (_, diags) = check("en", src);
+    let got: Vec<(&str, Vec<&str>)> = diags
+        .iter()
+        .map(|d| (d.code.as_str(), iteration_notes(d)))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("E2010", vec!["in the unrolled 'for' iteration i = 2"]),
+            ("E2010", vec!["in the unrolled 'for' iteration i = 3"]),
+        ],
+        "{diags:#?}"
+    );
+}
+
+// ═══ Bakımcı kararları: değişen genişlik E2008, döngüye bağlı tip E2021 ═
+
+#[test]
+fn a_range_whose_width_changes_keeps_its_e2008_and_a_constant_width_compiles() {
+    let changes = "module M {\n    in  x : bits<8>\n    out cs : [bool; 2]\n    comb {\n        for i in 0..2 { cs[i] = x[i : 0][0] }\n    }\n}\n";
+    let (_, diags) = check("en", changes);
+    let shown: Vec<(&str, &str, &str, &str)> = diags
+        .iter()
+        .map(|d| {
+            (
+                d.code.as_str(),
+                d.message.as_str(),
+                d.label.as_str(),
+                d.help.as_str(),
+            )
+        })
+        .collect();
+    // 0.1.15'in E2008'i, aynı metin; i = 1'de genişlik 2 (i = 0'da 1).
+    assert_eq!(
+        shown,
+        [(
+            "E2008",
+            "range bounds must be compile-time constants",
+            "non-constant bound",
+            "use x[i +: WIDTH] for a variable index"
+        )],
+        "{diags:#?}"
+    );
+    assert_eq!(
+        iteration_notes(&diags[0]),
+        ["in the unrolled 'for' iteration i = 1"]
+    );
+    // Parça seçiminin genişliği de.
+    let part = "module M {\n    in  x : bits<8>\n    out cs : [bool; 2]\n    comb {\n        for i in 0..2 { cs[i] = x[0 +: i + 1][0] }\n    }\n}\n";
+    let (_, diags) = check("en", part);
+    let shown: Vec<(&str, &str)> = diags
+        .iter()
+        .map(|d| (d.code.as_str(), d.message.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [("E2008", "part-select width must be a compile-time constant")],
+        "{diags:#?}"
+    );
+    // Sabit genişlik: tanı yok (aralık da parça seçimi de).
+    for body in [
+        "for i in 0..2 { cs[i] = x[i + 3 : i][0] }",
+        "for i in 0..2 { cs[i] = x[i +: 4][0] }",
+    ] {
+        let src = format!(
+            "module M {{\n    in  x : bits<8>\n    out cs : [bool; 2]\n    comb {{\n        {body}\n    }}\n}}\n"
+        );
+        assert!(code_messages(&src).is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn a_type_that_reads_the_loop_variable_is_e2021_in_both_languages() {
+    let src = std::fs::read_to_string(
+        root().join("tests/ui/fail/6323_block_for_type_width_reads_loop_variable.volt"),
+    )
+    .expect("okunmalı");
+    let (exit, diags) = check("en", &src);
+    assert_eq!(exit, Some(1));
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    let d = &diags[0];
+    assert_eq!(d.code, "E2021");
+    assert_eq!(d.message, "expected a constant expression");
+    assert_eq!(d.under, "i");
+    assert_eq!(
+        d.label,
+        "the loop variable 'i' of a 'for' in a block changes from one iteration to the next"
+    );
+    assert_eq!(
+        d.help,
+        "use a width that does not depend on 'i', or write the 'for' at module level, \
+         where each iteration declares its own signal"
+    );
+    assert!(
+        d.notes.contains(&(
+            "reason".to_string(),
+            "a type in the body of a 'for' inside 'comb' or 'on' has one width for every iteration"
+                .to_string()
+        )),
+        "{d:#?}"
+    );
+    let (_, tr) = check("tr", &src);
+    let d = &tr[0];
+    assert_eq!(d.message, "sabit ifade bekleniyor");
+    assert_eq!(
+        d.label,
+        "blok içindeki 'for'un 'i' değişkeni yinelemeden yinelemeye değişir"
+    );
+    assert_eq!(
+        d.help,
+        "'i'ye bağlı olmayan bir genişlik yazın ya da 'for'u modül düzeyine alın; \
+         orada her yineleme kendi sinyalini bildirir"
+    );
+    assert!(
+        d.notes.contains(&(
+            "reason".to_string(),
+            "'comb' ya da 'on' içindeki 'for'un gövdesindeki bir tipin her yinelemede tek genişliği vardır"
+                .to_string()
+        )),
+        "{d:#?}"
+    );
+}
+
+#[test]
+fn every_size_that_reads_the_loop_variable_is_e2021() {
+    // `bits<>`, `sint<>`, dizi uzunluğu (bildirimde ve tipsiz `let`'in
+    // tekrar literalinde) ve `as`'ın hedefi. Döngü değişkenini okumayan
+    // tip ve modül düzeyi `for` tanı almaz.
+    for (decl, line) in [
+        (
+            "    out ys : [u8; 2]",
+            "let t : bits<i + 1> = 0 as bits<i + 1>\n            ys[i] = x",
+        ),
+        (
+            "    out ys : [u8; 2]",
+            "let t : sint<i + 2> = 0\n            ys[i] = x",
+        ),
+        (
+            "    out ys : [u8; 2]",
+            "let t : [u8; i + 1] = [x; i + 1]\n            ys[i] = t[0]",
+        ),
+        (
+            "    out ys : [u8; 2]",
+            "let t = [x; i + 1]\n            ys[i] = t[0]",
+        ),
+        ("    out ys : [u8; 2]", "ys[i] = (x as uint<i + 8>) as u8"),
+    ] {
+        let src = format!(
+            "module M {{\n    in  x : u8\n{decl}\n    comb {{\n        for i in 0..2 {{\n            {line}\n        }}\n    }}\n}}\n"
+        );
+        let codes: BTreeSet<String> = check("en", &src).1.into_iter().map(|d| d.code).collect();
+        assert!(codes.contains("E2021"), "{src}\n{codes:?}");
+    }
+    let fine = "module M {\n    in  x : u8\n    out ys : [u8; 2]\n    comb {\n        for i in 0..2 {\n            let t : uint<8> = x >> i\n            ys[i] = t\n        }\n    }\n}\n";
+    assert!(code_messages(fine).is_empty(), "{:#?}", check("en", fine).1);
+    let module_level = "module M {\n    in  x : u8\n    out ys : [u8; 2]\n    for i in 0..2 {\n        let t : uint<i + 1> = 1\n        ys[i] = x + (t as u8)\n    }\n}\n";
+    assert!(
+        code_messages(module_level).is_empty(),
+        "{:#?}",
+        check("en", module_level).1
+    );
+}
+
+// ═══ tests/ui/pass/6311..6313: Verilator'da değerler ═════════════════
+
+#[test]
+fn ui_pass_631_designs_read_the_values_computed_by_hand_in_verilator() {
+    if tools::require(tools::Tool::Verilator).is_none() {
+        return;
+    }
+    for (name, tests) in [
+        ("6311_block_for_constant_width_range.volt", 2),
+        ("6312_block_for_negative_bound.volt", 1),
+        ("6313_block_for_shift_register.volt", 1),
+    ] {
+        let dir = temp_dir();
+        std::fs::copy(root().join("tests/ui/pass").join(name), dir.join(name)).expect("kopya");
+        let out = Command::new(env!("CARGO_BIN_EXE_volt"))
+            .env("VOLT_TOOL_BACKEND", "local")
+            .env("VOLT_LANG", "en")
+            .env("NO_COLOR", "1")
+            .current_dir(&dir)
+            .args(["test", name, "--target-dir", "build"])
+            .output()
+            .expect("volt test");
+        let text = format!(
+            "{}\n--- stderr\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // CI günlüğünde testin Verilator'da koştuğu görünsün.
+        eprintln!("--- volt test (block_for_iteration_tests, ui/pass/{name})\n{text}");
+        assert!(out.status.success(), "{name}\n{text}");
+        assert!(
+            text.contains(&format!("{tests} passed; 0 failed")),
+            "{name}\n{text}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
