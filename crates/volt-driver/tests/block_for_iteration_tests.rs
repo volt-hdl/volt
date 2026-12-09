@@ -632,3 +632,141 @@ fn ui_pass_631_designs_read_the_values_computed_by_hand_in_verilator() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+// ═══ Döngü durumu yinelemeler ve döngüler arasında sızmıyor ═════════
+//
+// Bu testler 5edfa78a'nın mutasyon kapısının kaçırdığı mutantları
+// öldürür (koşu 48372554165, ADR-0109 §4 B). Beklenen kodlar ve notlar
+// aynı ADR'lerden ve yukarıdaki testlerin biçiminden elle yazıldı.
+
+/// Tanıların (kod, ileti) çiftleri, sıralı.
+fn sorted_code_messages(src: &str) -> Vec<(String, String)> {
+    let mut got = code_messages(src);
+    got.sort();
+    got
+}
+
+#[test]
+fn a_narrowing_cast_takes_the_w2016_away_inside_and_before_the_loop() {
+    // `(a * b - a)` (i32) 33 bitte hesaplanır; `as i32` alt 32 biti okur,
+    // W2016 geri alınır (ADR-0116 Karar 2.3): döngüden önce de, döngünün
+    // her yinelemesinde de. Daraltmanın W2010'u kalır: döngüden önce bir,
+    // döngüde iki yinelemede bir (katlanmış). Gövdenin öteki satırı i = 0'da
+    // -2, i = 1'de -1 ile kayar: iki E2024 (ADR-0149 Karar 6), ikisi de
+    // kalır.
+    let src = "module M {\n    in  a : i32\n    in  b : i32\n    in  x : u8\n    out p : bool\n    out q : bool\n    out y : u8\n    comb {\n        p = (a * b - a) as i32 == 3\n        q = false\n        y = 0\n        for i in 0..2 {\n            if (a * b - a) as i32 == 3 { q = true }\n            y = x >> (i - 2)\n        }\n    }\n}\n";
+    assert_eq!(
+        sorted_code_messages(src),
+        [
+            ("E2024".to_string(), "invalid shift amount: -1".to_string()),
+            ("E2024".to_string(), "invalid shift amount: -2".to_string()),
+            (
+                "W2010".to_string(),
+                "33-bit → 32-bit narrowing, upper bits are truncated".to_string()
+            ),
+            (
+                "W2010".to_string(),
+                "33-bit → 32-bit narrowing, upper bits are truncated".to_string()
+            ),
+        ],
+        "{:#?}",
+        check("en", src).1
+    );
+}
+
+#[test]
+fn a_width_that_changes_with_the_outer_loop_is_e2008_in_the_inner_loop() {
+    // `x[i : 0]` iç döngünün gövdesinde: genişliği dış döngünün i'siyle
+    // değişir (i = 0'da 1, i = 1'de 2): E2008 (ADR-0172), iç döngü her dış
+    // yinelemede yeniden başlasa da.
+    let src = "module M {\n    in  x : bits<8>\n    out cs : [bool; 4]\n    comb {\n        for i in 0..2 {\n            for j in 0..2 { cs[i * 2 + j] = x[i : 0][0] }\n        }\n    }\n}\n";
+    let codes: Vec<String> = check("en", src).1.into_iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["E2008"], "{:#?}", check("en", src).1);
+}
+
+/// `y = x >> (<amount>)` iki iç içe blok içi döngünün gövdesinde.
+fn nested_shift(outer: &str, inner: &str, amount: &str) -> String {
+    format!(
+        "module M {{\n    in  x : u8\n    out y : u8\n    comb {{\n        y = 0\n        for i in {outer} {{\n            for j in {inner} {{ y = x >> ({amount}) }}\n        }}\n    }}\n}}\n"
+    )
+}
+
+#[test]
+fn the_budget_counts_iterations_of_loops_that_do_not_start_at_zero() {
+    // Yineleme sayısı `e - s`'dir (ADR-0172 Karar 6): 100..101 bir,
+    // 0..400 dört yüz yineleme, çarpım 400, bütçenin içinde. j = 0'da miktar
+    // -1: E2024.
+    let (_, diags) = check("en", &nested_shift("100..101", "0..400", "j - 1"));
+    let shifts: Vec<(&str, Vec<&str>)> = diags
+        .iter()
+        .filter(|d| d.code == "E2024")
+        .map(|d| (d.message.as_str(), iteration_notes(d)))
+        .collect();
+    assert_eq!(
+        shifts,
+        [(
+            "invalid shift amount: -1",
+            vec!["in the unrolled 'for' iteration i = 100, j = 0"]
+        )],
+        "{diags:#?}"
+    );
+    // 30000..30001 bir yinelemedir, açma sınırının (4096) ve bütçenin
+    // içinde: 0..2 ile çarpım 2. j = 30000'de miktar -1.
+    let (_, diags) = check("en", &nested_shift("0..2", "30000..30001", "j - 30001"));
+    let shifts: Vec<(&str, Vec<&str>)> = diags
+        .iter()
+        .filter(|d| d.code == "E2024")
+        .map(|d| (d.message.as_str(), iteration_notes(d)))
+        .collect();
+    assert_eq!(
+        shifts,
+        [(
+            "invalid shift amount: -1",
+            vec!["reported once; occurs in 2 unrolled 'for' iterations (i = 0..1, j = 30000)"]
+        )],
+        "{diags:#?}"
+    );
+}
+
+#[test]
+fn an_inner_loop_over_the_budget_names_its_iteration_and_its_elements() {
+    // 256 × 256 = 65 536 bütçeyi aşar: iç döngü değişkeni değersiz, bir
+    // kez denetlenir (ADR-0172, Sınırlar). Literal ifadesi `j + 1` j = 255'te
+    // 256'dır, u8'e sığmaz: E2010, değeri bulunan yinelemeyi adlandırır
+    // (değeri okunan değişken bağlı olmadığından notta yalnız j).
+    let src = "module M {\n    out y : u8\n    comb {\n        y = 0\n        for i in 0..256 {\n            for j in 0..256 { y = j + 1 }\n        }\n    }\n}\n";
+    let (_, diags) = check("en", src);
+    let e2010: Vec<&Shown> = diags.iter().filter(|d| d.code == "E2010").collect();
+    assert_eq!(e2010.len(), 1, "{diags:#?}");
+    assert!(
+        iteration_notes(e2010[0]).contains(&"in the iteration j = 255"),
+        "{diags:#?}"
+    );
+    // `ys[j]` j'nin sınırlarındaki elemanları sürer (0..255): 256. eleman
+    // sürülmez, dizi kısmen sürülür: E4012 (modül düzeyi `for`'daki gibi).
+    let src = "module M {\n    in  x : u8\n    out ys : [u8; 257]\n    comb {\n        for i in 0..256 {\n            for j in 0..256 { ys[j] = x }\n        }\n    }\n}\n";
+    let codes: Vec<String> = check("en", src).1.into_iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["E4012"], "{:#?}", check("en", src).1);
+}
+
+#[test]
+fn an_inner_loop_left_empty_by_the_outer_value_has_no_value_from_before() {
+    // İç döngü 0..(2 - i): i = 0'da j 0..1, i = 1'de j 0, i = 2'de boş.
+    // j = 0'da miktar -1: iki yinelemede, (0, 0) ve (1, 0). Boş döngünün
+    // gövdesi değersiz denetlenir (ADR-0172); önceki dış yinelemenin j'si
+    // ona geçmez.
+    let (_, diags) = check("en", &nested_shift("0..3", "0..(2 - i)", "j - 1"));
+    let shifts: Vec<(&str, Vec<&str>)> = diags
+        .iter()
+        .filter(|d| d.code == "E2024")
+        .map(|d| (d.message.as_str(), iteration_notes(d)))
+        .collect();
+    assert_eq!(
+        shifts,
+        [(
+            "invalid shift amount: -1",
+            vec!["reported once; occurs in 2 unrolled 'for' iterations (i = 0..1, j = 0)"]
+        )],
+        "{diags:#?}"
+    );
+}
