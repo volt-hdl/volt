@@ -9,8 +9,52 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
-- Yok: bu bölümdeki değişiklikler kullanıcıya görünmez; üretilen dosyalar,
-  tanılar ve komutlar aynıdır.
+- **Davranış değişikliği.** Enum değerli bir `match` ya da `if`
+  ifadesinin genişleten `as` dönüşümü, ifadenin SystemVerilog'u iç içe
+  `?:` olduğunda (üç ya da daha fazla kollu `match`, `else if`, kolu
+  kendisi `if` ya da `match` olan koşul) işleneni enum'un genişliğinde
+  yalıtır (#634; değer korumalı SV düzeltmesi, ADR-0122). 0.1.15'te
+  `(match s { 0 => E::A, 1 => E::B, _ => E::C }) as u8`
+  `8'(((s == 2'd0) ? E_A : (s == 2'd1) ? E_B : E_C))` olarak yazılıyordu:
+  Verilator 5.054 dış `?:`'yi dönüşümün genişliğine çekip içteki kolun
+  enum sabitlerine WIDTHEXPAND veriyordu ve uyarı varsayılan olarak
+  ölümcül olduğundan geçerli bir tasarımda `volt test` 3 ile duruyordu.
+  Şimdi `8'($unsigned(((s == 2'd0) ? E_A : (s == 2'd1) ? E_B : E_C)))`;
+  Verilator `--lint-only -Wall` bulgusuz geçer. Değer değişmez (enum kodu
+  sıfırla genişler, ADR-0074): SV'si değişen 14 modülde Yosys 0.66
+  eşdeğerlik denetimi (`equiv_make`, `equiv_simple`, `equiv_induct`,
+  `equiv_status -assert`) önceki ve sonraki biçimin her girdide aynı
+  değeri verdiğini kanıtladı; bilerek bir kolu değiştirilmiş denetim
+  çifti düştü. Tek `?:`'li ve kolları ad, alan, seçim ya da çağrı olan
+  biçim (`(if c { E::A } else { E::B }) as u8`), enum sinyali
+  (`e as u8`), aynı genişlikte dönüşüm (`as u2`, `as bits<2>`) ve enum
+  olmayan koşul değişmez; depodaki 1052 girdilik derlemde
+  (`volt build --single-file --emit=sva,sdc,xdc,rust,c,regmap`) hiçbir
+  çıktı ve çıkış kodu değişmedi. Kimi etkiler: böyle bir dönüşümü yazıp
+  `volt test` koşan ya da üretilen SV'yi Verilator'la işleyen
+  tasarımlar. Yapılacak: SystemVerilog'u yeniden üretin. Değeri bir
+  sinyale bağlayıp sinyali dönüştüren geçici çözüm artık gerekmez;
+  kalırsa aynı değeri verir. Son hanede çıkar (ADR-0122).
+
+### Düzeltilen — enum değerli iç içe koşulun genişleten `as`'ı (#634)
+
+- `emit_cast`'in enum dalı (`crates/volt-sv-emit/src/expr.rs`, tek yer)
+  genişleten dönüşümde işleneni `$unsigned(...)` ile öz-belirlenimli
+  yapar; aynı fonksiyon #303'te aynı genişlik dönüşüm zincirini böyle
+  yalıtır. İşlenen tek bir `?:` ve iki kolu da yaprak (ad, alan, seçim,
+  çağrının teli) ise ya da işlenen bir enum adıysa metin değişmez.
+  Dönüşümün enum dalı daraltmaya girmez (E2009), aynı genişlikte metin
+  zaten çıplaktır. #627 (fn'in `comb` içindeki ikamesinde `~` etrafında
+  genişleten boyut dönüşümü) ayrı köktendir.
+- Testler: `crates/volt-driver/tests/enum_cast_width_tests.rs` issue'nun
+  beş biçimini, iç içe `if` ve `match`'i, `as bits<8>`'i, aynı genişlikte
+  `as u2` ve `as bits<2>`'yi, 3 bitlik ve açık değerli enum'u, işlenen
+  konumunu (`… as u8 + 1`), fn gövdesini, `_`'sız kapsayıcı enum match'ini
+  ve kolu enum sinyali olan koşulu Verilator `--lint-only -Wall` ile ve
+  `volt test` ile (beş test, geçersiz enum kodu dahil; değerler
+  ADR-0074'ten elle) sınar. Gerçek hata derlemi
+  `tests/real_bugs/634_enum_cast_nested_conditional.volt` (`volt test`);
+  `tests/ui/pass/634_enum_cast_nested_conditional.volt` biçimleri toplar.
 
 ### Geliştirici notu — tip denetiminin sabit değerleri tabloda, sabit gölgesi (#422, ADR-0171, 2026-12-09)
 
