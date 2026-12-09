@@ -6,6 +6,8 @@
 // The test values come from the patterns by hand: the first arm whose
 // value equals the subject is taken, `_` takes the rest. They run in
 // Verilator from crates/volt-driver/tests/bits_pattern_fits_tests.rs.
+// `rest` reads the bits outside the select, so every input bit is used
+// (Verilator lint, output_net_tests).
 
 const SEVEN : u16 = 7
 const ONE   : u8 = 1
@@ -19,12 +21,14 @@ module BitsPatternFits {
     out t     : u2
     out k     : u2
     out op    : u2
+    out rest  : bits<25>
 
     y = match bt { 0 => 1, 5 => 2, 0x7 => 3, 0b110 => 4, 2 | 3 => 5, _ => 6 }
     z = match b { 0 => 1, 1 => 2, _ => 3 }
     t = match b { true => 1, false => 2, _ => 3 }
     k = match b { ONE => 1, _ => 2 }
     op = match instr[6:0] { 0x33 => 1, 0x13 => 2, SEVEN => 3, _ => 0 }
+    rest = instr[31:7]
 }
 
 // bt = 5: the arm `5 => 2`. b = true is 1: `1 => 2`, `true => 1`,
@@ -44,7 +48,7 @@ test "bt = 5, b = true, opcode 0x33" {
 
 // bt = 3: `2 | 3 => 5`. b = false is 0: `0 => 1`, `false => 2`, `_ => 2`.
 // instr = 0x80013: instr[6:0] = 0x13 (bit 19 is outside the select),
-// `0x13 => 2`.
+// `0x13 => 2`; rest = instr[31:7] = 0x80013 >> 7 = 0x1000 (bit 19 is bit 12).
 test "bt = 3, b = false, opcode 0x13" {
     let dut = BitsPatternFits { };
     dut.bt = 3;
@@ -56,6 +60,7 @@ test "bt = 3, b = false, opcode 0x13" {
     assert_eq(dut.t, 2);
     assert_eq(dut.k, 2);
     assert_eq(dut.op, 2);
+    assert_eq(dut.rest, 0x1000);
 }
 
 // bt = 7: `0x7 => 3`; bt = 6: `0b110 => 4`; bt = 1 names no arm: `_ => 6`.
