@@ -651,9 +651,10 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #610: 610 primitif çıkışından ve dönüşümden okunan struct'ın
     // işaretli alanı.
     // #618: 618 struct'ın dizi alanının elemanı, örnek çıkışının dizisi.
+    // #634: 634 enum değerli iç içe koşulun genişleten `as`'ı.
     // #626: 626 generic Trit sabitiyle kurulan literal ağacı Trit
     // aritmetiğidir (i3).
-    assert_eq!(checked, 172);
+    assert_eq!(checked, 173);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
