@@ -1135,7 +1135,7 @@ mod tests {
         format!("{head}module M {{\n    in  x : {ty}\n    out y : u8\n    y = match x {{ {arms} }}\n}}\n")
     }
 
-    fn first_message(src: &str) -> String {
+    fn single_message(src: &str) -> String {
         let d = diagnostics(src);
         assert_eq!(d.len(), 1, "{d:?}");
         d[0].message.clone()
@@ -1162,15 +1162,15 @@ mod tests {
             );
         }
         assert_eq!(
-            first_message(&subject_match("", "bits<3>", "9 => 1, _ => 2")),
+            single_message(&subject_match("", "bits<3>", "9 => 1, _ => 2")),
             "literal 9 does not fit in type bits<3> (maximum 7)"
         );
         assert_eq!(
-            first_message(&subject_match("", "bits<3>", "-1 => 1, _ => 2")),
+            single_message(&subject_match("", "bits<3>", "-1 => 1, _ => 2")),
             "literal expression evaluates to -1, which does not fit in type bits<3> (0..=7)"
         );
         assert_eq!(
-            first_message(&subject_match("", "bits<1>", "2 => 1, _ => 2")),
+            single_message(&subject_match("", "bits<1>", "2 => 1, _ => 2")),
             "literal 2 does not fit in type bits<1> (maximum 1)"
         );
     }
@@ -1180,7 +1180,7 @@ mod tests {
     #[test]
     fn issue_630_wide_bits_subject_range() {
         assert_eq!(
-            first_message(&subject_match("", "bits<70>", "0x40_0000_0000_0000_0000 => 1, _ => 2")),
+            single_message(&subject_match("", "bits<70>", "0x40_0000_0000_0000_0000 => 1, _ => 2")),
             "literal 1180591620717411303424 does not fit in type bits<70> (maximum 1180591620717411303423)"
         );
         let max70 = subject_match("", "bits<70>", "0x3F_FFFF_FFFF_FFFF_FFFF => 1, _ => 2");
@@ -1192,7 +1192,7 @@ mod tests {
         );
         assert!(codes(&max128).is_empty(), "{:?}", codes(&max128));
         assert_eq!(
-            first_message(&subject_match("", "bits<128>", "-1 => 1, _ => 2")),
+            single_message(&subject_match("", "bits<128>", "-1 => 1, _ => 2")),
             "literal expression evaluates to -1, which does not fit in type bits<128> (0..=340282366920938463463374607431768211455)"
         );
         // −2^127'nin altı derleme zamanı aralığının dışındadır: `u3`
@@ -1215,11 +1215,11 @@ mod tests {
             assert_eq!(codes(&subject_match("", "bool", arms)), ["E2010"], "{arms}");
         }
         assert_eq!(
-            first_message(&subject_match("", "bool", "2 => 1, _ => 2")),
+            single_message(&subject_match("", "bool", "2 => 1, _ => 2")),
             "literal 2 does not fit in type bool (maximum 1)"
         );
         assert_eq!(
-            first_message(&subject_match("", "bool", "-1 => 1, _ => 2")),
+            single_message(&subject_match("", "bool", "-1 => 1, _ => 2")),
             "literal expression evaluates to -1, which does not fit in type bool (0..=1)"
         );
         for arms in [
@@ -1251,7 +1251,7 @@ mod tests {
     fn issue_630_const_pattern_must_fit_a_bits_or_bool_subject() {
         let consts = "const NINE : u8 = 9\nconst NEG : i8 = -1\nconst TWO : u8 = 2\nconst SEVEN : u16 = 7\nconst ONE : u8 = 1\nconst ZERO : u1 = 0\nconst T : bool = true\n";
         assert_eq!(
-            first_message(&subject_match(consts, "bits<3>", "NINE => 1, _ => 2")),
+            single_message(&subject_match(consts, "bits<3>", "NINE => 1, _ => 2")),
             "constant 'NINE' = 9 does not fit in type bits<3> of the matched value"
         );
         assert_eq!(
@@ -1263,7 +1263,7 @@ mod tests {
             ["E2010"]
         );
         assert_eq!(
-            first_message(&subject_match(consts, "bool", "TWO => 1, _ => 2")),
+            single_message(&subject_match(consts, "bool", "TWO => 1, _ => 2")),
             "constant 'TWO' = 2 does not fit in type bool of the matched value"
         );
         assert_eq!(

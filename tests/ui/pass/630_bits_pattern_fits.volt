@@ -3,7 +3,7 @@
 // instruction decoders (`match instr[6:0] { 0x33 => .. }`). The patterns
 // that do not fit are E2010: tests/ui/fail/630_* and 630?_*.
 //
-// The test values come from the patterns by hand: the first arm whose
+// The test values come from the patterns by hand: the earliest arm whose
 // value equals the subject is taken, `_` takes the rest. They run in
 // Verilator from crates/volt-driver/tests/bits_pattern_fits_tests.rs.
 // `rest` reads the bits outside the select, so every input bit is used
