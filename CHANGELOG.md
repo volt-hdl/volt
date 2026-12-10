@@ -35,6 +35,26 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   tasarımlar. Yapılacak: SystemVerilog'u yeniden üretin. Değeri bir
   sinyale bağlayıp sinyali dönüştüren geçici çözüm artık gerekmez;
   kalırsa aynı değeri verir. Son hanede çıkar (ADR-0122).
+- **Davranış değişikliği.** Sınananı `bits<N>` ya da `bool` olan bir
+  `match`'te sınananın aralığına sığmayan tamsayı deseni E2010 alır
+  (#630; sessiz yanlış düzeltmesi, ADR-0100, ADR-0173). 0.1.15 böyle bir
+  deseni tanısız kabul ediyor ve sınananın genişliğine keserek yazıyordu:
+  `bt : bits<3>` üzerinde `9 =>` `3'h1:` oluyor, kol bt = 1'de
+  seçiliyordu; `bool` üzerinde `2 =>` `1'h0:` oluyor, b = false o kolu
+  seçiyordu; `match instr[6:0] { 0x133 => .. }` `7'h33:` yazıyor, çözücü
+  0x33 işlem kodunu eşliyordu. Aynı kökten: `0x9`, `0b1001`, `-1`,
+  değeri sığmayan `const` adı ve generic parametre, alternatifin bir
+  parçası (`9 | 1`), `(x as bits<3>)` sınananı, `bits<70>` üzerinde 2^70.
+  Şimdi aralık `bits<N>` için 0..2^N − 1, `bool` için 0..=1'dir ve tanı
+  `uN` sınanandakiyle aynıdır: `error[E2010]: literal 9 does not fit in
+  type bits<3> (maximum 7)`. Sığan desenler (`match instr[6:0] { 0x33 =>
+  .. }`, `bool` üzerinde `0`, `1`, `true`, `false`) önceki gibi kabul
+  edilir ve aynı SystemVerilog'u üretir; depodaki örneklerde, şablonlarda
+  ve kitapta sığmayan desen yoktur. Etkilenen: `bits<N>` ya da `bool`
+  sınananda sınananın genişliğini aşan bir desen yazmış tasarımlar; bu
+  tasarımların donanımı o kolu yazılan değerde zaten hiç seçmiyordu.
+  Yapılacak: deseni sınananın aralığına göre düzeltin (kesilmiş değer
+  kastedildiyse onu yazın) ya da daha geniş bir değer üzerinde eşleyin.
 
 - **Davranış değişikliği.** `comb` ve `on` içindeki `for`'un gövdesi
   döngü değişkeninin her değeri için denetlenir; değişkenle kurulan

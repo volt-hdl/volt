@@ -11,6 +11,7 @@ use volt_diagnostics::{
 };
 use volt_span::Span;
 
+use super::width::uint_max;
 use super::{TypeChecker, WidthTarget};
 use crate::ty::{Ty, TypeId};
 
@@ -286,11 +287,13 @@ impl TypeChecker<'_, '_> {
             Ty::SInt { width } | Ty::SIntFlex { hi: width, .. } if width > 0 && width <= 128 => {
                 (1u128 << (width - 1)) - 1
             }
+            // `bits<N>` deseni 0..2^N − 1, `bool` deseni 0..=1 aralığındadır
+            // (ADR-0173).
+            Ty::Bits { width } => uint_max(width),
+            Ty::Bool => 1,
             // Aralık dışı genişlik ya da tamsayı olmayan tip: üst sınır yok.
-            Ty::Bool
-            | Ty::UInt { .. }
+            Ty::UInt { .. }
             | Ty::SInt { .. }
-            | Ty::Bits { .. }
             | Ty::Trit
             | Ty::Clock
             | Ty::Reset { .. }
