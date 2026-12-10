@@ -87,6 +87,10 @@ impl Emitter<'_> {
     /// onun `-`/`~`'i, iki literalin aritmetik, bit ya da kaydırma işlemi,
     /// iki dalı literal olan `if` (#80; W2012 bunu `i32` sayar).
     pub(crate) fn is_unsized_literal(&self, idx: Idx<Expr>) -> bool {
+        // `S + 1` (S : Trit generic) Trit aritmetiğidir, literal değil (#626).
+        if self.is_trit_literal_arith(idx) {
+            return false;
+        }
         match &self.ast.exprs[idx].kind {
             ExprKind::IntLit { suffix: None, .. } => true,
             ExprKind::Unary {
@@ -399,6 +403,52 @@ impl Emitter<'_> {
                 .origins
                 .get(&idx)
                 .is_some_and(|&origin| table.is_trit(origin, self.ast.exprs[origin].span))
+    }
+
+    /// Trit literali taşıyan ama tipi Trit olmayan literal ağacı (#626):
+    /// generic `const S : Trit` parametresinin yerine geçen literal Trit'tir
+    /// (#468), onunla kurulan `S + 1`, `S - 1`, `S + S` tip denetiminde Trit
+    /// aritmetiğidir (§3.3: i3), aynı yerdeki Trit sinyalininki gibi. Böyle
+    /// bir ağaç literal değildir: bağlamın genişliğine katlanmaz, karşı
+    /// yanın genişliğine uyarlanmaz; genişliği tablodandır (`is_trit_arith`).
+    /// Tipi Trit olan ağaç (`S * 1`, `-S`) değeri Trit'in kümesinde kaldığı
+    /// için literal gibi yazılmaya devam eder.
+    pub(crate) fn is_trit_literal_arith(&self, idx: Idx<Expr>) -> bool {
+        !self.checked_trit(idx) && self.holds_trit_literal(idx)
+    }
+
+    /// Literal ağacının (tekli `-`/`~` ve ikili işlemler boyunca) bir yaprağı
+    /// tablodaki tipi Trit olan literal mi.
+    fn holds_trit_literal(&self, idx: Idx<Expr>) -> bool {
+        match &self.ast.exprs[idx].kind {
+            ExprKind::IntLit { suffix: None, .. } => self.checked_trit(idx),
+            ExprKind::Unary {
+                op: UnOp::Neg | UnOp::BitNot,
+                operand,
+            } => self.holds_trit_literal(*operand),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.holds_trit_literal(*lhs) || self.holds_trit_literal(*rhs)
+            }
+            ExprKind::IntLit { .. }
+            | ExprKind::Unary { .. }
+            | ExprKind::BoolLit(_)
+            | ExprKind::StringLit(_)
+            | ExprKind::Path(_)
+            | ExprKind::Index { .. }
+            | ExprKind::Range { .. }
+            | ExprKind::PartSelect { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::Cast { .. }
+            | ExprKind::If { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::StructLit { .. }
+            | ExprKind::ArrayLit(_)
+            | ExprKind::TupleLit(_)
+            | ExprKind::Concat(_)
+            | ExprKind::Todo { .. }
+            | ExprKind::Error => false,
+        }
     }
 
     /// Tipi Trit olan ifadenin tablodaki genişliği ve işareti (#468): generic

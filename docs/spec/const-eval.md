@@ -533,6 +533,22 @@ belleği tüketir. Erken hata daha iyi.
 > `Span.ctx` taşır. Sınır sabit değilse E2021 (ADR-0072), ters aralık E2028, > 4096
 > yineleme E2027; gövdede `if`/`match` E0003. `on`/`comb` içindeki `for`
 > emitter'da açılmaya devam eder.
+>
+> ADR-0172 (#631): `on`/`comb` içindeki `for`'un gövdesini tip denetimi
+> döngü değişkeninin HER DEĞERİ için ayrı denetler (sınırları sabit, boş
+> olmayan, en çok 4096 yinelemeli döngü). Değişken her yinelemede o
+> yinelemenin değerini taşıyan soneksiz bir literaldir; değişkenle kurulan
+> ifade (`i - 1`, `i + 6`) bir sabittir ve değeri okuyan kurallar modül
+> seviyesi `for`'daki gibi uygulanır (E2006, E2024, W2013, E2007, E2010,
+> E2023). Sınırlar negatif olabilir (`for i in (0 - 2)..1`): sınırların
+> derleme zamanı tamsayısı olması yeterlidir. Gövdedeki bir ifadenin ve
+> bildirimin tipi bütün yinelemelerde aynıdır: genişliği yinelemeden
+> yinelemeye değişen aralık ya da parça seçimi E2008, genişliği ya da
+> uzunluğu döngü değişkenini okuyan tip (`uint<i + 1>`) E2021 alır.
+> İç içe döngülerde gövde yineleme sayılarının çarpımı kadar, en çok
+> 65 535 kez denetlenir; bu sayıyı aşacak iç döngü bir kez, değişkeni
+> değersiz denetlenir. Bu bir sınırdır, kural değil: o iç döngüde değeri
+> okuyan kurallar çalışmaz (bilinen hata, #643).
 
 ```volt
 for i in 0..4 {
@@ -570,7 +586,7 @@ fn unroll_for(&mut self, f: &ForStmt) -> Result<Vec<Stmt>, EvalError> {
     Ok(result)
 }
 
-pub const MAX_UNROLL: usize = 65_536;
+pub const MAX_UNROLL: usize = 4_096;
 ```
 
 ---

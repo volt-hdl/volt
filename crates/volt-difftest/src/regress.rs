@@ -1003,6 +1003,34 @@ pub fn all() -> Vec<Regression> {
         .pin(&[1, -128, -128], -256)
         .pin(&[-1, -128, 0], -128)
         .pin(&[0, -128, 7], 7),
+        // ── Generic Trit sabitiyle kurulan literal ağacı (#626) ──
+        // Üretici `S + (-1)`'i bağlamın genişliğinde bir literale katlıyordu
+        // (`4'sd0`); yanındaki `|` i3 yerine 4 bitte yapılıyor, `p + 1`
+        // sarmıyordu. Gece fark testinin (#625, tohum 2026120700) en küçük
+        // biçimi; p0'ı t biçimi `S` yapar.
+        r(
+            "#626",
+            "literal minus a generic Trit plus a literal, or i3 plus one",
+            vec![Trit, SInt(3)],
+            bin(
+                BinOp::Sub,
+                lit(3),
+                bin(
+                    BinOp::Or,
+                    bin(BinOp::Add, p(0), lit(-1)),
+                    bin(BinOp::Add, p(1), lit(1)),
+                ),
+            ),
+        )
+        // `3 - (p0 + (-1) | p1 + 1)`, i4. §3.3: Trit + literal i3; `p1 + 1`
+        // i3..i4 (ADR-0025); `|` ortak genişlikte, i3: p1 = 3 için `p1 + 1`
+        // = 4, i3'te -4 (0b100). p0 = +1 (M<1>): 0 | -4 = -4, 3 - (-4) = 7
+        // (4 bitte 0 | 4 = 4, 3 - 4 = -1 veriyordu). p0 = 0: -1 | -4 = -1,
+        // 4. p0 = -1: -2 (0b110) | -4 = -2, 5. p1 = 0, p0 = +1: 0 | 1 = 1, 2.
+        .pin(&[1, 3], 7)
+        .pin(&[0, 3], 4)
+        .pin(&[-1, 3], 5)
+        .pin(&[1, 0], 2),
     ]
 }
 

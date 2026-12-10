@@ -11,6 +11,12 @@
 //! `F<-1>` E0010 alıyordu. Elle hesaplanmış değerler
 //! `tests/real_bugs/468_generic_trit_const.volt`'ta.
 //!
+//! #626: S'yle kurulan ve tipi Trit olmayan literal ağacı (`S + (-1)`, i3)
+//! üreticide bağlamın genişliğinde bir literale katlanıyordu; yanındaki bit
+//! işlemi i3 yerine hedefin genişliğinde yapılıyordu. `F<0 - 1>` örneği ve
+//! p : i3 girişi (p = 3'te `p + 1` i3'te sarar) bu biçimleri sınar; elle
+//! hesaplanmış değerler `tests/real_bugs/626_generic_trit_const_width.volt`'ta.
+//!
 //! Verilator yoksa test atlanır; `VOLT_REQUIRE_TOOLS=verilator` ile (CI'ın
 //! araçlı işi) yokluk testi düşürür (ADR-0079 §3).
 
@@ -99,6 +105,36 @@ const FORMS: &[(&str, &str, &str)] = &[
         "match S { 1 => 4, 0 => 5, _ => 6 }",
         "match t { 1 => 4, 0 => 5, _ => 6 }",
     ),
+    // #626: S'yle kurulan literal ağacı (`S + (-1)`, i3) Trit aritmetiğidir;
+    // yanındaki bit işlemi i3'te yapılır, `p + 0b1` orada sarar (p = 3).
+    // Önce ağaç bağlamın genişliğinde bir literale katlanıyordu: S = 1, p =
+    // 3 için S'li biçim -1, t'li biçim 7.
+    (
+        "i4",
+        "0b11 - (S + (-1) | p + 0b1)",
+        "0b11 - (t + (-1) | p + 0b1)",
+    ),
+    ("i4", "S + (-1) | p + 0b1", "t + (-1) | p + 0b1"),
+    ("i4", "(S + 1 + 1 + 1) | p", "(t + 1 + 1 + 1) | p"),
+    ("i4", "(S - 1 - 1 - 1 - 1) | p", "(t - 1 - 1 - 1 - 1) | p"),
+    ("i4", "((S + 1) * 1) | p", "((t + 1) * 1) | p"),
+    ("i4", "~(S + 1) | p", "~(t + 1) | p"),
+    ("i5", "(S + 1) + p", "(t + 1) + p"),
+    ("i4", "p - (S + (-1))", "p - (t + (-1))"),
+    ("i4", "-(S + 1)", "-(t + 1)"),
+    ("bool", "S + 1 == p", "t + 1 == p"),
+    ("bool", "S - 1 < p", "t - 1 < p"),
+    ("i3", "t * (S + 1)", "t * (t + 1)"),
+    // `-S + 1` i3: ağacın Trit yaprağı tekli `-`'nin altında.
+    (
+        "i4",
+        "0b11 - (-S + 1 | p + 0b1)",
+        "0b11 - (-t + 1 | p + 0b1)",
+    ),
+    // `t * (S + 1)` i3'tür, Trit değil (§3.3, ternary MAC): dış çarpım
+    // tamsayı çarpımıdır, Trit seçicisi değil.
+    ("i6", "(t * (S + 1)) * p", "(t * (t + 1)) * p"),
+    ("i8", "q (S + 1 + 1 + 1) | p", "q (t + 1 + 1 + 1) | p"),
 ];
 
 fn design() -> String {
@@ -124,9 +160,10 @@ fn design() -> String {
     );
     let mut top_ports = String::new();
     let mut top_body = String::new();
-    for (inst, arg) in [("p", "1"), ("z", "0"), ("n", "-1")] {
+    // `F<0 - 1>`: generic argüman bir sabit ifadedir (ADR-0148 Karar 4).
+    for (inst, arg) in [("p", "1"), ("z", "0"), ("n", "-1"), ("m", "0 - 1")] {
         top_body.push_str(&format!(
-            "    let w{inst} : Trit = {arg}\n    let {inst} = F<{arg}> {{ clk: clk, x: x, z: zz, t: w{inst}, c: c }}\n"
+            "    let w{inst} : Trit = {arg}\n    let {inst} = F<{arg}> {{ clk: clk, x: x, z: zz, t: w{inst}, c: c, p: pp }}\n"
         ));
         for (k, (ty, _, _)) in FORMS.iter().enumerate() {
             for side in ["s", "t"] {
@@ -140,20 +177,21 @@ fn design() -> String {
         }
     }
     let mut tests = String::new();
-    // Bit desenleri: x = -128 → 128, 5, 127; z = -2 → 2, 1.
-    for (v, (x, z, c)) in [
-        (128, 2, "true"),
-        (5, 1, "false"),
-        (127, 2, "false"),
-        (128, 1, "true"),
+    // Bit desenleri: x = -128 → 128, 5, 127; z = -2 → 2, 1; p : i3 = 3
+    // (`p + 1` i3'te sarar, #626), -4 → 4, 0.
+    for (v, (x, z, c, p)) in [
+        (128, 2, "true", 3),
+        (5, 1, "false", 4),
+        (127, 2, "false", 0),
+        (128, 1, "true", 3),
     ]
     .iter()
     .enumerate()
     {
         tests.push_str(&format!(
-            "test \"S and t agree, vector {v}\" {{\n    let dut = Top {{ }};\n    dut.x = {x};\n    dut.zz = {z};\n    dut.c = {c};\n    step(2);\n"
+            "test \"S and t agree, vector {v}\" {{\n    let dut = Top {{ }};\n    dut.x = {x};\n    dut.zz = {z};\n    dut.c = {c};\n    dut.pp = {p};\n    step(2);\n"
         ));
-        for inst in ["p", "z", "n"] {
+        for inst in ["p", "z", "n", "m"] {
             for k in 0..FORMS.len() {
                 tests.push_str(&format!("    assert_eq(dut.{inst}s{k}, dut.{inst}t{k});\n"));
             }
@@ -172,6 +210,7 @@ module F<const S : Trit> {{
     in  z   : i2
     in  t   : Trit
     in  c   : bool
+    in  p   : i3
 {ports}{body}}}
 
 module Top {{
@@ -179,6 +218,7 @@ module Top {{
     in  x   : i8
     in  zz  : i2
     in  c   : bool
+    in  pp  : i3
 {top_ports}{top_body}}}
 
 {tests}"

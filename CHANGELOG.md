@@ -126,6 +126,28 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   geçici çözüm artık gerekmez, kalırsa aynı değeri verir. Son hanede çıkar
   (ADR-0122).
 
+- **Davranış değişikliği.** Generic `const S : Trit` parametresiyle
+  literallerden kurulan ve tipi Trit olmayan bir ifade (`S + (-1)`, `S -
+  1`, `S + S`, `S + 1 + 1`) aynı yerdeki bir `Trit` sinyaliyle aynı
+  genişlikte hesaplanır (#626; sessiz yanlış düzeltmesi, ADR-0100,
+  ADR-0148). 0.1.15'te (0.1.14'te de) SystemVerilog üreticisi böyle bir
+  ağacı bağlamın genişliğinde bir literale katlıyordu: tip denetimi
+  `S + (-1)`'i i3 sayarken yanındaki bit işlemi (`|`, `&`, `^`) i3 yerine
+  hedefin genişliğinde yapılıyordu. `module T<const S : Trit>` içinde
+  `0b11 - (S + (-1) | p + 0b1)`, `p : i3` = 3 ve `S = 1` için -1
+  veriyordu; bir `Trit` portuyla aynı ifade 7 verir (`p + 1` i3'te -4'e
+  sarar). Aynı kökten `(S + 1 + 1 + 1) | p`, `S = 1`, `p = 0` için -4
+  yerine 4 veriyordu; `(t * (S + 1)) * p` (`t : Trit`) iç çarpımı Trit
+  sayıp dış çarpımı Trit seçicisi olarak yazıyordu, `t = 1`, `S = 1` için
+  `2 * p` yerine 0 veriyordu. Tanı yoktu. Şimdi ağaç bir `Trit` sinyalininki gibi
+  yazılır: `4'sb11 - 4'($signed(3'sd1 + -3'sd1 | p + 3'sb1))`, değer 7.
+  Etkilenen: generic Trit parametresini bir literalle toplayan ya da
+  çıkaran ve sonucu daha dar bir işlenenle bir bit işleminde kullanan
+  tasarımlar; kabul edilen ve reddedilen girdi değişmez. Değeri değişmeyen
+  biçimlerin SystemVerilog'u da değişir (`S + 1` artık `4'sd2` değil
+  `4'sd1 + 4'sd1`). Yapılacak bir şey yok: 0.1.15'in önerdiği geçici
+  çözüm (`let t : Trit = S`) artık gerekmez, aynı değeri verir.
+
 ### Düzeltilen — kısmen örtüşen `match` kollarının `case` etiketleri (#633)
 
 - Kök `volt_ast::match_cover::dead_arms`'ta (kuralın tek yeri): canlı
