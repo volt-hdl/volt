@@ -23,7 +23,7 @@ use super::TypeChecker;
 use crate::resolve::DefId;
 
 /// Bir tanının geçtiği yineleme: dıştan içe (değişken, değer) çiftleri.
-pub(super) type IterationChain = Vec<(String, i128)>;
+pub(super) use volt_diagnostics::IterationChain;
 
 /// Blok içi döngünün en çok yineleme sayısı: üretici bu sınırın üstünü
 /// açmaz (E2027, volt-sv-emit `generate.rs`; const-eval.md §8).
@@ -115,13 +115,7 @@ impl TypeChecker<'_, '_> {
         chains: Vec<IterationChain>,
     ) -> Diagnostic {
         let d = d.with_note(NoteKind::Note, crate::iteration_note(&chains));
-        d.with_secondary(
-            header,
-            lstr!(
-                en: "'for' loop unrolled at compile time here";
-                tr: "'for' döngüsü burada derleme zamanında açıldı"
-            ),
-        )
+        d.with_secondary(header, volt_diagnostics::unrolled_here_label())
     }
 
     /// `expr`'in içinde bu yinelemede değeri bağlı bir döngü değişkeni

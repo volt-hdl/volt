@@ -20,6 +20,7 @@ mod generate;
 mod inline;
 mod instance;
 mod let_width;
+mod loop_width;
 mod match_expr;
 mod past;
 mod reach;
@@ -653,6 +654,7 @@ fn new_emitter<'a>(
         const_array_style,
         array_consts_used: Vec::new(),
         loop_vars: Vec::new(),
+        loop_width: Vec::new(),
         root_paths: scope::root_scoped_paths(ast)
             .into_iter()
             .chain(inline_notes.global_paths.iter().copied())
@@ -965,6 +967,10 @@ pub(crate) struct Emitter<'a> {
     /// Açılmakta olan `for` döngülerinin değişkenleri (içten dışa
     /// gölgeleme; en son eklenen kazanır). Ad çözümü `scope::resolve`.
     pub(crate) loop_vars: Vec<scope::LoopVar>,
+    /// Blok içi döngüde döngü değişkeninin E2005'leri, yinelemenin
+    /// zinciri ve `diagnostics`'teki yeriyle; en dıştaki döngünün sonunda
+    /// katlanır (#635, `loop_width.rs`).
+    pub(crate) loop_width: Vec<(Diagnostic, volt_diagnostics::IterationChain, usize)>,
     /// Kullanıldığı yerin değil kök kapsamın adlarına bağlanan yollar
     /// (`scope::root_scoped_paths` ve açılımın const'a bağladığı gövde
     /// yolları).

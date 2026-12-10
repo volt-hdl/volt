@@ -122,6 +122,24 @@ pub struct GenerateInfo {
     /// parametrenin literali Trit tiplidir (#468), öteki tiplerin literali
     /// literal kalır.
     pub generic_literals: HashMap<Idx<Expr>, Idx<TypeRef>>,
+    /// Modül düzeyi `for` açılımında (ADR-0056) döngü değişkeninin yerine
+    /// geçen literal (negatif değerde `-` düğümü) ve iki işleneni literale
+    /// inince katlanan aritmetik (`i + 1` → `1`) → onu kuran döngü
+    /// değişkenleri. Değeri yinelemeden yinelemeye değişir; tanı değeri
+    /// değil değişkeni adlandırır ki kopyalar katlansın (#635: bağlamı
+    /// genişlik vermeyen literalin E2005'i).
+    pub loop_literals: HashMap<Idx<Expr>, LoopLiteral>,
+}
+
+/// Döngü değişkeninin açılımda yerine geçtiği literal ([`GenerateInfo::loop_literals`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoopLiteral {
+    /// Değeri kuran döngü değişkenleri (kaynak adları, ilk görülme sırası);
+    /// ad kopyalanmaz, açılımın bütçesi değişmez.
+    pub vars: Vec<std::sync::Arc<str>>,
+    /// Değişkenin kendisi (`i`, `true`) ya da onunla kurulan katlanmış
+    /// ifade (`i + 1`, `false`).
+    pub bare: bool,
 }
 
 /// Açılmış bir `for` yinelemesi.
