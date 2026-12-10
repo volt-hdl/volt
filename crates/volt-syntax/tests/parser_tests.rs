@@ -2479,7 +2479,8 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // işaretli alanı.
     // #618: 618 struct'ın dizi alanının elemanı, örnek çıkışının dizisi.
     // #634: 634 enum değerli iç içe koşulun genişleten `as`'ı.
-    assert_eq!(total, 172, "ui/pass 172 dosya içermeli");
+    // #631: 6311-6313 blok içi `for`'un yineleme başına denetimi.
+    assert_eq!(total, 175, "ui/pass 175 dosya içermeli");
     // F1b öncesi 02 ve 19 'out out : u8' yazıyordu (port adı olarak
     // 'out' anahtar kelimesi); fixture'lar 'result' olarak düzeltildi,
     // artık tamamı temiz ayrışmalı. F4b 23_provable_invariant'ı ekledi;
@@ -2564,10 +2565,12 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // genişliğe bağlı işlem, daraltan boyut dönüşümünün üstünde), #610
     // 610'u (primitif çıkışından ve dönüşümden okunan struct'ın işaretli
     // alanı), #618 618'i (struct'ın dizi alanının elemanı, örnek çıkışının
-    // dizisi), #634 634'ü (enum değerli iç içe koşulun genişleten `as`'ı).
+    // dizisi), #634 634'ü (enum değerli iç içe koşulun genişleten `as`'ı),
+    // #631 6311-6313'ü (blok içi `for`'un yineleme başına denetimi,
+    // ADR-0172).
     assert_eq!(
-        clean, 172,
-        "172/172 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
+        clean, 175,
+        "175/175 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
     );
 }
 

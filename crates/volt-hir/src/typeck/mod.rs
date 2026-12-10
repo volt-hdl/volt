@@ -30,6 +30,7 @@
 
 mod arith_cut;
 mod binop;
+mod block_for;
 mod cast;
 mod check;
 mod checked;
@@ -134,6 +135,12 @@ pub fn typecheck<'a>(
         dead_arms: DeadArms::default(),
         next_group: 0,
         loop_bounds: HashMap::new(),
+        loop_values: HashMap::new(),
+        iteration_diags: Vec::new(),
+        block_for_depth: 0,
+        block_for_checks: 1,
+        repeat_iteration: false,
+        select_widths: HashMap::new(),
         coverage: HashMap::new(),
         fn_sigs: HashMap::new(),
         in_fn: false,
@@ -199,6 +206,28 @@ struct TypeChecker<'a, 'ev> {
     /// Sınırları sabit blok içi döngü değişkenleri → `[start, end)`
     /// (sürücü analizinin eleman aralığı, ADR-0073).
     loop_bounds: HashMap<DefId, (u32, u32)>,
+    /// Gövdesi yineleme başına denetlenen blok içi döngülerin değişkenleri
+    /// → bu yinelemedeki değer (ADR-0172).
+    loop_values: HashMap<DefId, i128>,
+    /// İç içe blok içi döngünün katlanmış tanıları, dış döngüye: her tanı
+    /// ve geçtiği yinelemelerin (değişken, değer) zincirleri (iç döngüden
+    /// dışa doğru eklenir).
+    iteration_diags: Vec<(Diagnostic, Vec<block_for::IterationChain>)>,
+    /// Yineleme başına denetlenen kaç blok içi döngünün içindeyiz.
+    block_for_depth: u32,
+    /// İçinde bulunulan yineleme başına denetlenen döngülerin yineleme
+    /// sayılarının çarpımı: gövdenin kaç kez denetlendiği (en dışta 1).
+    /// [`block_for::MAX_BLOCK_CHECKS`]'i aşacak iç döngü değersiz
+    /// denetlenir.
+    block_for_checks: i128,
+    /// Gövde bir döngünün ilk yinelemesinden sonraki bir yinelemede
+    /// denetleniyor: `let`'in başlangıç sürücüsü ilk yinelemede kaydedildi
+    /// (aynı tanımın ikinci kaydı E4001 olurdu).
+    repeat_iteration: bool,
+    /// Yineleme başına denetlenen döngüde aralık ve parça seçimlerinin ilk
+    /// görülen genişliği (anahtar: ilk sınır ya da genişlik ifadesi):
+    /// genişliği yinelemeden yinelemeye değişen seçim E2008 alır.
+    select_widths: HashMap<Idx<Expr>, i128>,
     /// Parça parça sürülen sinyallerin kapsam bilgisi (E4012, ADR-0077).
     coverage: HashMap<DefId, Coverage>,
     /// fn imzaları (ADR-0081) — çağrı tanımdan önce gelebilir.

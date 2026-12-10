@@ -144,6 +144,25 @@ impl TypeChecker<'_, '_> {
         self.arith_cuts.clear();
     }
 
+    /// Blok içi döngünün bir yinelemesi bitti (ADR-0172): `before`'dan
+    /// sonra verilen W2016'lardan geri alınanlar çıkarılır, kayıtları
+    /// silinir. Yinelemenin tanıları ondan sonra katlanmak üzere ayrılır;
+    /// kaydın tuttuğu tanı sırası o zaman geçersizdir. Geri alan ebeveyn
+    /// aynı ifadenin içindedir, aynı yinelemede denetlenmiştir.
+    pub(super) fn settle_arith_cuts_from(&mut self, before: usize) {
+        let mut dropped: Vec<usize> = self
+            .arith_cuts
+            .iter()
+            .filter(|c| c.diag >= before && c.dropped)
+            .map(|c| c.diag)
+            .collect();
+        dropped.sort_unstable();
+        for i in dropped.into_iter().rev() {
+            self.diagnostics.remove(i);
+        }
+        self.arith_cuts.retain(|c| c.diag < before);
+    }
+
     /// `+ - *`'nın işaret ve işlem genişliği (kesişimin üst ucu + 1, `*`
     /// için iki katı); tam sayı aralıkları buluşmuyorsa `None`.
     fn arith_width(&self, op: BinOp, lt: TypeId, rt: TypeId) -> Option<(bool, u16)> {
@@ -198,8 +217,8 @@ impl TypeChecker<'_, '_> {
             return i128::try_from(*value).ok().map(|v| (v, v));
         }
         if let ExprKind::Path(_) = kind {
-            if let Some((start, end)) = self.loop_var_bounds(e) {
-                return (start < end).then(|| (i128::from(start), i128::from(end) - 1));
+            if let Some((start, end)) = self.loop_var_range(e) {
+                return (start < end).then(|| (start, end - 1));
             }
             return if self.is_const_path(e) {
                 self.try_const_eval(e).map(|v| (v, v))

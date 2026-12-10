@@ -139,8 +139,10 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // daraltan boyut dönüşümünün üstünde. #610: 610 primitif çıkışından ve
     // dönüşümden okunan struct'ın işaretli alanı. #618: 618 struct'ın dizi
     // alanının elemanı, örnek çıkışının dizisi. #634: 634 enum değerli iç
-    // içe koşulun genişleten `as`'ı.
-    assert_eq!((built, check_only), (172, 0));
+    // içe koşulun genişleten `as`'ı. #631 (ADR-0172): 6311 blok içi
+    // `for`'da sabit genişlikli aralık, 6312 negatif başlangıçlı blok içi
+    // `for`, 6313 blok içi `for`'lu kaydırma yazmacı.
+    assert_eq!((built, check_only), (175, 0));
 }
 
 #[test]

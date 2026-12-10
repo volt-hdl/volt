@@ -652,7 +652,10 @@ fn ui_pass_files_have_no_semantic_errors() {
     // işaretli alanı.
     // #618: 618 struct'ın dizi alanının elemanı, örnek çıkışının dizisi.
     // #634: 634 enum değerli iç içe koşulun genişleten `as`'ı.
-    assert_eq!(checked, 172);
+    // #631 (ADR-0172): 6311-6313 blok içi `for`'un gövdesi her yineleme
+    // değeriyle denetlenir (sabit genişlikli aralık, negatif başlangıç,
+    // kaydırma yazmacı).
+    assert_eq!(checked, 175);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

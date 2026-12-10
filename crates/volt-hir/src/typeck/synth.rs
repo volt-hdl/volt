@@ -325,6 +325,12 @@ impl TypeChecker<'_, '_> {
             }
             ArrayLitKind::Repeat { value, count } => {
                 let elem = self.synth(*value);
+                // Uzunluğu blok içi döngü değişkenini okuyan dizi: E2021
+                // (ADR-0172; beklenen tipli konumda uzunluk hedefinkidir).
+                if let Some((def, at)) = self.bound_loop_var_in(*count) {
+                    self.loop_dependent_size(def, at);
+                    return self.types.error();
+                }
                 match self.try_const_eval(*count) {
                     Some(n) if (0..=MAX_ARRAY_LEN as i128).contains(&n) => {
                         self.types.intern(Ty::Array {

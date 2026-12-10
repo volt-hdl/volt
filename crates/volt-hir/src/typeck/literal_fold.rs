@@ -19,8 +19,10 @@
 //! Generic parametreler ve modül düzeyi `for` değişkenleri ayrıştırıcıda
 //! literale dönüşür (ADR-0041, ADR-0056); burada literaldirler (bildirilen
 //! tipi Trit olan generic parametrenin literali hariç: Trit'tir, #468). Blok içi
-//! `for` değişkeninin değeri sınırlarından gelir (`loop_bounds`,
-//! const-eval.md §8): ifade her yinelemenin değeriyle denetlenir.
+//! `for`'un gövdesi her yineleme için denetlenir (ADR-0172): değişkenin
+//! değeri o yinelemeninkidir (`loop_values`). Gövdesi bir kez denetlenen
+//! döngünün (açma sınırını aşan) değişkeninin değerleri sınırlarından
+//! gelir (`loop_bounds`, const-eval.md §8): ifade her değerle denetlenir.
 
 use volt_ast::{BinOp, Expr, ExprKind, Idx, UnOp};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
@@ -39,7 +41,7 @@ enum Fault {
 }
 
 /// Blok içi döngü değişkeni ve `[start, end)` sınırı.
-type LoopVar = (DefId, u32, u32);
+type LoopVar = (DefId, i128, i128);
 
 /// Döngü değişkenlerinin bir yinelemedeki değerleri.
 type Env = Vec<(DefId, i128)>;
@@ -96,7 +98,7 @@ impl TypeChecker<'_, '_> {
             return None;
         };
         let def = *self.res.use_spans.get(&seg.span)?;
-        let &(start, end) = self.loop_bounds.get(&def)?;
+        let (start, end) = self.loop_var_range(expr)?;
         Some((def, start, end))
     }
 
@@ -197,25 +199,7 @@ impl TypeChecker<'_, '_> {
         if vars.iter().any(|&(_, s, e)| s >= e) {
             return; // boş döngü: gövde hiç açılmaz
         }
-        let mut env: Env = vars.iter().map(|&(d, s, _)| (d, i128::from(s))).collect();
-        loop {
-            if !f(&env) {
-                return;
-            }
-            // Sayaç gibi ilerlet: son değişken en hızlı.
-            let mut k = vars.len();
-            loop {
-                if k == 0 {
-                    return;
-                }
-                k -= 1;
-                env[k].1 += 1;
-                if env[k].1 < i128::from(vars[k].2) {
-                    break;
-                }
-                env[k].1 = i128::from(vars[k].1);
-            }
-        }
+        each_assignment(vars, &mut Vec::with_capacity(vars.len()), &mut f);
     }
 
     /// Check kipi (§4): `expr` literal ifadesiyse (en az bir aritmetik
@@ -436,18 +420,24 @@ impl TypeChecker<'_, '_> {
     }
 
     /// Döngü değişkeni taşıyan ifadede hangi yinelemenin hatalı olduğu.
+    /// Gövdesi yineleme başına denetlenen döngünün değişkeni adlandırılmaz:
+    /// tanı o yinelemenin notunu alır (ADR-0172, `check_for_each_value`).
     fn with_loop_values(
         &self,
         diag: Diagnostic,
         vars: &[LoopVar],
         env: &[(DefId, i128)],
     ) -> Diagnostic {
-        if vars.is_empty() {
+        let named: Vec<&LoopVar> = vars
+            .iter()
+            .filter(|v| !self.loop_values.contains_key(&v.0))
+            .collect();
+        if named.is_empty() {
             return diag;
         }
         let values: Vec<String> = env
             .iter()
-            .filter(|(d, _)| vars.iter().any(|v| v.0 == *d))
+            .filter(|(d, _)| named.iter().any(|v| v.0 == *d))
             .map(|(d, v)| format!("{} = {v}", self.res.defs[d.0 as usize].name))
             .collect();
         let values = values.join(", ");
@@ -456,6 +446,31 @@ impl TypeChecker<'_, '_> {
             lstr!(en: "in the iteration {values}"; tr: "{values} yinelemesinde"),
         )
     }
+}
+
+/// `for_each_assignment`'ın gövdesi: `env` dıştaki değişkenlerin bu
+/// bileşimdeki değerleri; ilk değişken `[s, e)` aralığında `for` ile
+/// gezilir, kalanlar her değerde yeniden (son değişken en hızlı). Sayaç
+/// aritmetiği yoktur: yineleme sayısı aralıkların ve derinliğin
+/// (`vars.len()`) sınırıdır, hiçbir değişiklik onu sonsuz yapamaz.
+/// `f` `false` dönerse `false` döner: dıştaki döngüler de durur.
+fn each_assignment<F: FnMut(&[(DefId, i128)]) -> bool>(
+    vars: &[LoopVar],
+    env: &mut Env,
+    f: &mut F,
+) -> bool {
+    let Some((&(def, start, end), inner)) = vars.split_first() else {
+        return f(env);
+    };
+    for value in start..end {
+        env.push((def, value));
+        let go_on = each_assignment(inner, env, f);
+        env.pop();
+        if !go_on {
+            return false;
+        }
+    }
+    true
 }
 
 fn is_arith(op: BinOp) -> bool {
@@ -621,22 +636,26 @@ mod tests {
     }
 
     /// Tek döngü değişkeninde not hatalı yinelemeyi adlandırır: `i + 2`
-    /// i = 2'de 4, u2'ye sığmaz (i = 0, 1 sığar; 2'de durulur).
+    /// i = 2'de 4, u2'ye sığmaz (i = 0, 1 sığar). Gövde yineleme başına
+    /// denetlenir (ADR-0172): i = 3'ün 5'i de ayrı bir E2010'dur ve not
+    /// modül düzeyi açılımınkidir (önce "in the iteration i = 2" idi ve
+    /// yalnız ilk hatalı yineleme bildiriliyordu).
     #[test]
     fn the_note_names_the_failing_iteration_of_a_single_loop() {
         let d = diagnostics(&module(
             "    out ys : [u2; 4]\n    comb {\n        for i in 0..4 {\n            ys[i] = i + 2\n        }\n    }",
         ));
-        let e = d
-            .iter()
-            .find(|d| d.code.as_str() == "E2010")
-            .expect("E2010 beklenir");
-        assert!(e.message.contains("evaluates to 4"), "{}", e.message);
-        assert!(
-            e.notes.iter().any(|n| n.text == "in the iteration i = 2"),
-            "{:?}",
-            e.notes
-        );
+        let e2010: Vec<_> = d.iter().filter(|d| d.code.as_str() == "E2010").collect();
+        assert_eq!(e2010.len(), 2, "{d:#?}");
+        for (e, value, i) in [(e2010[0], 4, 2), (e2010[1], 5, 3)] {
+            assert!(
+                e.message.contains(&format!("evaluates to {value}")),
+                "{}",
+                e.message
+            );
+            let note = format!("in the unrolled 'for' iteration i = {i}");
+            assert!(e.notes.iter().any(|n| n.text == note), "{:?}", e.notes);
+        }
     }
 
     /// Bileşim sayısının üst sınırı yoktur (şartname koymaz; üretici de

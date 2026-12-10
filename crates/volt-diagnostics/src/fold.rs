@@ -64,6 +64,44 @@ pub fn same_identity(a: &Diagnostic, b: &Diagnostic) -> bool {
     identity(a) == identity(b)
 }
 
+/// Etiketli tanıları özdeş kimlikte ([`same_identity`]) katlar; her
+/// tanının etiketleri (ör. blok içi `for` yinelemesinin değerleri) katlanan
+/// tanıda toplanır. Sıra ilk görülme sırasıdır. Blok içi `for`'un gövdesi
+/// her yineleme için denetlenir (ADR-0172): aynı tanının yinelemelerdeki
+/// kopyaları bir kez gösterilir, etiketleri yinelemeleri adlandırır.
+pub struct TaggedFolder<T> {
+    seen: HashMap<Identity, usize>,
+    kept: Vec<(Diagnostic, Vec<T>)>,
+}
+
+impl<T> Default for TaggedFolder<T> {
+    fn default() -> Self {
+        TaggedFolder {
+            seen: HashMap::new(),
+            kept: Vec::new(),
+        }
+    }
+}
+
+impl<T> TaggedFolder<T> {
+    /// `d`'yi etiketleriyle ekler; özdeş bir tanı varsa etiketler ona
+    /// eklenir.
+    pub fn push(&mut self, d: Diagnostic, tags: impl IntoIterator<Item = T>) {
+        let id = identity(&d);
+        if let Some(&i) = self.seen.get(&id) {
+            self.kept[i].1.extend(tags);
+            return;
+        }
+        self.seen.insert(id, self.kept.len());
+        self.kept.push((d, tags.into_iter().collect()));
+    }
+
+    /// Katlanmış tanılar, ilk görülme sırasıyla, etiketleriyle.
+    pub fn finish(self) -> Vec<(Diagnostic, Vec<T>)> {
+        self.kept
+    }
+}
+
 /// `diags[from..]` içindeki özdeş tanıları ilk görülene katlar; sıra
 /// korunur. Katlanan her kopyanın birincil `ctx`'i (ve kendi
 /// `folded_ctxs`'i) kalan tanıya eklenir. `from` öncesi dokunulmaz:
