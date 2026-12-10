@@ -657,7 +657,10 @@ fn ui_pass_files_have_no_semantic_errors() {
     // kaydırma yazmacı).
     // #630 (ADR-0173): 630 `bits<N>` ve `bool` sınanana sığan değer
     // desenleri.
-    assert_eq!(checked, 176);
+    // #626: 626 generic Trit sabitiyle kurulan literal ağacı Trit
+    // aritmetiğidir (i3).
+    // #633: 633 kısmen örtüşen `match` kolları.
+    assert_eq!(checked, 178);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
