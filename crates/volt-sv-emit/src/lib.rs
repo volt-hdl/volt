@@ -2273,6 +2273,10 @@ impl<'a> Emitter<'a> {
             Some(p) => p.skip.clone(),
             None => self.dead_arms(&m.arms),
         };
+        // Canlı kolun önceki kollarda geçen değerleri etiket olmaz: ilk
+        // eşleşen kol onları alır (ADR-0075 §5), ikinci etiket Verilator
+        // CASEOVERLAP'tır (#633).
+        let repeated = self.arm_cover(&m.arms).repeated;
         lines.push(format!("{ind}case ({scrut})"));
         for (i, arm) in m.arms.iter().enumerate() {
             if skip[i] {
@@ -2300,7 +2304,8 @@ impl<'a> Emitter<'a> {
                 );
                 continue;
             }
-            let Some(label) = self.match_arm_label(arm.pattern, scrut_sig, scrut_enum) else {
+            let Some(label) = self.match_arm_label(arm.pattern, scrut_sig, scrut_enum, &repeated)
+            else {
                 continue;
             };
             lines.push(format!("{ind}    {label}: begin"));
@@ -2333,13 +2338,16 @@ impl<'a> Emitter<'a> {
 
     /// Kol etiketi: literal(ler) ve sabit adları (ADR-0085, değeri basılır)
     /// virgülle ayrılır, joker `default` olur; enum sınananda varyant yolu
-    /// `<Enum>_<Varyant>` (ADR-0074).
+    /// `<Enum>_<Varyant>` (ADR-0074). `repeated` içindeki alternatifler
+    /// (değeri önceki bir kolda geçen yapraklar, `ArmCover::repeated`)
+    /// yazılmaz.
     /// None → tanı üretildi ya da desen zaten hatalı, kol atlanır.
     fn match_arm_label(
         &mut self,
         pattern: Idx<Pattern>,
         scrut_sig: Option<Sig>,
         scrut_enum: Option<&'a volt_ast::EnumDecl>,
+        repeated: &[Idx<Pattern>],
     ) -> Option<String> {
         let ast = self.ast;
         match &ast.patterns[pattern].kind {
@@ -2371,8 +2379,8 @@ impl<'a> Emitter<'a> {
                     return Some("default".to_string());
                 }
                 let mut labels = Vec::with_capacity(alts.len());
-                for &a in alts {
-                    labels.push(self.match_arm_label(a, scrut_sig, scrut_enum)?);
+                for &a in alts.iter().filter(|a| !repeated.contains(a)) {
+                    labels.push(self.match_arm_label(a, scrut_sig, scrut_enum, repeated)?);
                 }
                 Some(labels.join(", "))
             }

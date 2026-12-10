@@ -90,6 +90,42 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   denetlenir; bu sayıyı aşan iç döngü 0.1.15'teki gibi bir kez, değersiz
   denetlenir.
 
+- **Davranış değişikliği.** Bir `match`'in sonraki kolu önceki kolların
+  değerlerinin bir kısmını yeniden adlandırdığında (`0 => …, 0 | 1 => …`)
+  o kolun SystemVerilog `case` etiketleri yalnız önceki kolların
+  adlandırmadığı değerlerdir (#633; değer korumalı SV düzeltmesi,
+  ADR-0122). 0.1.15'te `y = match s { 0 => 1, 0 | 1 => 2, _ => 3 }`
+  `2'd0: y = 8'd1; 2'd0, 2'd1: y = 8'd2;` olarak yazılıyordu (enum'da
+  `E_A: …; E_A, E_B: …`): Verilator 5.054 `-Wall` CASEOVERLAP veriyordu ve
+  uyarı varsayılan olarak ölümcül olduğundan geçerli bir tasarımda `volt
+  test` 3 ile duruyordu (`volt check` ve `volt build` 0 ile çıkıyordu).
+  Şimdi `2'd0: y = 8'd1; 2'd1: y = 8'd2;`; Verilator `--lint-only -Wall`
+  bulgusuz geçer. Aynısı deyim `match`'inde (`comb`, `on`), fn gövdesinde,
+  iç içe match'in `case`'inde, generic sabit ve sabit adı deseninde (aynı
+  değerin başka yazımı: `const Z : u2 = 0` ile `0 => …, Z | 1 => …`),
+  bool ve işaretli sınananda; bir kolda iki kez yazılan değer (`0 | 0`)
+  tek etikettir. `_`'sız kapsayıcı enum match'inde `default` olan son
+  kolun yorumu da yalnız ona kalan varyantları sayar (`E::A | E::C` için
+  `// E_A, E_C (and invalid codes)` yerine `// E_C (and invalid codes)`).
+  Değer değişmez (ilk eşleşen kol kazanır, ADR-0075 §5; `case` de ilk
+  eşleşen etiketi seçer): SV'si değişen 16 modülde Yosys 0.66 eşdeğerlik
+  denetimi (`equiv_make`, `equiv_simple`, `equiv_induct`, `equiv_status
+  -assert`) önceki ve sonraki biçimin her girdide aynı değeri verdiğini
+  kanıtladı; bilerek bir kolu değiştirilmiş denetim çifti düştü. İç
+  konumdaki match'in `?:` zinciri (`(s == 2'd0) ? … : (s == 2'd0 || s ==
+  2'd1) ? …`) değişmez; bütünüyle kapsanan kol önceki gibi W2014 alır ve
+  yazılmaz, kısmen örtüşen kol uyarı almaz. Depodaki 1071 girdilik
+  derlemde (`volt check --format json` ve `volt build --single-file
+  --emit=sva,sdc,xdc,rust,c,regmap`) tanılar ve çıkış kodları aynı kaldı;
+  1258 çıktı dosyasından yalnız `tests/ui/pass/98_numeric_overlapping_or_arm.volt`'un
+  SV'sinde bir etiket değişti (`2'd0, 2'd1:` → `2'd0:`; fixture'ın
+  CASEOVERLAP için `LINT-ALLOW` işareti kaldırıldı). Kimi etkiler: kısmen
+  örtüşen kolu olan bir match yazıp `volt test` koşan ya da üretilen SV'yi
+  Verilator `-Wall` ile işleyen tasarımlar. Yapılacak: SystemVerilog'u
+  yeniden üretin; CASEOVERLAP'ı susturan bayrak ya da kolları ayıran
+  geçici çözüm artık gerekmez, kalırsa aynı değeri verir. Son hanede çıkar
+  (ADR-0122).
+
 - **Davranış değişikliği.** Generic `const S : Trit` parametresiyle
   literallerden kurulan ve tipi Trit olmayan bir ifade (`S + (-1)`, `S -
   1`, `S + S`, `S + 1 + 1`) aynı yerdeki bir `Trit` sinyaliyle aynı
@@ -111,6 +147,30 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   biçimlerin SystemVerilog'u da değişir (`S + 1` artık `4'sd2` değil
   `4'sd1 + 4'sd1`). Yapılacak bir şey yok: 0.1.15'in önerdiği geçici
   çözüm (`let t : Trit = S`) artık gerekmez, aynı değeri verir.
+
+### Düzeltilen — kısmen örtüşen `match` kollarının `case` etiketleri (#633)
+
+- Kök `volt_ast::match_cover::dead_arms`'ta (kuralın tek yeri): canlı
+  kolun değerleri (`ArmCover::keys`) önceki kolların adlandırdığı
+  değerleri de taşıyordu, üretici etiketleri desenin bütün yapraklarından
+  yazıyordu. Artık `keys` kolun yeni değerleridir ve `ArmCover::repeated`
+  değeri önceki bir kolda (ya da kolun önceki bir alternatifinde) geçen
+  yaprakları listeler; deyim `case`'i (`crates/volt-sv-emit/src/lib.rs`,
+  `match_arm_label`) ve ifadenin kök konum `case`'i
+  (`crates/volt-sv-emit/src/match_expr.rs`, `emit_match_case`) bu
+  yaprakları yazmaz. Üçlü zincir aynı etiket listesini olduğu gibi
+  kullanır. Kolun ölü olup olmadığı (W2014) aynı kuraldır, değişmedi.
+- Testler: `crates/volt-ast/tests/match_cover_tests.rs` (beş birim testi;
+  üçü düzeltmeden önce düşüyordu), `crates/volt-driver/tests/match_overlap_labels_tests.rs`
+  issue'nun iki biçimini, üç kolda zinciri, `_` öncesi örtüşmeyi,
+  `0 | _`'yi, generic sabit ve sabit adı desenini, fn gövdesini, `on`
+  (register'ı tutan kol dahil) ve `comb` deyim biçimini, iç içe match'i,
+  iç konumu, bool ve işaretli sınananı, `0 | 0`'ı ve geçersiz enum kodunu
+  Verilator `--lint-only -Wall` ile, `volt test` ile (beş test; değerler
+  ilk eşleşen kol kuralından elle) ve `volt check --format json` ile
+  (yalnız bütünüyle kapsanan kolun W2014'ü) sınar. Gerçek hata derlemi
+  `tests/real_bugs/633_match_partly_overlapping_arms.volt` (`volt test`);
+  `tests/ui/pass/633_match_partly_overlapping_arms.volt` biçimleri toplar.
 
 ### Düzeltilen — enum değerli iç içe koşulun genişleten `as`'ı (#634)
 

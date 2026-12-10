@@ -659,7 +659,8 @@ fn ui_pass_files_have_no_semantic_errors() {
     // desenleri.
     // #626: 626 generic Trit sabitiyle kurulan literal ağacı Trit
     // aritmetiğidir (i3).
-    assert_eq!(checked, 177);
+    // #633: 633 kısmen örtüşen `match` kolları.
+    assert_eq!(checked, 178);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
