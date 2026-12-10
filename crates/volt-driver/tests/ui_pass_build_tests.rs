@@ -142,8 +142,9 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // içe koşulun genişleten `as`'ı. #631 (ADR-0172): 6311 blok içi
     // `for`'da sabit genişlikli aralık, 6312 negatif başlangıçlı blok içi
     // `for`, 6313 blok içi `for`'lu kaydırma yazmacı. #630 (ADR-0173): 630
-    // `bits<N>` ve `bool` sınanana sığan değer desenleri.
-    assert_eq!((built, check_only), (176, 0));
+    // `bits<N>` ve `bool` sınanana sığan değer desenleri. #626: 626 generic
+    // Trit sabitiyle kurulan literal ağacı Trit aritmetiğidir.
+    assert_eq!((built, check_only), (177, 0));
 }
 
 #[test]
