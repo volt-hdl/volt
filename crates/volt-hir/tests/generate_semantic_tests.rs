@@ -383,3 +383,46 @@ fn hand_written_suffixed_name_is_not_rewritten() {
     let msgs: Vec<&str> = r.diagnostics.iter().map(|d| d.message.as_str()).collect();
     assert_eq!(msgs, ["unused binding: 'x_0'"]);
 }
+
+/// `annotate_generate`, döngünün başlığını zaten etiketleyen tanıya
+/// başlığın etiketini ikinci kez eklemez; yineleme notu yine eklenir
+/// (ADR-0056). Etiketsiz tanıya başlık etiketi bir kez eklenir.
+/// Mutasyon kapısı (#635, ADR-0109 §4, B): `annotate_one`'ın başlık
+/// span'i tanıda var mı korumasını `true` yapan mutant bu testle düşer.
+#[test]
+fn annotate_generate_labels_the_loop_header_once() {
+    use volt_diagnostics::{Diagnostic, ErrorCode, LabeledSpan};
+    let src =
+        "module M {\n    out y : [bool; 2]\n    for i in 0..2 {\n        y[i] = true\n    }\n}\n";
+    let parsed = parse(FileId(0), src);
+    let (&ctx, it) = parsed
+        .ast
+        .generate
+        .iterations
+        .iter()
+        .find(|(_, it)| it.value == 0)
+        .expect("i = 0 yinelemesi");
+    let header = it.for_span;
+    // Gövdedeki bir konum: yinelemenin ctx'iyle.
+    let body = volt_span::Span { ctx, ..header };
+    let raw = |with_header: bool| {
+        let d = Diagnostic::error(ErrorCode::E2005, "m", LabeledSpan::primary(body, "p"), "h");
+        if with_header {
+            d.with_secondary(header, "the loop")
+        } else {
+            d
+        }
+    };
+    for with_header in [true, false] {
+        let out = volt_hir::annotate_generate(&parsed.ast, vec![raw(with_header)]);
+        assert_eq!(out.len(), 1);
+        let at_header = out[0].spans.iter().filter(|s| s.span == header).count();
+        assert_eq!(
+            at_header, 1,
+            "başlık bir kez etiketlenir (tanıda vardı: {with_header}): {:?}",
+            out[0].spans
+        );
+        assert_eq!(out[0].notes.len(), 1, "yineleme notu: {:?}", out[0].notes);
+        assert!(out[0].notes[0].text.contains("i = 0"), "{:?}", out[0].notes);
+    }
+}
