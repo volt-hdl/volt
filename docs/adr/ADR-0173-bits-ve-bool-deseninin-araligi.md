@@ -1,6 +1,6 @@
 # ADR-0173: `bits<N>` ve `bool` Sınananda Değer Deseni Sınananın Aralığına Sığar — Sığmayan Desen E2010, Sığan Desen Kabul (#630)
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-10
 > İlgili: ADR-0085 (değer deseni `x == P` gibi tiplenir ve sınananın aralığına sığar; bu ADR kuralı `bits<N>` ve `bool` sınanana uygular ve `x == P` okumasının bu iki tipteki istisnasını yazar)
 > Issue: #630 (sessiz yanlış); spec notu #638 B6
 > Tarih: 2026-12-09
