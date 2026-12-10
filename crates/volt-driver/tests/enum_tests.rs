@@ -281,7 +281,10 @@ fn duplicate_arm_is_not_emitted() {
 }
 
 /// ADR-0075: sayısal match'te erişilemez kol (W2014) enum'daki gibi
-/// `case`'e yazılmaz; kısmen yeni değer taşıyan kol kalır.
+/// `case`'e yazılmaz; kısmen yeni değer taşıyan kol kalır. Kolun etiketi
+/// yalnız yeni değeridir (`2'd0`): 1'i ilk kol alır (ADR-0075 §5), ikinci
+/// `2'd1` etiketi Verilator CASEOVERLAP olurdu (#633; bu test önce
+/// `2'd0, 2'd1: begin` bekliyordu).
 #[test]
 fn unreachable_numeric_arm_is_not_emitted() {
     let src = "module M {
@@ -304,7 +307,9 @@ fn unreachable_numeric_arm_is_not_emitted() {
     let m = sv_of(&files, "M.sv");
     assert!(m.contains("2'd1: begin"), "{m}");
     assert!(!m.contains("r <= 8'd2;"), "{m}");
-    assert!(m.contains("2'd0, 2'd1: begin"), "{m}");
+    assert!(m.contains("2'd0: begin"), "{m}");
+    assert!(m.contains("r <= 8'd3;"), "{m}");
+    assert_eq!(m.matches("2'd1").count(), 1, "{m}");
 }
 
 #[test]

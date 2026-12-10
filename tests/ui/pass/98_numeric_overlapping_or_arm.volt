@@ -1,6 +1,8 @@
 // ADR-0075: an arm is unreachable only when EVERY value it names was
 // already taken; '0 | 1' after '1' still selects 0, so it is kept (no
-// W2014) and emitted as a case label.
+// W2014). Its case label is the value no earlier arm named ('2'd0'): the
+// value 1 goes to the earlier arm, and a second label for it would be
+// Verilator CASEOVERLAP (#633).
 module M {
     in  clk : clock
     in  x   : u2
@@ -18,6 +20,3 @@ module M {
 
     y = r
 }
-
-// Output net (ADR-0079):
-//~ LINT-ALLOW: CASEOVERLAP: the fixture keeps the overlapping '0 | 1' arm on purpose; SV case takes the first match, same as match

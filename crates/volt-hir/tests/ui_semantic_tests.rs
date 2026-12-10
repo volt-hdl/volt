@@ -655,7 +655,8 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #631 (ADR-0172): 6311-6313 blok içi `for`'un gövdesi her yineleme
     // değeriyle denetlenir (sabit genişlikli aralık, negatif başlangıç,
     // kaydırma yazmacı).
-    assert_eq!(checked, 175);
+    // #633: 633 kısmen örtüşen `match` kolları.
+    assert_eq!(checked, 176);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

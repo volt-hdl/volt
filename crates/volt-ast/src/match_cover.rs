@@ -62,9 +62,16 @@ pub struct ArmCover<K> {
     /// Canlı muhafızsız bir kol her değeri yakalıyor: joker ya da
     /// [`Leaf::Opaque`] yapraklı kol.
     pub catch_all: bool,
-    /// Kol başına değerleri: yalnız canlı, muhafızsız ve bütün yaprakları
-    /// bilinen kolda `Some`.
+    /// Kol başına önceki kolların (ve kolun önceki alternatiflerinin)
+    /// adlandırmadığı değerleri, yazıldıkları sırayla: yalnız canlı,
+    /// muhafızsız ve bütün yaprakları bilinen kolda `Some`.
     pub keys: Vec<Option<Vec<K>>>,
+    /// Canlı muhafızsız kolların, değeri önceki bir kolda ya da kolun
+    /// önceki bir alternatifinde geçen yaprakları. Kol canlıdır (başka bir
+    /// değeri onu seçer, ADR-0075 §5), ama bu değeri ilk eşleşen kol alır:
+    /// SV `case`'ine ikinci etiket olarak yazılmaz (Verilator CASEOVERLAP,
+    /// #633).
+    pub repeated: Vec<Idx<Pattern>>,
 }
 
 impl<K> ArmCover<K> {
@@ -82,7 +89,8 @@ enum ArmValues<K> {
     Opaque,
     /// Bilinmeyen yaprak var.
     Unknown,
-    Keys(Vec<K>),
+    /// Yaprakların değerleri ve desenleri, yazıldıkları sırayla.
+    Keys(Vec<(K, Idx<Pattern>)>),
 }
 
 /// Tasarıma yazılmayan kollar: ilk muhafızsız joker koldan sonrakiler ve
@@ -109,6 +117,7 @@ pub fn dead_arms<K: PartialEq + Clone>(
         covered: Vec::new(),
         catch_all: false,
         keys: vec![None; arms.len()],
+        repeated: Vec::new(),
     };
     for (i, (arm, v)) in arms.iter().zip(values).enumerate() {
         if first.is_some_and(|f| i > f) {
@@ -126,16 +135,20 @@ pub fn dead_arms<K: PartialEq + Clone>(
             ArmValues::Unknown => continue,
             ArmValues::Keys(keys) => keys,
         };
-        if !out.catch_all && !keys.is_empty() && keys.iter().all(|k| out.covered.contains(k)) {
+        if !out.catch_all && !keys.is_empty() && keys.iter().all(|(k, _)| out.covered.contains(k)) {
             out.dead[i] = Some(Unreachable::Covered);
             continue;
         }
-        for k in &keys {
-            if !out.covered.contains(k) {
+        let mut fresh = Vec::with_capacity(keys.len());
+        for (k, p) in keys {
+            if out.covered.contains(&k) {
+                out.repeated.push(p);
+            } else {
                 out.covered.push(k.clone());
+                fresh.push(k);
             }
         }
-        out.keys[i] = Some(keys);
+        out.keys[i] = Some(fresh);
     }
     out
 }
@@ -168,7 +181,7 @@ fn arm_values<K>(
         | PatternKind::Path { .. }
         | PatternKind::Tuple(_)
         | PatternKind::Error => match leaf(pat) {
-            Leaf::Key(k) => ArmValues::Keys(vec![k]),
+            Leaf::Key(k) => ArmValues::Keys(vec![(k, pat)]),
             Leaf::Unknown => ArmValues::Unknown,
             Leaf::Opaque => ArmValues::Opaque,
         },

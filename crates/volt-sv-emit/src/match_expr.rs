@@ -16,7 +16,9 @@
 //! da aynı süreçteki başka bir yerelle çakışan ad `<ad>_2`, `<ad>_3`…
 //! olur (SV adla, Volt `DefId` ile çözer — §5.6 ad yakalaması).
 
-use volt_ast::{EnumDecl, Expr, ExprKind, Idx, LetDecl, MatchArm, MatchArmBody, PatternKind};
+use volt_ast::{
+    EnumDecl, Expr, ExprKind, Idx, LetDecl, MatchArm, MatchArmBody, Pattern, PatternKind,
+};
 use volt_ast::{MAX_DEPTH, MAX_EXPANSION_NODES};
 use volt_diagnostics::{lstr, ErrorCode};
 use volt_span::Span;
@@ -27,10 +29,13 @@ use crate::{Emitter, Sig};
 /// SV `==` önceliği (`expr::sv_prec`): sınananın sol operand konumu.
 const PREC_EQ: u8 = 6;
 
+/// Kolun etiketleri, her biri yazıldığı desen yaprağıyla.
+type Labels = Vec<(Idx<Pattern>, String)>;
+
 /// Kolun SV karşılığı: `labels` `None` ise `default` (joker ya da
 /// Karar 4'ün son adlı kolu).
 struct ExprArm {
-    labels: Option<Vec<String>>,
+    labels: Option<Labels>,
     body: Idx<Expr>,
 }
 
@@ -39,6 +44,10 @@ struct ExprMatchPlan {
     arms: Vec<ExprArm>,
     /// Son adlı kol `default` olduysa yorum: `State_Done (and invalid codes)`.
     default_comment: Option<String>,
+    /// Değeri önceki bir kolda geçen yapraklar (`ArmCover::repeated`):
+    /// `case`'e yazılmaz (#633); üçlü zincirde koşul önceki kolun
+    /// koşulundan sonra sınanır, aynı kalır.
+    repeated: Vec<Idx<Pattern>>,
 }
 
 /// Blok `let`'inin süreç içi yereli.
@@ -116,6 +125,11 @@ impl<'a> Emitter<'a> {
             let value = self.emit_assigned(arm.body, sig);
             match &arm.labels {
                 Some(labels) => {
+                    let labels: Vec<&str> = labels
+                        .iter()
+                        .filter(|(p, _)| !plan.repeated.contains(p))
+                        .map(|(_, l)| l.as_str())
+                        .collect();
                     lines.push(format!(
                         "{ind}    {}: {target} {op} {value};",
                         labels.join(", ")
@@ -174,7 +188,7 @@ impl<'a> Emitter<'a> {
                 Some(labels) => {
                     let cond = labels
                         .iter()
-                        .map(|l| format!("{} == {l}", plan.scrut))
+                        .map(|(_, l)| format!("{} == {l}", plan.scrut))
                         .collect::<Vec<_>>()
                         .join(" || ");
                     parts.push(format!("({cond}) ? {value}"));
@@ -322,6 +336,7 @@ impl<'a> Emitter<'a> {
             Some(p) => p.skip.clone(),
             None => self.dead_arms(arms),
         };
+        let repeated = self.arm_cover(arms).repeated;
         let mut out = Vec::with_capacity(arms.len());
         let mut default_comment = None;
         let mut ok = true;
@@ -376,17 +391,18 @@ impl<'a> Emitter<'a> {
             scrut,
             arms: out,
             default_comment,
+            repeated,
         })
     }
 
-    /// Kolun etiketleri; `Some(None)` joker (varsayılan), `None` tanı
-    /// üretildi.
+    /// Kolun etiketleri, yapraklarıyla; `Some(None)` joker (varsayılan),
+    /// `None` tanı üretildi.
     fn expr_arm_labels(
         &mut self,
-        pat: Idx<volt_ast::Pattern>,
+        pat: Idx<Pattern>,
         scrut_sig: Option<Sig>,
         scrut_enum: Option<&'a EnumDecl>,
-    ) -> Option<Option<Vec<String>>> {
+    ) -> Option<Option<Labels>> {
         let ast = self.ast;
         match &ast.patterns[pat].kind {
             PatternKind::Wildcard => Some(None),
@@ -407,8 +423,8 @@ impl<'a> Emitter<'a> {
             | PatternKind::Path { .. }
             | PatternKind::Tuple(_)
             | PatternKind::Error => self
-                .match_arm_label(pat, scrut_sig, scrut_enum)
-                .map(|l| Some(vec![l])),
+                .match_arm_label(pat, scrut_sig, scrut_enum, &[])
+                .map(|l| Some(vec![(pat, l)])),
         }
     }
 
