@@ -136,7 +136,7 @@ module W {
 "#;
 
 /// Değerler, ilk eşleşen kol kuralından (E: A = 0, B = 1, C = 2):
-/// - "first values": s = 0, t = 0, e = A, b = true, n = 7 (test portuna
+/// - "earliest values": s = 0, t = 0, e = A, b = true, n = 7 (test portuna
 ///   eksi işaretli literal yazılmaz; `i3`'te 111 = -1).
 ///   num = 1 (`0`); en = 1 (`E::A`); ch = 1 (`0 | 1`); bw = 3 (`_`);
 ///   ow = 1; gk: s ≠ K = 1, s ≠ 2 → 3; cn = 1 (`0` önce, `Z` = 0 sonra);
@@ -162,7 +162,7 @@ module W {
 ///   match'inde son adlı kol geçersiz kodu alır: en = 3, ine = 4,
 ///   sqe = 3, ce = 3, ed = 3.
 const TESTS: &str = r#"
-test "first values" {
+test "earliest values" {
     let dut = W { };
     dut.s = 0;
     dut.t = 0;
