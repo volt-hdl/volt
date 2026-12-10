@@ -679,7 +679,9 @@ ayrışmaz:
   **aynı** denetimden geçer (ADR-0032, ADR-0074): sayısal sınananda
   muhafızsız `_` yoksa **E0014** (parser), enum'da eksik varyant ve `_`
   yoksa **E0014** (tip denetimi), yabancı enum / yol deseni **E2003**,
-  önceki kolların kapsadığı kol **W2014**. Muhafız `bool`'a check edilir.
+  önceki kolların kapsadığı kol **W2014**, sınananın aralığına sığmayan
+  değer deseni **E2010** (`bits<N>` 0..2^N − 1, `bool` 0..=1;
+  name-resolution.md §5.1, ADR-0173). Muhafız `bool`'a check edilir.
 - **Check kipi** (tipli `let`, atama hedefi, port bağlaması, fn dönüşü,
   argüman): beklenen tip **her kola** itilir, sonuç o tiptir —
   `let r : u9 = match op { 0 => a + b, _ => b }` toplamayı 9 bitte yapar

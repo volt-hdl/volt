@@ -787,7 +787,10 @@ end
 - `for` sınırları derleme zamanı sabiti olmalı (const-eval.md §8); değilse
   E2021 (ADR-0072). Gövde her iterasyon için açılır, döngü değişkeni literale ikame
   edilir. Modül seviyesi `for` gövdesindeki `=` atamaları `assign`
-  satırlarına açılır.
+  satırlarına açılır. `on`/`comb` içindeki `for`'un gövdesini tip
+  denetimi her iterasyonun değeriyle denetler (ADR-0172, const-eval.md
+  §8): `taps[i - 1]` `i = 0`'da E2006 alır, döngü 1'den başlar. Sınırlar
+  negatif olabilir.
 - `wire x : T` → `logic ... x;` bildirimi; sürücüsü `comb` ya da `assign`.
 - `comb { }` → `always_comb begin ... end`; aynı blok içinde art arda
   tam atama tek sürücü sayılır (type-inference.md §11.2).

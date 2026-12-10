@@ -1,6 +1,6 @@
 # ADR-0172: Blok İçi `for`'un Gövdesi Her Yineleme Değeri İçin Denetlenir — Değişkenle Kurulan İfade Modül Düzeyi `for`'un Tanılarını Alır
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-10
 > İlgili: ADR-0149 (Karar 6: açılan döngünün değişkeniyle kurulan negatif miktar E2024; bu ADR kuralı blok içi `for`'da çalıştırır), ADR-0147 (indeks kuralı, E2006), ADR-0171 (§5: sabit gölgesinin bilinen boşluğu; tablonun anahtarı değişmez, boşluk sürer), ADR-0041 (blok içi `for`'u üretici açar), ADR-0056 (modül düzeyi `for` ayrıştırıcıda açılır; yineleme notu ve etiketi), ADR-0068 (tanı katlama), ADR-0073 (sürücü tablosu), ADR-0120 (W2013), ADR-0100 (sessiz yanlış düzeltmesi önce kabul edileni reddedebilir), ADR-0125 (tanının üç parçası)
 > Issue: #631
 > Tarih: 2026-12-09 (bakımcının kararları 2026-12-09)

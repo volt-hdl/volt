@@ -357,6 +357,16 @@ tanımsız addır. Değer deseni `x == P` gibi tiplenir: literal ve sabitin
 değeri sınananın aralığına sığmalı (E2010), enum tipli sabit sayısal
 sınananda E2003.
 
+`bits<N>` ve `bool` sınananda (ADR-0173) tamsayı deseni — literal,
+`-K`, sayı tipli sabit, generic parametre, `P | Q`'nun her parçası —
+sınananın bit kalıbıdır: değeri 0..2^N − 1 (`bool`'da 0..=1) aralığına
+sığmalı (E2010; negatif değer sığmaz, N ≥ 128'de negatif olmayan her
+literal sığar). Sığan desen kabul edilir: bu iki tipte `x == P`
+okumasının değer kuralı geçerlidir, iki yanın aynı tipte olması kuralı
+uygulanmaz. `bt : bits<3>` için `bt == 5` E2003'tür, `5 =>` deseni
+kabul, `9 =>` E2010; `b : bool` için `0 =>` ve `1 =>` kabul, `2 =>`
+E2010. `true` ve `false` desenleri değişmez.
+
 ### 5.2 Kontrat Türünün Okuyabildiği Adlar (ADR-0011)
 
 Kontrat ifadesindeki her ad, çözüldüğü tanımın türüne göre kontrat
