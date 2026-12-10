@@ -1,6 +1,7 @@
 # ADR-0085: Desendeki Çıplak Ad Bir Değerdir — Bağlama Deseni Yok
 
 > Statü: Uygulandı
+> İlgili: ADR-0173 (değer deseninin aralık kuralı `bits<N>` ve `bool` sınanana uygulanır; `x == P` okumasının bu iki tipteki istisnası)
 > Tarih: 2026-09-27
 > Etkilenen: volt-syntax (`parser/pattern.rs`, `mono/pattern.rs`,
 > `auto_contract/scan.rs`), volt-ast (`PatternKind::Binding` kaldırıldı,
