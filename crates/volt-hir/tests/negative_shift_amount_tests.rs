@@ -223,6 +223,44 @@ fn a_negative_amount_of_a_loop_variable_is_e2024_for_each_value() {
 }
 
 #[test]
+fn a_negative_amount_of_a_block_loop_variable_is_e2024_for_each_value() {
+    // #631 (ADR-0172): `comb` ve `on` içindeki `for`'un gövdesi her değer
+    // için denetlenir; `i - 2` i = 0 ve 1'de -2 ve -1'dir, modül düzeyi
+    // `for`'daki gibi (yukarıdaki test). 0.1.15 bu biçimlere tanı vermiyor,
+    // `x >> (-2)` yazıyordu.
+    let comb = module(
+        "    in  x : u8\n    out y : [u8; 4]",
+        "    comb {\n        for i in 0..4 {\n            y[i] = x >> (i - 2)\n        }\n    }",
+    );
+    let on = module(
+        "    in  clk : clock\n    in  x : u8\n    out y : u8",
+        "    reg r : u8 = 0\n    on clk {\n        for i in 0..4 {\n            r <= x << (i - 2)\n        }\n    }\n    y = r",
+    );
+    for src in [comb, on] {
+        let d = diags(&src);
+        let got: Vec<(&str, &str)> = d
+            .iter()
+            .map(|d| (d.code.as_str(), d.message.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("E2024", "invalid shift amount: -2"),
+                ("E2024", "invalid shift amount: -1"),
+            ],
+            "{src}"
+        );
+        let span = d[0].primary_span().expect("birincil konum").span;
+        assert_eq!(&src[span.start as usize..span.end as usize], "i - 2");
+    }
+    let ok = module(
+        "    in  x : u8\n    out y : [u8; 4]",
+        "    comb {\n        for i in 0..4 {\n            y[i] = x >> i\n        }\n    }",
+    );
+    assert!(codes(&ok).is_empty(), "{ok}");
+}
+
+#[test]
 fn a_negative_amount_in_a_const_declaration_gets_one_diagnostic() {
     // Sabit değerlendirme bunu zaten E2024 sayıyordu; tip denetiminin
     // kuralı ikinci bir tanı eklemez.

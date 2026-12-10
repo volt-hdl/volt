@@ -541,6 +541,18 @@ exclude_re = [
     # 47645883829).
     # expect: crates/volt-hir/src/consteval.rs:1679:16: replace || with && in select_bits
     "volt-hir/src/consteval\\.rs:\\d+:\\d+: replace \\|\\| with && in select_bits$",
+    # A1. range_result passes `h - l + 1` to select_width_varies under the
+    # key `hi`, the expression of this range's upper bound, and the map
+    # compares it with `!=` alone to the value stored under the same key.
+    # Every value under that key comes from this one expression (the only
+    # other caller, part_select_result, keys by a part select's width
+    # expression), so `h - l * 1` and `h - l - 1` shift every value by the
+    # same constant and each comparison gives the same answer
+    # (ADR-0172, #631, gate run 48372554165).
+    # expect: crates/volt-hir/src/typeck/select.rs:260:83: replace + with - in TypeChecker<'_, '_>::range_result
+    "typeck/select\\.rs:\\d+:\\d+: replace \\+ with - in TypeChecker<'_, '_>::range_result$",
+    # expect: crates/volt-hir/src/typeck/select.rs:260:83: replace + with * in TypeChecker<'_, '_>::range_result
+    "typeck/select\\.rs:\\d+:\\d+: replace \\+ with \\* in TypeChecker<'_, '_>::range_result$",
 ]
 
 # Every test of the workspace runs for every mutant: emitter faults are

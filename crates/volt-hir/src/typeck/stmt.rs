@@ -9,6 +9,7 @@ use volt_ast::{
 use volt_diagnostics::{lstr, Applicability, ErrorCode, Suggestion};
 use volt_span::Span;
 
+use super::block_for::{MAX_BLOCK_CHECKS, MAX_BLOCK_UNROLL};
 use super::TypeChecker;
 use crate::drivers::{Coverage, DriverKind};
 use crate::resolve::{DefId, DefKind};
@@ -171,7 +172,12 @@ impl TypeChecker<'_, '_> {
         // yapılan atama ikinci sürücüdür.
         if let Some(&def) = self.res.decl_spans.get(&l.name.span) {
             // fn gövdesinin `let`'i sinyal değildir (ADR-0081).
-            if self.res.def_kind(def) == DefKind::LocalBinding && !self.in_fn {
+            // Yineleme başına denetimde (ADR-0172) ilk yineleme kaydeder:
+            // tanım her yinelemede aynıdır.
+            if self.res.def_kind(def) == DefKind::LocalBinding
+                && !self.in_fn
+                && !self.repeat_iteration
+            {
                 // Kendi grubunda: blok `let`'i de bir değerin adıdır, aynı
                 // bloktaki atama ikinci sürücüdür (E4001, ADR-0083 Karar 6).
                 let group = self.new_group();
@@ -190,14 +196,31 @@ impl TypeChecker<'_, '_> {
         // Blok içi döngü açılır: `arr[i]` hedefi [start, end) elemanlarını
         // sürer (ADR-0073 §3). Sınırı sabit olmayan döngü kaydedilmez.
         let var = self.res.decl_spans.get(&f.var.span).copied();
-        let bounds = match (self.try_const_eval(f.start), self.try_const_eval(f.end)) {
-            (Some(s), Some(e)) if s <= e => u32::try_from(s).ok().zip(u32::try_from(e).ok()),
+        let range = match (self.try_const_eval(f.start), self.try_const_eval(f.end)) {
+            (Some(s), Some(e)) if s <= e => Some((s, e)),
             _ => None,
         };
+        let bounds = range.and_then(|(s, e)| u32::try_from(s).ok().zip(u32::try_from(e).ok()));
         if let (Some(var), Some(bounds)) = (var, bounds) {
             self.loop_bounds.insert(var, bounds);
         }
-        self.check_block(f.body);
+        // Gövde her yineleme değeri için denetlenir (ADR-0172): değişken o
+        // yinelemede soneksiz bir literaldir (const-eval.md §8, sv-mapping
+        // §16), değerini okuyan kurallar (E2024, E2006, W2013, E2008)
+        // modül düzeyi `for`'daki gibi çalışır. Boş döngü, sınırı sabit
+        // olmayan ya da açma sınırını aşan döngü (E2021, E2027: üretici
+        // bildirir) bugünkü gibi bir kez, değersiz denetlenir; iç içe
+        // döngülerin yineleme çarpımı denetim bütçesini aşarsa iç döngü de.
+        match (var, range) {
+            (Some(var), Some((s, e)))
+                if s < e
+                    && e - s <= MAX_BLOCK_UNROLL
+                    && self.block_for_checks * (e - s) <= MAX_BLOCK_CHECKS =>
+            {
+                self.check_for_each_value(f, var, s, e);
+            }
+            _ => self.check_block(f.body),
+        }
         if let Some(var) = var {
             self.loop_bounds.remove(&var);
         }
@@ -450,14 +473,31 @@ impl TypeChecker<'_, '_> {
 
     /// İfade, sınırları sabit bir blok içi döngünün değişkeniyse `[start, end)`.
     pub(super) fn loop_var_bounds(&self, e: Idx<Expr>) -> Option<(u32, u32)> {
+        let (start, end) = self.loop_var_range(e)?;
+        u32::try_from(start).ok().zip(u32::try_from(end).ok())
+    }
+
+    /// İfade blok içi bir döngünün değişkeniyse değer aralığı `[start, end)`:
+    /// gövde yineleme başına denetleniyorsa o yinelemenin değeri (`[v, v + 1)`,
+    /// ADR-0172), değilse sınırları.
+    pub(super) fn loop_var_range(&self, e: Idx<Expr>) -> Option<(i128, i128)> {
+        let def = self.path_def(e)?;
+        if let Some(&v) = self.loop_values.get(&def) {
+            return Some((v, v + 1));
+        }
+        let &(start, end) = self.loop_bounds.get(&def)?;
+        Some((i128::from(start), i128::from(end)))
+    }
+
+    /// İfade tek parçalı bir yolsa adlandırdığı tanım.
+    fn path_def(&self, e: Idx<Expr>) -> Option<DefId> {
         let ExprKind::Path(path) = &self.ast.exprs[e].kind else {
             return None;
         };
         let [seg] = path.segments.as_slice() else {
             return None;
         };
-        let def = self.res.use_spans.get(&seg.span)?;
-        self.loop_bounds.get(def).copied()
+        self.res.use_spans.get(&seg.span).copied()
     }
 
     pub(super) fn new_group(&mut self) -> u32 {

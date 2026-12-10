@@ -56,6 +56,40 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   Yapılacak: deseni sınananın aralığına göre düzeltin (kesilmiş değer
   kastedildiyse onu yazın) ya da daha geniş bir değer üzerinde eşleyin.
 
+- **Davranış değişikliği.** `comb` ve `on` içindeki `for`'un gövdesi
+  döngü değişkeninin her değeri için denetlenir; değişkenle kurulan
+  ifadeler modül düzeyi `for`'daki tanıları alır (#631, ADR-0172; sessiz
+  yanlış düzeltmesi, ADR-0100). 0.1.15 gövdeyi değeri olmayan bir
+  değişkenle bir kez denetliyordu: `on clk { r[0] <= d; for i in 0..4 {
+  r[i] <= r[i - 1] } }` tanısız derleniyor, üretici `r[0] <= r[-1];`
+  yazıyordu (`d` hiç saklanmıyordu); `x >> (i - 2)` `x >> (-2)` olarak
+  yazılıyor, SystemVerilog onu 2^32 − 2 kaydırma okuyordu; `x[i +: 4]`,
+  `m[i + 1]`, `xs[i + 1]` ve çıkış dizisinin `y[i - 1]`'i sınır dışını
+  okuyor ya da yazıyordu. Şimdi bunlar `E2006` ya da `E2024` alır,
+  genişlik kadar kaydırma `W2013` alır; iç içe döngüde her (i, j) çifti,
+  generic modülde her argüman denetlenir. Tanı, modül düzeyindeki gibi
+  yinelemeyi adlandıran bir not ("in the unrolled 'for' iteration i = 0")
+  ve döngünün başlığında bir etiket taşır; aynı tanı birden çok
+  yinelemede geçiyorsa bir kez raporlanır ("reported once; occurs in N
+  unrolled 'for' iterations"). Genişliği ya da uzunluğu döngü değişkenini
+  okuyan bir tip (`let t : uint<i + 1>`) `E2021` alır: 0.1.15 bunu da
+  tanısız derliyor, bütün yinelemeler için tek bir 1 bitlik `t` yazıyordu
+  (`i = 2`'de `t` 0 oluyordu). Genişliği yinelemeden yinelemeye değişen
+  aralık (`x[i : 0]`) bugünkü `E2008`'ini alır; sabit genişlikli aralık
+  (`x[i + 3 : i]`, `x[i * 4 + 3 : i * 4]`) artık derlenir (0.1.15'te
+  `E2008`). Blok içi `for`'un literal aritmetiği (`E2010`, `E2023`) artık
+  ilk başarısız yinelemede değil, her başarısız yinelemede raporlanır ve
+  not modül düzeyindeki metni alır ("in the iteration i = 2" yerine "in
+  the unrolled 'for' iteration i = 2"). Etkilenen: blok içi `for`'unda
+  döngü değişkeniyle indeks, parça seçimi, kaydırma miktarı ya da tip
+  genişliği yazan tasarımlar. Yapılacak: yeni tanının gösterdiği
+  yinelemeyi düzeltin (kaydırma yazmacında döngüyü 1'den başlatın: `for
+  i in 1..4`); değişen genişlikli tipi ya da aralığı modül düzeyi bir
+  `for`'a taşıyın. Üretilen SystemVerilog derlenen tasarımlarda
+  değişmez. İç içe döngülerde gövde 65 535 değer birleşimine kadar
+  denetlenir; bu sayıyı aşan iç döngü 0.1.15'teki gibi bir kez, değersiz
+  denetlenir.
+
 ### Düzeltilen — enum değerli iç içe koşulun genişleten `as`'ı (#634)
 
 - `emit_cast`'in enum dalı (`crates/volt-sv-emit/src/expr.rs`, tek yer)
@@ -75,6 +109,17 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   ADR-0074'ten elle) sınar. Gerçek hata derlemi
   `tests/real_bugs/634_enum_cast_nested_conditional.volt` (`volt test`);
   `tests/ui/pass/634_enum_cast_nested_conditional.volt` biçimleri toplar.
+
+### Geliştirici notu — blok içi `for`'un yineleme başına denetimi (#631, ADR-0172, 2026-12-09)
+
+- Sabit gölgesinin bilinen boşluğu (`const_shadow_tests.rs`, `GAP_LOOP`)
+  artık "tablo yineleme başına değer taşımıyor" der: tip denetimi her
+  değeri denetler, ama tablonun anahtarı (ifade indeksi) bir düğüme tek
+  değer taşır. Var olan derlemde sayı 143'te kaldı; bu PR'ın eklediği
+  `tests/ui/pass/6311`–`6313` 34 okuma ekledi, sınır 177.
+- Sürücü tablosu özdeş kaydı bir kez tutar: yineleme başına denetim her
+  yinelemede aynı kaydı üretir, çift sürücü denetimi yineleme sayısının
+  karesiyle büyümez.
 
 ### Geliştirici notu — tip denetiminin sabit değerleri tabloda, sabit gölgesi (#422, ADR-0171, 2026-12-09)
 

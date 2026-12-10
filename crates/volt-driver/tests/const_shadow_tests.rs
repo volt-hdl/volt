@@ -9,7 +9,7 @@
 //!   bir değer donanıma giriyor (#500'ün biçimi; bugünküler #632);
 //! - (b2) tablo değer veriyor, üretici vermiyor: bugünkü E0003/E2005
 //!   (#422'nin kalanı);
-//! - bilinen boşluk: tablonun issue'su açık bir eksiği ([`GAP_LOOP`], #631);
+//! - bilinen boşluk: tablonun bilinen bir eksiği ([`GAP_LOOP`], ADR-0172);
 //! - (c) dilin tanımladığı fark: kuralı ve dayandığı madde [`C_RULES`]'ta.
 //!
 //! Test katı değildir (katı hâl Aşama 1'in ikinci PR'ında): tablo
@@ -157,16 +157,17 @@ fn root_expr(
     root.get(&o).filter(|e| e.span == span).map(|_| (o, true))
 }
 
-/// Bilinen boşluk, dilin kuralı değil: blok içi `for` değişkeni (#631).
+/// Bilinen boşluk, dilin kuralı değil: blok içi `for` değişkeni.
 /// `on`/`comb` içindeki `for`'u üretici açar ve döngü değişkenini her
-/// yinelemede değeriyle yazar (ADR-0041); tip denetimi gövdeyi değersiz
-/// değişkenle bir kez denetler. ADR-0149 Karar 6 açılan değerin tip
-/// denetiminde bilinmesini ve denetlenmesini ister (`i = 0` için `i - 1`
-/// E2024); bu eksik #631'in köküdür (`x >> (i - 2)` E2024, `r[i - 1]` E2006
-/// almıyor). #631'in düzeltmesi tip denetimine yineleme başına değer
-/// verince bu satır düşer.
+/// yinelemede değeriyle yazar (ADR-0041). #631'den beri tip denetimi
+/// gövdeyi her yineleme değeriyle denetler (ADR-0172): `i - 1`'in her
+/// değeri bilinir ve denetlenir (ADR-0149 Karar 6). Tablonun anahtarı
+/// (ifade indeksi) bir düğüme tek değer taşır; yinelemeden yinelemeye
+/// değişen değer tabloya yazılmaz (ADR-0172, ADR-0171 §5). Yineleme başına
+/// değer tabloya ikinci PR'da (ADR-0171 §6) girince bu satır düşer; o
+/// eksiğin issue'su açılmayı bekliyor.
 const GAP_LOOP: &str =
-    "blok içi for değişkeni (#631): tip denetimi açılan döngünün değerini vermiyor";
+    "blok içi for değişkeni: tablo yineleme başına değer taşımıyor (ADR-0172, issue bekliyor)";
 
 /// (c) kuralı: fn parametresi (ADR-0081). Üretici fn çağrısını açar,
 /// parametreyi çağrının argümanıyla ikame eder: argüman sabitse gövdedeki
@@ -572,8 +573,11 @@ const LIMITS: [(Class, &str, usize); 6] = [
     // `as`'ın işlenenindeki literal aritmetiği (1: `literal_fold` yalnız
     // check kipinde değerlendirir).
     (Class::B1, B1_REASON, 7),
-    // Bilinen boşluk (#631): blok içi `for` değişkeniyle kurulan ifade.
-    (Class::KnownGap, GAP_LOOP, 143),
+    // Bilinen boşluk (ADR-0172): blok içi `for` değişkeniyle kurulan
+    // ifade. #631'in PR'ında var olan derlem 143'te kaldı (tip denetimi
+    // her değeri denetler, tablonun anahtarı değişmedi); +34 o PR'ın
+    // eklediği dosyalardan: tests/ui/pass/6311 (22), 6312 (6), 6313 (6).
+    (Class::KnownGap, GAP_LOOP, 177),
     // Üretici değeri katlamaz, ifadeyi SV'ye yazar (`K as u3`, `K[7:6]`,
     // `~B`, `K - 1`, enum tipli sabit adı): SystemVerilog hesaplar.
     (Class::B2, "üretici değeri SV ifadesi olarak yazıyor", 135),
