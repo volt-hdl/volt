@@ -253,21 +253,35 @@ impl TypeChecker<'_, '_> {
             return self.types.error();
         };
         match (self.try_const_eval(hi), self.try_const_eval(lo)) {
-            (Some(h), Some(l)) => self.const_range_result(h, l, width, span, (hi, lo)),
+            (Some(h), Some(l)) => {
+                let ty = self.const_range_result(h, l, width, span, (hi, lo));
+                // Blok içi döngüde genişliği yinelemeden yinelemeye değişen
+                // aralık bugünkü E2008'ini alır (ADR-0172).
+                if !self.types.is_error(ty) && self.select_width_varies(hi, h - l + 1) {
+                    self.range_bounds_not_constant(span);
+                    return self.types.error();
+                }
+                ty
+            }
             // Sınır E2010 alan bir sabiti okuyor: değeri verilmez (#214),
             // hata bildirimdedir.
             _ if self.ev.reads_withheld(hi) || self.ev.reads_withheld(lo) => self.types.error(),
             _ => {
-                self.error(
-                    ErrorCode::E2008,
-                    span,
-                    lstr!(en: "range bounds must be compile-time constants"; tr: "aralık sınırları derleme zamanı sabiti olmalı"),
-                    lstr!(en: "non-constant bound"; tr: "değişken sınır"),
-                    lstr!(en: "use x[i +: WIDTH] for a variable index"; tr: "değişken indeks için x[i +: WIDTH] kullanın"),
-                );
+                self.range_bounds_not_constant(span);
                 self.types.error()
             }
         }
+    }
+
+    /// E2008 — aralık sınırı derleme zamanı sabiti değil.
+    fn range_bounds_not_constant(&mut self, span: Span) {
+        self.error(
+            ErrorCode::E2008,
+            span,
+            lstr!(en: "range bounds must be compile-time constants"; tr: "aralık sınırları derleme zamanı sabiti olmalı"),
+            lstr!(en: "non-constant bound"; tr: "değişken sınır"),
+            lstr!(en: "use x[i +: WIDTH] for a variable index"; tr: "değişken indeks için x[i +: WIDTH] kullanın"),
+        );
     }
 
     /// Sabit sınırlı `[h:l]` aralığı: ters aralık E2007, taşma E2006.
@@ -361,13 +375,7 @@ impl TypeChecker<'_, '_> {
             if self.ev.reads_withheld(width) {
                 return None; // E2010 alan sabit (#214)
             }
-            self.error(
-                ErrorCode::E2008,
-                span,
-                lstr!(en: "part-select width must be a compile-time constant"; tr: "parça seçimi genişliği derleme zamanı sabiti olmalı"),
-                lstr!(en: "non-constant width"; tr: "değişken genişlik"),
-                lstr!(en: "make WIDTH a literal or const; only the start index may vary"; tr: "WIDTH'i literal veya const yapın; yalnız başlangıç indeksi değişebilir"),
-            );
+            self.part_width_not_constant(span);
             return None;
         };
         if w < 1 || w > i128::from(base_width) {
@@ -380,7 +388,24 @@ impl TypeChecker<'_, '_> {
             );
             return None;
         }
+        // Blok içi döngüde yinelemeden yinelemeye değişen genişlik bugünkü
+        // E2008'ini alır (ADR-0172).
+        if self.select_width_varies(width, w) {
+            self.part_width_not_constant(span);
+            return None;
+        }
         Some(w)
+    }
+
+    /// E2008 — parça seçimi genişliği derleme zamanı sabiti değil.
+    fn part_width_not_constant(&mut self, span: Span) {
+        self.error(
+            ErrorCode::E2008,
+            span,
+            lstr!(en: "part-select width must be a compile-time constant"; tr: "parça seçimi genişliği derleme zamanı sabiti olmalı"),
+            lstr!(en: "non-constant width"; tr: "değişken genişlik"),
+            lstr!(en: "make WIDTH a literal or const; only the start index may vary"; tr: "WIDTH'i literal veya const yapın; yalnız başlangıç indeksi değişebilir"),
+        );
     }
 
     /// Sabit `lo..=hi` seçimi taban genişliğine sığıyor mu? Sığmıyorsa

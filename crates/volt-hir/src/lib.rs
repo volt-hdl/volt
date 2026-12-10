@@ -232,12 +232,7 @@ fn annotate_one(ast: &SourceFile, d: volt_diagnostics::Diagnostic) -> volt_diagn
         if chain.is_empty() {
             return d;
         }
-        let vars: Vec<String> = chain.iter().map(|(v, n)| format!("{v} = {n}")).collect();
-        let vars = vars.join(", ");
-        volt_diagnostics::lstr!(
-            en: "in the unrolled 'for' iteration {vars}";
-            tr: "'for' döngüsünün {vars} yinelemesinde"
-        )
+        one_iteration_note(&chain)
     } else {
         fold_note(ast, ctx, &d.folded_ctxs)
     };
@@ -259,37 +254,16 @@ fn annotate_one(ast: &SourceFile, d: volt_diagnostics::Diagnostic) -> volt_diagn
 /// monomorf klon) ayrıştırılır.
 fn fold_note(ast: &SourceFile, primary_ctx: u16, folded: &[u16]) -> String {
     let n = folded.len() + 1;
-    let mut ranges: Vec<(String, i128, i128)> = Vec::new();
+    let mut chains = Vec::with_capacity(n);
     let mut roots: std::collections::BTreeSet<u16> = std::collections::BTreeSet::new();
     for &c in std::iter::once(&primary_ctx).chain(folded) {
-        for (k, (var, val)) in ast.generate.chain(c).iter().enumerate() {
-            match ranges.get_mut(k) {
-                Some(r) => {
-                    r.1 = r.1.min(*val);
-                    r.2 = r.2.max(*val);
-                }
-                None => ranges.push((var.clone(), *val, *val)),
-            }
-        }
+        chains.push(ast.generate.chain(c));
         roots.insert(root_ctx(ast, c));
     }
     let instantiations = roots.iter().filter(|&&r| r != 0).count();
-    let ranges_txt = ranges
-        .iter()
-        .map(|(v, lo, hi)| {
-            if lo == hi {
-                format!("{v} = {lo}")
-            } else {
-                format!("{v} = {lo}..{hi}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    match (ranges.is_empty(), instantiations) {
-        (false, 0) => volt_diagnostics::lstr!(
-            en: "reported once; occurs in {n} unrolled 'for' iterations ({ranges_txt})";
-            tr: "bir kez raporlandı; {n} açılmış 'for' yinelemesinde geçiyor ({ranges_txt})"
-        ),
+    let ranges_txt = iteration_ranges(&chains);
+    match (ranges_txt.is_empty(), instantiations) {
+        (false, 0) => many_iterations_note(n, &ranges_txt),
         (false, k) => volt_diagnostics::lstr!(
             en: "reported once; occurs in {n} copies: unrolled 'for' iterations ({ranges_txt}) across {k} generic instantiations";
             tr: "bir kez raporlandı; {n} kopyada geçiyor: {k} generic örneklemedeki açılmış 'for' yinelemeleri ({ranges_txt})"
@@ -302,6 +276,64 @@ fn fold_note(ast: &SourceFile, primary_ctx: u16, folded: &[u16]) -> String {
             en: "reported once; {n} identical occurrences";
             tr: "bir kez raporlandı; {n} özdeş kopya"
         ),
+    }
+}
+
+/// Bir yinelemenin notu: "in the unrolled 'for' iteration i = 2, j = 0"
+/// (dıştan içe zincir).
+fn one_iteration_note(chain: &[(String, i128)]) -> String {
+    let vars: Vec<String> = chain.iter().map(|(v, n)| format!("{v} = {n}")).collect();
+    let vars = vars.join(", ");
+    volt_diagnostics::lstr!(
+        en: "in the unrolled 'for' iteration {vars}";
+        tr: "'for' döngüsünün {vars} yinelemesinde"
+    )
+}
+
+/// Katlanmış `n` kopyanın notu; `ranges_txt` değişken başına aralıktır.
+fn many_iterations_note(n: usize, ranges_txt: &str) -> String {
+    volt_diagnostics::lstr!(
+        en: "reported once; occurs in {n} unrolled 'for' iterations ({ranges_txt})";
+        tr: "bir kez raporlandı; {n} açılmış 'for' yinelemesinde geçiyor ({ranges_txt})"
+    )
+}
+
+/// Zincirlerin değişken başına (konuma göre) en küçük..en büyük değeri:
+/// "i = 0..3, j = 1".
+fn iteration_ranges(chains: &[Vec<(String, i128)>]) -> String {
+    let mut ranges: Vec<(String, i128, i128)> = Vec::new();
+    for chain in chains {
+        for (k, (var, val)) in chain.iter().enumerate() {
+            match ranges.get_mut(k) {
+                Some(r) => {
+                    r.1 = r.1.min(*val);
+                    r.2 = r.2.max(*val);
+                }
+                None => ranges.push((var.clone(), *val, *val)),
+            }
+        }
+    }
+    ranges
+        .iter()
+        .map(|(v, lo, hi)| {
+            if lo == hi {
+                format!("{v} = {lo}")
+            } else {
+                format!("{v} = {lo}..{hi}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Blok içi `for`'un yineleme başına denetiminde (ADR-0172) bir tanının
+/// notu, modül düzeyi açılımınkiyle aynı biçimde: tek yinelemede "in the
+/// unrolled 'for' iteration i = 0", birden çokta "reported once; occurs in
+/// N unrolled 'for' iterations (i = 0..3)".
+pub(crate) fn iteration_note(chains: &[Vec<(String, i128)>]) -> String {
+    match chains {
+        [one] => one_iteration_note(one),
+        _ => many_iterations_note(chains.len(), &iteration_ranges(chains)),
     }
 }
 

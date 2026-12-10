@@ -112,6 +112,14 @@ pub(super) fn uint_fits(value: u128, width: u16) -> bool {
     width >= 128 || value >> width == 0
 }
 
+/// İşaretsiz `width` bitin en büyük değeri, 2^width − 1; 128 bit ve
+/// üstünde `u128::MAX` (`bits<N>` deseninin üst sınırı, ADR-0173).
+pub(super) fn uint_max(width: u16) -> u128 {
+    1u128
+        .checked_shl(u32::from(width))
+        .map_or(u128::MAX, |m| m - 1)
+}
+
 /// `value` işaretli `width` bite (işaret dahil) sığıyor mu?
 pub(super) fn sint_fits(value: u128, width: u16) -> bool {
     if width == 0 {
@@ -129,6 +137,16 @@ mod tests {
         assert!(uint_fits(255, 8));
         assert!(!uint_fits(256, 8));
         assert!(uint_fits(u128::MAX, 128));
+    }
+
+    #[test]
+    fn uint_max_is_two_to_the_width_minus_one() {
+        assert_eq!(uint_max(1), 1);
+        assert_eq!(uint_max(3), 7);
+        assert_eq!(uint_max(70), (1u128 << 70) - 1);
+        assert_eq!(uint_max(127), (1u128 << 127) - 1);
+        assert_eq!(uint_max(128), u128::MAX);
+        assert_eq!(uint_max(200), u128::MAX);
     }
 
     #[test]

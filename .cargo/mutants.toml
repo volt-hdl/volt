@@ -107,8 +107,11 @@ exclude_re = [
     # A1. `v >= min && (v < 0 || v.unsigned_abs() <= max)`: `<=` differs
     # at v == 0 alone, where `0 <= max` holds for every max (a u128) and
     # `0 >= min` is the same in both forms (#272, targeted run 43227504453).
-    # expect: crates/volt-hir/src/typeck/literal_fold.rs:256:35: replace < with <= in TypeChecker<'_, '_>::check_literal_expr
-    "typeck/literal_fold\\.rs:\\d+:\\d+: replace < with <= in TypeChecker<'_, '_>::check_literal_expr$",
+    # The test moved from check_literal_expr to check_literal_in_range
+    # (#630, ADR-0173); its new caller, the bits<N>/bool pattern, passes
+    # min = 0, where `0 >= min` holds in both forms too.
+    # expect: crates/volt-hir/src/typeck/literal_fold.rs:283:35: replace < with <= in TypeChecker<'_, '_>::check_literal_in_range
+    "typeck/literal_fold\\.rs:\\d+:\\d+: replace < with <= in TypeChecker<'_, '_>::check_literal_in_range$",
     # A1. Sig is {width, signed}; with equal sign and equal width, c == d, so
     # returning c instead of d returns the same value.
     # expect: crates/volt-sv-emit/src/expr.rs:109:63: replace > with >= in widen_sig
@@ -538,6 +541,18 @@ exclude_re = [
     # 47645883829).
     # expect: crates/volt-hir/src/consteval.rs:1679:16: replace || with && in select_bits
     "volt-hir/src/consteval\\.rs:\\d+:\\d+: replace \\|\\| with && in select_bits$",
+    # A1. range_result passes `h - l + 1` to select_width_varies under the
+    # key `hi`, the expression of this range's upper bound, and the map
+    # compares it with `!=` alone to the value stored under the same key.
+    # Every value under that key comes from this one expression (the only
+    # other caller, part_select_result, keys by a part select's width
+    # expression), so `h - l * 1` and `h - l - 1` shift every value by the
+    # same constant and each comparison gives the same answer
+    # (ADR-0172, #631, gate run 48372554165).
+    # expect: crates/volt-hir/src/typeck/select.rs:260:83: replace + with - in TypeChecker<'_, '_>::range_result
+    "typeck/select\\.rs:\\d+:\\d+: replace \\+ with - in TypeChecker<'_, '_>::range_result$",
+    # expect: crates/volt-hir/src/typeck/select.rs:260:83: replace + with * in TypeChecker<'_, '_>::range_result
+    "typeck/select\\.rs:\\d+:\\d+: replace \\+ with \\* in TypeChecker<'_, '_>::range_result$",
 ]
 
 # Every test of the workspace runs for every mutant: emitter faults are

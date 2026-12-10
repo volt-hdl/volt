@@ -347,6 +347,19 @@ The README's [Limitations](https://github.com/volt-hdl/volt/blob/main/README.md#
 section has the details and the measurements behind some of these
 decisions.
 
+**A `for` inside `comb` or `on` writes its body once for all
+iterations.** The compiler checks the body for each value of the loop
+variable, as it checks a module-level `for`: `r[i - 1]` at `i = 0` gets
+`E2006` and `x >> (i - 2)` gets `E2024`. Every expression and declaration
+in the body has one type for all iterations, so a type whose width or
+length reads the loop variable (`let t : uint<i + 1>`) gets `E2021`, and a
+range whose width changes from one iteration to the next (`x[i : 0]`)
+gets `E2008`; a range of constant width such as `x[i + 3 : i]` compiles.
+Write such a loop at module level, where each iteration declares its own
+signals. In nested loops the body is checked for each combination of
+values up to 65 535 combinations; an inner loop past that count is
+checked once, without the value of its variable.
+
 **SystemVerilog is the sole output language.** There is no VHDL output.
 
 **Integer literals stop at 2¹²⁸ - 1.** A literal holds a value up to
