@@ -141,9 +141,10 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // alanının elemanı, örnek çıkışının dizisi. #634: 634 enum değerli iç
     // içe koşulun genişleten `as`'ı. #631 (ADR-0172): 6311 blok içi
     // `for`'da sabit genişlikli aralık, 6312 negatif başlangıçlı blok içi
-    // `for`, 6313 blok içi `for`'lu kaydırma yazmacı. #633: 633 kısmen
+    // `for`, 6313 blok içi `for`'lu kaydırma yazmacı. #630 (ADR-0173): 630
+    // `bits<N>` ve `bool` sınanana sığan değer desenleri. #633: 633 kısmen
     // örtüşen `match` kolları.
-    assert_eq!((built, check_only), (176, 0));
+    assert_eq!((built, check_only), (177, 0));
 }
 
 #[test]
