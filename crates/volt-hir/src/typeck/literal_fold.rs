@@ -199,25 +199,7 @@ impl TypeChecker<'_, '_> {
         if vars.iter().any(|&(_, s, e)| s >= e) {
             return; // boş döngü: gövde hiç açılmaz
         }
-        let mut env: Env = vars.iter().map(|&(d, s, _)| (d, s)).collect();
-        loop {
-            if !f(&env) {
-                return;
-            }
-            // Sayaç gibi ilerlet: son değişken en hızlı.
-            let mut k = vars.len();
-            loop {
-                if k == 0 {
-                    return;
-                }
-                k -= 1;
-                env[k].1 += 1;
-                if env[k].1 < vars[k].2 {
-                    break;
-                }
-                env[k].1 = vars[k].1;
-            }
-        }
+        each_assignment(vars, &mut Vec::with_capacity(vars.len()), &mut f);
     }
 
     /// Check kipi (§4): `expr` literal ifadesiyse (en az bir aritmetik
@@ -464,6 +446,31 @@ impl TypeChecker<'_, '_> {
             lstr!(en: "in the iteration {values}"; tr: "{values} yinelemesinde"),
         )
     }
+}
+
+/// `for_each_assignment`'ın gövdesi: `env` dıştaki değişkenlerin bu
+/// bileşimdeki değerleri; ilk değişken `[s, e)` aralığında `for` ile
+/// gezilir, kalanlar her değerde yeniden (son değişken en hızlı). Sayaç
+/// aritmetiği yoktur: yineleme sayısı aralıkların ve derinliğin
+/// (`vars.len()`) sınırıdır, hiçbir değişiklik onu sonsuz yapamaz.
+/// `f` `false` dönerse `false` döner: dıştaki döngüler de durur.
+fn each_assignment<F: FnMut(&[(DefId, i128)]) -> bool>(
+    vars: &[LoopVar],
+    env: &mut Env,
+    f: &mut F,
+) -> bool {
+    let Some((&(def, start, end), inner)) = vars.split_first() else {
+        return f(env);
+    };
+    for value in start..end {
+        env.push((def, value));
+        let go_on = each_assignment(inner, env, f);
+        env.pop();
+        if !go_on {
+            return false;
+        }
+    }
+    true
 }
 
 fn is_arith(op: BinOp) -> bool {

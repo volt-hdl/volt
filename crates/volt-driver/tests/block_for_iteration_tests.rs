@@ -770,3 +770,37 @@ fn an_inner_loop_left_empty_by_the_outer_value_has_no_value_from_before() {
         "{diags:#?}"
     );
 }
+
+// ═══ Değersiz değişkenlerin bileşimleri: sıra ve ilk hatada durma ═══
+//
+// Açma sınırını (4096) aşan iki döngünün değişkenleri değersizdir: literal
+// ifadesi değişkenlerin her bileşimiyle denetlenir, ilk sığmayan bileşimde
+// durur ve o bileşimi adlandırır (`for_each_assignment`). Bileşimler
+// ifadedeki değişken sırasıyla, son değişken en hızlı ilerleyerek gezilir.
+// Beklenen değerler bu sıradan elle hesaplandı.
+
+#[test]
+fn value_less_variables_are_walked_last_fastest_and_stop_at_the_first_misfit() {
+    let src = |expr: &str| {
+        format!(
+            "module M {{\n    out y : u8\n    comb {{\n        y = 0\n        for i in 0..5000 {{\n            for j in 0..5000 {{ y = {expr} }}\n        }}\n    }}\n}}\n"
+        )
+    };
+    // `i - j`: (i, j) = (0, 0) 0'dır, sığar; (0, 1) -1'dir, u8'e sığmaz:
+    // ilk sığmayan bileşim. İlk değişken en hızlı olsaydı (1, 0) 1, ...,
+    // (256, 0) 256 ilk sığmayan olurdu; durmasaydı son sığmayan
+    // (4998, 4999) adlandırılırdı.
+    // `j - i`: değişken sırası j, i; (j, i) = (0, 1) -1: ilk sığmayan.
+    for (expr, note) in [
+        ("i - j", "in the iteration i = 0, j = 1"),
+        ("j - i", "in the iteration j = 0, i = 1"),
+    ] {
+        let (_, diags) = check("en", &src(expr));
+        let e2010: Vec<Vec<&str>> = diags
+            .iter()
+            .filter(|d| d.code == "E2010")
+            .map(iteration_notes)
+            .collect();
+        assert_eq!(e2010, [vec![note]], "{expr}: {diags:#?}");
+    }
+}
