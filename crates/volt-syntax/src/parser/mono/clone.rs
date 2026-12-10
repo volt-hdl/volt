@@ -14,6 +14,7 @@
 //! yakalanır.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use volt_diagnostics::Diagnostic;
 use volt_span::Span;
@@ -23,8 +24,8 @@ use super::scope::{loop_var_pattern_error, shadowing_warning, ArgValue, Binding,
 use volt_ast::{
     ArrayLitKind, AttrArg, Attribute, Block, BlockStmt, BundleOrigin, Contract, ElseBranch, Expr,
     ExprKind, FieldInit, ForStmt, GenericArg, Idx, IfStmt, InstanceDecl, LValue, LValueSuffix,
-    LetDecl, MatchStmt, ModuleDecl, Name, NumBase, OnBlock, OnTrigger, Path, Port, PortBinding,
-    RegDecl, SourceFile, Stmt, StmtKind, TypeRef, TypeRefKind, WireDecl,
+    LetDecl, LoopLiteral, MatchStmt, ModuleDecl, Name, NumBase, OnBlock, OnTrigger, Path, Port,
+    PortBinding, RegDecl, SourceFile, Stmt, StmtKind, TypeRef, TypeRefKind, WireDecl,
 };
 
 /// Klonlanan bloğun rolü: içindeki bildirimlerin bağını belirler.
@@ -84,6 +85,10 @@ pub(super) struct Cloner<'a> {
     /// literaliyse onun bildirilen tipi: `clone_expr` düğümü ayırınca yan
     /// tabloya yazar ([`Cloner::subst_generic`]).
     pending_generic: Option<Idx<TypeRef>>,
+    /// Az önce kurulan tür döngü değişkeninin literali ya da onunla kurulan
+    /// katlanmış aritmetikse: `clone_expr` düğümü ayırınca yan tabloya
+    /// yazar (`GenerateInfo::loop_literals`, #635).
+    pending_loop: Option<LoopLiteral>,
     /// Hata kurtarma düğümü (`Error` türü) klonlandı: şablon zaten
     /// tanılanmış, açıcı onu yeniden çoğaltmaz (ADR-0068 §6).
     saw_recovery: bool,
@@ -103,6 +108,7 @@ impl<'a> Cloner<'a> {
             scopes: Scopes::default(),
             generic_types: HashMap::new(),
             pending_generic: None,
+            pending_loop: None,
             rename: HashMap::new(),
             fold: false,
             saw_recovery: false,
@@ -372,6 +378,27 @@ impl<'a> Cloner<'a> {
         })
     }
 
+    /// Katlanan aritmetiğin işlenenlerini kuran döngü değişkenleri (önce
+    /// sol, ilk görülme sırası); hiçbiri yoksa `None`.
+    fn folded_loop_literal(&self, lhs: Idx<Expr>, rhs: Idx<Expr>) -> Option<LoopLiteral> {
+        let mut vars: Vec<Arc<str>> = Vec::new();
+        for e in [lhs, rhs] {
+            for v in self
+                .ast
+                .generate
+                .loop_literals
+                .get(&e)
+                .into_iter()
+                .flat_map(|l| &l.vars)
+            {
+                if !vars.contains(v) {
+                    vars.push(Arc::clone(v));
+                }
+            }
+        }
+        (!vars.is_empty()).then_some(LoopLiteral { vars, bare: false })
+    }
+
     /// Span'i bu monomorfun bağlamıyla etiketler; satır/sütun değişmez.
     pub(super) fn tag(&self, span: Span) -> Span {
         span.with_ctx(self.ctx)
@@ -587,7 +614,22 @@ impl<'a> Cloner<'a> {
     pub(super) fn clone_expr(&mut self, e: Idx<Expr>) -> Idx<Expr> {
         let span = self.tag(self.ast.exprs[e].span);
         let kind = self.clone_expr_kind(e);
-        let new = self.ast.write(|ast| ast.exprs.alloc(Expr { span, kind }));
+        // Dış döngünün literali iç döngünün açılımında yeniden klonlanır:
+        // girişi klona geçer.
+        let loop_lit = self
+            .pending_loop
+            .take()
+            .or_else(|| self.ast.generate.loop_literals.get(&e).cloned());
+        // Döngü literalinin yan tablo girişi düğümün kendi yazımıdır: bütçe
+        // (düğüm sayısı ve değişkenin adı, `tag_path`) #635 öncesiyle aynı
+        // kalır; ad paylaşılır (`Arc`), kopyalanmaz.
+        let new = self.ast.write(|ast| {
+            let new = ast.exprs.alloc(Expr { span, kind });
+            if let Some(lit) = loop_lit {
+                ast.generate.loop_literals.insert(new, lit);
+            }
+            new
+        });
         if let Some(ty) = self.pending_generic.take() {
             self.ast
                 .write(|ast| ast.generate.generic_literals.insert(new, ty));
@@ -643,7 +685,13 @@ impl<'a> Cloner<'a> {
                     // parametre / döngü değişkeni → literal, yineleme
                     // gövdesinin `let`'i → sonekli ad (`pe.out` → `pe_0.out`).
                     match self.use_of(&p.segments[0].text) {
-                        Use::Literal(neg, mag) => return self.subst_expr_kind(neg, mag, p.span),
+                        Use::Literal(neg, mag) => {
+                            self.pending_loop = Some(LoopLiteral {
+                                vars: vec![p.segments[0].text.as_str().into()],
+                                bare: true,
+                            });
+                            return self.subst_expr_kind(neg, mag, p.span);
+                        }
                         Use::Generic(v, ty) => return self.subst_generic(v, ty, p.span),
                         Use::Rename(new) => {
                             self.ast.charge_text(new.len());
@@ -677,8 +725,13 @@ impl<'a> Cloner<'a> {
             ExprKind::Binary { op, lhs, rhs } => {
                 let (op, lhs, rhs) = (*op, *lhs, *rhs);
                 let (lhs, rhs) = (self.clone_expr(lhs), self.clone_expr(rhs));
-                self.fold_binary(op, lhs, rhs)
-                    .unwrap_or(ExprKind::Binary { op, lhs, rhs })
+                match self.fold_binary(op, lhs, rhs) {
+                    Some(folded) => {
+                        self.pending_loop = self.folded_loop_literal(lhs, rhs);
+                        folded
+                    }
+                    None => ExprKind::Binary { op, lhs, rhs },
+                }
             }
             ExprKind::Unary { op, operand } => {
                 let (op, operand) = (*op, *operand);

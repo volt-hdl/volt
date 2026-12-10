@@ -70,6 +70,26 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   denetlenir; bu sayıyı aşan iç döngü 0.1.15'teki gibi bir kez, değersiz
   denetlenir.
 
+- **Davranış değişikliği.** Döngü değişkeninin bağlamı genişlik vermediğinde
+  (`for i in 0..8 { if i < 3 { … } }`) verilen `E2005` döngü için bir kez
+  raporlanır ve kullanıcının yazmadığı literali değil döngü değişkenini
+  adlandırır (#635; tanı düzeltmesi, ADR-0125 §7). 0.1.15 her açılan
+  yineleme için ayrı bir `E2005` veriyordu, her biri yerine konan değeri
+  adlandırıyordu ("cannot determine the width of the literal '0'" ..
+  "'7'"; bu örnekte `comb`'da dokuz tanı). Şimdi iki tanı: "cannot
+  determine the width of the loop variable 'i'" (`i + 1` gibi bir ifadede
+  "… of an expression built from the loop variable 'i'"), nedeni
+  (`reason`), modül düzeyi açılımın notu ("reported once; occurs in 8
+  unrolled 'for' iterations (i = 0..7)") ve döngünün başlığında etiketle;
+  yazılmış `3`'ün tanısı değişmez. Help iki yolu gösterir: öteki işlenene
+  genişlik (`3u8`) ya da döngü değişkenini tipli bir `let`'e atamak (`let
+  k : u8 = i`). `comb`, `on` ve modül düzeyi `for`'da aynıdır. Kural
+  değişmez: döngü değişkeni her yinelemede soneksiz bir literaldir, `i <
+  3` döngü dışındaki `1 < 3` gibi `E2005` alır; kabul edilen girdi ve
+  üretilen SystemVerilog aynıdır. Kimi etkiler: `E2005`'in sayısını ya da
+  iletisini okuyan araçlar ve betikler (`--format json`). Yapılacak: bir
+  şey gerekmez; tanıyı help'in gösterdiği yollardan biriyle giderin.
+
 ### Düzeltilen — enum değerli iç içe koşulun genişleten `as`'ı (#634)
 
 - `emit_cast`'in enum dalı (`crates/volt-sv-emit/src/expr.rs`, tek yer)
@@ -89,6 +109,19 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   ADR-0074'ten elle) sınar. Gerçek hata derlemi
   `tests/real_bugs/634_enum_cast_nested_conditional.volt` (`volt test`);
   `tests/ui/pass/634_enum_cast_nested_conditional.volt` biçimleri toplar.
+
+### Geliştirici notu — döngü değişkeninin E2005'i bir kez (#635, 2026-12-10)
+
+- Döngü değişkeninin E2005'ini üretici verir
+  (`crates/volt-sv-emit/src/loop_width.rs`). Blok içi `for`'da tanılar
+  yinelemenin zinciriyle toplanır, en dıştaki döngünün sonunda katlanır
+  ve ilk kopyanın yerine girer; modül düzeyinde ayrıştırıcının yeni yan
+  tablosu (`GenerateInfo::loop_literals`) hangi literalin döngü
+  değişkeninden geldiğini söyler, kopyaları volt-hir'in toplayıcısı
+  katlar. Yan tablonun girişi düğümün kendi yazımıdır: açılım bütçesi
+  değişmez. Yineleme notunun metni volt-hir'den volt-diagnostics'e
+  taşındı (`iteration.rs`); tip denetimi ve üretici aynı metni yazar.
+- Sabit gölgesinin bilinen boşluğu (`GAP_LOOP`) #644'e bağlandı.
 
 ### Geliştirici notu — blok içi `for`'un yineleme başına denetimi (#631, ADR-0172, 2026-12-09)
 

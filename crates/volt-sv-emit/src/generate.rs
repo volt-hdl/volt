@@ -100,6 +100,9 @@ impl<'a> Emitter<'a> {
             lines.extend(self.emit_block(f.body, indent));
             self.loop_vars.pop();
         }
+        if self.loop_vars.is_empty() {
+            self.flush_loop_width(f);
+        }
     }
 
     /// `comb { ... }` → `always_comb begin ... end`; blok `let`'i varsa

@@ -187,7 +187,7 @@ fn is_whole_size_cast(text: &str) -> bool {
     false
 }
 
-fn is_arith(op: BinOp) -> bool {
+pub(crate) fn is_arith(op: BinOp) -> bool {
     matches!(
         op,
         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
@@ -1010,7 +1010,7 @@ impl<'a> Emitter<'a> {
                 let value = folded.expect("koşul katlanmış değeri denetledi");
                 // Generic Trit literaliyle katlanan ağaç (`S * 1`) Trit'tir (#468).
                 let sig = widen_sig(self.checked_trit_sig(idx), ctx);
-                let text = self.fmt_int(value, NumBase::Dec, sig, span);
+                let text = self.fmt_int_of(idx, value, NumBase::Dec, sig, span);
                 let prec = lit_prec(&text);
                 (text, prec)
             }
@@ -1023,7 +1023,7 @@ impl<'a> Emitter<'a> {
                     .map(suffix_sig)
                     .or_else(|| self.checked_trit_sig(idx));
                 let sig = widen_sig(own, ctx);
-                let text = self.fmt_int(LitValue::pos(*value), *base, sig, span);
+                let text = self.fmt_int_of(idx, LitValue::pos(*value), *base, sig, span);
                 let prec = lit_prec(&text);
                 (text, prec)
             }
@@ -1082,7 +1082,7 @@ impl<'a> Emitter<'a> {
                 };
                 // `-S` (S : Trit generic, #468) Trit genişliğindedir.
                 let sig = widen_sig(self.checked_trit_sig(*operand), ctx);
-                let text = self.fmt_int(LitValue::neg(value), base, sig, span);
+                let text = self.fmt_int_of(idx, LitValue::neg(value), base, sig, span);
                 // Tekli `-` önceliği (eski `-8'sd3` yazımıyla aynı parantezler).
                 let prec = if text.starts_with('-') {
                     PREC_UNARY
@@ -1764,7 +1764,7 @@ impl<'a> Emitter<'a> {
                 std::panic::Location::caller(),
                 Some(v),
             );
-            return Some(self.fmt_int(v, NumBase::Dec, ctx, span));
+            return Some(self.fmt_int_of(idx, v, NumBase::Dec, ctx, span));
         }
         let (name, ty, value_idx) = self.const_path(idx)?;
         if matches!(

@@ -165,9 +165,9 @@ fn root_expr(
 /// (ifade indeksi) bir düğüme tek değer taşır; yinelemeden yinelemeye
 /// değişen değer tabloya yazılmaz (ADR-0172, ADR-0171 §5). Yineleme başına
 /// değer tabloya ikinci PR'da (ADR-0171 §6) girince bu satır düşer; o
-/// eksiğin issue'su açılmayı bekliyor.
+/// eksiği #644 izler.
 const GAP_LOOP: &str =
-    "blok içi for değişkeni: tablo yineleme başına değer taşımıyor (ADR-0172, issue bekliyor)";
+    "blok içi for değişkeni: tablo yineleme başına değer taşımıyor (ADR-0172, #644)";
 
 /// (c) kuralı: fn parametresi (ADR-0081). Üretici fn çağrısını açar,
 /// parametreyi çağrının argümanıyla ikame eder: argüman sabitse gövdedeki

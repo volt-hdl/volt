@@ -238,13 +238,9 @@ fn annotate_one(ast: &SourceFile, d: volt_diagnostics::Diagnostic) -> volt_diagn
     };
     let d = d.with_note(NoteKind::Note, note);
     match ast.generate.outermost_span(ctx) {
-        Some(span) if !d.spans.iter().any(|s| s.span == span) => d.with_secondary(
-            span,
-            volt_diagnostics::lstr!(
-                en: "'for' loop unrolled at compile time here";
-                tr: "'for' döngüsü burada derleme zamanında açıldı"
-            ),
-        ),
+        Some(span) if !d.spans.iter().any(|s| s.span == span) => {
+            d.with_secondary(span, volt_diagnostics::unrolled_here_label())
+        }
         _ => d,
     }
 }
@@ -279,63 +275,11 @@ fn fold_note(ast: &SourceFile, primary_ctx: u16, folded: &[u16]) -> String {
     }
 }
 
-/// Bir yinelemenin notu: "in the unrolled 'for' iteration i = 2, j = 0"
-/// (dıştan içe zincir).
-fn one_iteration_note(chain: &[(String, i128)]) -> String {
-    let vars: Vec<String> = chain.iter().map(|(v, n)| format!("{v} = {n}")).collect();
-    let vars = vars.join(", ");
-    volt_diagnostics::lstr!(
-        en: "in the unrolled 'for' iteration {vars}";
-        tr: "'for' döngüsünün {vars} yinelemesinde"
-    )
-}
-
-/// Katlanmış `n` kopyanın notu; `ranges_txt` değişken başına aralıktır.
-fn many_iterations_note(n: usize, ranges_txt: &str) -> String {
-    volt_diagnostics::lstr!(
-        en: "reported once; occurs in {n} unrolled 'for' iterations ({ranges_txt})";
-        tr: "bir kez raporlandı; {n} açılmış 'for' yinelemesinde geçiyor ({ranges_txt})"
-    )
-}
-
-/// Zincirlerin değişken başına (konuma göre) en küçük..en büyük değeri:
-/// "i = 0..3, j = 1".
-fn iteration_ranges(chains: &[Vec<(String, i128)>]) -> String {
-    let mut ranges: Vec<(String, i128, i128)> = Vec::new();
-    for chain in chains {
-        for (k, (var, val)) in chain.iter().enumerate() {
-            match ranges.get_mut(k) {
-                Some(r) => {
-                    r.1 = r.1.min(*val);
-                    r.2 = r.2.max(*val);
-                }
-                None => ranges.push((var.clone(), *val, *val)),
-            }
-        }
-    }
-    ranges
-        .iter()
-        .map(|(v, lo, hi)| {
-            if lo == hi {
-                format!("{v} = {lo}")
-            } else {
-                format!("{v} = {lo}..{hi}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
+use volt_diagnostics::iteration::{iteration_ranges, many_iterations_note, one_iteration_note};
 /// Blok içi `for`'un yineleme başına denetiminde (ADR-0172) bir tanının
-/// notu, modül düzeyi açılımınkiyle aynı biçimde: tek yinelemede "in the
-/// unrolled 'for' iteration i = 0", birden çokta "reported once; occurs in
-/// N unrolled 'for' iterations (i = 0..3)".
-pub(crate) fn iteration_note(chains: &[Vec<(String, i128)>]) -> String {
-    match chains {
-        [one] => one_iteration_note(one),
-        _ => many_iterations_note(chains.len(), &iteration_ranges(chains)),
-    }
-}
+/// notu, modül düzeyi açılımınkiyle aynı biçimde (metin volt-diagnostics'te;
+/// üretici de kullanır, #635).
+pub(crate) use volt_diagnostics::iteration_note;
 
 /// Yineleme zincirinin kökü: tabloda olmayan ilk ctx (0 ya da monomorf
 /// klonun ctx'i); ctx tabloda değilse kendisi.

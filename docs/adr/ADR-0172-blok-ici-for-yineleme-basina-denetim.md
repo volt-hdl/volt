@@ -2,7 +2,7 @@
 
 > Statü: Önerildi
 > İlgili: ADR-0149 (Karar 6: açılan döngünün değişkeniyle kurulan negatif miktar E2024; bu ADR kuralı blok içi `for`'da çalıştırır), ADR-0147 (indeks kuralı, E2006), ADR-0171 (§5: sabit gölgesinin bilinen boşluğu; tablonun anahtarı değişmez, boşluk sürer), ADR-0041 (blok içi `for`'u üretici açar), ADR-0056 (modül düzeyi `for` ayrıştırıcıda açılır; yineleme notu ve etiketi), ADR-0068 (tanı katlama), ADR-0073 (sürücü tablosu), ADR-0120 (W2013), ADR-0100 (sessiz yanlış düzeltmesi önce kabul edileni reddedebilir), ADR-0125 (tanının üç parçası)
-> Issue: #631
+> Issue: #631; sabit tablosunun yineleme başına değeri (§7, bilinen boşluk) #644
 > Tarih: 2026-12-09 (bakımcının kararları 2026-12-09)
 > Etkilenen: `crates/volt-hir/src/typeck/block_for.rs` (YENİ), `crates/volt-hir/src/typeck/{mod,stmt,select,type_ref,synth,arith_cut,literal_fold}.rs`, `crates/volt-hir/src/consteval.rs` (`bind_loop_var`, `unbind_loop_var`), `crates/volt-hir/src/lib.rs` (yineleme notu), `crates/volt-hir/src/drivers.rs` (özdeş kayıt bir kez), `crates/volt-diagnostics/src/fold.rs` (`TaggedFolder`), `crates/volt-driver/tests/block_for_iteration_tests.rs` (YENİ), `crates/volt-driver/tests/const_shadow_tests.rs` (bilinen boşluğun gerekçesi ve sınırı), `crates/volt-hir/tests/negative_shift_amount_tests.rs`, `tests/ui/fail/6311`–`6323`, `tests/ui/pass/6311`–`6313`, `tests/real_bugs/631_block_for_loop_variable_checks.volt`, `book/src/limitations.md`, `CHANGELOG.md`; spec const-eval.md §8 ve sv-mapping.md §16 için yama bakımcıda
 > DOKUNULMADI: üretilen SV (derlemde derlenen her tasarım için bayt bayt aynı), SVA, SDC, XDC, sürücüler; tanı kodları; E2027'nin 4096 sınırı; `CheckedTypes::const_value`'nun anahtarı
