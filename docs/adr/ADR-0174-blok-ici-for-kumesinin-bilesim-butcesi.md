@@ -1,6 +1,6 @@
 # ADR-0174: Blok İçi İç İçe `for` Kümesinin Bileşim Bütçesi 65 535'tir — Bütçeyi Aşan Küme E2027 Alır, Hiçbir İç Döngü Değersiz Denetlenmez
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-11
 > İlgili: ADR-0172 (§6: bütçeyi aşacak iç döngü değersiz denetleniyordu; bu ADR kümeyi reddeder, ADR-0172'nin Sınırlar'ındaki "Denetim bütçesi" ve "Literal aritmetiğinin taraması" maddelerini kapatır), ADR-0056 (modül seviyesi açılımın u16 `Span.ctx` bütçesi), ADR-0041 (blok içi `for`'u üretici açar; döngü başına 4096), ADR-0100 (sessiz yanlış düzeltmesi son hanede; önce kabul edilen girdiyi reddedebilir), ADR-0125 (iletinin biçimi), ADR-0070 (check, build ve LSP aynı tanıyı verir)
 > Issue: #643, #645
 > Tarih: 2026-12-11 (bakımcının kararı 2026-12-11)
