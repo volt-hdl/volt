@@ -53,6 +53,15 @@ impl Emitter<'_> {
         self.fmt_int(value, base, sig, span)
     }
 
+    /// `idx`'in değerini bir döngü değişkeni kuruyor mu (`i`, `-i`, `i + 1`;
+    /// literal olup olmadığını `literal_value` söyler). `as`'ın işleneni
+    /// böyleyse her yinelemede soneksiz literaldir (#652).
+    pub(crate) fn is_loop_literal(&self, idx: Idx<Expr>) -> bool {
+        let mut vars = Vec::new();
+        self.collect_loop_vars(idx, &mut vars);
+        !vars.is_empty()
+    }
+
     /// `idx`'in değerini döngü değişkenleri kuruyorsa onlar.
     fn loop_origin(&self, idx: Idx<Expr>) -> Option<LoopOrigin> {
         let bare = match self.ast.generate.loop_literals.get(&idx) {
@@ -145,8 +154,8 @@ impl Emitter<'_> {
             message,
             LabeledSpan::primary(span, label),
             lstr!(
-                en: "give the other operand a width (e.g. 3u8 instead of 3), or assign the loop variable to a typed let and use the let (e.g. let k : u8 = {first})";
-                tr: "öteki işlenene bir genişlik verin (ör. 3 yerine 3u8) ya da döngü değişkenini tipli bir let'e atayıp let'i kullanın (ör. let k : u8 = {first})"
+                en: "give the other operand a width (e.g. 3u8 instead of 3), cast the loop variable (e.g. ({first} as u8) instead of {first}), or assign the loop variable to a typed let and use the let (e.g. let k : u8 = {first})";
+                tr: "öteki işlenene bir genişlik verin (ör. 3 yerine 3u8), döngü değişkenine tip dönüşümü uygulayın (ör. {first} yerine ({first} as u8)) ya da döngü değişkenini tipli bir let'e atayıp let'i kullanın (ör. let k : u8 = {first})"
             ),
         )
         .with_note(

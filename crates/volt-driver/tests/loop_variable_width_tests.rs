@@ -13,8 +13,8 @@
 //! Beklenen iletiler, notlar ve sayılar kaynaktan elle yazıldı: döngü
 //! değişkeninden gelen her işlenen bir tanı, yazılmış her soneksiz literal
 //! bir tanı (bugünkü `1 < 3` biçimi), notun aralığı döngünün aralığı.
-//! Help'teki iki kod parçası (ADR-0125 §4) tetikleyiciye uygulanınca
-//! derleme temiz biter.
+//! Help'teki üç kod parçası (ADR-0125 §4) tetikleyiciye uygulanınca
+//! derleme temiz biter; tip dönüşümü (`(i as u8)`) #652 ile eklendi.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -130,7 +130,7 @@ const REASON: &str = "in each iteration a loop variable is an unsuffixed integer
 
 fn help(var: &str) -> String {
     format!(
-        "give the other operand a width (e.g. 3u8 instead of 3), or assign the loop variable to a typed let and use the let (e.g. let k : u8 = {var})"
+        "give the other operand a width (e.g. 3u8 instead of 3), cast the loop variable (e.g. ({var} as u8) instead of {var}), or assign the loop variable to a typed let and use the let (e.g. let k : u8 = {var})"
     )
 }
 
@@ -610,8 +610,9 @@ fn outside_a_loop_the_literal_diagnostic_is_unchanged() {
 
 // ═══ Help'teki kod (ADR-0125 §4) ════════════════════════════════════
 
-/// Help'in iki yolu tetikleyiciye uygulanınca: hata kalmaz, yeni hata ya da
+/// Help'in üç yolu tetikleyiciye uygulanınca: hata kalmaz, yeni hata ya da
 /// uyarı çıkmaz. (1) öteki işlenene genişlik: `3` → `3u8`; (2) döngü
+/// değişkenine tip dönüşümü: `i` → `(i as u8)` (#652); (3) döngü
 /// değişkeni tipli bir `let`'e: `let k : u8 = i`, koşulda `k`.
 #[test]
 fn the_help_code_applied_to_the_trigger_compiles_clean() {
@@ -629,7 +630,15 @@ fn the_help_code_applied_to_the_trigger_compiles_clean() {
         comb("        for i in 0..8 {\n            y[i] = false\n            for j in 0..2 {\n                let k : u8 = i\n                if k < j { y[i] = true }\n            }\n        }\n"),
         comb("        for i in 0..8 {\n            let k : u8 = i\n            y[i] = k + 1 < 3\n        }\n"),
     ];
-    for src in suffixed.iter().chain(&with_let) {
+    let cast = [
+        comb("        for i in 0..8 {\n            y[i] = false\n            if (i as u8) < 3 { y[i] = true }\n        }\n"),
+        on("        for i in 0..8 {\n            if (i as u8) < 3 { r[i] <= true }\n        }\n"),
+        module("    for i in 0..8 {\n        y[i] = (i as u8) < 3\n    }\n"),
+        comb("        for i in 0..8 {\n            y[i] = (i as u8) + 1 < 3\n        }\n"),
+        // İki değişken: birine tip dönüşümü ötekine genişlik verir.
+        comb("        for i in 0..8 {\n            y[i] = false\n            for j in 0..2 {\n                if (i as u8) < j { y[i] = true }\n            }\n        }\n"),
+    ];
+    for src in suffixed.iter().chain(&cast).chain(&with_let) {
         let (exit, diags) = check("en", src);
         assert_eq!((exit, diags.len()), (Some(0), 0), "{src}\n{diags:#?}");
         let (exit, stderr, sv) = build(src);
@@ -651,7 +660,7 @@ fn the_turkish_text_has_the_same_parts() {
     assert_eq!(d.label, "'i' her yinelemede soneksiz bir literal");
     assert_eq!(
         d.help,
-        "öteki işlenene bir genişlik verin (ör. 3 yerine 3u8) ya da döngü değişkenini tipli bir let'e atayıp let'i kullanın (ör. let k : u8 = i)"
+        "öteki işlenene bir genişlik verin (ör. 3 yerine 3u8), döngü değişkenine tip dönüşümü uygulayın (ör. i yerine (i as u8)) ya da döngü değişkenini tipli bir let'e atayıp let'i kullanın (ör. let k : u8 = i)"
     );
     assert_eq!(
         d.notes,
