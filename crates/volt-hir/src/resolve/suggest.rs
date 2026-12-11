@@ -1,11 +1,40 @@
 //! Benzer ad önerisi (name-resolution.md §8): Levenshtein araması ve
 //! "bilinmeyen ad" tanılarının ortak öneri metni ile fix-it'i.
 
+use volt_ast::Name;
 use volt_diagnostics::{lstr, Applicability, Diagnostic, Suggestion};
 use volt_span::Span;
 
+use super::{Resolver, ScopeId};
+
+impl Resolver<'_> {
+    /// Tanımsız `name`'e en yakın görünür ad ([`closest_match`]). Aynı
+    /// kaynak konumundaki aynı ad (`Span.ctx` hariç) bir kez aranır, öteki
+    /// geçişler ilkinin sonucunu alır (#448): modül düzeyi `for`'un açtığı
+    /// n kopya her biri n görünür adı tarıyordu.
+    ///
+    /// Bu kopyaların tanısı tek kimliktir (kod, ad, `ctx`'siz konum;
+    /// ADR-0068) ve katlanınca ilk görüleni kalır: çözücünün ilk ürettiği,
+    /// yani öneriyi hesaplayan kopya. Kalan tanının metni ve önerisi bu
+    /// yüzden değişmez; düşen kopyalar ilkinin önerisini taşır. Anahtar
+    /// kapsam değil konumdur: aynı ad iki yerde kullanıldığında araya giren
+    /// bildirim ikinci yerin önerisini değiştirebilir, iki tanı da kalır.
+    pub(super) fn suggest_visible(&mut self, name: &Name, scope: ScopeId) -> Option<String> {
+        let at = name.span;
+        let key = (name.text.clone(), at.file, at.start, at.end);
+        if let Some(known) = self.suggestions.get(&key) {
+            return known.clone();
+        }
+        let found = closest_match(&name.text, &self.visible_names(scope));
+        self.suggestions.insert(key, found.clone());
+        found
+    }
+}
+
 /// Eşik: isim uzunluğunun üçte biri (en az 1).
 pub fn closest_match(name: &str, candidates: &[String]) -> Option<String> {
+    #[cfg(test)]
+    CLOSEST_MATCH_RUNS.with(|c| c.set(c.get() + 1));
     let threshold = (name.chars().count() / 3).max(1);
     candidates
         .iter()
@@ -14,6 +43,21 @@ pub fn closest_match(name: &str, candidates: &[String]) -> Option<String> {
         .filter(|(_, d)| *d <= threshold && *d > 0)
         .min_by_key(|(_, d)| *d)
         .map(|(c, _)| c.clone())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Bu iş parçacığında [`closest_match`]'in çalıştığı kez (#448, yalnız
+    /// test derlemesinde): öneri aramasının işini süre ölçmeden sayar.
+    static CLOSEST_MATCH_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Bu iş parçacığında şimdiye kadar [`closest_match`] çalışma sayısı
+/// (#448). Çözümlemeden önceki ve sonraki değerin farkı o çözümlemenin
+/// aramalarıdır.
+#[cfg(test)]
+pub(super) fn closest_match_runs() -> usize {
+    CLOSEST_MATCH_RUNS.with(std::cell::Cell::get)
 }
 
 fn levenshtein(a: &str, b: &str) -> usize {
