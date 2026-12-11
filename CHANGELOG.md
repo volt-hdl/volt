@@ -5,6 +5,35 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+### Düzeltilen — sabit zinciri ve açılmış kopyalarda `E1001` önerisi doğrusal sürede (#390, #448)
+
+- Kendinden önceki sabiti iki kez adlandıran sabit zinciri
+  (`const A2 : u64 = A1 + A1`) zincir uzunluğuyla doğrusal sürede
+  değerlendirilir (#390). Önceden süre her halkada ikiye katlanıyordu:
+  `volt check`, `volt build` ve dil sunucusu kısa bir dosyada yanıt
+  vermez oluyordu (24 halkada release `volt check` 16,5 sn, dil
+  sunucusunun tanı analizi 15,9 sn; şimdi 0,06 sn ve 3 ms). Generic ve
+  döngü açılımının değerlendiricisi (volt-syntax) ile SV üreticisinin,
+  test dilinin ve hover'ın ortak değerlendiricisi (`volt_ast::const_eval`)
+  bir const'un değerini bir değerlendirme boyunca (değer ifadesi, düzey)
+  başına bir kez hesaplar. Düzey anahtarda olduğu için derinlik sınırı
+  (64 düzey) aynı yerde aynı tanıyı verir.
+- Modül düzeyi `for`'un açtığı kopyalarda tanımsız bir adın `E1001`
+  önerisi (en yakın görünür ad) aynı kaynak konumu için bir kez aranır
+  (#448). Önceden her kopya bütün görünür adları tarıyordu (n kopya × n
+  ad): 4000 yinelemede `volt check` 3,2 sn, generic örneklemeli biçimde
+  18,8 sn sürüyordu; şimdi 0,10 ve 0,20 sn. Kopyaların tanısı tek
+  tanıya katlanır ve kalan tanı öneriyi hesaplayan ilk kopyadır.
+- Tanıların ve üretilen dosyaların metni değişmez: örnekler, şablonlar,
+  `tests/ui`, `tests/real_bugs`, `tests/fixtures`, `tests/fuzz_regressions`
+  ve iki issue'nun girdileri üzerinde `volt check --format json` ve
+  `volt build --single-file --emit=sva,sdc,xdc,rust,c,regmap` çıktıları
+  0.1.16 ile karşılaştırıldı, fark yok.
+
 ## [0.1.16] - 2026-12-10
 
 ### Behavior changes

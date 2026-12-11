@@ -13,7 +13,8 @@
 //! Adın anlamı çağırana göre değişir (döngü değişkeni, yerel, gölgeleme):
 //! [`Scope`]. Yalnız üst düzey sabitler için [`TopLevel`].
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
 use crate::{
     alias, enum_layout, ArrayLitKind, BinOp, EnumDecl, Expr, ExprKind, Idx, ItemKind, MatchArmBody,
@@ -129,11 +130,30 @@ pub fn array_element(
     Eval::new(ast, scope).element(base, i, 0)
 }
 
+/// Tek bir değerlendirme. Bir `const`'un değeri, değerlendirme boyunca
+/// (değer ifadesi, düzey) başına bir kez hesaplanır (#390): kendinden önceki
+/// const'u iki kez adlandıran zincir önbelleksiz her halkada işi ikiye
+/// katlıyordu.
+///
+/// Hatırlamak geçerli: değerlendirme boyunca AST ve kapsam ([`Scope`])
+/// değişmez, bir ifadenin değeri yalnız ifadeye ve düzeye bağlıdır
+/// (`too_deep` yalnız yazılır; hatırlanan "çok derin" sonucu onu bu
+/// değerlendirmede zaten işaretledi). Üst düzey const'un değer ifadesi kök
+/// kapsamda çözülür (name-resolution.md §4): döngü değişkenine ya da
+/// gölgelemeye bağlı değildir. Düzey anahtardadır, çünkü aynı const sınıra
+/// ([`MAX_CONST_DEPTH`]) yakın bir düzeyde adlandırılınca değer vermeyebilir:
+/// sığ düzeyde hesaplanan değer derindeki kopyaya verilmez, sonuç ve neden
+/// önbelleksiz değerlendirmeninkiyle aynıdır.
 struct Eval<'a> {
     ast: &'a SourceFile,
     scope: &'a dyn Scope,
     too_deep: Cell<bool>,
+    known: RefCell<Known>,
 }
+
+/// Bir değerlendirmede hesaplanan const değerleri: (değer ifadesi, düzey) →
+/// değer ([`Eval`]).
+type Known = HashMap<(Idx<Expr>, u32), Option<i128>>;
 
 impl<'a> Eval<'a> {
     fn new(ast: &'a SourceFile, scope: &'a dyn Scope) -> Self {
@@ -141,6 +161,7 @@ impl<'a> Eval<'a> {
             ast,
             scope,
             too_deep: Cell::new(false),
+            known: RefCell::new(HashMap::new()),
         }
     }
 
@@ -199,7 +220,7 @@ impl<'a> Eval<'a> {
             }
             ExprKind::Path(_) => match self.scope.bind(e) {
                 Binding::Value(v) => Some(v),
-                Binding::Const { value, .. } => self.int(value, depth + 1),
+                Binding::Const { value, .. } => self.const_value(value, depth + 1),
                 Binding::Other => None,
             },
             // Sabit dizi elemanı: `COEFFS[k]`, k sabit (ADR-0041).
@@ -238,6 +259,16 @@ impl<'a> Eval<'a> {
             | ExprKind::Todo { .. }
             | ExprKind::Error => None,
         }
+    }
+
+    /// Bir const'un değer ifadesi `depth` düzeyinde ([`Eval`]: bir kez).
+    fn const_value(&self, value: Idx<Expr>, depth: u32) -> Option<i128> {
+        if let Some(&known) = self.known.borrow().get(&(value, depth)) {
+            return known;
+        }
+        let v = self.int(value, depth);
+        self.known.borrow_mut().insert((value, depth), v);
+        v
     }
 
     /// Mantıksal değer: literal, karşılaştırma, `&&`/`||`/`->`, `!`; başka
