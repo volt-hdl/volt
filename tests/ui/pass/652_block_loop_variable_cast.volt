@@ -27,6 +27,13 @@ module BlockLoopVariableCast {
     out neg3  : u8
     out wide3 : u4
     out rl    : bits<8>
+    // Every element of each array is an output too (no unused bits).
+    out inc_all  : [u4; 8]
+    out off_all  : [i8; 8]
+    out low_all  : [bits<3>; 8]
+    out sum_all  : [u8; 8]
+    out neg_all  : [i8; 4]
+    out wide_all : [u4; 4]
 
     wire inc  : [u4; 8]
     wire off  : [i8; 8]
@@ -68,6 +75,12 @@ module BlockLoopVariableCast {
     neg3  = neg[3] as u8
     wide3 = wide[3]
     rl    = r
+    inc_all  = inc
+    off_all  = off
+    low_all  = low
+    sum_all  = sum
+    neg_all  = neg
+    wide_all = wide
 }
 
 test "each cast of the loop variable reads its iteration's value" {
