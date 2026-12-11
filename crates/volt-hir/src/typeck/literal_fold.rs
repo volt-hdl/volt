@@ -23,6 +23,8 @@
 //! değeri o yinelemeninkidir (`loop_values`). Gövdesi bir kez denetlenen
 //! döngünün (açma sınırını aşan) değişkeninin değerleri sınırlarından
 //! gelir (`loop_bounds`, const-eval.md §8): ifade her değerle denetlenir.
+//! Bileşim sayısı bütçeyi aşan kümenin (E2027, ADR-0174) gövdesinde
+//! bileşim gezilmez: küme SV'ye gitmez, tanıları atılır (#645).
 
 use volt_ast::{BinOp, Expr, ExprKind, Idx, UnOp};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
@@ -191,13 +193,20 @@ impl TypeChecker<'_, '_> {
     }
 
     /// Döngü değişkenlerinin her değer bileşimi için `f`; `f` `false`
-    /// dönerse durur. Bileşim sayısına üst sınır konmaz: şartname koymaz,
-    /// üretici blok içi döngünün her bileşimini zaten açar (döngü başına
-    /// sınır E2027); burada sınır, aşan bileşimde sığmayan değeri sessizce
-    /// geçirirdi (#152).
+    /// dönerse durur. Burada bileşim sayısına üst sınır konmaz: sınır,
+    /// aşan bileşimde sığmayan değeri sessizce geçirirdi (#152). Yineleme
+    /// başına denetlenen değişken tek değerdir ve kümenin bileşim sayısını
+    /// E2027 sınırlar (ADR-0174). Değersiz değişken (açma sınırını aşan
+    /// döngü, üretici E2027 ile reddeder) aralığının her değeriyle gezilir.
+    /// Bütçeyi aşan kümenin gövdesinde (E2027)
+    /// değişken taşıyan ifade gezilmez: küme SV'ye gitmez ve bu denetimin
+    /// tanıları atılır (#645).
     fn for_each_assignment(&self, vars: &[LoopVar], mut f: impl FnMut(&[(DefId, i128)]) -> bool) {
         if vars.iter().any(|&(_, s, e)| s >= e) {
             return; // boş döngü: gövde hiç açılmaz
+        }
+        if self.rejected_nest && !vars.is_empty() {
+            return;
         }
         each_assignment(vars, &mut Vec::with_capacity(vars.len()), &mut f);
     }
@@ -474,6 +483,8 @@ fn each_assignment<F: FnMut(&[(DefId, i128)]) -> bool>(
     f: &mut F,
 ) -> bool {
     let Some((&(def, start, end), inner)) = vars.split_first() else {
+        #[cfg(test)]
+        tests::EVALUATIONS.with(|n| n.set(n.get() + 1));
         return f(env);
     };
     for value in start..end {
@@ -522,7 +533,15 @@ fn literal_op(op: BinOp, l: i128, r: i128) -> Option<i128> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::super::testutil::{codes, diagnostics};
+
+    thread_local! {
+        /// Literal ifadesinin değerlendirildiği bileşim sayısı (iş miktarı;
+        /// her test kendi iş parçacığında, sıfırdan).
+        pub(super) static EVALUATIONS: Cell<u64> = const { Cell::new(0) };
+    }
 
     fn module(body: &str) -> String {
         format!("module M {{\n{body}\n}}\n")
@@ -597,13 +616,14 @@ mod tests {
         assert_eq!(two.iter().filter(|c| **c == "E2023").count(), 2, "{two:?}");
     }
 
-    /// Dört iç içe döngünün her bileşimi (16⁴ = 65 536) denetlenir: `0..16`
-    /// döngülerinde `i * j * k * l`'nin en büyüğü 15⁴ = 50 625, u15'e (en
-    /// çok 32 767) sığmaz.
+    /// Dört iç içe döngünün her bileşimi (16³ × 15 = 61 440, bütçenin
+    /// içinde) denetlenir: `i * j * k * l`'nin en büyüğü 15³ × 14 = 47 250,
+    /// u15'e (en çok 32 767) sığmaz. Önce 16⁴ = 65 536 idi; o küme artık
+    /// E2027 alır (ADR-0174), bütçenin içindeki biçim aynı denetimi sınar.
     #[test]
     fn four_nested_loops_are_checked_in_every_combination() {
         let c = codes(&module(
-            "    out y : u15\n    comb {\n        for i in 0..16 {\n            for j in 0..16 {\n                for k in 0..16 {\n                    for l in 0..16 {\n                        y = i * j * k * l\n                    }\n                }\n            }\n        }\n    }",
+            "    out y : u15\n    comb {\n        for i in 0..16 {\n            for j in 0..16 {\n                for k in 0..16 {\n                    for l in 0..15 {\n                        y = i * j * k * l\n                    }\n                }\n            }\n        }\n    }",
         ));
         assert!(c.contains(&"E2010"), "{c:?}");
     }
@@ -672,23 +692,93 @@ mod tests {
         }
     }
 
-    /// Bileşim sayısının üst sınırı yoktur (şartname koymaz; üretici de
-    /// her bileşimi açar): üç `0..41` döngüsü 68 921 bileşimdir, son
-    /// bileşimde `i * j * k` = 40³ = 64 000 u15'e (en çok 32 767) sığmaz.
+    /// Küme 65 535 bileşime kadar her bileşimde denetlenir (#152: sessiz
+    /// sınır yok); 65 535'i aşan küme E2027 alır (ADR-0174, #643), literal
+    /// aritmetiği onda bileşim gezmez. Üç `0..41` döngüsü 68 921 bileşimdir:
+    /// E2027 (önce E2010 alıyordu; iç döngü değersiz denetleniyordu). Üç
+    /// `0..40` döngüsü 64 000 bileşimdir: son bileşimde `i * j * k` = 39³ =
+    /// 59 319 u15'e (en çok 32 767) sığmaz, E2010.
     #[test]
-    fn a_loop_nest_above_65536_combinations_is_checked() {
-        let d = diagnostics(&module(
-            "    out y : u15\n    comb {\n        for i in 0..41 {\n            for j in 0..41 {\n                for k in 0..41 {\n                    y = i * j * k\n                }\n            }\n        }\n    }",
-        ));
-        let e = d
-            .iter()
-            .find(|d| d.code.as_str() == "E2010")
-            .expect("E2010 beklenir");
+    fn a_loop_nest_above_65535_combinations_is_rejected_and_one_below_is_checked() {
+        let nest = |n: u32| {
+            module(&format!(
+                "    out y : u15\n    comb {{\n        for i in 0..{n} {{\n            for j in 0..{n} {{\n                for k in 0..{n} {{\n                    y = i * j * k\n                }}\n            }}\n        }}\n    }}"
+            ))
+        };
+        assert_eq!(codes(&nest(41)), ["E2027"]);
+        let d = diagnostics(&nest(40));
+        let e2010: Vec<_> = d.iter().filter(|d| d.code.as_str() == "E2010").collect();
+        assert!(!e2010.is_empty(), "{d:#?}");
         assert!(
-            e.message.contains("does not fit in type u15"),
+            e2010[0].message.contains("does not fit in type u15"),
             "{}",
-            e.message
+            e2010[0].message
         );
+        assert!(d.iter().all(|d| d.code.as_str() == "E2010"), "{d:#?}");
+    }
+
+    /// İki değersiz değişkenin bileşimleri ifadedeki değişken sırasıyla,
+    /// son değişken en hızlı ilerleyerek gezilir; gezme ilk sığmayan
+    /// bileşimde durur ve o bileşimi verir. Bu iddia önce sürücü testinde
+    /// iki iç içe `0..5000` döngüsüyle sınanıyordu
+    /// (`block_for_iteration_tests.rs`); o küme artık E2027 alır (ADR-0174)
+    /// ve kaynak koddan iki değersiz değişken kurulamaz, gezme fonksiyonu
+    /// doğrudan sınanır. `i - j` (sıra i, j): (0, 0) 0 sığar, (0, 1) -1
+    /// u8'e sığmaz, ilk sığmayan; ilk değişken en hızlı olsaydı (1, 0),
+    /// ..., (256, 0) ilk sığmayan olurdu; durmasaydı son ziyaret
+    /// (4999, 4999) olurdu. `j - i` (sıra j, i): (j, i) = (0, 1) -1.
+    #[test]
+    fn value_less_variables_are_walked_last_fastest_and_stop_at_the_first_misfit() {
+        use crate::resolve::DefId;
+        let (i, j) = (DefId(0), DefId(1));
+        for (vars, outer, inner) in [
+            ([(i, 0, 5000), (j, 0, 5000)], i, j),
+            ([(j, 0, 5000), (i, 0, 5000)], j, i),
+        ] {
+            let mut visited = Vec::new();
+            let mut misfit = None;
+            super::each_assignment(&vars, &mut Vec::new(), &mut |env: &[(DefId, i128)]| {
+                let value = |d: DefId| env.iter().find(|(v, _)| *v == d).map(|(_, v)| *v);
+                let (a, b) = (value(outer).expect("dış"), value(inner).expect("iç"));
+                visited.push((a, b));
+                if (0..=255).contains(&(a - b)) {
+                    return true;
+                }
+                misfit = Some(env.to_vec());
+                false
+            });
+            assert_eq!(visited, [(0, 0), (0, 1)]);
+            assert_eq!(misfit, Some(vec![(outer, 0), (inner, 1)]));
+        }
+    }
+
+    /// #645: üç iç içe `0..4096` döngüsü 4096³ = 2^36 bileşimdir. 0.1.16'da
+    /// iç döngüler değersiz denetleniyordu ve literal aritmetiği değersiz
+    /// değişkenlerin her bileşimini geziyordu: `y = i + j + k` tip
+    /// denetiminde 60 sn'de bitmedi (main f289ed10, release). Sorudaki
+    /// `x >> (i - j - k)`'nin tip denetimi kısa sürüyordu; `volt check`'i
+    /// asan, kümeyi 2^36 deyime açan üreticiydi. Küme şimdi ön sayımda
+    /// E2027 alır: gövdesi değerlerle denetlenmez, literal aritmetiği tek
+    /// bileşim değerlendirmez, tip hatası üreticiyi durdurur. Ölçü iş
+    /// miktarıdır (değerlendirilen bileşim sayısı), süre değil (#180,
+    /// #557). Bütçenin içindeki küme (16 × 16 × 255 = 65 280) her bileşimi
+    /// bir kez değerlendirir: sayaç ölçtüğü şeyi sayar.
+    #[test]
+    fn the_645_nest_gets_e2027_without_evaluating_a_combination() {
+        let nest = |k: u32, expr: &str| {
+            format!(
+                "module H {{\n    in  x : u32\n    out y : u32\n    comb {{\n        for i in 0..{k} {{\n            for j in 0..{k} {{\n                for k in 0..{k} {{\n                    y = {expr}\n                }}\n            }}\n        }}\n    }}\n}}\n"
+            )
+        };
+        for expr in ["x >> (i - j - k)", "i + j + k"] {
+            EVALUATIONS.with(|n| n.set(0));
+            assert_eq!(codes(&nest(4096, expr)), ["E2027"], "{expr}");
+            assert_eq!(EVALUATIONS.with(Cell::get), 0, "{expr}");
+        }
+        let below = "module H {\n    out y : u32\n    comb {\n        for i in 0..16 {\n            for j in 0..16 {\n                for k in 0..255 {\n                    y = i * j * k\n                }\n            }\n        }\n    }\n}\n";
+        EVALUATIONS.with(|n| n.set(0));
+        assert_eq!(codes(below), Vec::<&str>::new());
+        assert_eq!(EVALUATIONS.with(Cell::get), 65_280);
     }
 
     /// #207: -2^127 i128'in en küçük değeridir, taşma değildir; i64'e

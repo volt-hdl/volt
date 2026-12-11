@@ -138,7 +138,8 @@ pub fn typecheck<'a>(
         loop_values: HashMap::new(),
         iteration_diags: Vec::new(),
         block_for_depth: 0,
-        block_for_checks: 1,
+        in_nest: false,
+        rejected_nest: false,
         repeat_iteration: false,
         select_widths: HashMap::new(),
         coverage: HashMap::new(),
@@ -215,11 +216,14 @@ struct TypeChecker<'a, 'ev> {
     iteration_diags: Vec<(Diagnostic, Vec<block_for::IterationChain>)>,
     /// Yineleme başına denetlenen kaç blok içi döngünün içindeyiz.
     block_for_depth: u32,
-    /// İçinde bulunulan yineleme başına denetlenen döngülerin yineleme
-    /// sayılarının çarpımı: gövdenin kaç kez denetlendiği (en dışta 1).
-    /// [`block_for::MAX_BLOCK_CHECKS`]'i aşacak iç döngü değersiz
-    /// denetlenir.
-    block_for_checks: i128,
+    /// Bileşim sayısı bütçenin içinde kalan bir kümenin gövdesi
+    /// denetleniyor (ADR-0174): iç döngüler kümeyi yeniden saymaz.
+    in_nest: bool,
+    /// Bileşim sayısı bütçeyi aşan bir kümenin (E2027, ADR-0174) gövdesi
+    /// denetleniyor: bir kez, değişkenler değersiz, yalnız sürücü kayıtları
+    /// için; tanıları atılır, içindeki döngüler yineleme başına
+    /// denetlenmez, literal aritmetiği bileşim gezmez.
+    rejected_nest: bool,
     /// Gövde bir döngünün ilk yinelemesinden sonraki bir yinelemede
     /// denetleniyor: `let`'in başlangıç sürücüsü ilk yinelemede kaydedildi
     /// (aynı tanımın ikinci kaydı E4001 olurdu).

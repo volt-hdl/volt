@@ -224,6 +224,39 @@ fn diagnostic_has_code_and_no_dead_description_url() {
     assert!(cdc.code_description.is_none(), "{:?}", cdc.code_description);
 }
 
+/// #643, #645 (ADR-0174): editör, bileşim bütçesini aşan blok içi kümeye
+/// `volt check`'in E2027'sini verir, bir kez ve aşan döngünün satırında;
+/// gövdenin değerlerle denetimi ve literal aritmetiğinin taraması koşmaz
+/// (üç 4096'lık döngü 2^36 bileşimdi).
+#[test]
+fn a_block_loop_nest_past_the_budget_gets_one_e2027_in_the_editor() {
+    let src = "module H {\n    in  x : u32\n    out y : u32\n    comb {\n        for i in 0..4096 {\n            for j in 0..4096 {\n                for k in 0..4096 {\n                    y = x >> (i - j - k)\n                }\n            }\n        }\n    }\n}\n";
+    let diags = lsp_diags(src);
+    let got: Vec<(Option<NumberOrString>, u32, &str)> = diags
+        .iter()
+        .map(|d| {
+            let headline = d.message.lines().next().unwrap_or_default();
+            (d.code.clone(), d.range.start.line, headline)
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [(
+            Some(NumberOrString::String("E2027".into())),
+            5,
+            "the nested loops 'for i', 'for j' unroll 16777216 combinations, the limit is 65535"
+        )],
+        "{diags:#?}"
+    );
+    assert!(
+        diags[0].message.ends_with(
+            "help: narrow the ranges, split the loop into smaller loops, or split the design into smaller modules"
+        ),
+        "{}",
+        diags[0].message
+    );
+}
+
 #[test]
 fn diagnostic_severity_mapping() {
     let diags = lsp_diags(CDC_VIOLATION);

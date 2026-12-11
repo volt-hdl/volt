@@ -2483,7 +2483,8 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #630: 630 `bits<N>` ve `bool` sınanana sığan değer desenleri.
     // #626: 626 generic Trit sabitiyle kurulan literal ağacı.
     // #633: 633 kısmen örtüşen `match` kolları.
-    assert_eq!(total, 178, "ui/pass 178 dosya içermeli");
+    // #643: 6431-6432 bütçenin altındaki ve tam bütçedeki blok `for` kümesi.
+    assert_eq!(total, 180, "ui/pass 180 dosya içermeli");
     // F1b öncesi 02 ve 19 'out out : u8' yazıyordu (port adı olarak
     // 'out' anahtar kelimesi); fixture'lar 'result' olarak düzeltildi,
     // artık tamamı temiz ayrışmalı. F4b 23_provable_invariant'ı ekledi;
@@ -2572,10 +2573,12 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #631 6311-6313'ü (blok içi `for`'un yineleme başına denetimi,
     // ADR-0172), #630 630'u (`bits<N>` ve `bool` sınanana sığan değer
     // desenleri, ADR-0173), #626 626'yı (generic Trit sabitiyle kurulan
-    // literal ağacı), #633 633'ü (kısmen örtüşen `match` kolları).
+    // literal ağacı), #633 633'ü (kısmen örtüşen `match` kolları), #643
+    // 6431-6432'yi (bütçenin altındaki ve tam bütçedeki blok `for` kümesi,
+    // ADR-0174).
     assert_eq!(
-        clean, 178,
-        "178/178 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
+        clean, 180,
+        "180/180 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
     );
 }
 
