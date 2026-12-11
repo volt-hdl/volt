@@ -767,8 +767,14 @@ mod tests {
     /// E2027 alır: gövdesi değerlerle denetlenmez, literal aritmetiği tek
     /// bileşim değerlendirmez, tip hatası üreticiyi durdurur. Ölçü iş
     /// miktarıdır (değerlendirilen bileşim sayısı), süre değil (#180,
-    /// #557). Bütçenin içindeki küme (16 × 16 × 255 = 65 280) her bileşimi
-    /// bir kez değerlendirir: sayaç ölçtüğü şeyi sayar.
+    /// #557). Önce bütçeyi az aşan 41 × 41 × 41 = 68 921 bileşimli küme
+    /// sınanır, bütün ifadeleriyle, 4096³'ten önce: reddedilen kümeyi gezen
+    /// bir değişiklik (mutasyon kapısı, `literal_fold.rs` `!` silme) orada
+    /// on binlerce değerlendirme sayar ve test saniyeler içinde düşer;
+    /// 4096³'e varsaydı 2^36 bileşimde asılı kalırdı ve yakalanması
+    /// koşucunun hızına bağlı kalırdı. Bütçenin içindeki küme
+    /// (16 × 16 × 255 = 65 280) her bileşimi bir kez değerlendirir: sayaç
+    /// ölçtüğü şeyi sayar.
     #[test]
     fn the_645_nest_gets_e2027_without_evaluating_a_combination() {
         let nest = |k: u32, expr: &str| {
@@ -776,10 +782,12 @@ mod tests {
                 "module H {{\n    in  x : u32\n    out y : u32\n    comb {{\n        for i in 0..{k} {{\n            for j in 0..{k} {{\n                for k in 0..{k} {{\n                    y = {expr}\n                }}\n            }}\n        }}\n    }}\n}}\n"
             )
         };
-        for expr in ["x >> (i - j - k)", "i + j + k"] {
-            EVALUATIONS.with(|n| n.set(0));
-            assert_eq!(codes(&nest(4096, expr)), ["E2027"], "{expr}");
-            assert_eq!(EVALUATIONS.with(Cell::get), 0, "{expr}");
+        for n in [41, 4096] {
+            for expr in ["x >> (i - j - k)", "i + j + k"] {
+                EVALUATIONS.with(|c| c.set(0));
+                assert_eq!(codes(&nest(n, expr)), ["E2027"], "{n}: {expr}");
+                assert_eq!(EVALUATIONS.with(Cell::get), 0, "{n}: {expr}");
+            }
         }
         let below = "module H {\n    out y : u32\n    comb {\n        for i in 0..16 {\n            for j in 0..16 {\n                for k in 0..255 {\n                    y = i * j * k\n                }\n            }\n        }\n    }\n}\n";
         EVALUATIONS.with(|n| n.set(0));
