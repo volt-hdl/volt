@@ -545,10 +545,21 @@ belleği tüketir. Erken hata daha iyi.
 > bildirimin tipi bütün yinelemelerde aynıdır: genişliği yinelemeden
 > yinelemeye değişen aralık ya da parça seçimi E2008, genişliği ya da
 > uzunluğu döngü değişkenini okuyan tip (`uint<i + 1>`) E2021 alır.
-> İç içe döngülerde gövde yineleme sayılarının çarpımı kadar, en çok
-> 65 535 kez denetlenir; bu sayıyı aşacak iç döngü bir kez, değişkeni
-> değersiz denetlenir. Bu bir sınırdır, kural değil: o iç döngüde değeri
-> okuyan kurallar çalışmaz (bilinen hata, #643).
+> İç içe döngülerde gövde döngü değerlerinin her bileşimi için denetlenir.
+>
+> ADR-0174 (#643, #645): iç içe döngü kümesinin bileşim sayısı en çok
+> 65 535'tir (modül seviyesi açılımın derleme birimi başına `Span.ctx`
+> bütçesi). Bileşim sayısı dıştan içe her yoldaki yineleme sayılarının
+> çarpımıdır; `if` ve `match` kollarındaki döngüler yola girer, iç
+> döngünün sınırı dış değerle hesaplanır. Yineleme sayısı bilinen her
+> döngü çarpıma girer, 4096'yı aşan da; boş ve sınırı sabit olmayan
+> döngü girmez, gövdesi bir kez denetlenir. Bütçe kümeye göredir, derleme
+> birimindeki kümelerin toplamı sınırlanmaz. Bütçeyi aşan küme E2027 alır:
+> konum bütçeyi aşan döngünün başlığıdır, ileti kümenin döngülerini ve
+> bileşim sayısını adlandırır. Reddedilen kümenin gövdesi değerlerle
+> denetlenmez, literal aritmetiği bileşim gezmez, küme SV'ye inmez. Tek
+> başına 65 535'i aşan döngü 4096'yı da aşar ve döngü başına E2027'yi
+> alır.
 
 ```volt
 for i in 0..4 {
@@ -689,4 +700,5 @@ bits<0>                        E2025         geçersiz genişlik
 A=B+1, B=A+1                   E2020         döngüsel
 for i in 5..2                  E2028         ters aralık
 for i in 0..100000000          E2027         açma sınırı
+for i/j in 0..4096 × 0..16     E2027         bileşim bütçesi
 ```

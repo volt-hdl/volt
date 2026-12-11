@@ -704,8 +704,11 @@ ExprKind::Match { scrutinee, arms } => {
 ---
 
 Soneksiz literal kaynaklı dönüşümün değeri (ADR-0115). Kaynak çıplak
-literal K, parantezli negatifi `(-K)` ya da döngü değişkeni taşımayan
-literal aritmetiğidir (değeri i128'de). Parantezsiz `-K as T`,
+literal K, parantezli negatifi `(-K)` ya da literal aritmetiğidir
+(değeri i128'de). Döngü değişkeni her yinelemede soneksiz bir literaldir
+(const-eval.md §8): `comb` ve `on` içindeki `for`'da da değişken ve
+onunla kurulan literal aritmetiği, o yinelemenin değeriyle bu kuralı
+alır (`(i as u8) < 3`; sığmayan değer W2010, #652). Parantezsiz `-K as T`,
 `-(K as T)`'dir: dönüşüm K'ya uygulanır, `-` sonra gelir (`-1 as u8`
 işaretsiz değerin olumsuzlanmasıdır, E2002).
 

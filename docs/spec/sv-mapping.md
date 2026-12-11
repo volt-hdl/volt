@@ -790,7 +790,9 @@ end
   satırlarına açılır. `on`/`comb` içindeki `for`'un gövdesini tip
   denetimi her iterasyonun değeriyle denetler (ADR-0172, const-eval.md
   §8): `taps[i - 1]` `i = 0`'da E2006 alır, döngü 1'den başlar. Sınırlar
-  negatif olabilir.
+  negatif olabilir. İç içe döngü kümesinin bileşim sayısı en çok
+  65 535'tir; aşan küme E2027 alır ve açılmaz (ADR-0174, const-eval.md
+  §8).
 - `wire x : T` → `logic ... x;` bildirimi; sürücüsü `comb` ya da `assign`.
 - `comb { }` → `always_comb begin ... end`; aynı blok içinde art arda
   tam atama tek sürücü sayılır (type-inference.md §11.2).
