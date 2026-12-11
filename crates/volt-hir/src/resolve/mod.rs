@@ -180,6 +180,9 @@ struct Resolver<'a> {
     file_scopes: Option<&'a HashMap<FileId, FileScope>>,
     /// Şu an çözümlenen öğenin dosyası (kök kapsam süzgeci için).
     current_file: FileId,
+    /// Tanımsız adın önerisi, (ad, `ctx`'siz kaynak konumu) başına (#448;
+    /// `Resolver::suggest_visible`).
+    suggestions: HashMap<(String, FileId, u32, u32), Option<String>>,
 }
 
 impl<'a> Resolver<'a> {
@@ -213,6 +216,7 @@ impl<'a> Resolver<'a> {
             in_contract: false,
             file_scopes: None,
             current_file: FileId(0),
+            suggestions: HashMap::new(),
         };
         r.prelude = r.new_scope(ScopeKind::Prelude, None);
         r.root = r.new_scope(ScopeKind::Root, Some(r.prelude));

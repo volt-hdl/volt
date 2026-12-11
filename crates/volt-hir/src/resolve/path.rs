@@ -119,8 +119,7 @@ impl Resolver<'_> {
             return;
         }
 
-        let candidates = self.visible_names(scope);
-        let suggestion = closest_match(&name.text, &candidates);
+        let suggestion = self.suggest_visible(name, scope);
         let diag = Diagnostic::error(
             ErrorCode::E1001,
             lstr!(en: "undefined name: '{}'", name.text;
@@ -193,6 +192,76 @@ mod tests {
             .find(|d| d.code.as_str() == "E1001")
             .expect("E1001");
         assert_eq!(diag.suggestions[0].primary().text, "data");
+    }
+
+    /// `W` yinelemede `let` açan döngü, ardından `W` yinelemede `stmt`'yi
+    /// açan döngü: açılım n kopya ve n ad üretir (#448).
+    fn unrolled(w: usize, ports: &str, stmt: &str) -> String {
+        format!(
+            "const W : u32 = {w}\nmodule M {{\n{ports}\n for i in 0..W {{\n    let d = 1\n }}\n \
+             for i in 0..W {{\n    {stmt}\n }}\n}}\n"
+        )
+    }
+
+    #[test]
+    fn an_unknown_name_in_unrolled_copies_is_matched_against_the_visible_names_once() {
+        // #448: her kopya görünür adların hepsini (açılan 4000 `let` dahil)
+        // tarıyordu: n kopya × n ad. Kopyaların tanıları katlanır
+        // (ADR-0068) ve katlanan tanı ilk kopyanınkidir; öteki kopyalar
+        // ilkinin önerisini taşır.
+        let before = super::super::suggest::closest_match_runs();
+        let r = resolved(&unrolled(4000, "", "b[i] = 1"));
+        assert_eq!(super::super::suggest::closest_match_runs() - before, 1);
+        let e1001: Vec<_> = r
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_str() == "E1001")
+            .collect();
+        assert_eq!(e1001.len(), 4000);
+        assert!(e1001.iter().all(|d| d.help == e1001[0].help));
+    }
+
+    #[test]
+    fn every_unrolled_copy_of_a_typo_suggests_the_same_visible_name() {
+        let before = super::super::suggest::closest_match_runs();
+        let r = resolved(&unrolled(8, " out data : [u1; W]", "dta[i] = 1"));
+        assert_eq!(super::super::suggest::closest_match_runs() - before, 1);
+        let fixes: Vec<_> = r
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_str() == "E1001")
+            .map(|d| {
+                let edit = d.suggestions[0].primary();
+                (
+                    edit.text.as_str(),
+                    edit.span,
+                    d.primary_span().map(|s| s.span),
+                )
+            })
+            .collect();
+        assert_eq!(fixes.len(), 8);
+        // Her kopyanın düzeltmesi kendi adını (kendi açılım bağlamıyla)
+        // değiştirir.
+        assert!(fixes
+            .iter()
+            .all(|&(text, span, primary)| text == "data" && Some(span) == primary));
+    }
+
+    #[test]
+    fn the_same_unknown_name_at_two_places_gets_a_suggestion_each() {
+        // Öneri kaynak konumu başına hatırlanır, ad başına değil: araya
+        // giren bildirim ikinci konumun önerisini değiştirir.
+        let r = resolved(
+            "module M {\n    in a : u8\n    out y : u8\n    out z : u8\n    y = dataa\n    \
+             let data = a\n    z = dataa\n}\n",
+        );
+        let helps: Vec<_> = r
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_str() == "E1001")
+            .map(|d| d.suggestions.first().map(|s| s.primary().text.clone()))
+            .collect();
+        assert_eq!(helps, [None, Some("data".to_string())]);
     }
 
     #[test]

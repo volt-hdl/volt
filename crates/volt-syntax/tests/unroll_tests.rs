@@ -535,3 +535,28 @@ module M {
     let m = module(&r.ast, "M");
     assert!(!has_for(&r.ast, m));
 }
+
+/// `const N : i32 = -( … -(4) … )`, `k` iç içe olumsuzlama; `for i in 0..N`.
+fn negated_bound(k: usize) -> String {
+    format!(
+        "const N : i32 = {}4{}\nmodule M {{\n    out y : [u8; 4]\n    for i in 0..N {{\n        y[i] = 1\n    }}\n}}\n",
+        "-(".repeat(k),
+        ")".repeat(k)
+    )
+}
+
+#[test]
+fn every_negation_in_a_bound_counts_toward_the_depth_limit() {
+    // Sınır ifadesi `N` 0. düzeyde, değeri 1.'de; her `-( )` bir düzey
+    // daha (const-eval.md, 64 düzey): k olumsuzlamada literal 1 + k.
+    // düzeydedir. k = 62: değer 4, dört yineleme. k = 63: değer -4, aralık
+    // ters (E2028). k = 64: literal 65. düzeyde, sınır değer vermez (E2021);
+    // olumsuzlamanın işleneni düzey saymasaydı değer 4 olurdu, tanı yok.
+    let r = p(&negated_bound(62));
+    assert!(r.diagnostics.is_empty(), "{:?}", r.error_codes());
+    let m = module(&r.ast, "M");
+    assert!(!has_for(&r.ast, m));
+    assert_eq!(m.body.len(), 4);
+    assert_eq!(p(&negated_bound(63)).error_codes(), vec!["E2028"]);
+    assert_eq!(p(&negated_bound(64)).error_codes(), vec!["E2021"]);
+}

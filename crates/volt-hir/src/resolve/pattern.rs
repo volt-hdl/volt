@@ -18,7 +18,7 @@ use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 
 use super::def::{DefId, DefKind};
 use super::scope::ScopeId;
-use super::suggest::{closest_match, did_you_mean, with_rename_fix};
+use super::suggest::{did_you_mean, with_rename_fix};
 use super::Resolver;
 
 impl Resolver<'_> {
@@ -138,7 +138,7 @@ impl Resolver<'_> {
                 Some(first.clone()),
             )
         } else {
-            let suggestion = closest_match(text, &self.visible_names(scope));
+            let suggestion = self.suggest_visible(name, scope);
             let help = did_you_mean(
                 suggestion.as_ref(),
                 lstr!(en: "a name in a pattern must name a 'const'; to match every other value use '_'";
