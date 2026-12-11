@@ -539,3 +539,67 @@ fn a_constant_array_element_counts_toward_the_depth_limit() {
     assert_eq!(at(60, "ALIASED[1]"), Ok(5));
     assert_eq!(at(61, "ALIASED[1]"), Err(Unknown::TooDeep));
 }
+
+/// `A0 = 1`, `Ak = A(k-1) + A(k-1)` (k = 1..=n): her halka bir öncekini iki
+/// kez adlandırır (#390).
+fn doubling_chain(n: usize) -> String {
+    let mut src = String::from("const A0 : u64 = 1\n");
+    for k in 1..=n {
+        src.push_str(&format!("const A{k} : u64 = A{} + A{}\n", k - 1, k - 1));
+    }
+    src
+}
+
+/// Üst düzey kapsam; adların kaç kez bağlandığını sayar: değerlendiricinin
+/// işi, süre ölçmeden.
+struct Counting<'a> {
+    top: TopLevel<'a>,
+    binds: std::cell::Cell<usize>,
+}
+
+impl Scope for Counting<'_> {
+    fn bind(&self, path: Idx<Expr>) -> Binding {
+        self.binds.set(self.binds.get() + 1);
+        self.top.bind(path)
+    }
+}
+
+#[test]
+fn a_const_is_evaluated_once_however_often_the_chain_names_it() {
+    // #390: `TOP`'un değeri A24'e, A24'ünki A23'e … A0'a iner. Her const'un
+    // değeri bir kez hesaplanır; değer ifadesindeki iki ad yine bağlanır:
+    // 25 const × 2 ad = 50 bağlama. Önbelleksiz değerlendirici her adı
+    // ayrı açıyordu: 2 + 4 + … + 2^25 bağlama.
+    let src = format!("{}const TOP : u64 = A24 - A24 + 4\n", doubling_chain(24));
+    let ast = parse(&src);
+    let scope = Counting {
+        top: TopLevel(&ast),
+        binds: std::cell::Cell::new(0),
+    };
+    assert_eq!(eval(&ast, &scope, const_expr(&ast, "TOP")), Ok(4));
+    assert_eq!(scope.binds.get(), 50);
+}
+
+#[test]
+fn a_remembered_const_still_counts_the_depth_where_it_is_named() {
+    // `B`'nin değeri 60 işlemlik sola iç içe toplam (61): en içteki literal
+    // değer ifadesinin 60 düzey altında. `TOP`'ta B iki kez geçer: soldaki
+    // 1. düzeyde (değeri 2.'de, en içi 62.'de), sağdaki `0 + (…)`
+    // sarmallarının altında. m sarmalda sağdaki B'nin en içi 62 + m.
+    // düzeydedir; sınır 64 (MAX_CONST_DEPTH): m = 2 değer verir (61 + 61),
+    // m = 3 vermez. Hatırlanan değer, adın geçtiği düzeyde sınırı aşan
+    // kopyaya verilmez; neden yine "çok derin"dir.
+    let b = vec!["1"; 61].join(" + ");
+    let top = |m: usize| {
+        let src = format!(
+            "const B : u32 = {b}\nconst TOP : u32 = B + {}B{}\n",
+            "(0 + ".repeat(m),
+            ")".repeat(m)
+        );
+        let ast = parse(&src);
+        eval(&ast, &TopLevel(&ast), const_expr(&ast, "TOP"))
+    };
+    assert_eq!(MAX_CONST_DEPTH, 64);
+    assert_eq!(top(2), Ok(122));
+    assert_eq!(top(3), Err(Unknown::TooDeep));
+}

@@ -606,6 +606,33 @@ pub(crate) fn eval_const_scoped(
     depth: u32,
     root_const: &dyn Fn(&str) -> bool,
 ) -> Option<i128> {
+    eval_known(ast, consts, e, depth, root_const, &mut Known::new())
+}
+
+/// Bir değerlendirmede hesaplanan const değerleri: (değer ifadesi, düzey) →
+/// değer (#390). Kendinden önceki const'u iki kez adlandıran zincir
+/// önbelleksiz her halkada işi ikiye katlıyordu; şimdi bir const'un değeri
+/// bir değerlendirme boyunca bir kez hesaplanır.
+///
+/// Hatırlamak geçerli: const'un değer ifadesi kök kapsamda çözülür
+/// (name-resolution.md §4; içindeki adlar `root_const`'a bakmadan, yazıldığı
+/// dosyada bağlanır) ve değerlendirme boyunca AST ile const tablosu
+/// değişmez: sonuç yalnız ifadeye ve düzeye bağlıdır. Düzey anahtardadır,
+/// çünkü aynı const sınıra ([`MAX_CONST_DEPTH`]) yakın bir düzeyde
+/// adlandırılınca değer vermeyebilir: sığ düzeyde hesaplanan değer
+/// derindeki kopyaya verilmez, sonuç önbelleksiz değerlendirmeninkiyle
+/// aynıdır. Kök ifade (`root_const`'un geçerli olduğu kapsamlı ifade)
+/// hatırlanmaz.
+type Known = HashMap<(Idx<volt_ast::Expr>, u32), Option<i128>>;
+
+fn eval_known(
+    ast: &SourceFile,
+    consts: &Consts,
+    e: Idx<volt_ast::Expr>,
+    depth: u32,
+    root_const: &dyn Fn(&str) -> bool,
+    known: &mut Known,
+) -> Option<i128> {
     use volt_ast::{BinOp, UnOp};
     if depth > MAX_CONST_DEPTH {
         return None;
@@ -615,10 +642,10 @@ pub(crate) fn eval_const_scoped(
         ExprKind::Unary {
             op: UnOp::Neg,
             operand,
-        } => eval_const_scoped(ast, consts, *operand, depth + 1, root_const)?.checked_neg(),
+        } => eval_known(ast, consts, *operand, depth + 1, root_const, known)?.checked_neg(),
         ExprKind::Binary { op, lhs, rhs } => {
-            let l = eval_const_scoped(ast, consts, *lhs, depth + 1, root_const)?;
-            let r = eval_const_scoped(ast, consts, *rhs, depth + 1, root_const)?;
+            let l = eval_known(ast, consts, *lhs, depth + 1, root_const, known)?;
+            let r = eval_known(ast, consts, *rhs, depth + 1, root_const, known)?;
             match op {
                 BinOp::Add => l.checked_add(r),
                 BinOp::Sub => l.checked_sub(r),
@@ -632,8 +659,102 @@ pub(crate) fn eval_const_scoped(
         }
         ExprKind::Path(p) if p.segments.len() == 1 && root_const(&p.segments[0].text) => {
             let value = visible_const(ast, consts, e, &p.segments[0].text)?;
-            eval_const(ast, consts, value, depth + 1)
+            const_value(ast, consts, value, depth + 1, known)
         }
         _ => None,
+    }
+}
+
+/// Bir const'un değer ifadesi `depth` düzeyinde, kök kapsamda ([`Known`]:
+/// bir değerlendirmede bir kez).
+fn const_value(
+    ast: &SourceFile,
+    consts: &Consts,
+    value: Idx<volt_ast::Expr>,
+    depth: u32,
+    known: &mut Known,
+) -> Option<i128> {
+    if let Some(&v) = known.get(&(value, depth)) {
+        return v;
+    }
+    #[cfg(test)]
+    CONST_DESCENTS.with(|c| c.set(c.get() + 1));
+    let v = eval_known(ast, consts, value, depth, &|_| true, known);
+    known.insert((value, depth), v);
+    v
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Bu iş parçacığında değerlendiricinin bir `const`'un değer ifadesine
+    /// indiği kez (#390, yalnız test derlemesinde). Değerlendirmenin işini
+    /// süre ölçmeden sayar.
+    static CONST_DESCENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Bu iş parçacığında şimdiye kadar bir const'un değerine iniş sayısı
+/// (#390). Değerlendirmeden önceki ve sonraki değerin farkı o
+/// değerlendirmenin işidir.
+#[cfg(test)]
+fn const_descents() -> usize {
+    CONST_DESCENTS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `src`'yi ayrıştırır; `name` const'unun değer ifadesi ve const'lar.
+    fn parsed_const(src: &str, name: &str) -> (SourceFile, Consts, Idx<volt_ast::Expr>) {
+        let parsed = crate::parse(FileId(0), src);
+        let ast = parsed.ast;
+        let consts = collect_consts(&ast);
+        let value = consts[name][0].1;
+        (ast, consts, value)
+    }
+
+    /// `A0 = 1`, `Ak = A(k-1) + A(k-1)` (k = 1..=n): her halka bir öncekini
+    /// iki kez adlandırır (#390).
+    fn doubling_chain(n: usize) -> String {
+        let mut src = String::from("const A0 : u64 = 1\n");
+        for k in 1..=n {
+            src.push_str(&format!("const A{k} : u64 = A{} + A{}\n", k - 1, k - 1));
+        }
+        src
+    }
+
+    #[test]
+    fn a_const_is_evaluated_once_however_often_the_chain_names_it() {
+        // #390: `TOP`'un değeri A24'e, A24'ünki A23'e … A0'a iner; her
+        // const bir kez (25 iniş). Önbelleksiz değerlendirici her adı ayrı
+        // açıyordu: 2 + 4 + … + 2^25 iniş.
+        let src = format!("{}const TOP : u64 = A24 - A24 + 4\n", doubling_chain(24));
+        let (ast, consts, top) = parsed_const(&src, "TOP");
+        let before = const_descents();
+        assert_eq!(eval_const(&ast, &consts, top, 0), Some(4));
+        assert_eq!(const_descents() - before, 25);
+    }
+
+    #[test]
+    fn a_remembered_const_still_counts_the_depth_where_it_is_named() {
+        // `B`'nin değeri 60 işlemlik sola iç içe toplam (61): en içteki
+        // literal, değer ifadesinin 60 düzey altında. `TOP`'ta B iki kez
+        // geçer: soldaki 1. düzeyde (değeri 2.'de, en içi 62.'de), sağdaki
+        // `0 + (…)` sarmallarının altında. m sarmalda sağdaki B'nin en içi
+        // 62 + m. düzeydedir; sınır 64 (MAX_CONST_DEPTH): m = 2 değer
+        // verir (61 + 61), m = 3 vermez. Hatırlanan değer, adın geçtiği
+        // düzeyde sınırı aşan kopyaya verilmez.
+        let b = vec!["1"; 61].join(" + ");
+        let top = |m: usize| {
+            let src = format!(
+                "const B : u32 = {b}\nconst TOP : u32 = B + {}B{}\n",
+                "(0 + ".repeat(m),
+                ")".repeat(m)
+            );
+            let (ast, consts, top) = parsed_const(&src, "TOP");
+            eval_const(&ast, &consts, top, 0)
+        };
+        assert_eq!(top(2), Some(122));
+        assert_eq!(top(3), None);
     }
 }
