@@ -849,6 +849,36 @@ fn an_empty_loop_inside_a_nest_keeps_the_count_of_the_loops_around_it() {
     assert_eq!(code_messages(&src("255")), Vec::<(String, String)>::new());
 }
 
+/// Döngü değişkeninin `as`'ı (#652) yinelemenin değeriyle hesaplanır:
+/// literal aritmetiği değişkenin değerini `loop_values`'tan okur, değeri
+/// bağlı olmayan değişkende hesap yoktur. Reddedilen kümenin gövdesi
+/// değer bağlanmadan denetlenir ve tanıları atılır (ADR-0174): 4096 × 16
+/// kümede `(j + 14) as u4` yalnız E2027 alır, ne W2010 ne E2005. Bütçenin
+/// hemen altındaki 4095 × 16 kümede aynı cast j = 2..15'te (16..29) u4'e
+/// sığmaz ve W2010 alır, E2005 almaz.
+#[test]
+fn a_cast_of_the_loop_variable_is_not_evaluated_in_a_rejected_nest() {
+    let src = |outer: u32| {
+        format!(
+            "module M {{\n    out a : u4\n    comb {{\n        a = 0 as u4\n        for i in 0..{outer} {{\n            for j in 0..16 {{ a = (j + 14) as u4 }}\n        }}\n    }}\n}}\n"
+        )
+    };
+    let codes = |outer: u32| -> Vec<String> {
+        check("en", &src(outer))
+            .1
+            .into_iter()
+            .map(|d| d.code)
+            .collect()
+    };
+    assert_eq!(codes(4096), ["E2027"]);
+    let below = codes(4095);
+    assert!(below.iter().any(|c| c == "W2010"), "{below:?}");
+    assert!(
+        below.iter().all(|c| c == "W2010"),
+        "bütçenin altında yalnız W2010 beklenir: {below:?}"
+    );
+}
+
 #[test]
 fn two_nested_value_less_loops_are_past_the_budget() {
     // Önceki sıra testinin kurulumu (iki iç içe `0..5000`): 25 000 000

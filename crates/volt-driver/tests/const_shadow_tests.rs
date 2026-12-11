@@ -577,7 +577,9 @@ const LIMITS: [(Class, &str, usize); 6] = [
     // ifade. #631'in PR'ında var olan derlem 143'te kaldı (tip denetimi
     // her değeri denetler, tablonun anahtarı değişmedi); +34 o PR'ın
     // eklediği dosyalardan: tests/ui/pass/6311 (22), 6312 (6), 6313 (6).
-    (Class::KnownGap, GAP_LOOP, 177),
+    // +120 #652'nin eklediği tests/ui/pass/652'den: blok içi döngü
+    // değişkeninin `as`'ı (var olan dosyaların sayısı değişmedi).
+    (Class::KnownGap, GAP_LOOP, 297),
     // Üretici değeri katlamaz, ifadeyi SV'ye yazar (`K as u3`, `K[7:6]`,
     // `~B`, `K - 1`, enum tipli sabit adı): SystemVerilog hesaplar.
     (Class::B2, "üretici değeri SV ifadesi olarak yazıyor", 135),

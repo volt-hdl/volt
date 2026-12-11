@@ -1902,8 +1902,14 @@ impl<'a> Emitter<'a> {
             self.ast.exprs[operand].kind,
             ExprKind::Unary { op: UnOp::Neg, operand: o } if literal(o)
         );
+        // Blok içi döngü değişkeni ve onunla kurulan literal aritmetiği de
+        // her yinelemede soneksiz literaldir (const-eval.md §8, #652):
+        // modül düzeyi açılımın literali gibi hedef genişliğinde yazılır.
+        let loop_literal = self.is_loop_literal(operand) && self.literal_value(operand).is_some();
         if src.is_none()
-            && (matches!(self.ast.exprs[operand].kind, ExprKind::IntLit { .. }) || negated_literal)
+            && (matches!(self.ast.exprs[operand].kind, ExprKind::IntLit { .. })
+                || negated_literal
+                || loop_literal)
         {
             return self.emit_prec(operand, Some(target), PREC_ATOM, false);
         }

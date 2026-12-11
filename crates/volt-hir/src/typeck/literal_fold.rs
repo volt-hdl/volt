@@ -105,9 +105,9 @@ impl TypeChecker<'_, '_> {
     }
 
     /// Soneksiz literal ifadesinin değeri, işaret ve büyüklük olarak (#207):
-    /// çıplak literal (2^128 - 1'e kadar), `-literal` ve döngü değişkeni
-    /// taşımayan literal aritmetiği (i128'de). Başka biçim, döngü
-    /// değişkeni ya da taşma `None`.
+    /// çıplak literal (2^128 - 1'e kadar), `-literal` ve literal aritmetiği
+    /// (i128'de; döngü değişkeni bu yinelemedeki değeriyle). Başka biçim,
+    /// değeri bağlı olmayan döngü değişkeni ya da taşma `None`.
     pub(super) fn literal_sign_mag(&self, expr: Idx<Expr>) -> Option<(bool, u128)> {
         let lit = |e: Idx<Expr>| {
             if let ExprKind::IntLit {
@@ -134,10 +134,16 @@ impl TypeChecker<'_, '_> {
                 return Some((v != 0, v));
             }
         }
-        if !self.literal_vars(expr)?.is_empty() {
-            return None;
-        }
-        let v = self.eval_literal(expr, &[]).ok()?;
+        // Blok içi döngünün gövdesi yineleme başına denetlenir (ADR-0172):
+        // değişkenin bu yinelemedeki değeri bilinir, ifade o değerle
+        // hesaplanır, modül düzeyi açılımın literali gibi (#652). Değeri
+        // bağlı olmayan değişken (bir kez denetlenen döngü) `None`.
+        let env = self
+            .literal_vars(expr)?
+            .iter()
+            .map(|&(def, ..)| self.loop_values.get(&def).map(|&v| (def, v)))
+            .collect::<Option<Env>>()?;
+        let v = self.eval_literal(expr, &env).ok()?;
         Some((v < 0, v.unsigned_abs()))
     }
 

@@ -660,9 +660,10 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #626: 626 generic Trit sabitiyle kurulan literal ağacı Trit
     // aritmetiğidir (i3).
     // #633: 633 kısmen örtüşen `match` kolları.
+    // #652: 652 blok içi `for`'da döngü değişkeninin `as`'ı.
     // #643 (ADR-0174): 6431 bütçenin altındaki, 6432 tam bütçedeki iç içe
     // blok `for` kümesi.
-    assert_eq!(checked, 180);
+    assert_eq!(checked, 181);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
