@@ -34,6 +34,45 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `volt build --single-file --emit=sva,sdc,xdc,rust,c,regmap` çıktıları
   0.1.16 ile karşılaştırıldı, fark yok.
 
+### Düzeltilen — blok içi `for`'da döngü değişkeninin `as`'ı (#652)
+
+- `comb` ya da `on` içindeki `for`'da döngü değişkeninin tip dönüşümü
+  (`if (i as u8) < 3 { … }`, `(i as u4) + 1`, `(i as i8) - 4`,
+  `i as bits<3>`, iç içe döngüde `(i as u8) + (j as u8)`, generic
+  modülün gövdesinde de) ve değişkenle kurulan literal aritmetiğinin
+  dönüşümü (`(i + 12) as u4`) modül düzeyindeki `for`'daki gibi
+  derlenir: döngü değişkeni her yinelemede soneksiz bir literaldir
+  (const-eval.md §8), soneksiz literalin `as`'ı değerini hedef genişlikte
+  alır (type-inference.md §3.6). 0.1.16 bu satırlarda iki E2005 veriyordu
+  ("cannot determine the width of the cast source" ve döngü değişkeninin
+  E2005'i). Blok içinde de hedefe sığmayan değer her yinelemesinde
+  modül düzeyindeki W2010'u alır (`for i in 250..260 { … i as u8 }`:
+  256..259 için dört uyarı, ADR-0115); `i as bool` iki düzeyde de E2009.
+  Önce reddedilen girdi derlenir; kabul edilen girdilerin çıktısı
+  değişmez: 1096 girdilik derlemde (`volt check --format json`, `volt
+  build --single-file --emit=sva,sdc,xdc,rust,c,regmap`) çıkış kodu ve
+  çıktı yalnız bu PR'ın iki yeni ui dosyasında, tanı metni yalnız #635'in
+  iki ui dosyasındaki help'te değişti.
+- Döngü değişkeninin E2005'inin help'i artık üç yol sayar: öteki
+  işlenene genişlik (`3u8`), döngü değişkenine tip dönüşümü
+  (`(i as u8)`, yeni) ve tipli `let` (`let k : u8 = i`).
+- Kök iki yerdeydi. Üretici (`emit_cast`,
+  `crates/volt-sv-emit/src/expr.rs`) yalnız soneksiz literali ve
+  olumsuzunu hedef genişlikte yazıyordu; blok içi döngü değişkeni ve
+  onunla kurulan literal aritmetiği de artık o yoldan yazılır
+  (`is_loop_literal`, `crates/volt-sv-emit/src/loop_width.rs`). Tip
+  denetimi (`literal_sign_mag`, `crates/volt-hir/src/typeck/literal_fold.rs`)
+  döngü değişkeni taşıyan ifadenin değerini hesaplamıyordu; yineleme
+  başına denetimde (ADR-0172) değişkenin o yinelemedeki değeriyle
+  hesaplar, W2010 oradan gelir.
+- Testler: `crates/volt-driver/tests/loop_variable_cast_tests.rs`
+  (`comb`, `on` ve modül düzeyinde aynı tanılar; ui dosyaları;
+  Verilator'da elle hesaplanmış değerler), `crates/volt-hir/tests/block_for_cast_tests.rs`
+  (W2010), `crates/volt-sv-emit/tests/loop_variable_cast_emit_tests.rs`;
+  `tests/ui/pass/652_block_loop_variable_cast.volt`,
+  `tests/ui/fail/652_block_loop_variable_cast_cut.volt`. Help'in üç yolu
+  `loop_variable_width_tests.rs`'te tetikleyiciye uygulanıp derlenir.
+
 ## [0.1.16] - 2026-12-10
 
 ### Behavior changes
