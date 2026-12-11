@@ -160,7 +160,22 @@ jobs:
           commit=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD | cut -c1-7)
           PATH=$(echo "$PATH" | tr ":" "\n" | grep -v -e cargo -e rustup | paste -sd: -)
           export PATH
-          if command -v cargo; then echo "::error::cargo still on PATH"; exit 1; fi
+          # Some runner images install cargo in a shared directory that the
+          # filter above cannot drop (macos-15-intel: /usr/local/bin/cargo,
+          # next to git and tar). Put failing stand-ins for the Rust tools in
+          # front of PATH there, so the binary still runs with no usable cargo.
+          if command -v cargo >/dev/null 2>&1; then
+            shim="$temp/no-rust"
+            mkdir -p "$shim"
+            for tool in cargo rustup rustc; do
+              printf '#!/bin/sh\necho "%s is hidden for the smoke test" >&2\nexit 127\n' "$tool" > "$shim/$tool"
+              chmod +x "$shim/$tool"
+            done
+            PATH="$shim:$PATH"
+            export PATH
+            echo "cargo found outside a cargo/rustup directory; hidden behind $shim"
+          fi
+          if cargo --version >/dev/null 2>&1; then echo "::error::cargo still usable"; exit 1; fi
           line=$("$bin" --version | tr -d "\r")
           echo "Smoke test $TARGET: $line"
           test "$line" = "volt $VERSION ($commit)"
