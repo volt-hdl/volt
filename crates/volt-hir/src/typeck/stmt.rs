@@ -9,7 +9,7 @@ use volt_ast::{
 use volt_diagnostics::{lstr, Applicability, ErrorCode, Suggestion};
 use volt_span::Span;
 
-use super::block_for::{MAX_BLOCK_CHECKS, MAX_BLOCK_UNROLL};
+use super::block_for::per_value;
 use super::TypeChecker;
 use crate::drivers::{Coverage, DriverKind};
 use crate::resolve::{DefId, DefKind};
@@ -188,42 +188,66 @@ impl TypeChecker<'_, '_> {
     }
 
     fn check_for(&mut self, f: &ForStmt) {
-        self.synth(f.start);
-        self.synth(f.end);
-        // Döngü değişkeni derleme zamanı tamsayısıdır (const-eval.md §8).
-        let ty = self.types.int_lit();
-        self.record_def_type(&f.var, ty);
+        let (var, range) = self.for_bounds(f);
         // Blok içi döngü açılır: `arr[i]` hedefi [start, end) elemanlarını
         // sürer (ADR-0073 §3). Sınırı sabit olmayan döngü kaydedilmez.
+        let bounds = range.and_then(|(s, e)| u32::try_from(s).ok().zip(u32::try_from(e).ok()));
+        if let (Some(var), Some(bounds)) = (var, bounds) {
+            self.loop_bounds.insert(var, bounds);
+        }
+        // Kümenin başı (ADR-0174): yineleme sayısı bilinen ilk döngü, gövde
+        // denetlenmeden önce kümenin bileşim sayısını sayar. Bütçeyi aşan
+        // küme E2027 alır, gövdesi değerlerle denetlenmez; bütçenin içindeki
+        // kümenin iç döngüleri yeniden saymaz.
+        let counted = range.filter(|&(s, e)| s < e);
+        match counted {
+            Some((s, e)) if !self.in_nest && !self.rejected_nest => {
+                if let Some(over) = self.nest_over_budget(f, var, s, e) {
+                    self.reject_nest(f, &over);
+                } else {
+                    self.in_nest = true;
+                    self.check_for_body(f, var, range);
+                    self.in_nest = false;
+                }
+            }
+            _ => self.check_for_body(f, var, range),
+        }
+        if let Some(var) = var {
+            self.loop_bounds.remove(&var);
+        }
+    }
+
+    /// Gövde her yineleme değeri için denetlenir (ADR-0172): değişken o
+    /// yinelemede soneksiz bir literaldir (const-eval.md §8, sv-mapping
+    /// §16), değerini okuyan kurallar (E2024, E2006, W2013, E2008) modül
+    /// düzeyi `for`'daki gibi çalışır. Boş döngü, sınırı sabit olmayan ya
+    /// da açma sınırını aşan döngü (E2021, E2027: üretici bildirir) bir kez,
+    /// değersiz denetlenir; reddedilen kümedeki döngü de (ADR-0174).
+    fn check_for_body(&mut self, f: &ForStmt, var: Option<DefId>, range: Option<(i128, i128)>) {
+        match (var, range) {
+            (Some(var), Some((s, e))) if per_value(s, e) && !self.rejected_nest => {
+                self.check_for_each_value(f, var, s, e);
+            }
+            _ => self.check_block(f.body),
+        }
+    }
+
+    /// Blok içi `for`'un değişkeni ve sabit `[start, end)` sınırı
+    /// (`start <= end`). Sınırlar sentezlenir, değişken derleme zamanı
+    /// tamsayısıdır (const-eval.md §8). Kümenin ön sayımı da sınırları
+    /// buradan alır (ADR-0174): iki yol aynı döngüleri yineleme başına
+    /// denetlenecek sayar.
+    pub(super) fn for_bounds(&mut self, f: &ForStmt) -> (Option<DefId>, Option<(i128, i128)>) {
+        self.synth(f.start);
+        self.synth(f.end);
+        let ty = self.types.int_lit();
+        self.record_def_type(&f.var, ty);
         let var = self.res.decl_spans.get(&f.var.span).copied();
         let range = match (self.try_const_eval(f.start), self.try_const_eval(f.end)) {
             (Some(s), Some(e)) if s <= e => Some((s, e)),
             _ => None,
         };
-        let bounds = range.and_then(|(s, e)| u32::try_from(s).ok().zip(u32::try_from(e).ok()));
-        if let (Some(var), Some(bounds)) = (var, bounds) {
-            self.loop_bounds.insert(var, bounds);
-        }
-        // Gövde her yineleme değeri için denetlenir (ADR-0172): değişken o
-        // yinelemede soneksiz bir literaldir (const-eval.md §8, sv-mapping
-        // §16), değerini okuyan kurallar (E2024, E2006, W2013, E2008)
-        // modül düzeyi `for`'daki gibi çalışır. Boş döngü, sınırı sabit
-        // olmayan ya da açma sınırını aşan döngü (E2021, E2027: üretici
-        // bildirir) bugünkü gibi bir kez, değersiz denetlenir; iç içe
-        // döngülerin yineleme çarpımı denetim bütçesini aşarsa iç döngü de.
-        match (var, range) {
-            (Some(var), Some((s, e)))
-                if s < e
-                    && e - s <= MAX_BLOCK_UNROLL
-                    && self.block_for_checks * (e - s) <= MAX_BLOCK_CHECKS =>
-            {
-                self.check_for_each_value(f, var, s, e);
-            }
-            _ => self.check_block(f.body),
-        }
-        if let Some(var) = var {
-            self.loop_bounds.remove(&var);
-        }
+        (var, range)
     }
 
     pub(super) fn check_block(&mut self, block_idx: Idx<Block>) {

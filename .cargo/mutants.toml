@@ -110,7 +110,7 @@ exclude_re = [
     # The test moved from check_literal_expr to check_literal_in_range
     # (#630, ADR-0173); its new caller, the bits<N>/bool pattern, passes
     # min = 0, where `0 >= min` holds in both forms too.
-    # expect: crates/volt-hir/src/typeck/literal_fold.rs:273:35: replace < with <= in TypeChecker<'_, '_>::check_literal_in_range
+    # expect: crates/volt-hir/src/typeck/literal_fold.rs:282:35: replace < with <= in TypeChecker<'_, '_>::check_literal_in_range
     "typeck/literal_fold\\.rs:\\d+:\\d+: replace < with <= in TypeChecker<'_, '_>::check_literal_in_range$",
     # A1. Sig is {width, signed}; with equal sign and equal width, c == d, so
     # returning c instead of d returns the same value.
@@ -553,6 +553,20 @@ exclude_re = [
     "typeck/select\\.rs:\\d+:\\d+: replace \\+ with - in TypeChecker<'_, '_>::range_result$",
     # expect: crates/volt-hir/src/typeck/select.rs:260:83: replace + with * in TypeChecker<'_, '_>::range_result
     "typeck/select\\.rs:\\d+:\\d+: replace \\+ with \\* in TypeChecker<'_, '_>::range_result$",
+    # A1. The guard skips a second count of a nest (ADR-0174, #643). With
+    # it `true` (or `||`), a loop inside a counted nest counts its own
+    # sub-nest again: its paths are the tails of the root's paths and the
+    # root's outer product is at least 1, so the second count never passes
+    # the budget and the loop is checked as before. Inside a rejected nest
+    # a second count may push its own E2027 and check its body, but
+    # reject_nest truncates every diagnostic after the nest's E2027 and the
+    # body is checked without values either way (rejected_nest stays set),
+    # so the diagnostics are the same. Only the work grows, by the depth of
+    # the nest (gate run 48840864649).
+    # expect: crates/volt-hir/src/typeck/stmt.rs:204:29: replace match guard !self.in_nest && !self.rejected_nest with true in TypeChecker<'_, '_>::check_for
+    "typeck/stmt\\.rs:\\d+:\\d+: replace match guard !self\\.in_nest && !self\\.rejected_nest with true in TypeChecker<'_, '_>::check_for$",
+    # expect: crates/volt-hir/src/typeck/stmt.rs:204:43: replace && with || in TypeChecker<'_, '_>::check_for
+    "typeck/stmt\\.rs:\\d+:\\d+: replace && with \\|\\| in TypeChecker<'_, '_>::check_for$",
 ]
 
 # Every test of the workspace runs for every mutant: emitter faults are

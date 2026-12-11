@@ -417,14 +417,24 @@ fn nested_loops_are_checked_per_value_up_to_the_budget_of_65535_body_checks() {
         iteration_notes(minus_one[0]),
         ["reported once; occurs in 255 unrolled 'for' iterations (i = 0..254, j = 0..254)"]
     );
-    // 256 × 256 = 65 536 bütçeyi aşar: iç döngü 0.1.15'teki gibi bir kez,
-    // `j` değersiz denetlenir (ADR-0172, Sınırlar); miktar sabit değildir.
-    let (_, diags) = check("en", &nest(256));
-    assert!(
-        diags.iter().all(|d| d.code != "E2024"),
+    // 256 × 256 = 65 536 bütçeyi aşar: küme E2027 alır, gövdesi değerlerle
+    // denetlenmez (ADR-0174). 0.1.16'da iç döngü bir kez, `j` değersiz
+    // denetleniyor, miktar tanı almadan SV'ye yazılıyordu (#643).
+    let (exit, diags) = check("en", &nest(256));
+    let got: Vec<(&str, &str)> = diags
+        .iter()
+        .map(|d| (d.code.as_str(), d.message.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [(
+            "E2027",
+            "the nested loops 'for i', 'for j' unroll 65536 combinations, the limit is 65535"
+        )],
         "{:#?}",
         &diags[..diags.len().min(3)]
     );
+    assert_eq!(exit, Some(1));
 }
 
 #[test]
@@ -729,24 +739,34 @@ fn the_budget_counts_iterations_of_loops_that_do_not_start_at_zero() {
 }
 
 #[test]
-fn an_inner_loop_over_the_budget_names_its_iteration_and_its_elements() {
-    // 256 × 256 = 65 536 bütçeyi aşar: iç döngü değişkeni değersiz, bir
-    // kez denetlenir (ADR-0172, Sınırlar). Literal ifadesi `j + 1` j = 255'te
-    // 256'dır, u8'e sığmaz: E2010, değeri bulunan yinelemeyi adlandırır
-    // (değeri okunan değişken bağlı olmadığından notta yalnız j).
+fn a_nest_over_the_budget_is_rejected_and_its_elements_stay_driven() {
+    // 256 × 256 = 65 536 bütçeyi aşar: küme E2027 alır (ADR-0174), gövdesi
+    // değerlerle denetlenmez. 0.1.16'da iç döngü değişkeni değersiz, bir
+    // kez denetleniyordu ve `j + 1`'in E2010'u yalnız "in the iteration
+    // j = 255" notuyla veriliyordu; artık küme bütçenin içine inince
+    // verilir.
     let src = "module M {\n    out y : u8\n    comb {\n        y = 0\n        for i in 0..256 {\n            for j in 0..256 { y = j + 1 }\n        }\n    }\n}\n";
-    let (_, diags) = check("en", src);
-    let e2010: Vec<&Shown> = diags.iter().filter(|d| d.code == "E2010").collect();
-    assert_eq!(e2010.len(), 1, "{diags:#?}");
-    assert!(
-        iteration_notes(e2010[0]).contains(&"in the iteration j = 255"),
-        "{diags:#?}"
-    );
-    // `ys[j]` j'nin sınırlarındaki elemanları sürer (0..255): 256. eleman
-    // sürülmez, dizi kısmen sürülür: E4012 (modül düzeyi `for`'daki gibi).
-    let src = "module M {\n    in  x : u8\n    out ys : [u8; 257]\n    comb {\n        for i in 0..256 {\n            for j in 0..256 { ys[j] = x }\n        }\n    }\n}\n";
     let codes: Vec<String> = check("en", src).1.into_iter().map(|d| d.code).collect();
-    assert_eq!(codes, ["E4012"], "{:#?}", check("en", src).1);
+    assert_eq!(codes, ["E2027"], "{:#?}", check("en", src).1);
+    // Reddedilen kümenin sürücüleri kaydedilir: `ys[j]` j'nin sınırlarındaki
+    // elemanları sürer (0..255). 256. eleman hiç sürülmez: E4012, kümenin
+    // bütçesinden bağımsız (modül düzeyi `for`'daki gibi). 256 elemanlı
+    // dizide kaskad yoktur, yalnız E2027.
+    let src = |len: u32| {
+        format!("module M {{\n    in  x : u8\n    out ys : [u8; {len}]\n    comb {{\n        for i in 0..256 {{\n            for j in 0..256 {{ ys[j] = x }}\n        }}\n    }}\n}}\n")
+    };
+    let codes: Vec<String> = check("en", &src(257))
+        .1
+        .into_iter()
+        .map(|d| d.code)
+        .collect();
+    assert_eq!(codes, ["E2027", "E4012"], "{:#?}", check("en", &src(257)).1);
+    let codes: Vec<String> = check("en", &src(256))
+        .1
+        .into_iter()
+        .map(|d| d.code)
+        .collect();
+    assert_eq!(codes, ["E2027"], "{:#?}", check("en", &src(256)).1);
 }
 
 #[test]
@@ -771,36 +791,265 @@ fn an_inner_loop_left_empty_by_the_outer_value_has_no_value_from_before() {
     );
 }
 
-// ═══ Değersiz değişkenlerin bileşimleri: sıra ve ilk hatada durma ═══
+// ═══ Değersiz değişkenin değerleri: artan sıra ve ilk hatada durma ═══
 //
-// Açma sınırını (4096) aşan iki döngünün değişkenleri değersizdir: literal
-// ifadesi değişkenlerin her bileşimiyle denetlenir, ilk sığmayan bileşimde
-// durur ve o bileşimi adlandırır (`for_each_assignment`). Bileşimler
-// ifadedeki değişken sırasıyla, son değişken en hızlı ilerleyerek gezilir.
-// Beklenen değerler bu sıradan elle hesaplandı.
+// Açma sınırını (4096) aşan döngünün değişkeni değersizdir: literal ifadesi
+// değişkenin her değeriyle denetlenir, ilk sığmayan değerde durur ve onu
+// adlandırır (`for_each_assignment`). Kümenin bileşim bütçesi (ADR-0174)
+// böyle bir döngüyü de sayar: iki iç içe 4096 üstü döngü en az 4097²
+// bileşimdir ve E2027 alır, bu yüzden bir ifadede en çok bir değersiz
+// değişken gezilir. İki değişkenin gezilme sırası (son değişken en hızlı)
+// gezme fonksiyonunun birim testindedir (`literal_fold.rs`,
+// `value_less_variables_are_walked_last_fastest_and_stop_at_the_first_misfit`).
+// Önce bu test iki iç içe `0..5000` döngüsüyle kuruluyordu.
 
 #[test]
-fn value_less_variables_are_walked_last_fastest_and_stop_at_the_first_misfit() {
-    let src = |expr: &str| {
+fn a_value_less_variable_is_walked_upward_and_stops_at_the_first_misfit() {
+    // `i - 1` u8'e i = 0'da (-1) ve i = 257..4999'da (256..4998) sığmaz.
+    // Artan sırada ilk sığmayan i = 0'dır; azalan sırada i = 4999,
+    // durmasaydı son sığmayan i = 4999 adlandırılırdı.
+    let src = "module M {\n    out y : u8\n    comb {\n        y = 0\n        for i in 0..5000 { y = i - 1 }\n    }\n}\n";
+    let (_, diags) = check("en", src);
+    let e2010: Vec<(&str, Vec<&str>)> = diags
+        .iter()
+        .filter(|d| d.code == "E2010")
+        .map(|d| (d.message.as_str(), iteration_notes(d)))
+        .collect();
+    assert_eq!(
+        e2010,
+        [(
+            "literal expression evaluates to -1, which does not fit in type u8 (0..=255)",
+            vec!["in the iteration i = 0"]
+        )],
+        "{diags:#?}"
+    );
+}
+
+/// Kümenin ortasındaki boş döngü (`0..0`) çarpıma girmez: gövdesi bir kez
+/// denetlenir ve içindeki döngüler dış döngülerin çarpımıyla sayılır
+/// (ADR-0174 §1). `i` 256 değeriyle, boş `e`'nin gövdesi her `i` için bir
+/// kez, içindeki `j` 256 değeriyle denetlenir: 65 536 bileşim, E2027.
+/// Boş döngü 0 ile çarpılsaydı altındaki küme hiç sayılmaz, 65 536 gövde
+/// denetimi bütçesiz kalırdı (gate run 48840864649).
+#[test]
+fn an_empty_loop_inside_a_nest_keeps_the_count_of_the_loops_around_it() {
+    let src = |inner: &str| {
         format!(
-            "module M {{\n    out y : u8\n    comb {{\n        y = 0\n        for i in 0..5000 {{\n            for j in 0..5000 {{ y = {expr} }}\n        }}\n    }}\n}}\n"
+            "module M {{\n    in  x : u32\n    out y : u32\n    comb {{\n        y = 0\n        for i in 0..256 {{\n            for e in 0..0 {{\n                for j in 0..{inner} {{ y = x }}\n            }}\n        }}\n    }}\n}}\n"
         )
     };
-    // `i - j`: (i, j) = (0, 0) 0'dır, sığar; (0, 1) -1'dir, u8'e sığmaz:
-    // ilk sığmayan bileşim. İlk değişken en hızlı olsaydı (1, 0) 1, ...,
-    // (256, 0) 256 ilk sığmayan olurdu; durmasaydı son sığmayan
-    // (4998, 4999) adlandırılırdı.
-    // `j - i`: değişken sırası j, i; (j, i) = (0, 1) -1: ilk sığmayan.
-    for (expr, note) in [
-        ("i - j", "in the iteration i = 0, j = 1"),
-        ("j - i", "in the iteration j = 0, i = 1"),
-    ] {
-        let (_, diags) = check("en", &src(expr));
-        let e2010: Vec<Vec<&str>> = diags
-            .iter()
-            .filter(|d| d.code == "E2010")
-            .map(iteration_notes)
-            .collect();
-        assert_eq!(e2010, [vec![note]], "{expr}: {diags:#?}");
+    assert_eq!(
+        code_messages(&src("256")),
+        [(
+            "E2027".to_string(),
+            "the nested loops 'for i', 'for j' unroll 65536 combinations, the limit is 65535"
+                .to_string()
+        )]
+    );
+    assert_eq!(code_messages(&src("255")), Vec::<(String, String)>::new());
+}
+
+/// Döngü değişkeninin `as`'ı (#652) yinelemenin değeriyle hesaplanır:
+/// literal aritmetiği değişkenin değerini `loop_values`'tan okur, değeri
+/// bağlı olmayan değişkende hesap yoktur. Reddedilen kümenin gövdesi
+/// değer bağlanmadan denetlenir ve tanıları atılır (ADR-0174): 4096 × 16
+/// kümede `(j + 14) as u4` yalnız E2027 alır, ne W2010 ne E2005. Bütçenin
+/// hemen altındaki 4095 × 16 kümede aynı cast j = 2..15'te (16..29) u4'e
+/// sığmaz ve W2010 alır, E2005 almaz.
+#[test]
+fn a_cast_of_the_loop_variable_is_not_evaluated_in_a_rejected_nest() {
+    let src = |outer: u32| {
+        format!(
+            "module M {{\n    out a : u4\n    comb {{\n        a = 0 as u4\n        for i in 0..{outer} {{\n            for j in 0..16 {{ a = (j + 14) as u4 }}\n        }}\n    }}\n}}\n"
+        )
+    };
+    let codes = |outer: u32| -> Vec<String> {
+        check("en", &src(outer))
+            .1
+            .into_iter()
+            .map(|d| d.code)
+            .collect()
+    };
+    assert_eq!(codes(4096), ["E2027"]);
+    let below = codes(4095);
+    assert!(below.iter().any(|c| c == "W2010"), "{below:?}");
+    assert!(
+        below.iter().all(|c| c == "W2010"),
+        "bütçenin altında yalnız W2010 beklenir: {below:?}"
+    );
+}
+
+#[test]
+fn two_nested_value_less_loops_are_past_the_budget() {
+    // Önceki sıra testinin kurulumu (iki iç içe `0..5000`): 25 000 000
+    // bileşim, E2027 (ADR-0174); gövde gezilmez, E2010 yok.
+    for expr in ["i - j", "j - i"] {
+        let src = format!(
+            "module M {{\n    out y : u8\n    comb {{\n        y = 0\n        for i in 0..5000 {{\n            for j in 0..5000 {{ y = {expr} }}\n        }}\n    }}\n}}\n"
+        );
+        assert_eq!(
+            code_messages(&src),
+            [(
+                "E2027".to_string(),
+                "the nested loops 'for i', 'for j' unroll 25000000 combinations, the limit is 65535"
+                    .to_string()
+            )],
+            "{expr}"
+        );
     }
+}
+
+// ═══ Kümenin bileşim bütçesi: E2027 (ADR-0174, #643, #645) ═══════════
+
+/// `tests/ui/fail/6431`–`6435` (#643) ve `6451` (#645): her işaretli satır
+/// ve başka tanı yok. 6431–6433 ve 6451 bütçeyi aşar (E2027, bir kez, aşan
+/// döngünün başlığında); 6434 (65 280) ve 6435 (65 535) bütçenin içindedir,
+/// gövde her değerle denetlenir (E2006).
+#[test]
+fn ui_fail_643_and_645_files_report_each_marked_line_and_nothing_else() {
+    let dir = root().join("tests/ui/fail");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .expect("ui/fail")
+        .map(|e| e.expect("girdi").path())
+        .filter(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            (name.starts_with("643") || name.starts_with("645")) && name.contains("_block_for_")
+        })
+        .collect();
+    files.sort();
+    assert_eq!(files.len(), 6, "6431..6435, 6451: {files:?}");
+    for file in files {
+        let src = std::fs::read_to_string(&file).expect("okunmalı");
+        let header: BTreeSet<&str> = src
+            .lines()
+            .map_while(|l| l.strip_prefix("//~ "))
+            .map(str::trim)
+            .collect();
+        let mut want = marked(&src);
+        let (exit, diags) = check("en", &src);
+        let mut found: Vec<(u64, String)> =
+            diags.iter().map(|d| (d.line, d.message.clone())).collect();
+        want.sort();
+        found.sort();
+        assert_eq!(found, want, "{}\n{diags:#?}", file.display());
+        let codes: BTreeSet<&str> = diags.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(codes, header, "{}", file.display());
+        assert_eq!(exit, Some(1), "{}", file.display());
+    }
+}
+
+/// `tests/ui/pass/6431` (65 280 bileşim) ve `6432` (tam 65 535) tanısız
+/// derlenir.
+#[test]
+fn ui_pass_643_nests_within_the_budget_compile_clean() {
+    for name in [
+        "6431_block_for_nest_below_budget.volt",
+        "6432_block_for_nest_at_the_budget.volt",
+    ] {
+        let src =
+            std::fs::read_to_string(root().join("tests/ui/pass").join(name)).expect("okunmalı");
+        let (exit, diags) = check("en", &src);
+        assert!(diags.is_empty(), "{name}: {diags:#?}");
+        assert_eq!(exit, Some(0), "{name}");
+    }
+}
+
+/// E2027'nin parçaları (ADR-0125): ne oldu (döngüler ve bileşim sayısı,
+/// etiket aşan döngünün başlığında), neden, ne yapılabilir; iki dilde.
+#[test]
+fn the_nest_e2027_says_what_why_and_what_to_do_in_both_languages() {
+    let src = "module M {\n    in  x : u32\n    out a : u32\n    comb {\n        for i in 0..4096 {\n            for j in 0..16 { a = x >> (j - 1) }\n        }\n    }\n}\n";
+    for (lang, message, label, help, reason) in [
+        (
+            "en",
+            "the nested loops 'for i', 'for j' unroll 65536 combinations, the limit is 65535",
+            "too many combinations",
+            "narrow the ranges, split the loop into smaller loops, or split the design into smaller modules",
+            "the body of a 'for' inside 'comb' or 'on' is checked once for each combination of loop values, up to the unrolling budget of a module-level 'for'",
+        ),
+        (
+            "tr",
+            "iç içe 'for i', 'for j' döngüleri 65536 bileşime açılıyor, sınır 65535",
+            "çok fazla bileşim",
+            "aralıkları daraltın, döngüyü daha küçük döngülere bölün ya da tasarımı daha küçük modüllere bölün",
+            "'comb' ya da 'on' içindeki 'for'un gövdesi döngü değerlerinin her bileşimi için bir kez denetlenir; sınır modül düzeyi 'for' açılımının bütçesidir",
+        ),
+    ] {
+        let (exit, diags) = check(lang, src);
+        assert_eq!(exit, Some(1), "{lang}");
+        assert_eq!(diags.len(), 1, "{lang}: {diags:#?}");
+        let d = &diags[0];
+        assert_eq!(
+            (d.code.as_str(), d.line, d.message.as_str(), d.label.as_str(), d.under.as_str()),
+            ("E2027", 6, message, label, "j in 0..16"),
+            "{lang}"
+        );
+        assert_eq!(d.help, help, "{lang}");
+        let reasons: Vec<&str> = d
+            .notes
+            .iter()
+            .filter(|(k, _)| k != "note")
+            .map(|(_, t)| t.as_str())
+            .collect();
+        assert_eq!(reasons, [reason], "{lang}: {d:#?}");
+        assert!(iteration_notes(d).is_empty(), "{lang}: {d:#?}");
+        assert!(d.secondary.is_empty(), "{lang}: {d:#?}");
+    }
+}
+
+/// `volt build` aynı E2027'yi verir ve SV yazmaz: üretici reddedilen
+/// kümeyi açmaz (tip denetiminin hatası üretimden önce durdurur). Aynı
+/// küme modül düzeyinde de E2027 alır (açılım bütçesi).
+#[test]
+fn build_reports_the_same_e2027_and_writes_no_systemverilog() {
+    let src = "module M {\n    in  x : u32\n    out a : u32\n    comb {\n        for i in 0..4096 {\n            for j in 0..16 { a = x >> (j - 1) }\n        }\n    }\n}\n";
+    let dir = temp_dir();
+    std::fs::write(dir.join("m.volt"), src).expect("yazılmalı");
+    let out = Command::new(env!("CARGO_BIN_EXE_volt"))
+        .current_dir(&dir)
+        .args([
+            "--lang",
+            "en",
+            "build",
+            "--format",
+            "json",
+            "--single-file",
+            "--target-dir",
+            "out",
+            "m.volt",
+        ])
+        .output()
+        .expect("volt çalışmalı");
+    let env: Value = serde_json::from_slice(&out.stdout).expect("json");
+    let built: Vec<(String, String)> = env["diagnostics"]
+        .as_array()
+        .expect("tanılar")
+        .iter()
+        .map(|d| {
+            (
+                d["code"].as_str().unwrap_or_default().to_string(),
+                d["message"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    let rtl = dir.join("out").join("rtl");
+    let rtl_exists = rtl.exists();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(built, code_messages(src));
+    assert_eq!(
+        built,
+        [(
+            "E2027".to_string(),
+            "the nested loops 'for i', 'for j' unroll 65536 combinations, the limit is 65535"
+                .to_string()
+        )]
+    );
+    assert!(!rtl_exists, "SV yazılmamalı");
+    let module_level = "module M {\n    in  x : u32\n    out y : u32\n    y = x\n    for i in 0..4096 {\n        for j in 0..16 { let t : u32 = x >> (j - 1) }\n    }\n}\n";
+    let codes: Vec<String> = code_messages(module_level)
+        .into_iter()
+        .map(|(c, _)| c)
+        .collect();
+    assert_eq!(codes, ["E2027"]);
 }

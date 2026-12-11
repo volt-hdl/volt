@@ -9,6 +9,30 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
+- **Davranış değişikliği.** `comb` ya da `on` içindeki iç içe `for`
+  kümesinin bileşim sayısı (dıştan içe yineleme sayılarının çarpımı)
+  65 535'i aşınca küme E2027 alır (#643, #645; sessiz yanlış
+  düzeltmesi, ADR-0100, ADR-0174). 0.1.16 bu sayıyı aşacak iç döngüyü
+  değişkeni değersiz denetliyordu: `for i in 0..4096 { for j in 0..16
+  { y[j - 1] = x[j] } }` tanı almadan `y[-1] = x[0];` olarak
+  SystemVerilog'a yazılıyordu (aynı gövde 255 × 256'da E2006 alır), ve
+  üç iç içe `0..4096` döngüsünde `x >> (i - j - k)` ile `volt check`
+  dakikalarca sürüyordu. Şimdi ikisi de E2027 alır ("the nested loops
+  'for i', 'for j' unroll 65536 combinations, the limit is 65535"),
+  bütçeyi aşan döngünün başlığında; #645 örneği 0,01 s'de biter. Bütçe
+  kümeye göredir: ayrı kümeler toplanmaz; `if` ve `match` kollarındaki
+  döngüler kümeye girer, 4096'yı aşan döngü de çarpıma girer. Bütçenin
+  içindeki kümelerin tanıları ve SystemVerilog'u değişmez; depodaki
+  1048 girdilik derlemde (`volt check --format json`, `volt build
+  --single-file --emit=sva,sdc,xdc,rust,c,regmap`) bu değişikliğin yeni
+  test dosyaları ve `tests/real_bugs/152` (122 E2010 yerine bir E2027)
+  dışında hiçbir tanı, çıktı ve çıkış kodu değişmedi.
+  Kimi etkiler: 65 535'ten fazla bileşimli blok içi döngü kümesi yazan
+  tasarımlar (0.1.16 bunları SystemVerilog'a açıyordu; modül seviyesinde
+  aynı kümeler zaten E2027 alıyordu). Yapılacak: dış döngüyü bölün
+  (`for i in 0..2048` ve `for i in 2048..4096`, aynı gövde, aynı anlam)
+  ya da aralıkları daraltın. Son hanede çıkar (ADR-0100).
+
 ### Düzeltilen — sabit zinciri ve açılmış kopyalarda `E1001` önerisi doğrusal sürede (#390, #448)
 
 - Kendinden önceki sabiti iki kez adlandıran sabit zinciri

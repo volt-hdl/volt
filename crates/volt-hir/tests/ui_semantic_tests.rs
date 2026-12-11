@@ -661,7 +661,9 @@ fn ui_pass_files_have_no_semantic_errors() {
     // aritmetiğidir (i3).
     // #633: 633 kısmen örtüşen `match` kolları.
     // #652: 652 blok içi `for`'da döngü değişkeninin `as`'ı.
-    assert_eq!(checked, 179);
+    // #643 (ADR-0174): 6431 bütçenin altındaki, 6432 tam bütçedeki iç içe
+    // blok `for` kümesi.
+    assert_eq!(checked, 181);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
