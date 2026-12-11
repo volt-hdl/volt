@@ -825,6 +825,30 @@ fn a_value_less_variable_is_walked_upward_and_stops_at_the_first_misfit() {
     );
 }
 
+/// Kümenin ortasındaki boş döngü (`0..0`) çarpıma girmez: gövdesi bir kez
+/// denetlenir ve içindeki döngüler dış döngülerin çarpımıyla sayılır
+/// (ADR-0174 §1). `i` 256 değeriyle, boş `e`'nin gövdesi her `i` için bir
+/// kez, içindeki `j` 256 değeriyle denetlenir: 65 536 bileşim, E2027.
+/// Boş döngü 0 ile çarpılsaydı altındaki küme hiç sayılmaz, 65 536 gövde
+/// denetimi bütçesiz kalırdı (gate run 48840864649).
+#[test]
+fn an_empty_loop_inside_a_nest_keeps_the_count_of_the_loops_around_it() {
+    let src = |inner: &str| {
+        format!(
+            "module M {{\n    in  x : u32\n    out y : u32\n    comb {{\n        y = 0\n        for i in 0..256 {{\n            for e in 0..0 {{\n                for j in 0..{inner} {{ y = x }}\n            }}\n        }}\n    }}\n}}\n"
+        )
+    };
+    assert_eq!(
+        code_messages(&src("256")),
+        [(
+            "E2027".to_string(),
+            "the nested loops 'for i', 'for j' unroll 65536 combinations, the limit is 65535"
+                .to_string()
+        )]
+    );
+    assert_eq!(code_messages(&src("255")), Vec::<(String, String)>::new());
+}
+
 #[test]
 fn two_nested_value_less_loops_are_past_the_budget() {
     // Önceki sıra testinin kurulumu (iki iç içe `0..5000`): 25 000 000
