@@ -561,7 +561,7 @@ exclude_re = [
     # a second count may push its own E2027 and check its body, but
     # reject_nest truncates every diagnostic after the nest's E2027 and the
     # body is checked without values either way (rejected_nest stays set),
-    # so the diagnostics are the same. Only the work grows, by the depth of
+    # so the diagnostics are the same. The work alone grows, by the depth of
     # the nest (gate run 48840864649).
     # expect: crates/volt-hir/src/typeck/stmt.rs:204:29: replace match guard !self.in_nest && !self.rejected_nest with true in TypeChecker<'_, '_>::check_for
     "typeck/stmt\\.rs:\\d+:\\d+: replace match guard !self\\.in_nest && !self\\.rejected_nest with true in TypeChecker<'_, '_>::check_for$",
