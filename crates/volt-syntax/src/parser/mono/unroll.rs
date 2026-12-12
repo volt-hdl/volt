@@ -68,6 +68,9 @@ pub(super) struct Unroller<'a> {
     diagnostics: &'a mut Vec<Diagnostic>,
     /// Üst düzey `const AD = ...` değerleri (sınır ifadeleri için).
     consts: Consts,
+    /// `declassify` kaydı yinelemelere kopyalanan gövde düğümleri (#212):
+    /// açılan `for` modülden çıkar, kayıtları modül açılınca düşer.
+    copied_declassify: Vec<Idx<volt_ast::Expr>>,
 }
 
 /// Bir modülün gövdesindeki tüm modül seviyesi `for`ları açar.
@@ -100,6 +103,7 @@ pub(super) fn unroll_module(
         budget,
         diagnostics,
         consts,
+        copied_declassify: Vec::new(),
     };
     let mut out = Vec::with_capacity(body.len());
     for stmt in body {
@@ -122,6 +126,9 @@ pub(super) fn unroll_module(
     }
     if let ItemKind::Module(m) = &mut u.ast.items_arena[item].kind {
         m.body = out;
+    }
+    for e in std::mem::take(&mut u.copied_declassify) {
+        u.ast.trust.declassify.remove(&e);
     }
 }
 
@@ -274,6 +281,8 @@ impl Unroller<'_> {
             let block = cloner.clone_block(f.body, BlockRole::Iteration);
             let recovered = cloner.saw_recovery();
             let lints = cloner.take_diagnostics();
+            let copied = cloner.take_copied_declassify();
+            self.copied_declassify.extend(copied);
             self.diagnostics.extend(lints);
             let stmts = std::mem::take(&mut self.ast.blocks[block].stmts);
             for bs in stmts {

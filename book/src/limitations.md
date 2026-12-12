@@ -40,7 +40,6 @@ workaround; the paragraphs below give more detail.
 - [#154](https://github.com/volt-hdl/volt/issues/154): a struct `let`'s flattened field shadows a port or signal of the same name in the generated SystemVerilog, so a read of that port in the block reads the field (measured with `volt test`); do not name a port or signal `<let>_<field>`, rename the `let`.
 - [#155](https://github.com/volt-hdl/volt/issues/155): a module-level `let` named like a bundle port or `regs` is accepted, and the name means two things; give the `let` a name of its own.
 - [#161](https://github.com/volt-hdl/volt/issues/161): a constant imported with `use … as` is written into the SystemVerilog under its alias, a name that does not exist there, and Verilator then rejects the file; import the constant without `as`.
-- [#211](https://github.com/volt-hdl/volt/issues/211): the trust annotation of a `wire` or a `let` is not read, so a `wire w : u8 @Pub` driven by a secret gets no `E3009` in a module without a clock, and a `wire w : u8 @Sec` gets a false `E3009` in a `@Pub` module; annotate the ports instead.
 - [#217](https://github.com/volt-hdl/volt/issues/217): `E5010` is missed when values of different delays meet in a `comb` block; write the choice as a `let` (`let w = if x[0] { a } else { b }`), which gets `E5010`.
 - [#220](https://github.com/volt-hdl/volt/issues/220): an `@mmio` module accepts an unaligned base address and a repeated argument, and a `*/` in a `///` comment ends the C comment of the generated header; use a base address that is a multiple of 4, each argument once, and no `*/` in the comments of an `@mmio` module.
 - [#229](https://github.com/volt-hdl/volt/issues/229): a port bound twice in one instance takes the last binding, and `@false_path` or `@multicycle` on a struct port constrains nothing; bind each port once, and declare such inputs as plain ports.
@@ -167,12 +166,6 @@ choice written as `let w = if x[0] { a } else { b }` gets `E5010`. Write
 such a choice as a `let`. Tracked in
 [issue #217](https://github.com/volt-hdl/volt/issues/217).
 
-**The trust annotation of a `wire` or a `let` is not read.** In a module
-without a clock, `wire w : u8 @Pub` driven by a `@Sec` value gets no
-`E3009`; in a module whose clock is `@Pub`, `wire w : u8 @Sec` gets a
-false `E3009`. Annotate the ports instead. Tracked in
-[issue #211](https://github.com/volt-hdl/volt/issues/211).
-
 **An `@mmio` module next to a declared AXI bundle name does not
 compile.** When the file declares `AxiWriteAddr` or another of the five
 AXI bundle names itself, the generated module reports `E1001` for names
@@ -262,11 +255,6 @@ comments of an `@mmio` module. Tracked in
 rejected** with `E1001` where the port is used. Make the field's struct
 `pub` and import it too. Tracked in
 [issue #163](https://github.com/volt-hdl/volt/issues/163).
-
-**`declassify()` in a module-level `for` or a generic module gets a
-false `E3009`.** Write the assignments without the `for`, one per
-element, and keep `declassify()` out of generic modules. Tracked in
-[issue #212](https://github.com/volt-hdl/volt/issues/212).
 
 **A submodule output that depends on public inputs alone is taken as
 secret** when another input of the same instance is secret, and gets a

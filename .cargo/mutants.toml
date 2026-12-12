@@ -296,19 +296,19 @@ exclude_re = [
     # A1. fold_binary: `BinOp::Div if r != 0 => l.checked_div(r)` (and Rem):
     # with the guard `true`, r == 0 gives checked_div/checked_rem -> None,
     # the same as the `_ => None` arm the guard falls through to.
-    # expect: crates/volt-syntax/src/parser/mono/clone.rs:370:27: replace match guard r != 0 with true in Cloner<'a>::fold_binary
-    # expect: crates/volt-syntax/src/parser/mono/clone.rs:371:27: replace match guard r != 0 with true in Cloner<'a>::fold_binary
+    # expect: crates/volt-syntax/src/parser/mono/clone.rs:380:27: replace match guard r != 0 with true in Cloner<'a>::fold_binary
+    # expect: crates/volt-syntax/src/parser/mono/clone.rs:381:27: replace match guard r != 0 with true in Cloner<'a>::fold_binary
     "parser/mono/clone\\.rs:\\d+:\\d+: replace match guard r != 0 with true in Cloner<'a>::fold_binary$",
     # A2, assumes the parser never builds ExprKind::Concat: the SV
     # emitter's struct lowering alone does (ADR-0077 Karar 5; volt-ast doc).
-    # expect: crates/volt-syntax/src/parser/mono/clone.rs:864:13: delete match arm ExprKind::Concat(parts) in Cloner<'a>::clone_aggregate_expr
+    # expect: crates/volt-syntax/src/parser/mono/clone.rs:886:13: delete match arm ExprKind::Concat(parts) in Cloner<'a>::clone_aggregate_expr
     "parser/mono/clone\\.rs:\\d+:\\d+: delete match arm ExprKind::Concat\\(parts\\) in Cloner<'a>::clone_aggregate_expr$",
     # A2, assumes enums with data-carrying variants stay unsupported (E0003):
     # a struct-pattern shorthand (`Msg::Data { x }`) never reaches the SV, and
     # without the binding the arm body's diagnostics are the same
     # (parser_scope_diag_tests::enum_patterns_in_a_clone_keep_their_arguments_and_bindings).
     # Review when payload enums are implemented.
-    # expect: crates/volt-syntax/src/parser/mono/clone.rs:297:9: replace Cloner<'a>::declare_pattern_binding with ()
+    # expect: crates/volt-syntax/src/parser/mono/clone.rs:307:9: replace Cloner<'a>::declare_pattern_binding with ()
     "parser/mono/clone\\.rs:\\d+:\\d+: replace Cloner<'a>::declare_pattern_binding with \\(\\)$",
     # A2 (reachable, same SV), assumes `t` has passed is_trit (a Trit atom,
     # negation, Trit * Trit or `if`: SV precedence 12, 11, 10 or 0) and

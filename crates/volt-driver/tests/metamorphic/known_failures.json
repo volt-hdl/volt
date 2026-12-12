@@ -2,20 +2,6 @@
   "about": "Known failures of the real-bug test and the metamorphic test (ADR-0117 §4). Each entry is a failure that an open issue reproduces. The test fails on a failure that is not listed and on an entry that no longer fails; scripts/ci/known_failures.py fails when the issue is closed or when the pull request closes it while the entry stands. Fields: check (real-bug or a rewrite id), design (corpus id), relation (expect, test, codes, safety, location, hardware), issue (number), reason.",
   "known_failures": [
     {
-      "check": "real-bug",
-      "design": "tests/real_bugs/211_trust_annotation_on_let.volt",
-      "relation": "expect",
-      "issue": 211,
-      "reason": "the trust check does not classify a let: no E3009 for a secret value in a let annotated public"
-    },
-    {
-      "check": "let-to-wire",
-      "design": "tests/real_bugs/211_trust_annotation_on_let.volt",
-      "relation": "safety",
-      "issue": 211,
-      "reason": "the let annotated public takes the secret level of its value (no E3009); the wire form gets E3009"
-    },
-    {
       "check": "wire-to-let",
       "design": "tests/ui/fail/185_domain_annot_wire_foreign.volt",
       "relation": "location",
@@ -28,6 +14,27 @@
       "relation": "location",
       "issue": 298,
       "reason": "the let's E3001 is at its annotation, the wire's at its assignment"
+    },
+    {
+      "check": "wire-to-let",
+      "design": "tests/ui/fail/2111_trust_annotated_wire_leak.volt",
+      "relation": "location",
+      "issue": 298,
+      "reason": "the wire's E3009 is at its assignment, the let's at its annotation, as for E3001"
+    },
+    {
+      "check": "let-to-wire",
+      "design": "tests/ui/fail/2112_trust_annotated_let_leak.volt",
+      "relation": "location",
+      "issue": 298,
+      "reason": "the let's E3009 is at its annotation, the wire's at its assignment, as for E3001"
+    },
+    {
+      "check": "let-to-wire",
+      "design": "tests/real_bugs/211_trust_annotation_on_let.volt",
+      "relation": "location",
+      "issue": 298,
+      "reason": "the let's E3009 is at its annotation, the wire's at its assignment, as for E3001"
     },
     {
       "check": "clock-to-alias",

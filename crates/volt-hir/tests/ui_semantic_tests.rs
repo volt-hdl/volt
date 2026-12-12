@@ -665,8 +665,11 @@ fn ui_pass_files_have_no_semantic_errors() {
     // blok `for` kümesi.
     // #210: 2101 sınıflandırılmamış giriş portu bağlananın seviyesini alır,
     // örneğin sınıflandırılmamış çıkışı örnek başına okunur.
+    // #211: 2111 @Sec etiketli wire, modül ve blok `let`'i public saatli
+    // modülde. #212: 2121 `declassify` açılan `for`, iç içe `for` ve
+    // generic gövdede.
     // #658: 658 literal aritmetiğinin `as`'ı.
-    assert_eq!(checked, 183);
+    assert_eq!(checked, 185);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
@@ -1180,6 +1183,53 @@ fn ui_pass_71_declassify_warns_w3008_only() {
 #[test]
 fn ui_fail_55_trust_leak_e3009() {
     assert_ui_fail("fail/55_trust_leak.volt");
+}
+
+// ═══ #211 / #212: wire ve let etiketi, kopyadaki declassify ═══════
+
+/// Dosyanın tek hata kodu beklenen koddur, işaretli satırda.
+fn assert_ui_fail_only(rel: &str, code: &str) {
+    assert_ui_fail(rel);
+    let result = analyze_file(rel);
+    let errors: Vec<&str> = result
+        .error_codes()
+        .into_iter()
+        .filter(|c| c.starts_with('E'))
+        .collect();
+    assert_eq!(errors, vec![code], "{rel}");
+}
+
+#[test]
+fn ui_fail_2111_trust_annotated_wire_leak_e3009() {
+    assert_ui_fail_only("fail/2111_trust_annotated_wire_leak.volt", "E3009");
+}
+
+#[test]
+fn ui_fail_2112_trust_annotated_let_leak_e3009() {
+    assert_ui_fail_only("fail/2112_trust_annotated_let_leak.volt", "E3009");
+}
+
+#[test]
+fn ui_fail_2113_trust_annotated_let_in_block_leak_e3009() {
+    assert_ui_fail_only("fail/2113_trust_annotated_let_in_block_leak.volt", "E3009");
+}
+
+#[test]
+fn ui_pass_2111_trust_annotated_secret_wire_and_let_is_clean() {
+    let result = analyze_file("pass/2111_trust_annotated_secret_wire_and_let.volt");
+    assert!(
+        result.error_codes().is_empty(),
+        "{:?}",
+        result.error_codes()
+    );
+}
+
+#[test]
+fn ui_pass_2121_declassify_in_for_and_generic_warns_w3008_only() {
+    let result = analyze_file("pass/2121_declassify_in_for_and_generic.volt");
+    let codes = result.error_codes();
+    assert!(!codes.is_empty(), "W3008 iz kaydı bekleniyor");
+    assert!(codes.iter().all(|c| *c == "W3008"), "{codes:?}");
 }
 
 // ═══ RDC — reset alanı denetimi (ADR-0065) ════════════════════════

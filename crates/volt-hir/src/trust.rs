@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 
 use volt_ast::{
     Block, BlockStmt, ElseBranch, Expr, ExprKind, Idx, IfStmt, ItemKind, LValue, LValueSuffix,
-    MatchArmBody, ModuleDecl, Port, PortDir, SourceFile, Stmt, StmtKind, TrustLevel,
+    LetDecl, MatchArmBody, ModuleDecl, Port, PortDir, SourceFile, Stmt, StmtKind, TrustLevel,
 };
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::Span;
@@ -234,7 +234,8 @@ impl<'a> Checker<'a> {
     }
 
     /// Bildirilmiş seviyeleri toplar: portlar (modül + extern), register
-    /// (`reg(X)` ya da yazıcı alanı) ve wire (modülün alanı).
+    /// (`reg(X)` ya da yazıcı alanı), wire (anotasyonu ya da modülün
+    /// alanı) ve etiketli `let` (modül ve blok).
     fn collect_declared(&mut self) {
         for &item_idx in &self.ast.items {
             let (ports, body): (&[Port], &[Idx<Stmt>]) = match &self.ast.items_arena[item_idx].kind
@@ -276,26 +277,80 @@ impl<'a> Checker<'a> {
                             self.declared.insert(def, t);
                         }
                     }
+                    // `wire x : T @Ad` (K1, ADR-0088): anotasyon seviyeyi
+                    // sabitler; takma ad saat alanı açmasa da (K11) güven
+                    // boyutu anotasyonundur (#211). Yoksa modülün alanı.
                     StmtKind::Wire(w) => {
                         let Some(def) = self.decl_def(w.name.span) else {
                             continue;
                         };
-                        if let Some(t) = self.domain_trust_of_def(def) {
+                        let t = match &w.domain {
+                            Some(ann) => self.annotation_trust(ann.span),
+                            None => self.domain_trust_of_def(def),
+                        };
+                        if let Some(t) = t {
                             self.declared.insert(def, t);
                         }
                     }
-                    // Bildirilmiş seviye yalnız port/reg/wire'da; let ve
-                    // atamalar çıkarımda etiketlenir.
-                    StmtKind::Let(_)
-                    | StmtKind::Instance(_)
-                    | StmtKind::On(_)
-                    | StmtKind::Comb(_)
+                    StmtKind::Let(l) => self.declare_let(l),
+                    StmtKind::On(on) => self.declare_block_lets(on.body),
+                    StmtKind::Comb(block) => self.declare_block_lets(*block),
+                    StmtKind::For(f) => self.declare_block_lets(f.body),
+                    // Bildirilmiş seviye taşımayanlar: atamalar çıkarımda
+                    // etiketlenir.
+                    StmtKind::Instance(_)
                     | StmtKind::Assign(_)
-                    | StmtKind::For(_)
                     | StmtKind::Expr(_)
                     | StmtKind::Error => {}
                 }
             }
+        }
+    }
+
+    /// `let x : T @Ad = e` (modül ya da blok; K1, ADR-0088): trust_level
+    /// taşıyan anotasyon bağlamanın seviyesini sabitler (#211). Etiketsiz
+    /// ya da trust_level'sız anotasyonlu `let` sınıflandırılmamış kalır:
+    /// değerinin seviyesini alır (sabit nokta).
+    fn declare_let(&mut self, l: &LetDecl) {
+        let Some(ann) = &l.domain else {
+            return;
+        };
+        let Some(def) = self.decl_def(l.name.span) else {
+            return;
+        };
+        if let Some(t) = self.annotation_trust(ann.span) {
+            self.declared.insert(def, t);
+        }
+    }
+
+    /// Bloktaki (iç içe dallar ve kollar dahil) etiketli `let`'ler.
+    fn declare_block_lets(&mut self, block_idx: Idx<Block>) {
+        let ast = self.ast;
+        for stmt in &ast.blocks[block_idx].stmts {
+            match stmt {
+                BlockStmt::Let(l) => self.declare_let(l),
+                BlockStmt::If(if_stmt) => self.declare_if_lets(if_stmt),
+                BlockStmt::Match(mt) => {
+                    for arm in &mt.arms {
+                        if let MatchArmBody::Block(b) = &arm.body {
+                            self.declare_block_lets(*b);
+                        }
+                    }
+                }
+                BlockStmt::For(f) => self.declare_block_lets(f.body),
+                BlockStmt::NonBlockAssign { .. }
+                | BlockStmt::BlockAssign { .. }
+                | BlockStmt::Error => {}
+            }
+        }
+    }
+
+    fn declare_if_lets(&mut self, if_stmt: &IfStmt) {
+        self.declare_block_lets(if_stmt.then_block);
+        match &if_stmt.else_branch {
+            Some(ElseBranch::Block(b)) => self.declare_block_lets(*b),
+            Some(ElseBranch::If(nested)) => self.declare_if_lets(nested),
+            None => {}
         }
     }
 
@@ -537,9 +592,7 @@ impl<'a> Checker<'a> {
         match &self.ast.stmts[stmt_idx].kind {
             StmtKind::Let(l) => {
                 let tag = self.expr_tag(l.value);
-                if let Some(def) = self.decl_def(l.name.span) {
-                    self.raise_inferred(def, tag);
-                }
+                self.bind_let(l, tag);
             }
             StmtKind::Instance(inst) => self.check_instance(inst),
             StmtKind::On(on) => self.walk_block(on.body, None),
@@ -583,9 +636,7 @@ impl<'a> Checker<'a> {
                 }
                 BlockStmt::Let(l) => {
                     let tag = self.expr_tag(l.value);
-                    if let Some(def) = self.decl_def(l.name.span) {
-                        self.raise_inferred(def, join(pc, tag));
-                    }
+                    self.bind_let(l, join(pc, tag));
                 }
                 BlockStmt::For(f) => self.walk_block(f.body, pc),
                 BlockStmt::Error => {}
@@ -642,6 +693,17 @@ impl<'a> Checker<'a> {
             }
             None => self.raise_inferred(sink, Some(src)),
         }
+    }
+
+    /// `let` bağlaması: etiketliyse (bildirilmiş seviye) akış denetlenir,
+    /// E3009'un birincil etiketi anotasyondadır (E3001'in `let` biçimi
+    /// gibi, ADR-0088); etiketsizse bağlama değerin etiketini alır.
+    fn bind_let(&mut self, l: &LetDecl, src: Option<Tag>) {
+        let Some(def) = self.decl_def(l.name.span) else {
+            return;
+        };
+        let sink_span = l.domain.as_ref().map_or(l.name.span, |ann| ann.span);
+        self.flow_into(def, sink_span, src);
     }
 
     fn sink_kind(&self, def: DefId) -> String {

@@ -22,10 +22,10 @@ use volt_span::Span;
 use super::budget::{AstWriter, ExpansionBudget};
 use super::scope::{loop_var_pattern_error, shadowing_warning, ArgValue, Binding, Entry, Scopes};
 use volt_ast::{
-    ArrayLitKind, AttrArg, Attribute, Block, BlockStmt, BundleOrigin, Contract, ElseBranch, Expr,
-    ExprKind, FieldInit, ForStmt, GenericArg, Idx, IfStmt, InstanceDecl, LValue, LValueSuffix,
-    LetDecl, LoopLiteral, MatchStmt, ModuleDecl, Name, NumBase, OnBlock, OnTrigger, Path, Port,
-    PortBinding, RegDecl, SourceFile, Stmt, StmtKind, TypeRef, TypeRefKind, WireDecl,
+    ArrayLitKind, AttrArg, Attribute, Block, BlockStmt, BundleOrigin, Contract, DeclassifySite,
+    ElseBranch, Expr, ExprKind, FieldInit, ForStmt, GenericArg, Idx, IfStmt, InstanceDecl, LValue,
+    LValueSuffix, LetDecl, LoopLiteral, MatchStmt, ModuleDecl, Name, NumBase, OnBlock, OnTrigger,
+    Path, Port, PortBinding, RegDecl, SourceFile, Stmt, StmtKind, TypeRef, TypeRefKind, WireDecl,
 };
 
 /// Klonlanan bloğun rolü: içindeki bildirimlerin bağını belirler.
@@ -98,6 +98,10 @@ pub(super) struct Cloner<'a> {
     /// için yalnız ilk yinelemenin klonu açar.
     lint: Option<u16>,
     diagnostics: Vec<Diagnostic>,
+    /// `declassify` kaydı klona geçen şablon düğümleri (#212). Açıcı
+    /// onları şablonun ölümünde tablodan düşürür: şablonun düğümü
+    /// tasarımda yok, W3008'i kopyaları verir.
+    copied_declassify: Vec<Idx<Expr>>,
 }
 
 impl<'a> Cloner<'a> {
@@ -114,6 +118,7 @@ impl<'a> Cloner<'a> {
             saw_recovery: false,
             lint: None,
             diagnostics: Vec::new(),
+            copied_declassify: Vec::new(),
         }
     }
 
@@ -171,6 +176,11 @@ impl<'a> Cloner<'a> {
     /// Klonlamanın ürettiği tanılar.
     pub(super) fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
         std::mem::take(&mut self.diagnostics)
+    }
+
+    /// `declassify` kaydı klona geçen şablon düğümleri.
+    pub(super) fn take_copied_declassify(&mut self) -> Vec<Idx<Expr>> {
+        std::mem::take(&mut self.copied_declassify)
     }
 
     /// Klonlanan ağaçta hata kurtarma düğümü vardı.
@@ -640,6 +650,18 @@ impl<'a> Cloner<'a> {
             let args = args.iter().map(|a| self.clone_generic_arg(a)).collect();
             self.ast
                 .write(|ast| ast.generate.block_generic_args.insert(new, args));
+        }
+        // `declassify(x, "gerekçe")` yan tablosu (ADR-0052, #212): kayıt
+        // klonun bağlamıyla klona geçer; gerekçe kopyalanan dizgedir.
+        if let Some(site) = self.ast.trust.declassify.get(&e).cloned() {
+            self.ast.charge_text(site.reason.len());
+            let site = DeclassifySite {
+                span: self.tag(site.span),
+                reason_span: self.tag(site.reason_span),
+                reason: site.reason,
+            };
+            self.ast.write(|ast| ast.trust.declassify.insert(new, site));
+            self.copied_declassify.push(e);
         }
         // `delay<K>(x)` yan tablosu (ADR-0037).
         if let Some(entries) = self.ast.timing.delay_exprs.get(&e).cloned() {

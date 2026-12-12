@@ -18,6 +18,8 @@ pub struct Special {
 
 const UI13: &str = "tests/ui/pass/13_cdc_correct_bridge.volt";
 const UI71: &str = "tests/ui/pass/71_declassify.volt";
+const UI2111: &str = "tests/ui/pass/2111_trust_annotated_secret_wire_and_let.volt";
+const MIX2111: &str = "    mix = l";
 const UI83: &str = "tests/ui/pass/83_rdc_raw_reset_two_clocks.volt";
 const UI85: &str = "tests/ui/pass/85_rdc_raw_reset_hierarchy.volt";
 const KEY_STORE: &str = "examples/crypto/key_store.volt";
@@ -76,6 +78,7 @@ const STATUS: &str = "    status = declassify(key_r != 0, \"key presence only\")
 const K11: &str =
     "domain-inference.md K11 / ADR-0052 §2 (a secret value reaches a public output: E3009)";
 const K11_SAFE: &str = "ADR-0052 §4 (declassify is the legal downgrade; it adds its W3008 record)";
+const ANNOTATED_K11: &str = "domain-inference.md K1 (ADR-0088: the annotation of a wire or let fixes its domain) + K11 / ADR-0052 §2 (its level is the annotated domain's: a secret written into it is E3009)";
 /// Probe with an unclassified input and a public output (#210).
 const PROBE_PUB_OUT: &str =
     "module Probe {\n    in  a : u8\n    out y : bool @Debug\n    y = a != 0\n}\n\nmodule KeyPresence {";
@@ -1047,6 +1050,76 @@ pub const SPECIALS: &[Special] = &[
         codes: &["W3008"],
         near_miss: true,
         spec: K11_SAFE,
+    },
+    // #211: the trust annotation of a wire and a let is its level (K1,
+    // ADR-0088; K11, ADR-0052 §2). In UI71's secret clock, a probe declared
+    // @Debug (public) that holds a secret is E3009 at the write, even when
+    // nothing public reads it.
+    Special {
+        kind: "trust.leak-annotated-wire",
+        design: UI71,
+        site: "wire probe : bool @Debug; probe = key_r[0]",
+        edits: &[(STATUS, "    status = declassify(key_r != 0, \"key presence only\")\n    wire probe : bool @Debug\n    probe = key_r[0]")],
+        codes: &["E3009"],
+        near_miss: false,
+        spec: ANNOTATED_K11,
+    },
+    Special {
+        kind: "trust.leak-annotated-let",
+        design: UI71,
+        site: "let probe : bool @Debug = key_r[0]",
+        edits: &[(STATUS, "    status = declassify(key_r != 0, \"key presence only\")\n    let probe : bool @Debug = key_r[0]")],
+        codes: &["E3009"],
+        near_miss: false,
+        spec: ANNOTATED_K11,
+    },
+    Special {
+        kind: "trust.leak-annotated-let",
+        design: UI71,
+        site: "on clk { let probe : bool @Debug = key_r[0] }",
+        edits: &[("    on clk {\n", "    on clk {\n        let probe : bool @Debug = key_r[0]\n")],
+        codes: &["E3009"],
+        near_miss: false,
+        spec: ANNOTATED_K11,
+    },
+    Special {
+        kind: "near.declassified-leak",
+        design: UI71,
+        site: "let probe : bool @Debug = declassify(key_r[0], ..)",
+        edits: &[(STATUS, "    status = declassify(key_r != 0, \"key presence only\")\n    let probe : bool @Debug = declassify(key_r[0], \"r\")")],
+        codes: &["W3008"],
+        near_miss: true,
+        spec: K11_SAFE,
+    },
+    // The other direction of #211: in a public clock, a wire and a let
+    // declared @Sec hold a secret without E3009.
+    Special {
+        kind: "near.trust-annotated-secret",
+        design: UI2111,
+        site: "wire probe : u8 @Sec; probe = key",
+        edits: &[(MIX2111, "    mix = l\n    wire probe : u8 @Sec\n    probe = key")],
+        codes: &[],
+        near_miss: true,
+        spec: "ADR-0052 §1-2 (a wire declared secret holds a secret: same level, no E3009)",
+    },
+    Special {
+        kind: "near.trust-annotated-secret",
+        design: UI2111,
+        site: "let probe : u8 @Sec = key",
+        edits: &[(MIX2111, "    mix = l\n    let probe : u8 @Sec = key")],
+        codes: &[],
+        near_miss: true,
+        spec: "ADR-0052 §1-2 (a let declared secret holds a secret: same level, no E3009)",
+    },
+    // #212: declassify() stays in the copies of a module-level for loop.
+    Special {
+        kind: "near.declassify-in-for",
+        design: UI71,
+        site: "for i in 0..1 { status = declassify(key_r != 0, ..) }",
+        edits: &[(STATUS, "    for i in 0..1 {\n        status = declassify(key_r != 0, \"key presence only\")\n    }")],
+        codes: &["W3008"],
+        near_miss: true,
+        spec: "ADR-0056 (a module-level for is its copies) + ADR-0052 §4 (declassify is the legal downgrade; W3008)",
     },
     Special {
         kind: "trust.leak-register",
