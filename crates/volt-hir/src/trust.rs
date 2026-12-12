@@ -83,18 +83,21 @@ pub fn check_trust(
         declared: HashMap::new(),
         inferred: HashMap::new(),
         instance_tags: HashMap::new(),
+        child_own: None,
         mode: Mode::Infer,
         changed: false,
         diagnostics: Vec::new(),
     };
     c.collect_declared();
-    for _ in 0..MAX_ITERATIONS {
-        c.changed = false;
-        c.walk_file();
-        if !c.changed {
-            break;
-        }
-    }
+    // İki sabit nokta (#210). Birincisinde örnek bağlamaları çocuğun
+    // portuna taşınmaz: bir çıkışın buradaki etiketi yalnız çocuğun kendi
+    // kaynaklarındandır ve örnek okumasında örneğin özetiyle birleşir
+    // (K8, örnek başına). İkincisinde bağlama, çocuğun sınıflandırılmamış
+    // giriş portuna yazmadır (K11): port bütün örneklerin en yükseğini alır
+    // ve çocuğun gövdesi bir kez, bu seviyeyle denetlenir (tanım başına).
+    c.fixpoint();
+    c.child_own = Some(c.inferred.clone());
+    c.fixpoint();
     c.mode = Mode::Check;
     c.walk_file();
     c.report_declassify();
@@ -113,6 +116,11 @@ struct Checker<'a> {
     /// Örnek → sınıflandırılmış giriş bağlamalarının en yükseği
     /// (sınıflandırılmamış çıkışlar için tutucu özet).
     instance_tags: HashMap<DefId, Tag>,
+    /// Birinci sabit noktanın sonucu: örnek bağlamaları çocuğa taşınmadan
+    /// her sinyalin etiketi. `Some` iken bağlamalar sınıflandırılmamış
+    /// giriş portlarını yükseltir, örnek okumaları çocuğun çıkışını
+    /// buradan alır (#210).
+    child_own: Option<HashMap<DefId, Tag>>,
     mode: Mode,
     changed: bool,
     diagnostics: Vec<Diagnostic>,
@@ -120,6 +128,26 @@ struct Checker<'a> {
 
 impl<'a> Checker<'a> {
     // ═══ Yardımcılar ══════════════════════════════════════════════
+
+    fn fixpoint(&mut self) {
+        for _ in 0..MAX_ITERATIONS {
+            self.changed = false;
+            self.walk_file();
+            if !self.changed {
+                break;
+            }
+        }
+    }
+
+    /// Örnek okumasında çocuğun sınıflandırılmamış portunun kendi etiketi:
+    /// bağlamalardan gelen seviye hariç (o, örneğin özetindedir).
+    fn child_own_tag(&self, def: DefId) -> Option<Tag> {
+        self.child_own
+            .as_ref()
+            .unwrap_or(&self.inferred)
+            .get(&def)
+            .copied()
+    }
 
     fn decl_def(&self, span: Span) -> Option<DefId> {
         self.res.decl_spans.get(&span).copied()
@@ -538,7 +566,8 @@ impl<'a> Checker<'a> {
         }
         let own = self
             .decl_def(port.name.span)
-            .and_then(|d| self.inferred.get(&d).map(|t| Tag { span, ..*t }));
+            .and_then(|d| self.child_own_tag(d))
+            .map(|t| Tag { span, ..t });
         join(summary, own)
     }
 
@@ -819,13 +848,24 @@ impl<'a> Checker<'a> {
             let into_port = bound.dir != PortDir::Out;
             let from_port = bound.dir != PortDir::In;
             if into_port {
-                if let Some((level, idx)) = bound.declared {
-                    if let Some(actual) = self.binding_tag(b) {
-                        if actual.level > level && self.mode == Mode::Check {
-                            let kind = lstr!(en: "port"; tr: "port");
-                            self.err_leak(b.span, kind, level, Some(idx), actual);
+                match bound.declared {
+                    Some((level, idx)) => {
+                        if let Some(actual) = self.binding_tag(b) {
+                            if actual.level > level && self.mode == Mode::Check {
+                                let kind = lstr!(en: "port"; tr: "port");
+                                self.err_leak(b.span, kind, level, Some(idx), actual);
+                            }
                         }
                     }
+                    // Sınıflandırılmamış giriş portu: bağlama ona yazılan
+                    // bir değerdir, port en yükseğini alır (K11, #210).
+                    None if self.child_own.is_some() => {
+                        if let Some(def) = bound.own_def {
+                            let actual = self.binding_tag(b);
+                            self.raise_inferred(def, actual);
+                        }
+                    }
+                    None => {}
                 }
             }
             if from_port {
@@ -838,7 +878,7 @@ impl<'a> Checker<'a> {
                     None => {
                         let own = bound
                             .own_def
-                            .and_then(|d| self.inferred.get(&d).copied())
+                            .and_then(|d| self.child_own_tag(d))
                             .map(|t| Tag {
                                 span: b.port_name.span,
                                 ..t

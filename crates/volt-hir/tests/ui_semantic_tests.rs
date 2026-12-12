@@ -663,10 +663,12 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #652: 652 blok içi `for`'da döngü değişkeninin `as`'ı.
     // #643 (ADR-0174): 6431 bütçenin altındaki, 6432 tam bütçedeki iç içe
     // blok `for` kümesi.
+    // #210: 2101 sınıflandırılmamış giriş portu bağlananın seviyesini alır,
+    // örneğin sınıflandırılmamış çıkışı örnek başına okunur.
     // #211: 2111 @Sec etiketli wire, modül ve blok `let`'i public saatli
     // modülde. #212: 2121 `declassify` açılan `for`, iç içe `for` ve
     // generic gövdede.
-    assert_eq!(checked, 183);
+    assert_eq!(checked, 184);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

@@ -79,6 +79,10 @@ const K11: &str =
     "domain-inference.md K11 / ADR-0052 §2 (a secret value reaches a public output: E3009)";
 const K11_SAFE: &str = "ADR-0052 §4 (declassify is the legal downgrade; it adds its W3008 record)";
 const ANNOTATED_K11: &str = "domain-inference.md K1 (ADR-0088: the annotation of a wire or let fixes its domain) + K11 / ADR-0052 §2 (its level is the annotated domain's: a secret written into it is E3009)";
+/// Probe with an unclassified input and a public output (#210).
+const PROBE_PUB_OUT: &str =
+    "module Probe {\n    in  a : u8\n    out y : bool @Debug\n    y = a != 0\n}\n\nmodule KeyPresence {";
+const K11_UNCLASSIFIED_INPUT: &str = "domain-inference.md K11 (an unclassified signal takes the highest level written to it; binding the secret key_r to Probe's unclassified input writes a secret into it) + K11 assignment into a public output (y = a != 0, or z = b != 0 one instance down): E3009 (#210)";
 
 // ── field-init shorthand (#204) ──────────────────────────────────────
 const KEY71: &str = "module KeyPresence {";
@@ -1182,6 +1186,54 @@ pub const SPECIALS: &[Special] = &[
         codes: &["W3008"],
         near_miss: true,
         spec: K11_SAFE,
+    },
+    Special {
+        kind: "trust.leak-unclassified-input",
+        design: UI71,
+        site: "status = pr.y (Probe { a: key_r }, y @Debug)",
+        edits: &[
+            ("module KeyPresence {", PROBE_PUB_OUT),
+            (STATUS, "    let pr = Probe { a: key_r }\n    status = pr.y"),
+        ],
+        codes: &["E3009"],
+        near_miss: false,
+        spec: K11_UNCLASSIFIED_INPUT,
+    },
+    Special {
+        kind: "trust.leak-unclassified-input",
+        design: UI71,
+        site: "status = pr.y (Probe { a: key_r } -> Inner { b: a }, y and z @Debug)",
+        edits: &[
+            ("module KeyPresence {", "module Inner {\n    in  b : u8\n    out z : bool @Debug\n    z = b != 0\n}\n\nmodule Probe {\n    in  a : u8\n    out y : bool @Debug\n    let i = Inner { b: a }\n    y = i.z\n}\n\nmodule KeyPresence {"),
+            (STATUS, "    let pr = Probe { a: key_r }\n    status = pr.y"),
+        ],
+        codes: &["E3009"],
+        near_miss: false,
+        spec: K11_UNCLASSIFIED_INPUT,
+    },
+    Special {
+        kind: "near.declassified-leak",
+        design: UI71,
+        site: "status = pr.y (Probe { a: key_r }, y = declassify(..) @Debug)",
+        edits: &[
+            ("module KeyPresence {", "module Probe {\n    in  a : u8\n    out y : bool @Debug\n    y = declassify(a != 0, \"r\")\n}\n\nmodule KeyPresence {"),
+            (STATUS, "    let pr = Probe { a: key_r }\n    status = pr.y"),
+        ],
+        codes: &["W3008"],
+        near_miss: true,
+        spec: K11_SAFE,
+    },
+    Special {
+        kind: "near.public-through-unclassified-input",
+        design: UI71,
+        site: "status = pr.y (Probe { a: load }, y @Debug)",
+        edits: &[
+            ("module KeyPresence {", "module Probe {\n    in  a : bool\n    out y : bool @Debug\n    y = !a\n}\n\nmodule KeyPresence {"),
+            (STATUS, "    let pr = Probe { a: load }\n    status = pr.y"),
+        ],
+        codes: &[],
+        near_miss: true,
+        spec: "domain-inference.md K11: Probe's unclassified input takes the highest level bound to it, here the public `load`; y = !a into the public output y is public to public, no hazard",
     },
     Special {
         kind: "trust.leak-builtin-fifo",
