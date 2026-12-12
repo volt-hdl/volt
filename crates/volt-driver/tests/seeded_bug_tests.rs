@@ -194,6 +194,9 @@ const HAND: &[(&str, Hand, &str)] = &[
     ("trust.port-downgrade | tests/ui/pass/70_trust_levels.volt | TrustFlows.secret_out: @Secure -> @Debug", Hand::Expect(&["E3009"]), "K11: secret_out = acc_r & cfg; acc_r takes key's secret level (unclassified register)"),
     ("trust.port-downgrade | tests/ui/pass/70_trust_levels.volt | TrustFlows.cfg_out: @Internal -> @Debug", Hand::Expect(&["E3009"]), "K11: cfg_out = cfg + 1, confidential → public"),
     ("trust.port-downgrade | tests/ui/pass/70_trust_levels.volt | Upward.gate: @Secure -> @Debug", Hand::Safe(&[]), "K11: gate = !ctl and ctl is public: public → public, no hazard"),
+    // #211: the annotation of a wire or let is its level (K1, ADR-0088; K11).
+    ("trust.port-downgrade | tests/ui/pass/2111_trust_annotated_secret_wire_and_let.volt | KeyMix.mix: @Sec -> @Pub", Hand::Expect(&["E3009"]), "K1 + K11: mix = l, and l is a let annotated @Sec: secret → public"),
+    ("trust.port-downgrade | tests/ui/pass/2111_trust_annotated_secret_wire_and_let.volt | KeyMix.blk: @Sec -> @Pub", Hand::Expect(&["E3009"]), "K1 + K11: blk = b, and b is a block let annotated @Sec: secret → public"),
     // ── other kinds without a fixed answer ──
     ("timing.drop-retiming | tests/ui/pass/44_delayed_aligned.volt | let asserted: Delayed annotation removed", Hand::Expect(&["E5010"]), "ADR-0037: the arms s2 (2) and s1 (1) are combined without the retiming assertion"),
     ("timing.drop-retiming | tests/ui/pass/160_delayed_declared_counts.volt | let s: Delayed annotation removed", Hand::Safe(&[]), "type-inference.md §12: s = b is inferred as 2 cycles, the delay the annotation declared; nothing is mixed"),

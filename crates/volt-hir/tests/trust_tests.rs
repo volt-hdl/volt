@@ -580,3 +580,257 @@ fn an_extern_output_takes_the_level_of_its_single_clock_port() {
         assert_eq!(codes(&src), vec!["E3009"], "{clock_ty}: {src}");
     }
 }
+
+// ═══ #211: wire ve let üzerindeki güven etiketi (K1 + K11) ════════
+//
+// domain-inference.md K1 (ADR-0088): `wire`, `let` (modül ve blok)
+// bildirimindeki `@Ad` sinyalin alanını sabitler ve denetlenir; K11
+// (ADR-0052 §2, "K1 açık anotasyon"): `@Ad` trust_level taşıyorsa
+// sinyalin seviyesi o seviyedir. Takma ad saat alanı açmasa da (K11)
+// güven boyutunu anotasyon belirler. `with_domains` gövdesi 5. satırda
+// başlar.
+
+#[test]
+fn a_secret_wire_in_a_public_clock_takes_its_annotation() {
+    let src = with_domains(
+        "module M {\n    in  clk : clock @Debug\n    in  key : u8 @SecureCore\n    out o : u8 @SecureCore\n    wire w : u8 @SecureCore\n    w = key\n    o = w\n}",
+    );
+    assert!(codes(&src).is_empty(), "{:?}", codes(&src));
+}
+
+#[test]
+fn a_secret_wire_still_cannot_reach_a_public_output() {
+    // Etiket wire'ı secret yapar: sızıntı artık okumada (o = w), yazmada değil.
+    let src = with_domains(
+        "module M {\n    in  clk : clock @Debug\n    in  key : u8 @SecureCore\n    out o : u8\n    wire w : u8 @SecureCore\n    w = key\n    o = w\n}",
+    );
+    assert_eq!(e3009_lines(&src), vec![11]);
+}
+
+#[test]
+fn a_public_wire_in_a_clockless_module_rejects_a_secret() {
+    let src = with_domains(
+        "module M {\n    in  key : u8 @SecureCore\n    out o : u8 @SecureCore\n    wire w : u8 @Debug\n    w = key\n    o = w\n}",
+    );
+    assert_eq!(e3009_lines(&src), vec![9]);
+}
+
+#[test]
+fn a_public_wire_in_a_secret_clock_rejects_a_secret() {
+    let src = with_domains(
+        "module M {\n    in  clk : clock @SecureCore\n    in  key : u8 @SecureCore\n    out o : u8 @SecureCore\n    wire w : u8 @Debug\n    w = key\n    o = w\n}",
+    );
+    assert_eq!(e3009_lines(&src), vec![10]);
+}
+
+#[test]
+fn a_confidential_wire_sits_between_secret_and_public() {
+    // Kafesin ortası: secret yazılamaz, public okunamaz.
+    let src = with_domains(
+        "module M {\n    in  key : u8 @SecureCore\n    out o : u8 @Debug\n    wire w : u8 @Internal\n    w = key\n    o = w\n}",
+    );
+    assert_eq!(e3009_lines(&src), vec![9, 10]);
+}
+
+#[test]
+fn a_secret_module_let_in_a_public_clock_takes_its_annotation() {
+    let src = with_domains(
+        "module M {\n    in  clk : clock @Debug\n    in  key : u8 @SecureCore\n    out o : u8 @SecureCore\n    let w : u8 @SecureCore = key\n    o = w\n}",
+    );
+    assert!(codes(&src).is_empty(), "{:?}", codes(&src));
+}
+
+#[test]
+fn a_secret_module_let_still_cannot_reach_a_public_output() {
+    let src = with_domains(
+        "module M {\n    in  clk : clock @Debug\n    in  key : u8 @SecureCore\n    out o : u8\n    let w : u8 @SecureCore = key\n    o = w\n}",
+    );
+    assert_eq!(e3009_lines(&src), vec![10]);
+}
+
+#[test]
+fn a_public_module_let_rejects_a_secret_value() {
+    // Saatsiz, secret saatli ve public saatli modülde aynı sonuç.
+    for clk in [
+        "",
+        "    in  clk : clock @SecureCore\n",
+        "    in  clk : clock @Debug\n",
+    ] {
+        let src = with_domains(&format!(
+            "module M {{\n{clk}    in  key : u8 @SecureCore\n    out o : u8 @SecureCore\n    let w : u8 @Debug = key\n    o = w\n}}"
+        ));
+        let line = if clk.is_empty() { 8 } else { 9 };
+        assert_eq!(e3009_lines(&src), vec![line], "{src}");
+    }
+}
+
+#[test]
+fn the_e3009_of_a_let_points_at_its_annotation() {
+    // E3001'in `let` biçimi gibi (ADR-0088): birincil etiket açıklamada,
+    // ikincil etiket değerde.
+    let src = with_domains(
+        "module M {\n    in  key : u8 @SecureCore\n    out o : u8 @SecureCore\n    let w : u8 @Debug = key\n    o = w\n}",
+    );
+    let result = check(&src);
+    let e = result
+        .diagnostics
+        .iter()
+        .find(|d| d.code.as_str() == "E3009")
+        .expect("E3009");
+    let primary = e.primary_span().expect("birincil etiket");
+    assert_eq!(
+        &src[primary.span.start as usize..primary.span.end as usize],
+        "Debug"
+    );
+    assert!(
+        primary.label.contains("@Debug (public)"),
+        "{}",
+        primary.label
+    );
+    assert!(
+        e.spans.iter().any(|l| !l.primary
+            && &src[l.span.start as usize..l.span.end as usize] == "key"
+            && l.label.contains("@SecureCore (secret)")),
+        "{:?}",
+        e.spans
+    );
+}
+
+#[test]
+fn a_public_block_let_rejects_a_secret_value() {
+    let src = with_domains(
+        "module M {\n    in  key : u8 @SecureCore\n    out o : u8 @SecureCore\n    comb {\n        let w : u8 @Debug = key\n        o = w\n    }\n}",
+    );
+    assert_eq!(e3009_lines(&src), vec![9]);
+}
+
+#[test]
+fn a_secret_block_let_in_a_public_clock_takes_its_annotation() {
+    let src = with_domains(
+        "module M {\n    in  clk : clock @Debug\n    in  key : u8 @SecureCore\n    out o : u8 @SecureCore\n    comb {\n        let w : u8 @SecureCore = key\n        o = w\n    }\n}",
+    );
+    assert!(codes(&src).is_empty(), "{:?}", codes(&src));
+}
+
+#[test]
+fn a_secret_block_let_still_cannot_reach_a_public_output() {
+    let src = with_domains(
+        "module M {\n    in  clk : clock @Debug\n    in  key : u8 @SecureCore\n    out o : u8\n    comb {\n        let w : u8 @SecureCore = key\n        o = w\n    }\n}",
+    );
+    assert_eq!(e3009_lines(&src), vec![11]);
+}
+
+#[test]
+fn a_public_block_let_under_a_secret_condition_is_implicit_flow() {
+    // Dalın koşulu bağlamanın kaynağıdır (K11 örtük akış), değer sabit olsa da.
+    let src = with_domains(
+        "module M {\n    in  clk : clock @SecureCore\n    in  key : u8 @SecureCore\n    reg r : u8 = 0\n    on clk {\n        if key[0] {\n            let w : u8 @Debug = 1\n            r <= w\n        }\n    }\n}",
+    );
+    assert_eq!(e3009_lines(&src), vec![11]);
+}
+
+#[test]
+fn a_let_annotated_with_a_clock_port_takes_that_ports_level() {
+    // ADR-0052 §2: `@clk` ise o portun alanı (portlarda olduğu gibi).
+    let src = with_domains(
+        "module M {\n    in  clk : clock @Debug\n    in  key : u8 @SecureCore\n    out o : u8 @SecureCore\n    let w : u8 @clk = key\n    o = w\n}",
+    );
+    assert_eq!(e3009_lines(&src), vec![9]);
+}
+
+#[test]
+fn an_unannotated_let_still_takes_the_level_written_to_it() {
+    // Etiketsiz let sınıflandırılmamış kalır (sabit nokta): public saatli
+    // modülde secret değeri taşır, secret çıkışa serbestçe akar.
+    let src = with_domains(
+        "module M {\n    in  clk : clock @Debug\n    in  key : u8 @SecureCore\n    out o : u8 @SecureCore\n    out p : u8\n    let w = key\n    o = w\n    p = w\n}",
+    );
+    assert_eq!(e3009_lines(&src), vec![12]);
+}
+
+#[test]
+fn a_let_annotated_with_a_domain_without_trust_level_stays_unclassified() {
+    // trust_level'sız `@Ad` güven boyutu söylemez: sabit nokta sürer.
+    let src = format!(
+        "domain Plain {{ clock = posedge, reset = sync active_high }}\n{}",
+        with_domains(
+            "module M {\n    in  clk : clock @Plain\n    in  key : u8 @SecureCore\n    out o : u8 @Debug\n    let w : u8 @Plain = key\n    o = w\n}",
+        )
+    );
+    assert_eq!(e3009_lines(&src), vec![11]);
+}
+
+// ═══ #212: declassify açılan for ve generic gövdesinde kalır ═══════
+
+#[test]
+fn declassify_survives_a_module_level_for() {
+    let src = with_domains(
+        "module M {\n    in  key : [u8; 2] @SecureCore\n    out dbg : [bool; 2] @Debug\n    for i in 0..2 {\n        dbg[i] = declassify(key[i] != 0, \"presence\")\n    }\n}",
+    );
+    assert_eq!(count(&src, "E3009"), 0, "{:?}", codes(&src));
+    assert!(count(&src, "W3008") >= 1, "{:?}", codes(&src));
+}
+
+#[test]
+fn declassify_survives_a_nested_module_level_for() {
+    let src = with_domains(
+        "module M {\n    in  key : [[u8; 2]; 2] @SecureCore\n    out dbg : [[bool; 2]; 2] @Debug\n    for i in 0..2 {\n        for j in 0..2 {\n            dbg[i][j] = declassify(key[i][j] != 0, \"presence\")\n        }\n    }\n}",
+    );
+    assert_eq!(count(&src, "E3009"), 0, "{:?}", codes(&src));
+    assert!(count(&src, "W3008") >= 1, "{:?}", codes(&src));
+}
+
+#[test]
+fn declassify_survives_a_generic_module() {
+    let src = with_domains(
+        "module G<const N: u32> {\n    in  key : [u8; N] @SecureCore\n    out dbg : [bool; N] @Debug\n    for i in 0..N {\n        dbg[i] = declassify(key[i] != 0, \"presence\")\n    }\n}\nmodule H<const W: u32> {\n    in  key : u8 @SecureCore\n    out dbg : bool @Debug\n    dbg = declassify(key != 0, \"presence\")\n}\nmodule Top {\n    in  key : [u8; 2] @SecureCore\n    out a : [bool; 2] @Debug\n    out b : bool @Debug\n    let g = G<2> { key: key }\n    let h = H<8> { key: key[0] }\n    a = g.dbg\n    b = h.dbg\n}",
+    );
+    assert_eq!(count(&src, "E3009"), 0, "{:?}", codes(&src));
+    assert!(count(&src, "W3008") >= 2, "{:?}", codes(&src));
+}
+
+#[test]
+fn a_copied_declassify_names_the_level_it_lowers() {
+    // Kopyadaki W3008 kaynağın seviyesini adlandırır: şablonun
+    // çözümlenmemiş düğümü ("unclassified") raporlanmaz.
+    let src = with_domains(
+        "module M {\n    in  key : [u8; 2] @SecureCore\n    out dbg : [bool; 2] @Debug\n    for i in 0..2 {\n        dbg[i] = declassify(key[i] != 0, \"presence\")\n    }\n}",
+    );
+    let result = check(&src);
+    let labels: Vec<&str> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.code.as_str() == "W3008")
+        .filter_map(|d| d.primary_span())
+        .map(|l| l.label.as_str())
+        .collect();
+    assert!(!labels.is_empty());
+    for l in labels {
+        assert!(l.contains("@SecureCore (secret)"), "{l}");
+    }
+}
+
+#[test]
+fn a_leak_beside_a_copied_declassify_is_still_e3009() {
+    // Yalnız declassify'ın kendi ifadesi düşer: aynı gövdedeki çıplak
+    // okuma her yinelemede E3009.
+    let src = with_domains(
+        "module M {\n    in  key : [u8; 2] @SecureCore\n    out dbg : [bool; 2] @Debug\n    out raw : [bool; 2] @Debug\n    for i in 0..2 {\n        dbg[i] = declassify(key[i] != 0, \"presence\")\n        raw[i] = key[i] != 0\n    }\n}",
+    );
+    assert!(count(&src, "E3009") >= 1, "{:?}", codes(&src));
+    assert!(
+        e3009_lines(&src).iter().all(|&l| l == 11),
+        "{:?}",
+        e3009_lines(&src)
+    );
+}
+
+#[test]
+fn an_annotated_let_is_read_in_every_kind_of_block() {
+    // else-if dalı, else dalı, match kolu ve blok içi `for` gövdesi: her
+    // etiketli `let` public; secret değer her birinde E3009.
+    let src = with_domains(
+        "module M {\n    in  clk : clock @SecureCore\n    in  key : u8 @SecureCore\n    in  sel : u2 @Debug\n    reg r : u8 = 0\n    on clk {\n        if sel == 0 {\n            r <= key\n        } else if sel == 1 {\n            let a : u8 @Debug = key\n            r <= a\n        } else {\n            let b : u8 @Debug = key\n            r <= b\n        }\n        match sel {\n            0 => {\n                let c : u8 @Debug = key\n                r <= c\n            }\n            _ => { }\n        }\n        for i in 0..1 {\n            let d : u8 @Debug = key\n            r <= d\n        }\n    }\n}",
+    );
+    assert_eq!(e3009_lines(&src), vec![14, 17, 22, 28]);
+}

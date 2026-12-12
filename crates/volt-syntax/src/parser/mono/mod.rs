@@ -36,8 +36,8 @@ use scope::{ArgValue, Scopes};
 use unroll::{collect_consts, decl_name, eval_const, eval_const_scoped, visible_const_in, Consts};
 use volt_ast::builtin::BuiltinPrim;
 use volt_ast::{
-    ExprKind, GenericArg, GenericParamKind, Idx, InstanceDecl, Item, ItemKind, Name, SourceFile,
-    Stmt, StmtKind, TypeRef, TypeRefKind,
+    Expr, ExprKind, GenericArg, GenericParamKind, Idx, InstanceDecl, Item, ItemKind, Name,
+    SourceFile, Stmt, StmtKind, TypeRef, TypeRefKind,
 };
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::Span;
@@ -61,9 +61,11 @@ pub fn monomorphize(ast: &mut SourceFile) -> Vec<Diagnostic> {
         diagnostics: Vec::new(),
         next_ctx: 1,
         budget: ExpansionBudget::default(),
+        copied_declassify: Vec::new(),
         ast,
     };
     mono.run();
+    mono.drop_copied_declassify();
     mono.rebuild_items();
     mono.check_case_collisions();
     mono.diagnostics
@@ -272,6 +274,8 @@ struct Mono<'a> {
     /// Açılım düğüm bütçesi (ADR-0068 §6): monomorf klonları ve `for`
     /// açılımı AYNI sayaçtan düşer — derleme birimi başına bir tane.
     budget: ExpansionBudget,
+    /// `declassify` kaydı monomorflara kopyalanan şablon düğümleri (#212).
+    copied_declassify: Vec<Idx<Expr>>,
 }
 
 impl Mono<'_> {
@@ -556,6 +560,8 @@ impl Mono<'_> {
             let mut cloner = Cloner::new(self.ast, &mut self.budget, ctx).with_generics(&params);
             let module = cloner.clone_module(&template_decl, mangled);
             let attrs = cloner.clone_attrs(&attrs_src);
+            let copied = cloner.take_copied_declassify();
+            self.copied_declassify.extend(copied);
             // Çözücü parametreleri bu tablodan bildirir (gölgeleme, E1003).
             let names = params.iter().map(|(n, _, _)| cloner.tag_name(n)).collect();
             cloner
@@ -665,6 +671,15 @@ impl Mono<'_> {
         is_mmio(a)
             && is_mmio(b)
             && volt_ast::mmio_names::file_stem(&a.name) == volt_ast::mmio_names::file_stem(&b.name)
+    }
+
+    /// Klonlanan şablonun `declassify` kaydı düşer (#212): örneklenen
+    /// şablon `items`tan çıkar, düğümü tasarımda yok; W3008'i (iz kaydı)
+    /// kopyaları verir, çözümlenmemiş şablon düğümü değil.
+    fn drop_copied_declassify(&mut self) {
+        for e in std::mem::take(&mut self.copied_declassify) {
+            self.ast.trust.declassify.remove(&e);
+        }
     }
 
     /// Kullanılan şablonlar yerine monomorfları (şablon konumunda).

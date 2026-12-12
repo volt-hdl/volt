@@ -5,6 +5,51 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+- **Davranış değişikliği.** `wire` ve `let` (modül ve blok) bildirimindeki
+  güven etiketi sinyalin güven seviyesidir (#211; sessiz yanlış
+  düzeltmesi, ADR-0100; domain-inference.md K1 ve K11, ADR-0052 §2,
+  ADR-0088). 0.1.17 bu etiketi okumuyordu: wire modülün saat alanının
+  seviyesini, `let` değerinin seviyesini alıyordu. Bu yüzden saatsiz
+  modülde `wire w : u8 @Pub` + `w = key` (`key : u8 @Sec`), secret
+  saatli modülde aynı wire ve her modülde `let w : u8 @Pub = key` tanı
+  almadan derleniyordu. Şimdi üçü de E3009 alır: wire'da atamada
+  ("secret data flows to a public wire"), `let`'te E3001'in `let`
+  biçimi gibi anotasyonda ("secret data flows to a public signal").
+  Etiketsiz wire ve `let` değişmez (wire modülün alanının, `let`
+  değerinin seviyesini alır); SystemVerilog değişmez. Depodaki 608
+  girdilik derlemde (examples, templates, demo, tests/ui/pass,
+  tests/real_bugs, tests/fixtures ve kitabın 33 volt bloğu; `volt check
+  --format json`, `volt build --single-file
+  --emit=sva,sdc,xdc,rust,c,regmap`) ve tests/ui/fail'in 419 dosyasında
+  (`volt check`) bu değişikliğin yeni test dosyaları ve
+  `tests/real_bugs/211` (artık E3009) dışında hiçbir tanı, çıktı ve çıkış
+  kodu değişmedi. Kimi etkiler: bir wire ya da `let`'i public bir alanla
+  etiketleyip ona secret yazan tasarımlar. Yapılacak: etiketi verinin
+  seviyesine çekin (`@Sec`), ya da düşürme bilinçliyse değeri
+  `declassify(ifade, "gerekçe")` ile yazın. Son hanede çıkar (ADR-0100).
+
+### Düzeltilen — `wire`/`let` güven etiketinde ve kopyalanan `declassify()`'da yanlış E3009 (#211, #212)
+
+- Public saatli modülde `@Sec` etiketli wire, modül `let`'i ya da blok
+  `let`'i secret değer tutunca yanlış E3009 almaz (#211): etiket kendi
+  seviyesini taşır, secret değer yine public bir hedefe akarsa E3009
+  okumada verilir.
+- `declassify()` modül düzeyi `for` açılımının ve generic modülün her
+  kopyasında geçerlidir (#212). 0.1.17'de `for i in 0..2 { dbg[i] =
+  declassify(key[i] != 0, "presence") }` ve aynı gövde generic modülde
+  E3009 alıyordu (açılım `declassify` kaydını kopyaya taşımıyordu); şimdi
+  iz kaydı W3008 kalır, kopyalar arasında katlanır ("reported once;
+  occurs in 2 unrolled 'for' iterations") ve düşürülen seviyeyi
+  adlandırır ("@Sec (secret) → public here"; 0.1.17 şablonun
+  çözümlenmemiş düğümü için "unclassified" diyordu). Parser'ın doldurduğu
+  her yan tablonun açılım kopyasına geçtiğini
+  `crates/volt-syntax/tests/side_table_clone_tests.rs` sınar; yeni bir
+  yan tablo eklenince bu test derlenmez.
+
 ## [0.1.17] - 2026-12-12
 
 ### Behavior changes

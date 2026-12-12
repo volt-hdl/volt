@@ -146,8 +146,10 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // Trit sabitiyle kurulan literal ağacı Trit aritmetiğidir. #633: 633
     // kısmen örtüşen `match` kolları. #652: 652 blok içi `for`'da döngü
     // değişkeninin `as`'ı. #643 (ADR-0174): 6431 bütçenin altındaki iç içe
-    // blok `for` kümesi, 6432 tam bütçedeki küme.
-    assert_eq!((built, check_only), (181, 0));
+    // blok `for` kümesi, 6432 tam bütçedeki küme. #211: 2111 public saatli
+    // modülde @Sec etiketli wire ve `let`. #212: 2121 açılan `for` ve generic
+    // gövdede `declassify`.
+    assert_eq!((built, check_only), (183, 0));
 }
 
 #[test]
