@@ -83,6 +83,36 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   sonucu istiyorsanız iN yanını önce genişletin, `true => t * (w as
   i9)`. Son hanede çıkar (ADR-0100).
 
+- **Davranış değişikliği.** Geniş bir hedefe yazılan `if` ifadesinin
+  kolundaki sıradan aritmetik hedefin genişliğinde hesaplanır (#667;
+  sessiz yanlış düzeltmesi, ADR-0100, ADR-0122(c); type-inference.md §4,
+  §5, ADR-0041, ADR-0177 Karar 1). 0.1.17 `if` ifadesini bütünüyle doğal
+  genişliğinde hesaplayıp hedefe genişletiyordu: `a, b : u8` ve `u12` bir
+  çıkışla `y = if sel { a - b } else { 0 }` a = 0, b = 1 için 511
+  veriyordu (u9'da 0 - 1); aynı kol `match` biçiminde ve `y = a - b`
+  4095'tir. Şimdi `if` biçimi de 4095 verir: atamada, tipli `let`'te,
+  `comb`'da, `on`'da, port bağlamada, iç içe `if`'te, `else if`
+  zincirinde, kolu `if` olan `match`'te ve kolu `match` olan `if`'te
+  (Verilator 5.054'te ölçüldü). Değer yalnızca kolun en üstteki işlemi
+  işaretsiz bir çıkarmayken (`a - b`, `a - 1`) ve sonuç eksiye düştüğünde
+  değişir; toplama, çarpma, işaretli çıkarma ve `-x` doğal genişliklerinde
+  taşmaz, iki biçimde aynıdır. Kaydırma ve `~` doğal genişliğinde kalır
+  (ADR-0106 §6); kolun Trit çarpımı kendi iN'inde sarar (ADR-0177 Karar
+  2). İşlenen (`(if ...) + n`), `as` kaynağı ya da tipsiz `let` olan `if`
+  bir hedefe yazılmaz, doğal genişliğinde kalır. Depodaki 1176 girdilik
+  derlemde (examples, templates, demo, `tests/`, kitabın 33 `volt` bloğu;
+  `volt check --format json`, `volt build --single-file
+  --emit=sva,sdc,xdc,rust,c,regmap`) bu PR'ın yeni test dosyaları dışında
+  hiçbir tasarımın değeri, tanısı ve çıkış kodu değişmedi; iki dosyanın
+  SV metni değişti (`tests/real_bugs/463_trit_product_width.volt`,
+  `tests/real_bugs/662_trit_product_match_arm.volt`: Trit çarpımı kolunun
+  işaret genişletmesi üçlünün içine girdi, her girişte aynı değer). Kimi
+  etkiler: `if` ifadesinin kolunda eksiye düşebilen işaretsiz bir
+  çıkarmayı daha geniş bir hedefe yazan tasarımlar. Eski değeri isteyen
+  kolu doğal genişliğinde açıkça yazar: `if sel { (a - b) as u9 } else
+  { 0 }`, ya da `let d : u9 = a - b` ve `if sel { d } else { 0 }`. Son
+  hanede çıkar (ADR-0100).
+
 ### Düzeltilen — `wire`/`let` güven etiketinde ve kopyalanan `declassify()`'da yanlış E3009 (#211, #212)
 
 - Public saatli modülde `@Sec` etiketli wire, modül `let`'i ya da blok
