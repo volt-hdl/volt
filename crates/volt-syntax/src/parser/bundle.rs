@@ -997,6 +997,8 @@ fn expand(
         return;
     };
     for f in fields {
+        #[cfg(test)]
+        crate::parser::work::tick(crate::parser::work::Kind::BundleField);
         if flat.budget.is_some() {
             return;
         }

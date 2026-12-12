@@ -44,13 +44,26 @@ fn write_three(dir: &Path) -> PathBuf {
 enum Step {
     /// Bir sby satırı bas.
     Echo(&'static str),
-    /// Verilen saniye kadar bekle (fail-fast'in süreci kesmesi için).
-    Sleep(u32),
+    /// Öldürülene dek bekle (#181: sabit uyku yerine koşul): fail-fast
+    /// süreci FAIL satırında keser. En çok [`KILL_POLLS`] yoklamadan sonra
+    /// öldürülmemişse çalışma dizinine [`SBY_FINISHED`] bırakır ve sonraki
+    /// adımlarla sürer. Süreci öldürmeyen bir `volt verify` ya sonraki
+    /// PASS satırlarını okur ya da sby'nin bitmesini bekler ve dosya
+    /// kalır; ikisi de makinenin hızından bağımsız olarak testi düşürür.
+    WaitUntilKilled,
     /// Aldığı argümanları `sby_args.txt`'ye yaz (çalışma dizini formal/).
     DumpArgs,
     /// `three_<görev>/engine_0/trace.vcd` üret.
     Trace(&'static str),
 }
+
+/// [`Step::WaitUntilKilled`]'ın yoklama sayısı: Windows'ta yoklama başına
+/// 1 s, Unix'te 0,1 s × 10; toplam ~60 s.
+const KILL_POLLS: u32 = 60;
+
+/// Öldürülmeden bekleme sonuna varan sahte sby'nin çalışma dizinine
+/// (`formal/`) bıraktığı dosya.
+const SBY_FINISHED: &str = "sby_finished";
 
 #[cfg(windows)]
 fn write_fake_sby(dir: &Path, steps: &[Step], exit: i32) -> PathBuf {
@@ -59,9 +72,14 @@ fn write_fake_sby(dir: &Path, steps: &[Step], exit: i32) -> PathBuf {
     for step in steps {
         match step {
             Step::Echo(line) => script.push_str(&format!("echo {line}\r\n")),
-            Step::Sleep(secs) => {
-                script.push_str(&format!("ping -n {} 127.0.0.1 >nul\r\n", secs + 1))
-            }
+            // Her yoklama kısa bir ping: betik öldürülünce arkada kalan
+            // torun süreç en çok bir saniye yaşar ve volt'un borularını
+            // ancak o kadar açık tutar.
+            Step::WaitUntilKilled => script.push_str(&format!(
+                "set n=0\r\n:wait\r\nif %n% geq {KILL_POLLS} goto waited\r\n\
+                 ping -n 2 127.0.0.1 >nul\r\nset /a n+=1\r\ngoto wait\r\n:waited\r\n\
+                 echo done> {SBY_FINISHED}\r\n"
+            )),
             Step::DumpArgs => script.push_str("echo %*> sby_args.txt\r\n"),
             Step::Trace(task) => {
                 script.push_str(&format!("mkdir three_{task}\\engine_0 2>nul\r\n"));
@@ -84,7 +102,11 @@ fn write_fake_sby(dir: &Path, steps: &[Step], exit: i32) -> PathBuf {
     for step in steps {
         match step {
             Step::Echo(line) => script.push_str(&format!("echo '{line}'\n")),
-            Step::Sleep(secs) => script.push_str(&format!("sleep {secs}\n")),
+            Step::WaitUntilKilled => script.push_str(&format!(
+                "i=0\nwhile [ $i -lt {} ]; do sleep 0.1; i=$((i+1)); done\n\
+                 echo done > {SBY_FINISHED}\n",
+                KILL_POLLS * 10
+            )),
             Step::DumpArgs => script.push_str("echo \"$@\" > sby_args.txt\n"),
             Step::Trace(task) => {
                 script.push_str(&format!("mkdir -p three_{task}/engine_0\n"));
@@ -426,14 +448,16 @@ fn j1_and_j4_agree_when_a_module_fails() {
     let _ = std::fs::remove_dir_all(&four.target);
 }
 
-fn beta_fails_then_sleeps(dir: &Path) -> PathBuf {
+/// Beta FAIL; sby sonra öldürülene dek bekler, öldürülmezse Gamma ve
+/// Alpha PASS.
+fn beta_fails_then_waits_until_killed(dir: &Path) -> PathBuf {
     write_fake_sby(
         dir,
         &[
             Step::Echo(STEP_BETA),
             Step::Echo(FAILED_BETA),
             Step::Echo(FAIL_BETA),
-            Step::Sleep(3),
+            Step::WaitUntilKilled,
             Step::Echo(PASS_GAMMA),
             Step::Echo(PASS_ALPHA),
         ],
@@ -441,11 +465,21 @@ fn beta_fails_then_sleeps(dir: &Path) -> PathBuf {
     )
 }
 
+/// `--fail-fast` sby'yi öldürdü: bekleyen sahte sby bekleme sonuna
+/// varmadı.
+fn assert_sby_was_killed(run: &Run) {
+    assert!(
+        !run.target.join("formal").join(SBY_FINISHED).exists(),
+        "sby öldürülmedi, bitmesi beklendi: {}",
+        stderr(run)
+    );
+}
+
 #[test]
 fn fail_fast_stops_at_the_first_counterexample() {
     let run = run_verify(
         "fail-fast",
-        beta_fails_then_sleeps,
+        beta_fails_then_waits_until_killed,
         &["-j", "4", "--fail-fast", "--format", "json"],
     );
     assert_eq!(run.output.status.code(), Some(6), "{}", stderr(&run));
@@ -457,6 +491,7 @@ fn fail_fast_stops_at_the_first_counterexample() {
     );
     assert_eq!(v["verify"]["properties"][0]["status"], "skipped");
     assert!(v["verify"]["properties"][0]["duration_ms"].is_null());
+    assert_sby_was_killed(&run);
     let _ = std::fs::remove_dir_all(&run.target);
 }
 
@@ -464,7 +499,7 @@ fn fail_fast_stops_at_the_first_counterexample() {
 fn fail_fast_human_summary_counts_skipped_tasks() {
     let run = run_verify(
         "fail-fast-human",
-        beta_fails_then_sleeps,
+        beta_fails_then_waits_until_killed,
         &["-j", "4", "--fail-fast"],
     );
     assert_eq!(run.output.status.code(), Some(6));
@@ -475,6 +510,7 @@ fn fail_fast_human_summary_counts_skipped_tasks() {
         err.contains("2 module task(s) skipped (--fail-fast)"),
         "{err}"
     );
+    assert_sby_was_killed(&run);
     let _ = std::fs::remove_dir_all(&run.target);
 }
 

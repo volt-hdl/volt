@@ -27,6 +27,8 @@ mod test;
 mod test_expr;
 mod type_graph;
 mod wire_assign;
+#[cfg(test)]
+mod work;
 
 use std::collections::HashSet;
 

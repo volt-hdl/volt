@@ -172,13 +172,17 @@ def wait(child):
 def self_test():
     import tempfile
 
+    # The hog grows to 800 MiB, then waits to be killed (#180: a condition,
+    # not a fixed sleep): it exits on its own only after 60 s, so an exit
+    # code other than SIGKILL's means the watchdog did not stop it.
     hog = (
         "import time\n"
         "chunks = []\n"
         "for _ in range(40):\n"
         "    chunks.append(bytearray(20 * 1024 * 1024))\n"
         "    time.sleep(0.05)\n"
-        "time.sleep(1)\n"
+        "for _ in range(600):\n"
+        "    time.sleep(0.1)\n"
     )
     # The direct child waits for the hog: it must survive the kill and see
     # its own child die by SIGKILL.
@@ -208,10 +212,11 @@ def self_test():
             return int(peak.read_text(encoding="utf-8").strip())
 
         # 1. A process that grows past the limit is killed; its parent goes on.
-        start = time.monotonic()
+        # Exit 3 says the hog died by SIGKILL before it ended on its own: it
+        # was stopped early, whatever the speed of the machine (#180; this
+        # replaced a wall-clock bound of 20 s).
         code = watch([sys.executable, "-c", parent], 300)
-        assert code == 3, f"expected the hog to be killed (parent exit 3), got {code}"
-        assert time.monotonic() - start < 20, "the hog was not stopped early"
+        assert code == 3, f"expected the hog to be killed early (parent exit 3), got {code}"
         lines = log.read_text(encoding="utf-8").splitlines()
         assert len(lines) == 1, lines
         fields = lines[0].split("\t")
@@ -234,11 +239,21 @@ def self_test():
         assert watch([sys.executable, "-c", "import sys; sys.exit(7)"], 300) == 7
         assert peak_mib() >= 0
         # 4. SIGINT to the watchdog reaches the command, which ends with it.
+        # The command marks that it runs; the signal goes once the mark is
+        # there (a condition with a 60 s limit, not a fixed sleep, #180).
+        started = Path(d, "started")
         p = subprocess.Popen(
             [sys.executable, str(me), "run", "--limit-mib", "300", "--log", str(log), "--interval", "0.05",
-             "--", sys.executable, "-c", "import time; time.sleep(30)"]
+             "--", sys.executable, "-c",
+             "import pathlib, sys, time; pathlib.Path(sys.argv[1]).write_text('x'); time.sleep(60)",
+             str(started)]
         )
-        time.sleep(1.0)
+        deadline = time.monotonic() + 60
+        while not started.exists():
+            if time.monotonic() > deadline or p.poll() is not None:
+                p.kill()
+                raise AssertionError("the command did not start under the watchdog")
+            time.sleep(0.05)
         p.send_signal(signal.SIGINT)
         try:
             code = p.wait(timeout=10)

@@ -6,7 +6,8 @@
 //! takma adı, generic, Handshake payload'ı, bundle üzerinden) eskiden
 //! `volt check`'ten tanısız geçiyordu.
 
-use std::time::{Duration, Instant};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use volt_ast::{ItemKind, ModuleDecl};
 use volt_diagnostics::Severity;
@@ -15,6 +16,23 @@ use volt_syntax::parser::{parse, parse_unit, ParseResult};
 
 fn p(src: &str) -> ParseResult {
     parse(FileId(0), src)
+}
+
+/// Asılmaya karşı korkuluk (#180): ayrıştırma ayrı iş parçacığında koşar;
+/// bu sürede bitmezse girdi sonsuz döngüde ya da üstel işte demektir.
+/// Süre iddia değildir: açılımın işi volt-syntax'ın `parser::work` birim
+/// testlerinde sayılır (sayaç entegrasyon testinden görünmez).
+const HANG_GUARD: Duration = Duration::from_secs(60);
+
+/// [`p`], [`HANG_GUARD`] korkuluğuyla.
+fn p_guarded(src: &str) -> ParseResult {
+    let (tx, rx) = mpsc::channel();
+    let src = src.to_string();
+    std::thread::spawn(move || {
+        let _ = tx.send(parse(FileId(0), &src));
+    });
+    rx.recv_timeout(HANG_GUARD)
+        .expect("asılmadan ayrışmalı (korkuluk aşıldı ya da panik)")
 }
 
 fn count(res: &ParseResult, code: &str) -> usize {
@@ -315,15 +333,16 @@ fn ring(n: usize, port: bool) -> String {
     s
 }
 
+/// Doğrusallığın iş sayımı (eskiden burada 3 s süre sınırı vardı, #180):
+/// `parser::work`'ün `a_large_cycle_looks_at_each_type_a_constant_number_of_times`
+/// ikizi.
 #[test]
 fn large_cycle_is_linear_and_reports_component_size() {
     // ADR-0067'nin find_cycles'ı halkada süper-doğrusaldı (2000 struct
     // port: 0,79 s release); Tarjan + sınırlı yol notu doğrusal.
     for port in [false, true] {
         let src = ring(3000, port);
-        let t = Instant::now();
-        let res = p(&src);
-        assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+        let res = p_guarded(&src);
         assert_eq!(count(&res, "E4009"), 3000);
         assert_eq!(cycle_notes(&res)[0], "cycle: 3000 types");
         assert_eq!(port_names(&res, "M"), vec!["a"]);

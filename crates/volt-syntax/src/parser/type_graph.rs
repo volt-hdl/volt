@@ -134,13 +134,22 @@ impl Graph {
     /// Kuvvetli bağlı bileşenler (ortak `volt_ast::graph`, ADR-0081).
     /// Dönüş: düğüm → bileşen kimliği.
     fn components(&self) -> Vec<usize> {
-        graph::components(self.nodes.len(), |v| &self.nodes[v].targets)
+        graph::components(self.nodes.len(), |v| {
+            #[cfg(test)]
+            crate::parser::work::tick(crate::parser::work::Kind::TypeLookup);
+            &self.nodes[v].targets
+        })
     }
 
     /// `from`'dan `to`'ya, `comp` bileşeni içinde en kısa yol (bildirim
     /// sırasıyla BFS): (düğüm, üye) adımları.
     fn path_within(&self, comp: &[usize], from: usize, to: usize) -> Vec<(usize, usize)> {
-        graph::path_within(|v| &self.nodes[v].targets, comp, from, to)
+        let targets = |v: usize| {
+            #[cfg(test)]
+            crate::parser::work::tick(crate::parser::work::Kind::TypeLookup);
+            &self.nodes[v].targets[..]
+        };
+        graph::path_within(targets, comp, from, to)
     }
 }
 
@@ -302,7 +311,12 @@ const MAX_PATH_COMPONENT: usize = 64;
 /// o düğümlerin listesi.
 fn cycle_diagnostics(graph: &Graph) -> (Vec<Diagnostic>, Vec<usize>) {
     let comp = graph.components();
-    let edges = graph::cycle_edges(graph.nodes.len(), |v| &graph.nodes[v].targets, &comp);
+    let targets = |v: usize| {
+        #[cfg(test)]
+        crate::parser::work::tick(crate::parser::work::Kind::TypeLookup);
+        &graph.nodes[v].targets[..]
+    };
+    let edges = graph::cycle_edges(graph.nodes.len(), targets, &comp);
     let mut diags = Vec::new();
     let mut cyclic = Vec::new();
     for e in edges {

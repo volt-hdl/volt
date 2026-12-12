@@ -5,6 +5,8 @@
 //! erişimleri düz isme yeniden yazılır.
 
 use std::collections::HashSet;
+use std::sync::mpsc;
+use std::time::Duration;
 
 use volt_ast::{BlockStmt, ExprKind, ItemKind, ModuleDecl, PortDir, StmtKind};
 use volt_span::FileId;
@@ -12,6 +14,23 @@ use volt_syntax::parser::{parse, ParseResult};
 
 fn p(src: &str) -> ParseResult {
     parse(FileId(0), src)
+}
+
+/// Asılmaya karşı korkuluk (#180): ayrıştırma ayrı iş parçacığında koşar;
+/// bu sürede bitmezse girdi sonsuz döngüde ya da üstel işte demektir.
+/// Süre iddia değildir: açılımın işi volt-syntax'ın `parser::work` birim
+/// testlerinde sayılır (sayaç entegrasyon testinden görünmez).
+const HANG_GUARD: Duration = Duration::from_secs(60);
+
+/// [`p`], [`HANG_GUARD`] korkuluğuyla.
+fn p_guarded(src: &str) -> ParseResult {
+    let (tx, rx) = mpsc::channel();
+    let src = src.to_string();
+    std::thread::spawn(move || {
+        let _ = tx.send(parse(FileId(0), &src));
+    });
+    rx.recv_timeout(HANG_GUARD)
+        .expect("asılmadan ayrışmalı (korkuluk aşıldı ya da panik)")
 }
 
 fn module(res: &ParseResult, idx: usize) -> &ModuleDecl {
@@ -708,17 +727,17 @@ fn mutually_recursive_struct_ports_are_e4009_once_each() {
     assert_eq!(ports(&res, 2), vec![(PortDir::In, "x".into())]);
 }
 
+/// Açılmadığının iş sayımı: `parser::work`'ün
+/// `a_recursive_bundle_or_payload_expands_no_field` ikizi.
 #[test]
-fn recursive_bundle_with_many_fields_finishes_instantly() {
+fn recursive_bundle_with_many_fields_is_not_expanded() {
     // Eski davranış: 8^9 port (saatler, >10 GB). Şimdi: tanı, açılım yok.
     let mut src = String::from("struct port Req {\n    out addr : u32\n");
     for i in 0..8 {
         src.push_str(&format!("    in r{i} : Req\n"));
     }
     src.push_str("}\nmodule M { in req : Req }");
-    let t = std::time::Instant::now();
-    let res = p(&src);
-    assert!(t.elapsed().as_secs() < 1, "{:?}", t.elapsed());
+    let res = p_guarded(&src);
     assert_eq!(count_code(&res, "E4009"), 1);
     assert_eq!(ports(&res, 1).len(), 1);
 }
@@ -750,16 +769,16 @@ fn handshake_payload_recursive_struct_is_e4009_and_opaque() {
     assert_eq!(names, vec!["clk", "x_data", "x_valid", "x_ready"]);
 }
 
+/// Açılmadığının iş sayımı: `parser::work`'ün
+/// `a_recursive_bundle_or_payload_expands_no_field` ikizi.
 #[test]
-fn handshake_payload_recursive_struct_with_many_fields_finishes_instantly() {
+fn handshake_payload_recursive_struct_with_many_fields_is_not_expanded() {
     let mut src = String::from("struct P {\n    d : u8,\n");
     for i in 0..8 {
         src.push_str(&format!("    f{i} : P,\n"));
     }
     src.push_str("}\nmodule M {\n    in clk : clock\n    in x : Handshake<P>\n}");
-    let t = std::time::Instant::now();
-    let res = p(&src);
-    assert!(t.elapsed().as_secs() < 1, "{:?}", t.elapsed());
+    let res = p_guarded(&src);
     assert_eq!(count_code(&res, "E4009"), 1);
 }
 
@@ -789,6 +808,8 @@ fn bundle_array_within_port_budget_is_clean() {
     assert_eq!(ports(&res, 1).len(), 4096);
 }
 
+/// Açılımın ilk aşımda durduğunun iş sayımı: `parser::work`'ün
+/// `a_diamond_stops_expanding_at_the_first_overflow` ikizi.
 #[test]
 fn diamond_dag_expansion_is_bounded_by_budget() {
     // Döngü yok ama 13 seviye × 2 alan = 2^13 = 8192 yaprak; bütçe keser.
@@ -800,9 +821,7 @@ fn diamond_dag_expansion_is_bounded_by_budget() {
         ));
     }
     src.push_str("module M { in x : L0 }");
-    let t = std::time::Instant::now();
-    let res = p(&src);
-    assert!(t.elapsed().as_secs() < 1, "{:?}", t.elapsed());
+    let res = p_guarded(&src);
     assert_eq!(count_code(&res, "E4010"), 1, "{:?}", res.error_codes());
     assert!(!res.error_codes().contains(&"E4009"));
     assert!(ports(&res, 14).len() <= 4096);
@@ -866,6 +885,8 @@ fn handshake_payload_nesting_limit_counts_the_leaf() {
     assert_eq!(count_code(&res, "E4010"), 1, "{:?}", res.error_codes());
 }
 
+/// Açılımın ilk aşımda durduğunun iş sayımı: `parser::work`'ün
+/// `a_diamond_stops_expanding_at_the_first_overflow` ikizi.
 #[test]
 fn handshake_payload_diamond_is_bounded_by_budget() {
     let mut src = String::from("struct L13 { d : u8 }\n");
@@ -874,9 +895,7 @@ fn handshake_payload_diamond_is_bounded_by_budget() {
         src.push_str(&format!("struct L{i} {{ a : L{n}, b : L{n} }}\n"));
     }
     src.push_str("module M {\n    in clk : clock\n    in x : Handshake<L0>\n}");
-    let t = std::time::Instant::now();
-    let res = p(&src);
-    assert!(t.elapsed().as_secs() < 1, "{:?}", t.elapsed());
+    let res = p_guarded(&src);
     assert_eq!(count_code(&res, "E4010"), 1, "{:?}", res.error_codes());
     assert!(ports(&res, 14).len() <= 4096);
 }

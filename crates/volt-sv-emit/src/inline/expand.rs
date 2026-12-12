@@ -617,6 +617,8 @@ impl<'a> Expander<'a> {
     /// Savunma bütçesi (Karar 11): HIR aynı sınırla E2027'yi önceden
     /// verir; emitter doğrudan çağrıldığında da açılım sınırlı kalır.
     fn charge(&mut self, span: Span) {
+        #[cfg(test)]
+        CHARGES.with(|c| c.set(c.get() + 1));
         self.budget += 1;
         if self.budget > MAX_EXPANSION_NODES && !self.budget_reported {
             self.budget_reported = true;
@@ -851,4 +853,71 @@ fn height(ast: &SourceFile, root: Idx<Expr>) -> usize {
         }
     }
     best
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Bu iş parçacığında açılım bütçesinden düşülen düğümler (#180,
+    /// yalnız test derlemesinde): açılımın işini süre ölçmeden sayar.
+    static CHARGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{emit_full, SvaMode};
+    use volt_span::FileId;
+
+    /// `f`'nin bu iş parçacığında bütçeden düşürdüğü düğümler.
+    fn charged<R>(f: impl FnOnce() -> R) -> (R, usize) {
+        let before = CHARGES.with(std::cell::Cell::get);
+        let value = f();
+        (value, CHARGES.with(std::cell::Cell::get) - before)
+    }
+
+    /// `f0` … `f(top)`: her `f(k)` `f(k-1)`'i iki kez çağırır, modül
+    /// `f(top)`'u çağırır (2^top çağrı).
+    fn call_tree(top: usize) -> String {
+        let mut src = String::from("fn f0(a: u8) -> u8 { a + 1 }\n");
+        for k in 1..=top {
+            src.push_str(&format!(
+                "fn f{k}(a: u8) -> u8 {{ f{}(a) ^ f{}(~a) }}\n",
+                k - 1,
+                k - 1
+            ));
+        }
+        src.push_str(&format!(
+            "module M {{\n    in  a : u8\n    out y : u8\n    y = f{top}(a)\n}}\n"
+        ));
+        src
+    }
+
+    /// İkiz: `tests/inline_emit_tests.rs::the_emitter_stops_an_exponential_call_tree_with_e2027`
+    /// (orada 20 s süre sınırı vardı, #180). Savunma bütçesi (ADR-0081
+    /// Karar 11) aşıldığı yerde açılım durur: aşımdan sonra yalnız yarım
+    /// kalan çağrılar kapanır, her biri sabit sayıda düğüm yazar (ölçülen
+    /// fazlalık 66, 24 çağrı derinliğinde). Sınır bütçe + derinlik × 4;
+    /// durmayan açılım bütçeyi katlarca aşar. Önce 2¹⁸ çağrı: bütçeyi
+    /// aşar ama bütçesiz açılım da saniyeler içinde biter, bütçeyi
+    /// kaldıran bir değişiklik burada E2027'siz düşer; sonra 2²³.
+    #[test]
+    fn an_exponential_call_tree_charges_the_budget_and_a_bounded_overshoot() {
+        for top in [18, 23] {
+            let src = call_tree(top);
+            let parsed = volt_syntax::parser::parse(FileId(0), &src);
+            assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.error_codes());
+            let (out, nodes) = charged(|| emit_full(&parsed.ast, "t.volt", &src, SvaMode::None));
+            let e2027 = out
+                .diagnostics
+                .iter()
+                .filter(|d| d.code.as_str() == "E2027")
+                .count();
+            assert_eq!(e2027, 1, "2^{top} çağrı");
+            let depth = top + 1;
+            assert!(
+                nodes <= MAX_EXPANSION_NODES + 4 * depth,
+                "2^{top} çağrı: {nodes} düğüm (bütçe {MAX_EXPANSION_NODES})"
+            );
+        }
+    }
 }
