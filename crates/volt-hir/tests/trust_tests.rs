@@ -427,6 +427,174 @@ fn aliased_port_at_instantiation_binds_to_the_single_clock() {
     assert!(codes(&src).is_empty(), "{:?}", codes(&src));
 }
 
+// ═══ K8 + K11: sınıflandırılmamış giriş portu bağlananın seviyesini alır (#210)
+
+/// `Mid`'in `x` girişi sınıflandırılmamış: K11'e göre kendisine yazılan
+/// en yüksek seviyeyi alır; örnek bağlaması da bir yazmadır. `out_ann`
+/// `o`'nun anotasyonu, `bind` Top'ta `x`'e bağlanan değer.
+fn mid_passthrough(out_ann: &str, bind: &str) -> String {
+    with_domains(&format!(
+        "module Mid {{\n    in  x : u8\n    out o : u8{out_ann}\n    o = x\n}}\n\
+         module Top {{\n    in  key : u8 @SecureCore\n    in  ctl : u8 @Debug\n    in  raw : u8\n    out sec : u8 @SecureCore\n    let m = Mid {{ x: {bind} }}\n    sec = m.o\n}}"
+    ))
+}
+
+#[test]
+fn secret_through_unclassified_input_port_to_public_output_is_e3009() {
+    // #210: tanı Mid'in içinde, `o = x` satırında (satır 8).
+    let src = mid_passthrough(" @Debug", "key");
+    assert_eq!(codes(&src), vec!["E3009"]);
+    assert_eq!(e3009_lines(&src), vec![8]);
+}
+
+#[test]
+fn public_or_unclassified_value_through_unclassified_input_port_is_free() {
+    for bind in ["ctl", "raw", "0"] {
+        for out_ann in [" @Debug", " @SecureCore", ""] {
+            let src = mid_passthrough(out_ann, bind);
+            assert!(
+                codes(&src).is_empty(),
+                "{bind} {out_ann:?}: {:?}",
+                codes(&src)
+            );
+        }
+    }
+}
+
+#[test]
+fn secret_through_unclassified_input_port_to_secret_output_is_free() {
+    for out_ann in [" @SecureCore", ""] {
+        let src = mid_passthrough(out_ann, "key");
+        assert!(codes(&src).is_empty(), "{out_ann:?}: {:?}", codes(&src));
+    }
+}
+
+#[test]
+fn confidential_through_unclassified_input_port_to_public_output_is_e3009() {
+    let src = with_domains(
+        "module Mid {\n    in  x : u8\n    out o : u8 @Debug\n    o = x\n}\n\
+         module Top {\n    in  cfg : u8 @Internal\n    out sec : u8 @Internal\n    let m = Mid { x: cfg }\n    sec = m.o\n}",
+    );
+    assert_eq!(codes(&src), vec!["E3009"]);
+    assert_eq!(e3009_lines(&src), vec![8]);
+}
+
+/// İç içe: Top → Mid.x (sınıflandırılmamış) → Sink.d; `sink` Sink'in
+/// tanımı. Sabit nokta seviyeyi iki örnek boyunca taşır.
+fn nested(sink: &str, bind: &str) -> String {
+    with_domains(&format!(
+        "{sink}\nmodule Mid {{\n    in  x : u8\n    out o : u8\n    let s = Sink {{ d: x }}\n    o = s.q\n}}\n\
+         module Top {{\n    in  key : u8 @SecureCore\n    in  ctl : u8 @Debug\n    out sec : u8 @SecureCore\n    let m = Mid {{ x: {bind} }}\n    sec = m.o\n}}"
+    ))
+}
+
+#[test]
+fn secret_reaches_a_public_output_two_instances_down() {
+    // Sink'in çıkışı public: tanı Sink'in içinde, `q = d` (satır 8).
+    let sink = "module Sink {\n    in  d : u8\n    out q : u8 @Debug\n    q = d\n}";
+    let src = nested(sink, "key");
+    assert_eq!(codes(&src), vec!["E3009"]);
+    assert_eq!(e3009_lines(&src), vec![8]);
+    assert!(codes(&nested(sink, "ctl")).is_empty());
+}
+
+#[test]
+fn secret_into_a_public_input_port_two_instances_down() {
+    // Sink'in girişi public: tanı Mid'deki bağlamada (satır 13).
+    let sink = "module Sink {\n    in  d : u8 @Debug\n    out q : u8\n    q = d\n}";
+    let src = nested(sink, "key");
+    assert_eq!(codes(&src), vec!["E3009"]);
+    assert_eq!(e3009_lines(&src), vec![13]);
+    assert!(codes(&nested(sink, "ctl")).is_empty());
+}
+
+#[test]
+fn secret_through_an_unclassified_child_into_a_public_output_of_the_middle() {
+    // Sink hiç trust bilmez; Mid'in public çıkışı s.q'dan beslenir.
+    let src = with_domains(
+        "module Sink {\n    in  d : u8\n    out q : u8\n    q = d\n}\n\
+         module Mid {\n    in  x : u8\n    out o : u8 @Debug\n    let s = Sink { d: x }\n    o = s.q\n}\n\
+         module Top {\n    in  key : u8 @SecureCore\n    out sec : u8 @SecureCore\n    let m = Mid { x: key }\n    sec = m.o\n}",
+    );
+    assert_eq!(codes(&src), vec!["E3009"]);
+    assert_eq!(e3009_lines(&src), vec![14]);
+}
+
+#[test]
+fn unclassified_register_in_the_child_cannot_launder_the_input() {
+    let src = with_domains(
+        "module Mid {\n    in  clk : clock\n    in  x : u8\n    out o : u8 @Debug\n    reg r : u8 = 0\n    on clk { r <= x }\n    o = r\n}\n\
+         module Top {\n    in  clk : clock @SecureCore\n    in  key : u8 @SecureCore\n    out sec : u8 @SecureCore\n    let m = Mid { clk, x: key }\n    sec = m.o\n}",
+    );
+    assert_eq!(codes(&src), vec!["E3009"]);
+    assert_eq!(e3009_lines(&src), vec![11]);
+}
+
+#[test]
+fn generic_child_takes_the_bound_level_too() {
+    let src = with_domains(
+        "module Mid<const N: u8> {\n    in  x : u8\n    out o : u8 @Debug\n    o = x + N\n}\n\
+         module Top {\n    in  key : u8 @SecureCore\n    out sec : u8 @SecureCore\n    let m = Mid<1> { x: key }\n    sec = m.o\n}",
+    );
+    assert_eq!(codes(&src), vec!["E3009"]);
+    assert_eq!(e3009_lines(&src), vec![8]);
+}
+
+#[test]
+fn one_definition_two_instances_check_the_body_once() {
+    // Modül tanımı tek: `x` iki bağlamanın en yükseğini alır (K11), `o = x`
+    // bir kez denetlenir.
+    let src = with_domains(
+        "module Mid {\n    in  x : u8\n    out o : u8 @Debug\n    o = x\n}\n\
+         module Top {\n    in  key : u8 @SecureCore\n    in  ctl : u8 @Debug\n    out sec : u8 @SecureCore\n    out dbg : u8 @Debug\n    let m1 = Mid { x: key }\n    let m2 = Mid { x: ctl }\n    sec = m1.o\n    dbg = m2.o\n}",
+    );
+    assert_eq!(codes(&src), vec!["E3009"]);
+    assert_eq!(e3009_lines(&src), vec![8]);
+}
+
+#[test]
+fn an_unclassified_output_keeps_the_level_of_its_own_instance() {
+    // K8: örneğin sınıflandırılmamış çıkışı o örneğin girişlerinin en
+    // yükseğini taşır; aynı tanımın secret bağlanmış başka bir örneği
+    // public örneğin çıkışını secret yapmaz.
+    let src = with_domains(
+        "module Mid {\n    in  x : u8\n    out o : u8\n    o = x\n}\n\
+         module Top {\n    in  key : u8 @SecureCore\n    in  ctl : u8 @Debug\n    out sec : u8 @SecureCore\n    out dbg : u8 @Debug\n    let m1 = Mid { x: key }\n    let m2 = Mid { x: ctl }\n    sec = m1.o\n    dbg = m2.o\n}",
+    );
+    assert!(codes(&src).is_empty(), "{:?}", codes(&src));
+    // Örnekler yer değiştirince public hedefe secret örnek akar.
+    let swapped = src
+        .replace("dbg = m2.o", "dbg = m1.o")
+        .replace("sec = m1.o", "sec = m2.o");
+    assert_eq!(codes(&swapped), vec!["E3009"]);
+    assert_eq!(e3009_lines(&swapped), vec![18]);
+}
+
+#[test]
+fn an_unclassified_output_of_a_nested_child_keeps_the_level_of_its_own_instance() {
+    // Aynı kural iki örnek boyunca: Mid içindeki Sink örneği Mid'in
+    // tanımına aittir, ama Top'taki m2'nin çıkışı m2'nin bağlamasıyla
+    // belirlenir.
+    let src = with_domains(
+        "module Sink {\n    in  d : u8\n    out q : u8\n    q = d\n}\n\
+         module Mid {\n    in  x : u8\n    out o : u8\n    let s = Sink { d: x }\n    o = s.q\n}\n\
+         module Top {\n    in  key : u8 @SecureCore\n    in  ctl : u8 @Debug\n    out sec : u8 @SecureCore\n    out dbg : u8 @Debug\n    let m1 = Mid { x: key }\n    let m2 = Mid { x: ctl }\n    sec = m1.o\n    dbg = m2.o\n}",
+    );
+    assert!(codes(&src).is_empty(), "{:?}", codes(&src));
+}
+
+#[test]
+fn an_unclassified_output_still_carries_a_secret_of_its_own_module() {
+    // Çocuğun kendi sırrı (secret girişinden, sınıflandırılmamış register
+    // üzerinden) örneğin çıkışına taşınır; secret girişe bir sabit
+    // bağlandığından örneğin bağlamalarının en yükseği public'tir.
+    let src = with_domains(
+        "module Mix {\n    in  clk : clock\n    in  k : u8 @SecureCore\n    in  x : u8\n    out o : u8\n    reg r : u8 = 0\n    on clk { r <= k }\n    o = r ^ x\n}\n\
+         module Top {\n    in  clk : clock @Debug\n    in  ctl : u8 @Debug\n    out dbg : u8 @Debug\n    let m = Mix { clk, k: 0, x: ctl }\n    dbg = m.o\n}",
+    );
+    assert_eq!(codes(&src), vec!["E3009"]);
+}
+
 // ═══ Tanı biçimi (5 parça) ════════════════════════════════════════
 
 #[test]
