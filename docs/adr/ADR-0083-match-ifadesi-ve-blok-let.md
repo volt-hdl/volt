@@ -1,7 +1,7 @@
 # ADR-0083: `match` İfadesi ve Blok İçi `let`
 
 > Statü: Uygulandı — Aşama 1 (tasarım), Aşama 2 (uygulama) ve Aşama 3 (örnekler + kanıt, PR #52); notlar sonda
-> İlgili: ADR-0085 (bağlama deseni yok).
+> İlgili: ADR-0085 (bağlama deseni yok), ADR-0177 (`match` ifadesinin kolu `if` ifadesinin kolunun itme ve Trit çarpımı kuralını izler).
 > Tarih: 2026-09-26
 > Etkilenen (plan): volt-syntax (ifade `match`'inde E0014), volt-hir
 > (match ifadesinin tip kuralları ve kapsayıcılığı, `comb` koşulunun

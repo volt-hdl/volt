@@ -122,7 +122,9 @@ impl<'a> Emitter<'a> {
         };
         let mut lines = vec![format!("{ind}case ({})", plan.scrut)];
         for arm in &plan.arms {
-            let value = self.emit_assigned(arm.body, sig);
+            // Kol if ifadesinin kolu gibidir (ADR-0177, #662): Trit çarpımı
+            // kendi iN'inde sarar.
+            let value = self.emit_arm(arm.body, sig);
             match &arm.labels {
                 Some(labels) => {
                     let labels: Vec<&str> = labels
