@@ -62,6 +62,27 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   seviyesine çekin (`@Sec`), ya da düşürme bilinçliyse değeri
   `declassify(ifade, "gerekçe")` ile yazın. Son hanede çıkar (ADR-0100).
 
+- **Davranış değişikliği.** Geniş bir hedefe yazılan `match` ifadesinin
+  kolundaki `Trit × iN` çarpımı, `if` ifadesinin kolundaki gibi kendi
+  iN'inde sarar (#662; sessiz yanlış düzeltmesi, ADR-0100, ADR-0122(c);
+  ADR-0145 Karar 8, ADR-0177). 0.1.17'de `t : Trit`, `w : i8` ve `i12`
+  bir çıkışla `b = match sel { true => t * w, _ => 0 }` t = -1, w = -128
+  için +128 veriyordu; aynı çarpım `if sel { t * w } else { 0 }`
+  biçiminde -128'dir (0xf80 = 3968). Şimdi iki biçim de 3968 verir: kök
+  konumdaki `case`'in kolu `12'($signed(...))` ile yalıtılır. Değer
+  yalnızca çarpımın iN'e sığmadığı köşede değişir (t = -1, w = iN::MIN);
+  öteki değerlerde iki biçim zaten aynıydı. Kolun sıradan aritmetiği
+  (`true => a - b`) değişmedi: hedefe itilir ve hedefin genişliğinde
+  hesaplanır (type-inference.md §4, §5). Depodaki 1168 girdilik derlemde
+  (examples, templates, demo, `tests/`, kitabın 33 `volt` bloğu; `volt
+  check --format json`, `volt build --single-file
+  --emit=sva,sdc,xdc,rust,c,regmap`) bu PR'ın yeni test dosyaları
+  dışında hiçbir tanı, çıktı ve çıkış kodu değişmedi. Kimi etkiler:
+  `match` ifadesinin kolunda Trit çarpımını daha geniş bir hedefe yazan
+  tasarımlar (atama, `let`, `comb`, `on`). Yapılacak: matematiksel
+  sonucu istiyorsanız iN yanını önce genişletin, `true => t * (w as
+  i9)`. Son hanede çıkar (ADR-0100).
+
 ### Düzeltilen — `wire`/`let` güven etiketinde ve kopyalanan `declassify()`'da yanlış E3009 (#211, #212)
 
 - Public saatli modülde `@Sec` etiketli wire, modül `let`'i ya da blok
@@ -79,6 +100,20 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   her yan tablonun açılım kopyasına geçtiğini
   `crates/volt-syntax/tests/side_table_clone_tests.rs` sınar; yeni bir
   yan tablo eklenince bu test derlenmez.
+
+### Düzeltilen — literal aritmetiğinin `as`'ı derlenir (#658)
+
+- `as`'ın kaynağı literal aritmetiği olduğunda (`y = (3 + 4) as u8`)
+  `volt check` ve `volt build` artık iki `E2005` ile durmaz ("cannot
+  determine the width of the literal '7'" ve "cannot determine the width
+  of the cast source"). Değer tam hesaplanır ve `7 as u8` gibi hedef
+  genişlikte yazılır (type-inference.md §3.6): `assign y = 8'd7;`.
+  `comb`, `on`, tipli `let`, bir işlemin işleneni (`(3 + 4) as u8 + x`)
+  ve generic sabitle kurulan ağaç (`(N + 1) as u8`) dahil. Sığmayan
+  değer alt bitlerini W2010 ile tutar: `(300 + 1) as u8` 0x2D,
+  `(0 - 1) as u8` 0xFF (ADR-0115). Genişliği bilinmeyen gerçek bir
+  kaynak (veri taşıyan enum'un varyantı, `P::B as u8`) `E2005`'ini
+  korur.
 
 ## [0.1.17] - 2026-12-12
 

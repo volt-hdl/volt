@@ -149,8 +149,8 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // blok `for` kümesi, 6432 tam bütçedeki küme. #210: 2101 sınıflandırılmamış
     // giriş portunun örnek başına okunan çıkışı. #211: 2111 public saatli
     // modülde @Sec etiketli wire ve `let`. #212: 2121 açılan `for` ve generic
-    // gövdede `declassify`.
-    assert_eq!((built, check_only), (184, 0));
+    // gövdede `declassify`. #658: 658 literal aritmetiğinin `as`'ı.
+    assert_eq!((built, check_only), (185, 0));
 }
 
 #[test]

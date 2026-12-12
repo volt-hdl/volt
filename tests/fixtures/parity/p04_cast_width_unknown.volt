@@ -1,6 +1,7 @@
 // parity: E2005
+enum P { A(u8), B }
+
 module M {
-    in  x : u8
     out y : u8
-    y = (1 + 2) as u8
+    y = P::B as u8
 }

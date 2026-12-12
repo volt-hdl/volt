@@ -810,6 +810,20 @@ impl<'a> Emitter<'a> {
         self.widen_if_narrow(idx, text, target)
     }
 
+    /// Kök konumdaki match ifadesinin kolu (`case`'in kolu, ADR-0083 Karar
+    /// 10.1) if ifadesinin kolunun kuralını izler (ADR-0177): Trit çarpımı
+    /// kendi iN'inde sarar (ADR-0145 Karar 8, "seçim"), hedefe itilmez,
+    /// yalıtılır; öteki kol atama konumu gibi hedefe itilir
+    /// (type-inference.md §4, §5; ADR-0041).
+    pub(crate) fn emit_arm(&mut self, idx: Idx<Expr>, target: Option<Sig>) -> String {
+        if self.trit_product_int_side(idx).is_some() {
+            if let Some(text) = self.isolate_if_dependent(idx, target) {
+                return text;
+            }
+        }
+        self.emit_assigned(idx, target)
+    }
+
     /// Check kipinde itme (ADR-0041): aritmetik işlemin literal olmayan
     /// her işleneni hedefle aynı işaretli ve doğal genişliği hedefe sığıyor.
     /// Literal aritmetiği (`852 - x` içinde `34090 / 40`) de literaldir:
@@ -1906,10 +1920,14 @@ impl<'a> Emitter<'a> {
         // her yinelemede soneksiz literaldir (const-eval.md §8, #652):
         // modül düzeyi açılımın literali gibi hedef genişliğinde yazılır.
         let loop_literal = self.is_loop_literal(operand) && self.literal_value(operand).is_some();
+        // Literal aritmetiği de tek bir soneksiz literaldir (type-inference.md
+        // §3.6: değeri tam hesaplanır, #658): `(3 + 4) as u8` `7 as u8` gibi
+        // yazılır.
         if src.is_none()
             && (matches!(self.ast.exprs[operand].kind, ExprKind::IntLit { .. })
                 || negated_literal
-                || loop_literal)
+                || loop_literal
+                || self.fold_literal_arith(operand).is_some())
         {
             return self.emit_prec(operand, Some(target), PREC_ATOM, false);
         }
