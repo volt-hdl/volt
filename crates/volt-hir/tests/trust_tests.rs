@@ -595,6 +595,30 @@ fn an_unclassified_output_still_carries_a_secret_of_its_own_module() {
     assert_eq!(codes(&src), vec!["E3009"]);
 }
 
+#[test]
+fn the_source_label_of_a_secret_of_the_child_is_at_the_instance_read() {
+    // Çocuğun kendi sırrı örnek okumasıyla üst modüle gelir: E3009'un
+    // kaynak etiketi okumanın yerindedir (`m.o`), çocuğun gövdesinde değil.
+    let src = with_domains(
+        "module Mix {\n    in  clk : clock\n    in  k : u8 @SecureCore\n    in  x : u8\n    out o : u8\n    reg r : u8 = 0\n    on clk { r <= k }\n    o = r ^ x\n}\n\
+         module Top {\n    in  clk : clock @Debug\n    in  ctl : u8 @Debug\n    out dbg : u8 @Debug\n    let m = Mix { clk, k: 0, x: ctl }\n    dbg = m.o\n}",
+    );
+    let result = check(&src);
+    let d = result
+        .diagnostics
+        .iter()
+        .find(|d| d.code.as_str() == "E3009")
+        .expect("E3009");
+    let text = |s: &volt_diagnostics::LabeledSpan| &src[s.span.start as usize..s.span.end as usize];
+    let source: Vec<(&str, &str)> = d
+        .spans
+        .iter()
+        .filter(|s| s.label == "@SecureCore (secret)")
+        .map(|s| (text(s), s.label.as_str()))
+        .collect();
+    assert_eq!(source, vec![("m.o", "@SecureCore (secret)")]);
+}
+
 // ═══ Tanı biçimi (5 parça) ════════════════════════════════════════
 
 #[test]
