@@ -637,12 +637,13 @@ module Mid { in ca : clock @A in cb : clock @B in d : bool @B out q : bool @B le
     #[test]
     fn tokens_end_on_strings_and_at_a_cut_text() {
         // Dizgede ilerlemeyen bir tarama dönüp durur: tarama ayrı bir
-        // iş parçacığında, süre sınırıyla.
+        // iş parçacığında, asılmaya karşı korkulukla (#180: süre iddia
+        // değildir, iddia taramanın bitmesidir).
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             tx.send(tokens("x \"a\\\"b\" y")).ok();
         });
-        let got = rx.recv_timeout(std::time::Duration::from_secs(10));
+        let got = rx.recv_timeout(std::time::Duration::from_secs(60));
         assert_eq!(got, Ok(vec!["x", "y"]));
         // Kapanmayan dizge ve yorum metnin sonunda biter.
         assert_eq!(tokens("a \"open"), ["a"]);

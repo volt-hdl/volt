@@ -10,15 +10,27 @@
 //!   (`COMPILER_STACK_SIZE`) sınıra yettiğinin kanıtı. Windows ana iş
 //!   parçacığı (1 MB) bu ağaçları debug derlemede taşıyamaz.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use volt_syntax::MAX_DEPTH;
 
 const D: usize = MAX_DEPTH as usize - 8;
-/// Süreç başına üst sınır; ölçülen ~0,1 s (debug). Aşım = kaynak patlaması.
-const TIME_LIMIT: Duration = Duration::from_secs(5);
+/// Süreç başına asılma korkuluğu (#180); ölçülen ~0,1 s (debug). Eskiden
+/// 5 s'lik bir süre iddiasıydı: yüklü bir makinede ürün doğruyken de
+/// aşılabilirdi. 60 s, HIR ve SV geçitleri dahil her geçitte üstel bir
+/// patlamayı yakalar (64 düzeyde üstel iş korkuluğu aşar; buradaki
+/// tasarımlar `D` = 248 düzey); kaçabilecek olan yalnız ılımlı bir
+/// yavaşlamadır ve bu bilerek kabul edildi (kararsız test riski).
+/// Ayrıştırmanın işi aynı girdilerde volt-syntax'ın `parser::work` birim
+/// testinde sayılır. Aşılırsa süreç öldürülür; test hangi girdide ve hangi
+/// adımda (check/build) asıldığını yazar.
+const HANG_GUARD: Duration = Duration::from_secs(60);
+
+/// Korkuluğu beklerken sürecin bitip bitmediğine bakma aralığı.
+const POLL: Duration = Duration::from_millis(20);
 
 fn volt() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_volt"));
@@ -51,11 +63,52 @@ fn regressions() -> Vec<PathBuf> {
     files
 }
 
-/// Koşar; abort (çıkış kodu 0/1/2 dışı ya da sinyal) ve süre aşımı `Err`.
+/// Borunun tamamını ayrı iş parçacığında okur (dolan boru süreci
+/// bekletmesin).
+fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    })
+}
+
+/// Koşar; [`HANG_GUARD`]'ı aşan süreç öldürülür ve `Err`.
+fn run_guarded(what: &str, cmd: &mut Command) -> Result<Output, String> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("volt çalışmalı");
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let deadline = Instant::now() + HANG_GUARD;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("volt beklenmeli") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "{what}: {HANG_GUARD:?} içinde bitmedi, süreç öldürüldü (asılma ya da üstel iş)"
+            ));
+        }
+        std::thread::sleep(POLL);
+    };
+    Ok(Output {
+        status,
+        stdout: stdout.join().expect("stdout okunmalı"),
+        stderr: stderr.join().expect("stderr okunmalı"),
+    })
+}
+
+/// Koşar; abort (çıkış kodu 0/1/2 dışı ya da sinyal) ve asılma `Err`.
 fn try_run(what: &str, cmd: &mut Command) -> Result<Output, String> {
-    let start = Instant::now();
-    let out = cmd.output().expect("volt çalışmalı");
-    let elapsed = start.elapsed();
+    let out = run_guarded(what, cmd)?;
     if !matches!(out.status.code(), Some(0..=2)) {
         let text = String::from_utf8_lossy(&out.stderr);
         return Err(format!(
@@ -63,9 +116,6 @@ fn try_run(what: &str, cmd: &mut Command) -> Result<Output, String> {
             out.status,
             text.lines().last().unwrap_or_default()
         ));
-    }
-    if elapsed >= TIME_LIMIT {
-        return Err(format!("{what}: {elapsed:?}"));
     }
     Ok(out)
 }

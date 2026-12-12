@@ -35,7 +35,11 @@ fn an_uncalled_function_does_not_change_the_output() {
 }
 
 /// Savunma bütçesi (Karar 11): HIR'ı atlayan emitter kullanımı da üstel
-/// çağrı ağacını açmaya kalkmaz; E2027 bir kez.
+/// çağrı ağacını açmaya kalkmaz; E2027 bir kez. Açılımın işi (bütçeden
+/// düşülen düğümler) `inline::expand`'in
+/// `an_exponential_call_tree_charges_the_budget_and_a_bounded_overshoot`
+/// birim testinde sayılır; eskiden burada 20 s süre sınırı vardı (#180).
+/// Buradaki süre yalnız asılmaya karşı korkuluktur.
 #[test]
 fn the_emitter_stops_an_exponential_call_tree_with_e2027() {
     let mut src = String::from("fn f0(a: u8) -> u8 { a + 1 }\n");
@@ -47,14 +51,17 @@ fn the_emitter_stops_an_exponential_call_tree_with_e2027() {
         ));
     }
     src.push_str("module M {\n    in  a : u8\n    out y : u8\n    y = f23(a)\n}\n");
-    let start = std::time::Instant::now();
-    let out = emit_src(&src);
-    assert!(start.elapsed().as_secs() < 20, "bütçe açılımı sınırlamalı");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(codes(&emit_src(&src)));
+    });
+    let codes = rx
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("bütçe açılımı sınırlamalı (asılma korkuluğu aşıldı ya da panik)");
     assert_eq!(
-        codes(&out).iter().filter(|c| **c == "E2027").count(),
+        codes.iter().filter(|c| **c == "E2027").count(),
         1,
-        "{:?}",
-        codes(&out)
+        "{codes:?}"
     );
 }
 

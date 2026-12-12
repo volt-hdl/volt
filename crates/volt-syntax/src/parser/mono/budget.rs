@@ -77,6 +77,8 @@ impl<'a> AstWriter<'a> {
     /// AST'ye bir yazım (arena `alloc`, yan tablo `insert`); bütçeden bir
     /// düğüm düşer.
     pub(super) fn write<R>(&mut self, f: impl FnOnce(&mut SourceFile) -> R) -> R {
+        #[cfg(test)]
+        crate::parser::work::tick(crate::parser::work::Kind::AstWrite);
         self.budget.charge(1);
         f(self.ast)
     }
