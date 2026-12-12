@@ -668,7 +668,8 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #211: 2111 @Sec etiketli wire, modül ve blok `let`'i public saatli
     // modülde. #212: 2121 `declassify` açılan `for`, iç içe `for` ve
     // generic gövdede.
-    assert_eq!(checked, 184);
+    // #658: 658 literal aritmetiğinin `as`'ı.
+    assert_eq!(checked, 185);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

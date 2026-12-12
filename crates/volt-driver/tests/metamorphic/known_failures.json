@@ -42,6 +42,13 @@
       "relation": "codes",
       "issue": 415,
       "reason": "false E5011 \"a pipeline needs exactly one clock port (found 0)\": the alias is declared after the pipeline (before the test block, the first item the rewrite finds), and the pipeline desugaring runs while the file is parsed, so it sees aliases declared before it only"
+    },
+    {
+      "check": "match-to-if",
+      "design": "tests/real_bugs/662_trit_product_match_arm.volt",
+      "relation": "hardware",
+      "issue": 667,
+      "reason": "the arm `a - b` of the if form is computed at its natural width u9 instead of being pushed to the u12 target: m_sub differs (0xffd in the match form, 0x1fd in the if form)"
     }
   ]
 }
