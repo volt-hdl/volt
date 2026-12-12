@@ -253,18 +253,24 @@ fn max_tree_height(ast: &SourceFile) -> usize {
 /// ağaçta en çok üç düğümdür (blok + deyim + başlık).
 const HEIGHT_BOUND: usize = 3 * M + 16;
 
-fn parse_timed(src: String) -> ParseResult {
+/// Asılmaya karşı korkuluk (#180): bu sürede bitmeyen ayrıştırma sonsuz
+/// döngüde ya da üstel işte demektir. Süre iddia değildir; kesilen ağacın
+/// büyüklüğü [`HEIGHT_BOUND`] ile sınanır. Eskiden 1 s idi: yüklü bir
+/// makinede ürün doğruyken de aşılabilirdi.
+const HANG_GUARD: Duration = Duration::from_secs(60);
+
+fn parse_guarded(src: String) -> ParseResult {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(parse(FileId(0), &src));
     });
-    rx.recv_timeout(Duration::from_secs(1))
-        .expect("1 s içinde ayrışmalı (panik ya da takılma)")
+    rx.recv_timeout(HANG_GUARD)
+        .expect("asılmadan ayrışmalı (panik ya da takılma)")
 }
 
 /// Derin girdi: tek E0018, başka tanı yok, ağaç sınırlı.
 fn assert_cut(name: &str, src: String) {
-    let res = parse_timed(src);
+    let res = parse_guarded(src);
     assert_eq!(res.error_codes(), ["E0018"], "{name}");
     let h = max_tree_height(&res.ast);
     assert!(
@@ -275,7 +281,7 @@ fn assert_cut(name: &str, src: String) {
 
 /// Sınırın hemen altı: E0018 yok.
 fn assert_accepted(name: &str, src: String) {
-    let res = parse_timed(src);
+    let res = parse_guarded(src);
     assert!(
         !res.error_codes().contains(&"E0018"),
         "{name}: {:?}",
@@ -427,7 +433,7 @@ fn every_construct_just_below_the_limit_is_accepted() {
 #[test]
 fn a_flat_chain_up_to_the_limit_is_one_tree_level_per_link() {
     assert_accepted("zincir", module(&chain(M - 8)));
-    let res = parse_timed(module(&chain(M + 8)));
+    let res = parse_guarded(module(&chain(M + 8)));
     assert_eq!(res.error_codes(), ["E0018"]);
 }
 
@@ -438,7 +444,7 @@ fn e0018_is_reported_once_per_file_even_with_several_deep_sites() {
         chain(5_000),
         chain(5_000)
     );
-    let res = parse_timed(src);
+    let res = parse_guarded(src);
     assert_eq!(res.error_codes(), ["E0018"]);
 }
 
@@ -448,7 +454,7 @@ fn cut_chain_keeps_the_following_items_parsed() {
         "module A {{\n    in a : u8\n    out y : u8\n    y = {}\n}}\nmodule B {{\n    in a : u8\n    out y : u8\n    y = a\n}}\n",
         chain(5_000)
     );
-    let res = parse_timed(src);
+    let res = parse_guarded(src);
     assert_eq!(res.error_codes(), ["E0018"]);
     assert!(
         res.ast.module(1).is_some(),
@@ -459,7 +465,7 @@ fn cut_chain_keeps_the_following_items_parsed() {
 #[test]
 fn else_if_chain_below_the_limit_keeps_its_nested_structure() {
     let src = seq("if a == 0 { r <= 0 } else if a == 1 { r <= 1 } else { r <= 2 }");
-    let res = parse_timed(src);
+    let res = parse_guarded(src);
     assert!(res.diagnostics.is_empty(), "{:?}", res.error_codes());
     let ifs: Vec<&BlockStmt> = res
         .ast
@@ -489,7 +495,7 @@ fn type_alias_chain_past_the_limit_is_one_e0018_on_the_crossing_alias() {
         "module Top {{\n    in a : T{}\n    out y : u8\n    y = a\n}}\n",
         n - 1
     ));
-    let res = parse_timed(src);
+    let res = parse_guarded(src);
     assert_eq!(res.error_codes(), ["E0018"]);
     // Takma ad başına iki kat (bildirim + hedef tip): T0 = 2, Tk = 2k + 2.
     let crossing = M / 2;
@@ -509,7 +515,7 @@ fn short_alias_chains_are_accepted() {
         src.push_str(&format!("type T{i} = [T{}; 1]\n", i - 1));
     }
     src.push_str("module Top {\n    in a : u8\n    out y : u8\n    y = a\n}\n");
-    let res = parse_timed(src);
+    let res = parse_guarded(src);
     assert!(
         !res.error_codes().contains(&"E0018"),
         "{:?}",

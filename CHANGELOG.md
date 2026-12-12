@@ -5,6 +5,46 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+Bu bölümdeki değişikliklerin hiçbiri kullanıcıya görünen davranışı
+değiştirmez.
+
+### Geliştirici notu — süre yerine iş sayan testler (#557, #180, #181)
+
+- "Kaynak patlaması yok" testleri duvar saati ölçüyordu; yüklü bir
+  makinede ürün doğruyken de düşebiliyorlardı
+  (`sibling_for_scope_copy_fuzz_findings_parse_within_two_seconds`,
+  mutasyon kapısının taban işinde 2 s sınırını aştı, #557). Süre
+  iddiaları iş sayımına çevrildi: volt-syntax'ta yalnız test
+  derlemesinde derlenen bir sayaç (`parser::work`) açılımın AST
+  yazımlarını, bundle ve Handshake payload alanlarını, tip çizgesi
+  bakışlarını ve kopyalanan kapsam girdilerini sayar; volt-sv-emit'te
+  fonksiyon açılımının bütçeden düştüğü düğümler sayılır. Yeni birim
+  testleri her fuzz regresyon girdisinin işinin açılım bütçesi ile
+  baytının toplamını aşmadığını, özyineli bundle ve payload'ın hiç alan
+  açmadığını, elmas açılımının ilk aşımda durduğunu, 3000 tiplik halkada
+  tip çizgesinin tip başına sabit sayıda baktığını ve üstel çağrı
+  ağacının bütçe ile sınırlı bir fazlalıkta durduğunu sınar.
+  Entegrasyon testleri işlevsel iddialarını korur; sıkı süre sınırları
+  (1, 2, 3, 5, 10, 20 s) yerine 60 s'lik bir asılma korkuluğu kalır.
+  Ayrı süreçte koşan `volt-driver/tests/depth_limit_tests.rs` süreç
+  başına 60 s'de süreci öldürür ve hangi girdide ve hangi adımda
+  (check/build) asıldığını yazar.
+- Sahte araçlar sabit uyku yerine öldürülmeyi bekler: `volt verify
+  --fail-fast` testlerinin sahte sby'si (eskiden FAIL'den sonra 3 s,
+  #181) ve `volt doctor`'ın asılı aracı (eskiden 30 s; test `took < 10
+  s` diyordu, #180). Öldürülmeden bekleme sonuna varan sahte araç bir
+  dosya bırakır; testler bu dosyanın olmadığını da denetler. Eski
+  `--fail-fast` testleri sby'yi öldürmeyen bir `volt verify` ile de
+  geçerdi (3 s bekleyip); yenileri düşer.
+- `scripts/ci/mutants_watchdog.py --self-test`: 20 s'lik süre iddiası
+  ve SIGINT'ten önceki 1 s'lik uyku kalktı; bellek yiyen süreç
+  öldürülene dek bekler, SIGINT komutun başladığını bildiren dosyadan
+  sonra gönderilir.
+
 ## [0.1.17] - 2026-12-12
 
 ### Behavior changes

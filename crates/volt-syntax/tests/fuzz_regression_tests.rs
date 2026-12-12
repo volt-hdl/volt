@@ -1,8 +1,13 @@
 //! Fuzz bulguları için kalıcı regresyon (ADR-0067).
 //!
 //! `tests/fuzz_regressions/` altındaki her girdi bir zamanlar parser'ı
-//! çökertti ya da kaynak tüketti; artık her biri süre sınırı içinde,
-//! panik etmeden ayrıştırılmalıdır. Yeni bulgu → yeni dosya, açıklayıcı ad.
+//! çökertti ya da kaynak tüketti; artık her biri panik etmeden ve
+//! asılmadan ayrıştırılmalıdır. Yeni bulgu → yeni dosya, açıklayıcı ad.
+//!
+//! Kaynak patlaması süreyle ölçülmez (#180, #557: yüklü makinede süre
+//! sınırı ürün doğruyken de aşıldı): her girdinin işi volt-syntax'ın
+//! `parser::work` birim testinde sayılır (açılım bütçesi + girdinin
+//! baytı). Buradaki süre yalnız asılmaya karşı korkuluktur.
 
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -11,8 +16,10 @@ use std::time::Duration;
 use volt_span::FileId;
 use volt_syntax::parser::parse;
 
-/// Bir girdi bu süreyi aşarsa test düşer (kaynak patlaması kabul edilmez).
-const TIME_LIMIT: Duration = Duration::from_secs(5);
+/// Asılmaya karşı korkuluk: ayrıştırma bu sürede bitmezse girdi sonsuz
+/// döngüde ya da üstel işte demektir ve test düşer. Süre iddia değildir;
+/// ölçülen ayrıştırma debug derlemede girdi başına bir saniyenin altında.
+const HANG_GUARD: Duration = Duration::from_secs(60);
 
 fn regression_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fuzz_regressions")
@@ -31,7 +38,7 @@ fn regression_inputs() -> Vec<PathBuf> {
 }
 
 #[test]
-fn every_fuzz_regression_input_parses_within_time_limit() {
+fn every_fuzz_regression_input_parses_without_hanging_or_panicking() {
     for path in regression_inputs() {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         // Fuzz hedefi yalnız geçerli UTF-8'i besler (parse_never_panics).
@@ -42,10 +49,10 @@ fn every_fuzz_regression_input_parses_within_time_limit() {
             let res = parse(FileId(0), &src);
             let _ = tx.send(res.diagnostics.len());
         });
-        // Süre aşımında iş parçacığı arkada kalır; test süreci bitince ölür.
+        // Korkuluk aşılırsa iş parçacığı arkada kalır; test süreci bitince ölür.
         assert!(
-            rx.recv_timeout(TIME_LIMIT).is_ok(),
-            "{name}: {TIME_LIMIT:?} içinde ayrışmadı (kaynak patlaması ya da panik)"
+            rx.recv_timeout(HANG_GUARD).is_ok(),
+            "{name}: {HANG_GUARD:?} içinde ayrışmadı (asılma ya da panik)"
         );
     }
 }
@@ -65,9 +72,10 @@ fn recursive_bundle_fuzz_finding_reports_e4009_not_oom() {
 
 /// Fuzz bulgusu 2 (ADR-0068): iç içe `for` açılımında sabit olmayan iç
 /// sınır her yineleme çiftinde aynı E2005'i (ADR-0072'den beri E2021) üretiyordu (283² → 65 303
-/// tanı, 347 MB). Katlama sonrası: bir saniyenin altında, avuç içi tanı.
+/// tanı, 347 MB). Katlama sonrası avuç içi tanı; iş `parser::work`'te
+/// sayılır.
 #[test]
-fn nested_for_diagnostic_flood_fuzz_finding_parses_fast_with_few_diagnostics() {
+fn nested_for_diagnostic_flood_fuzz_finding_parses_with_few_diagnostics() {
     let src =
         std::fs::read_to_string(regression_dir().join("oom_nested_for_diag_flood_1157b.volt"))
             .expect("girdi okunmalı");
@@ -77,8 +85,8 @@ fn nested_for_diagnostic_flood_fuzz_finding_parses_fast_with_few_diagnostics() {
         let _ = tx.send((res.diagnostics.len(), res.error_codes()));
     });
     let (count, codes) = rx
-        .recv_timeout(Duration::from_secs(1))
-        .expect("1 s içinde ayrışmalı (tanı seli)");
+        .recv_timeout(HANG_GUARD)
+        .expect("asılmadan ayrışmalı (tanı seli)");
     assert!(count < 100, "{count} tanı: {codes:?}");
     assert!(codes.contains(&"E2021"), "{codes:?}");
 }
@@ -87,9 +95,10 @@ fn nested_for_diagnostic_flood_fuzz_finding_parses_fast_with_few_diagnostics() {
 /// kurtarmanın bıraktığı n düğümlük desen ağacı. Bütçe yalnız deyim +
 /// ifade sayıyordu; desen arenası 65 534 yinelemede kopyalandı (orijinal
 /// 2,8 M desen düğümü, n = 128'de 1,47 GB). Şimdi her yazım sayılır ve
-/// kurtarma düğümlü gövde bir kez açılır.
+/// kurtarma düğümlü gövde bir kez açılır; yazımlar `parser::work`'te
+/// sayılır.
 #[test]
-fn pattern_clone_budget_fuzz_findings_parse_fast_with_a_bounded_ast() {
+fn pattern_clone_budget_fuzz_findings_parse_with_a_bounded_ast() {
     for name in [
         "oom_for_pattern_clone_budget_min_84b.volt",
         "oom_for_pattern_clone_budget_2318b.volt",
@@ -104,8 +113,8 @@ fn pattern_clone_budget_fuzz_findings_parse_fast_with_a_bounded_ast() {
             );
         });
         let nodes = rx
-            .recv_timeout(Duration::from_secs(1))
-            .unwrap_or_else(|_| panic!("{name}: 1 s içinde ayrışmalı (desen klonu)"));
+            .recv_timeout(HANG_GUARD)
+            .unwrap_or_else(|_| panic!("{name}: asılmadan ayrışmalı (desen klonu)"));
         assert!(nodes < 300_000, "{name}: {nodes} AST düğümü");
     }
 }
@@ -113,9 +122,9 @@ fn pattern_clone_budget_fuzz_findings_parse_fast_with_a_bounded_ast() {
 /// Yığın taşması sınıfı (ADR-0080): `stack_*` girdilerinin her biri
 /// düzeltmeden önce derleyiciyi abort ettiriyordu (ADR-0068 §6 bulgusu:
 /// 30 000 terimlik zincir generic şablonda Cloner'da, düz modülde
-/// denetimde). Şimdi tek E0018, bir saniyenin altında.
+/// denetimde). Şimdi tek E0018.
 #[test]
-fn stack_depth_fuzz_findings_report_one_e0018_quickly() {
+fn stack_depth_fuzz_findings_report_one_e0018() {
     let inputs: Vec<PathBuf> = regression_inputs()
         .into_iter()
         .filter(|p| {
@@ -135,8 +144,8 @@ fn stack_depth_fuzz_findings_report_one_e0018_quickly() {
             let _ = tx.send(res.error_codes());
         });
         let codes = rx
-            .recv_timeout(Duration::from_secs(1))
-            .unwrap_or_else(|_| panic!("{name}: 1 s içinde ayrışmalı"));
+            .recv_timeout(HANG_GUARD)
+            .unwrap_or_else(|_| panic!("{name}: asılmadan ayrışmalı"));
         assert_eq!(codes, ["E0018"], "{name}");
     }
 }
@@ -147,11 +156,12 @@ fn stack_depth_fuzz_findings_report_one_e0018_quickly() {
 /// Kapsam zinciri her yinelemede bütün kapsamlarıyla kopyalanıyordu;
 /// modül kapsamı önceki döngünün n adını taşıdığından ikinci döngü n²
 /// girdi kopyalıyordu (n = 4008). Release derlemede düzeltmeden önce
-/// girdi başına 4-6 s, sonra 0,1 s'nin altında. Sınır 2 s: debug derleme
-/// ve yavaş bir CI makinesi için pay; adım sayan sınır
-/// `parser::mono::scope` testlerindedir (kopyalanan kapsam girdisi).
+/// girdi başına 4-6 s, sonra 0,1 s'nin altında. Eskiden burada 2 s süre
+/// sınırı vardı; yüklü bir CI makinesinde ürün doğruyken aşıldı (#557).
+/// İş sayılır: kopyalanan kapsam girdisi `parser::mono::scope`
+/// testlerinde, toplam iş `parser::work`'te.
 #[test]
-fn sibling_for_scope_copy_fuzz_findings_parse_within_two_seconds() {
+fn sibling_for_scope_copy_fuzz_findings_parse_with_diagnostics() {
     let inputs: Vec<PathBuf> = regression_inputs()
         .into_iter()
         .filter(|p| {
@@ -176,8 +186,8 @@ fn sibling_for_scope_copy_fuzz_findings_parse_within_two_seconds() {
             let _ = tx.send(parse(FileId(0), &src).diagnostics.len());
         });
         let diagnostics = rx
-            .recv_timeout(Duration::from_secs(2))
-            .unwrap_or_else(|_| panic!("{name}: 2 s içinde ayrışmalı (kapsam kopyası)"));
+            .recv_timeout(HANG_GUARD)
+            .unwrap_or_else(|_| panic!("{name}: asılmadan ayrışmalı (kapsam kopyası)"));
         assert!(diagnostics > 0, "{name}: bozuk girdi tanı üretmeli");
     }
 }

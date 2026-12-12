@@ -142,6 +142,8 @@ fn payload_fields(
     remaining: usize,
     out: &mut Vec<(String, Idx<TypeRef>)>,
 ) -> Result<(), Overflow> {
+    #[cfg(test)]
+    crate::parser::work::tick(crate::parser::work::Kind::PayloadField);
     if depth > MAX_NESTING {
         return Err(Overflow::Depth);
     }

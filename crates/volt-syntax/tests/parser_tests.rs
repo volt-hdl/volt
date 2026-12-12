@@ -1938,9 +1938,11 @@ fn a_non_name_token_in_generic_instance_bindings_is_skipped() {
         };
         let _ = tx.send((result.error_codes(), ports));
     });
+    // Asılmaya karşı korkuluk (#180): süre iddia değildir, iddia
+    // ayrıştırmanın bitmesidir.
     let (codes, ports) = rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("5 s içinde ayrışmalı (ilerleme garantisi)");
+        .recv_timeout(Duration::from_secs(60))
+        .expect("asılmadan ayrışmalı (ilerleme garantisi)");
     assert_eq!(codes, ["E0001"]);
     assert_eq!(ports, ["clk"]);
 }
@@ -2753,10 +2755,19 @@ fn parser_never_hangs_on_pathological_input() {
         &big_braces,
         &big_parens,
     ];
+    // Asılmaya karşı korkuluk (#180): her girdi ayrı iş parçacığında;
+    // süre iddia değildir, iddia ayrıştırmanın bitmesidir.
     for src in cases {
-        let start = std::time::Instant::now();
-        let _ = p(src);
-        assert!(start.elapsed().as_secs() < 5, "takıldı: {:.20}...", src);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let owned = src.to_string();
+        std::thread::spawn(move || {
+            let _ = tx.send(p(&owned).diagnostics.len());
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_secs(60)).is_ok(),
+            "takıldı: {:.20}...",
+            src
+        );
     }
 }
 

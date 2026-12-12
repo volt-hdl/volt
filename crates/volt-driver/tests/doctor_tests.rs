@@ -4,7 +4,6 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -22,8 +21,23 @@ fn temp_dir(tag: &str) -> PathBuf {
 /// Betik gövdesi: sürüm satırı basar ya da takılır.
 enum Body<'a> {
     Prints(&'a str),
+    /// Öldürülene dek bekler (#180: sabit uyku yerine koşul). En çok
+    /// [`HANG_POLLS`] yoklamadan sonra öldürülmemişse `dir`'e
+    /// [`TOOL_FINISHED`] dosyasını bırakır, geçerli bir sürüm satırı basar
+    /// ve başarıyla çıkar: zaman aşımını uygulamayan bir `doctor` aracı
+    /// "unresponsive" değil kurulu görür ve dosya kalır; ikisi de
+    /// makinenin hızından bağımsız olarak testi düşürür.
     Hangs,
 }
+
+/// Asılı sahte aracın öldürülmeyi beklediği yoklama sayısı: Windows'ta
+/// yoklama başına 1 s, Unix'te 0,1 s × 10; toplam ~60 s, `--timeout 1`'in
+/// çok üstünde.
+const HANG_POLLS: u32 = 60;
+
+/// Asılı sahte aracın, öldürülmeden bekleme sonuna vardığında bıraktığı
+/// dosya.
+const TOOL_FINISHED: &str = "tool_finished";
 
 /// Sahte araç: `name` adlı, `PATH`'te bulunan betik.
 #[cfg(windows)]
@@ -31,7 +45,16 @@ fn fake_tool(dir: &Path, name: &str, body: Body) -> PathBuf {
     let path = dir.join(format!("{name}.bat"));
     let line = match body {
         Body::Prints(text) => format!("echo {text}"),
-        Body::Hangs => r#""%SystemRoot%\System32\ping.exe" -n 30 127.0.0.1 >nul"#.to_string(),
+        // Her yoklama kısa bir ping: betik öldürülünce arkada kalan torun
+        // süreç en çok bir saniye yaşar (miras aldığı tutamaçlar kapanır).
+        // Dosya betiğin kendi dizinine (`%~dp0`): yol cmd'nin kod
+        // sayfasında kalır.
+        Body::Hangs => format!(
+            "set n=0\r\n:wait\r\nif %n% geq {HANG_POLLS} goto done\r\n\
+             \"%SystemRoot%\\System32\\ping.exe\" -n 2 127.0.0.1 >nul\r\n\
+             set /a n+=1\r\ngoto wait\r\n:done\r\necho done> \"%~dp0{TOOL_FINISHED}\"\r\n\
+             echo Verilator 5.050 2026-08-01 rev v5.050"
+        ),
     };
     std::fs::write(&path, format!("@echo off\r\n{line}\r\n")).expect("sahte araç");
     path
@@ -43,7 +66,12 @@ fn fake_tool(dir: &Path, name: &str, body: Body) -> PathBuf {
     let path = dir.join(name);
     let line = match body {
         Body::Prints(text) => format!("echo '{text}'"),
-        Body::Hangs => "exec /bin/sleep 30".to_string(),
+        Body::Hangs => format!(
+            "i=0\nwhile [ $i -lt {} ]; do sleep 0.1; i=$((i+1)); done\n\
+             echo done > \"$(dirname \"$0\")/{TOOL_FINISHED}\"\n\
+             echo 'Verilator 5.050 2026-08-01 rev v5.050'",
+            HANG_POLLS * 10
+        ),
     };
     std::fs::write(&path, format!("#!/bin/sh\n{line}\n")).expect("sahte araç");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
@@ -323,28 +351,31 @@ fn no_solver_makes_verify_missing() {
 
 /// Takılan araç raporu bekletmez: süre dolunca "unresponsive". stdout
 /// dosyaya gider: öldürülen betiğin torun süreci (Windows'ta ping) miras
-/// aldığı tutamaçlarla bir boruyu açık tutabilir; ölçülen, volt'un
-/// kendi bitişidir.
+/// aldığı tutamaçlarla bir boruyu açık tutabilir; beklenen, volt'un
+/// kendi bitişidir. Süre ölçülmez (#180, eskiden `took < 10 s`): araç
+/// öldürülene dek bekler; `doctor` aracı öldürmeden onun bitmesini
+/// beklerse araç kurulu görünür ve [`TOOL_FINISHED`] kalır.
 #[test]
 fn hanging_tool_is_unresponsive_within_the_time_limit() {
     let dir = temp_dir("hang");
     fake_tool(&dir, "verilator", Body::Hangs);
     let report = dir.join("report.json");
     let file = std::fs::File::create(&report).expect("rapor dosyası");
-    let started = Instant::now();
     let status = doctor_cmd(&dir)
         .args(["--timeout", "1", "--format", "json"])
         .stdout(file)
         .stderr(std::process::Stdio::null())
         .status()
         .expect("volt doctor");
-    let took = started.elapsed();
     assert_eq!(status.code(), Some(0));
     let json: Value =
         serde_json::from_str(&std::fs::read_to_string(&report).expect("rapor")).expect("JSON");
     assert_eq!(tool(&json, "verilator")["status"], "unresponsive", "{json}");
     assert_eq!(cap(&json, "simulation")["status"], "missing");
-    assert!(took < Duration::from_secs(10), "doctor {took:?} sürdü");
+    assert!(
+        !dir.join(TOOL_FINISHED).exists(),
+        "doctor asılı aracın bitmesini bekledi"
+    );
 }
 
 #[test]
