@@ -665,7 +665,8 @@ fn ui_pass_files_have_no_semantic_errors() {
     // blok `for` kümesi.
     // #210: 2101 sınıflandırılmamış giriş portu bağlananın seviyesini alır,
     // örneğin sınıflandırılmamış çıkışı örnek başına okunur.
-    assert_eq!(checked, 182);
+    // #658: 658 literal aritmetiğinin `as`'ı.
+    assert_eq!(checked, 183);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

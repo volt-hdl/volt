@@ -179,7 +179,7 @@ const RULE_FN_PARAM: &str = "fn parametresi (ADR-0081): değer çağrının arg�
 /// kuralına dayanır ve bir ADR ile buraya girer (ADR-0171).
 const C_RULES: [&str; 1] = [RULE_FN_PARAM];
 
-/// (b1)'in gerekçesi: bugünkü yedi okumanın issue'su #632.
+/// (b1)'in gerekçesi: bugünkü on dokuz okumanın issue'su #632.
 const B1_REASON: &str = "tablo değer vermiyor (#632)";
 
 /// İfadenin özellikleri, sınıflamayı dilin kuralıyla ya da bilinen boşlukla
@@ -571,8 +571,11 @@ const LIMITS: [(Class, &str, usize); 6] = [
     // işleneninde (4: tip denetimi değerlendirip önbellekten siler,
     // `forget`), değerlendirilmeyen `if` kolundaki toplu sabit yaprağı (2),
     // `as`'ın işlenenindeki literal aritmetiği (1: `literal_fold` yalnız
-    // check kipinde değerlendirir).
-    (Class::B1, B1_REASON, 7),
+    // check kipinde değerlendirir). +12 #658'in eklediği
+    // tests/ui/pass/658'den: üretici `as`'ın kaynağı olan literal
+    // aritmetiğini artık katlar (`(3 + 4) as u8`), tablo o değeri yazmaz
+    // (#632'nin üçüncü türü; var olan derlemin sayısı 7'de kaldı).
+    (Class::B1, B1_REASON, 19),
     // Bilinen boşluk (ADR-0172): blok içi `for` değişkeniyle kurulan
     // ifade. #631'in PR'ında var olan derlem 143'te kaldı (tip denetimi
     // her değeri denetler, tablonun anahtarı değişmedi); +34 o PR'ın

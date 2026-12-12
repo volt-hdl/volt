@@ -2486,7 +2486,8 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #652: 652 blok içi `for`'da döngü değişkeninin `as`'ı.
     // #643: 6431-6432 bütçenin altındaki ve tam bütçedeki blok `for` kümesi.
     // #210: 2101 sınıflandırılmamış giriş portunun örnek başına okunan çıkışı.
-    assert_eq!(total, 182, "ui/pass 182 dosya içermeli");
+    // #658: 658 literal aritmetiğinin `as`'ı.
+    assert_eq!(total, 183, "ui/pass 183 dosya içermeli");
     // F1b öncesi 02 ve 19 'out out : u8' yazıyordu (port adı olarak
     // 'out' anahtar kelimesi); fixture'lar 'result' olarak düzeltildi,
     // artık tamamı temiz ayrışmalı. F4b 23_provable_invariant'ı ekledi;
@@ -2581,8 +2582,8 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #210 2101'i (sınıflandırılmamış giriş portunun örnek başına okunan
     // çıkışı).
     assert_eq!(
-        clean, 182,
-        "182/182 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
+        clean, 183,
+        "183/183 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
     );
 }
 

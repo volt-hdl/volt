@@ -147,8 +147,9 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // kısmen örtüşen `match` kolları. #652: 652 blok içi `for`'da döngü
     // değişkeninin `as`'ı. #643 (ADR-0174): 6431 bütçenin altındaki iç içe
     // blok `for` kümesi, 6432 tam bütçedeki küme. #210: 2101 sınıflandırılmamış
-    // giriş portunun örnek başına okunan çıkışı.
-    assert_eq!((built, check_only), (182, 0));
+    // giriş portunun örnek başına okunan çıkışı. #658: 658 literal
+    // aritmetiğinin `as`'ı.
+    assert_eq!((built, check_only), (183, 0));
 }
 
 #[test]
