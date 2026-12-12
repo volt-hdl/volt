@@ -9,8 +9,35 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
-Bu bölümdeki değişikliklerin hiçbiri kullanıcıya görünen davranışı
-değiştirmez.
+- **Davranış değişikliği.** Bir alt modülün sınıflandırılmamış giriş
+  portu, kendisine bağlanan değerin güven seviyesini alır (#210; sessiz
+  yanlış düzeltmesi, ADR-0100; domain-inference.md K11: sınıflandırılmamış
+  sinyal kendisine yazılan en yüksek seviyeyi alır). 0.1.17'de
+  `module Mid { in x : u8  out o : u8 @Pub  o = x }` ve `let m = Mid
+  { x: key }` (`key : u8 @Sec`) tanısız derleniyordu: secret değer
+  anotasyonsuz girişten public çıkışa `E3009` almadan geçiyordu, oysa
+  aynı değeri `@Pub` bir girişe bağlamak `E3009` alıyordu. Şimdi `o = x`
+  `E3009` alır ("secret data flows to a public output"), çocuğun içinde,
+  daha düşük seviyeli hedefe yazan satırda; seviye iç içe örnekler
+  boyunca da taşınır (Mid'in içindeki `Sink { d: x }`'in public çıkışı
+  ya da public girişi). Modül tanımı tek olduğundan giriş portu bütün
+  örneklerine bağlanan değerlerin en yükseğini alır ve gövde bir kez
+  denetlenir. Bir örneğin sınıflandırılmamış çıkışının okuması
+  değişmedi (K8: o örneğin girişlerinin en yükseği ⊔ modülün kendi
+  kaynakları): aynı modülün secret bağlanmış bir örneği, public
+  bağlanmış başka bir örneğinin çıkışını secret yapmaz. Depodaki 608
+  girdilik derlemde (examples, templates, demo, kitabın 33 `volt` bloğu,
+  `tests/ui/pass`, `tests/real_bugs`, `tests/fixtures`; `volt check
+  --format json`, `volt build --single-file
+  --emit=sva,sdc,xdc,rust,c,regmap`) hiçbir tanı, çıktı ve çıkış kodu
+  değişmedi. Kimi etkiler: secret ya da confidential bir değeri bir alt
+  modülün anotasyonsuz girişine bağlayıp o modülün içinde daha düşük
+  seviyeli bir hedefe (çıkış, register, wire, alt örneğin girişi)
+  taşıyan tasarımlar; 0.1.17 bu akışı SystemVerilog'a yazıyordu.
+  Yapılacak: akış bilinçliyse çocuğun içinde `declassify(x, "gerekçe")`
+  yazın (W3008 iz kaydı bırakır); değilse hedefin seviyesini yükseltin
+  ya da secret değeri bu girişe bağlamayın. Son hanede çıkar
+  (ADR-0100).
 
 ### Geliştirici notu — süre yerine iş sayan testler (#557, #180, #181)
 

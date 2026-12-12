@@ -194,6 +194,7 @@ const HAND: &[(&str, Hand, &str)] = &[
     ("trust.port-downgrade | tests/ui/pass/70_trust_levels.volt | TrustFlows.secret_out: @Secure -> @Debug", Hand::Expect(&["E3009"]), "K11: secret_out = acc_r & cfg; acc_r takes key's secret level (unclassified register)"),
     ("trust.port-downgrade | tests/ui/pass/70_trust_levels.volt | TrustFlows.cfg_out: @Internal -> @Debug", Hand::Expect(&["E3009"]), "K11: cfg_out = cfg + 1, confidential → public"),
     ("trust.port-downgrade | tests/ui/pass/70_trust_levels.volt | Upward.gate: @Secure -> @Debug", Hand::Safe(&[]), "K11: gate = !ctl and ctl is public: public → public, no hazard"),
+    ("trust.port-downgrade | tests/ui/pass/2101_unclassified_input_port_per_instance.volt | Top.sec: @Sec -> @Pub", Hand::Expect(&["E3009"]), "K11 instance rule: sec = m1.o, an unclassified output of an instance whose input is bound to the secret key: secret → public"),
     // ── other kinds without a fixed answer ──
     ("timing.drop-retiming | tests/ui/pass/44_delayed_aligned.volt | let asserted: Delayed annotation removed", Hand::Expect(&["E5010"]), "ADR-0037: the arms s2 (2) and s1 (1) are combined without the retiming assertion"),
     ("timing.drop-retiming | tests/ui/pass/160_delayed_declared_counts.volt | let s: Delayed annotation removed", Hand::Safe(&[]), "type-inference.md §12: s = b is inferred as 2 cycles, the delay the annotation declared; nothing is mixed"),

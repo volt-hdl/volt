@@ -663,7 +663,9 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #652: 652 blok içi `for`'da döngü değişkeninin `as`'ı.
     // #643 (ADR-0174): 6431 bütçenin altındaki, 6432 tam bütçedeki iç içe
     // blok `for` kümesi.
-    assert_eq!(checked, 181);
+    // #210: 2101 sınıflandırılmamış giriş portu bağlananın seviyesini alır,
+    // örneğin sınıflandırılmamış çıkışı örnek başına okunur.
+    assert_eq!(checked, 182);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
