@@ -585,7 +585,12 @@ const LIMITS: [(Class, &str, usize); 6] = [
     (Class::KnownGap, GAP_LOOP, 297),
     // Üretici değeri katlamaz, ifadeyi SV'ye yazar (`K as u3`, `K[7:6]`,
     // `~B`, `K - 1`, enum tipli sabit adı): SystemVerilog hesaplar.
-    (Class::B2, "üretici değeri SV ifadesi olarak yazıyor", 135),
+    // +1 #667'den (bakımcı onayı 2026-12-12; #632'nin kapsamı): hedefe
+    // yazılan `if` ifadesinin kolu kök atama gibi `pushes_into`'dan geçer
+    // (ADR-0177) ve işlenenini `fold_literal_arith`'e sorar:
+    // tests/ui/pass/600:56 `if A + 1 > 255 { P { a: (A + 1) / 4 } }`
+    // kolundaki `A + 1` (tablo 256). Üretilen SV değişmedi.
+    (Class::B2, "üretici değeri SV ifadesi olarak yazıyor", 136),
     // #422'nin kalanı: üretici E0003/E2005 verir (`5 as u8` enum değeri).
     (Class::B2, "üretici reddediyor (E0003/E2005)", 2),
     (Class::B2, "üretici kodlamıyor", 1),
