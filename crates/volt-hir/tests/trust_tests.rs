@@ -596,6 +596,26 @@ fn an_unclassified_output_still_carries_a_secret_of_its_own_module() {
 }
 
 #[test]
+fn a_binding_into_a_classified_port_is_checked_at_the_fixed_point_only() {
+    // `r`'nin etiketi sabit nokta turlarında yükselir: önce `cfg`'den
+    // confidential, `t` secret olunca secret. Bağlamanın denetimi sabit
+    // noktanın sonucuyla bir kez yapılır: tek E3009, secret.
+    let src = with_domains(
+        "module Sink {\n    in  d : u8 @Debug\n    out q : u8 @Debug\n    q = d\n}\n\
+         module Top {\n    in  clk : clock\n    in  key : u8 @SecureCore\n    in  cfg : u8 @Internal\n    out o   : u8 @Debug\n    reg r : u8 = 0\n    reg t : u8 = 0\n    let s = Sink { d: r }\n    on clk {\n        r <= cfg ^ t\n        t <= key\n    }\n    o = s.q\n}",
+    );
+    let result = check(&src);
+    let messages: Vec<&str> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.code.as_str() == "E3009")
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(messages, vec!["secret data flows to a public port"]);
+    assert_eq!(e3009_lines(&src), vec![17]);
+}
+
+#[test]
 fn the_source_label_of_a_secret_of_the_child_is_at_the_instance_read() {
     // Çocuğun kendi sırrı örnek okumasıyla üst modüle gelir: E3009'un
     // kaynak etiketi okumanın yerindedir (`m.o`), çocuğun gövdesinde değil.
