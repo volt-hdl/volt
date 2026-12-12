@@ -66,9 +66,11 @@ fn fake_tool(dir: &Path, name: &str, body: Body) -> PathBuf {
     let path = dir.join(name);
     let line = match body {
         Body::Prints(text) => format!("echo '{text}'"),
+        // PATH yalnız sahte araçların dizinidir: harici komut tam yoluyla
+        // (`/bin/sleep`), dizin kabuğun kendi genişletmesiyle (`${0%/*}`).
         Body::Hangs => format!(
-            "i=0\nwhile [ $i -lt {} ]; do sleep 0.1; i=$((i+1)); done\n\
-             echo done > \"$(dirname \"$0\")/{TOOL_FINISHED}\"\n\
+            "i=0\nwhile [ $i -lt {} ]; do /bin/sleep 0.1; i=$((i+1)); done\n\
+             echo done > \"${{0%/*}}/{TOOL_FINISHED}\"\n\
              echo 'Verilator 5.050 2026-08-01 rev v5.050'",
             HANG_POLLS * 10
         ),
