@@ -150,7 +150,8 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // giriş portunun örnek başına okunan çıkışı. #211: 2111 public saatli
     // modülde @Sec etiketli wire ve `let`. #212: 2121 açılan `for` ve generic
     // gövdede `declassify`. #658: 658 literal aritmetiğinin `as`'ı.
-    assert_eq!((built, check_only), (185, 0));
+    // #667: 667 `if` ifadesinin kolu hedefe itilir.
+    assert_eq!((built, check_only), (186, 0));
 }
 
 #[test]

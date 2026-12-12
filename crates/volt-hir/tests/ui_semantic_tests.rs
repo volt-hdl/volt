@@ -669,7 +669,8 @@ fn ui_pass_files_have_no_semantic_errors() {
     // modülde. #212: 2121 `declassify` açılan `for`, iç içe `for` ve
     // generic gövdede.
     // #658: 658 literal aritmetiğinin `as`'ı.
-    assert_eq!(checked, 185);
+    // #667: 667 `if` ifadesinin kolu hedefe itilir.
+    assert_eq!(checked, 186);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

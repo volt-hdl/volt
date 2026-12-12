@@ -162,6 +162,8 @@ impl<'a> Emitter<'a> {
         let Some(plan) = self.plan_match_expr(scrutinee, arms) else {
             return ("1'b0".to_string(), crate::expr::PREC_ATOM);
         };
+        // Hedefe yazılan iç match'in kolları itilir (ADR-0177, #667).
+        let push = self.push_arms_of == Some(idx);
         self.ternary_depth += 1;
         // Kollar bir Yosys bölgesidir (#604): biri daraltan boyut dönüşümü
         // taşıyorsa öbürleri onun genişliğinde hesaplanırdı.
@@ -169,7 +171,11 @@ impl<'a> Emitter<'a> {
         self.narrowed = 0;
         let mut values = Vec::with_capacity(plan.arms.len());
         for arm in &plan.arms {
-            let value = self.emit_operand(arm.body, ctx, PREC_UNARY, false);
+            let value = if push {
+                self.emit_arm_prec(arm.body, ctx, PREC_UNARY)
+            } else {
+                self.emit_operand(arm.body, ctx, PREC_UNARY, false)
+            };
             values.push((value, std::mem::take(&mut self.narrowed)));
         }
         let width = ctx.or_else(|| self.natural_sig(idx));

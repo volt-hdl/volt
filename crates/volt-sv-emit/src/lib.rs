@@ -695,6 +695,7 @@ fn new_emitter<'a>(
             .collect(),
         proc: match_expr::ProcScope::default(),
         ternary_depth: 0,
+        push_arms_of: None,
     }
 }
 
@@ -1049,6 +1050,11 @@ pub(crate) struct Emitter<'a> {
     pub(crate) proc: match_expr::ProcScope,
     /// İç içe üçlü match üretimi derinliği (sınırlar en dışta denetlenir).
     pub(crate) ternary_depth: usize,
+    /// Kolları hedefe yazılan `if`/`match` ifadesi (ADR-0177, #667):
+    /// `emit_assigned` kurar ve ifade yazıldıktan sonra siler; düğümün
+    /// kendisi yazılırken kolları işlenen gibi yalıtılmaz, `emit_arm` ile
+    /// yazılır.
+    pub(crate) push_arms_of: Option<Idx<Expr>>,
 }
 
 impl<'a> Emitter<'a> {

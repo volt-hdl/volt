@@ -797,6 +797,32 @@ impl<'a> Emitter<'a> {
     /// Atama konumu (assign / let / `<=` / `=` / port bağlama): RHS
     /// hedef imzasıyla basılır, dar atom ya da kaydırma sonucu sarılır.
     pub(crate) fn emit_assigned(&mut self, idx: Idx<Expr>, target: Option<Sig>) -> String {
+        self.emit_assigned_prec(idx, target, PREC_TERNARY)
+    }
+
+    /// `emit_assigned`, üst işlecin önceliğiyle (`if`'in kolu üçlünün
+    /// içinde yazılır).
+    fn emit_assigned_prec(
+        &mut self,
+        idx: Idx<Expr>,
+        target: Option<Sig>,
+        parent_prec: u8,
+    ) -> String {
+        // Hedefe yazılan `if`/`match` ifadesi (ADR-0177 Karar 1, #667):
+        // check kipi beklenen tipi kollarına iter (type-inference.md §4);
+        // ifade bütünüyle doğal genişliğinde yalıtılmaz, her kolu
+        // `emit_arm` ile yazılır.
+        if target.is_some()
+            && matches!(
+                self.ast.exprs[idx].kind,
+                ExprKind::If { .. } | ExprKind::Match { .. }
+            )
+        {
+            self.push_arms_of = Some(idx);
+            let text = self.emit_prec(idx, target, parent_prec, false);
+            self.push_arms_of = None;
+            return self.widen_if_narrow(idx, text, target);
+        }
         // ADR-0041 itmesi: en üstteki aritmetik işlem, işlenenler hedefe
         // sığıyorsa hedef genişlikte yapılır (işlenenler `emit_operand`'da
         // yalıtılır). Başka bir ifade daha geniş hedefe doğal değeriyle
@@ -806,22 +832,33 @@ impl<'a> Emitter<'a> {
                 return text;
             }
         }
-        let text = self.emit_expr(idx, target);
+        let text = self.emit_prec(idx, target, parent_prec, false);
         self.widen_if_narrow(idx, text, target)
     }
 
-    /// Kök konumdaki match ifadesinin kolu (`case`'in kolu, ADR-0083 Karar
-    /// 10.1) if ifadesinin kolunun kuralını izler (ADR-0177): Trit çarpımı
-    /// kendi iN'inde sarar (ADR-0145 Karar 8, "seçim"), hedefe itilmez,
-    /// yalıtılır; öteki kol atama konumu gibi hedefe itilir
-    /// (type-inference.md §4, §5; ADR-0041).
+    /// Hedefe yazılan `if` ya da `match` ifadesinin kolu (ADR-0177): Trit
+    /// çarpımı kendi iN'inde sarar (ADR-0145 Karar 8, "seçim"), hedefe
+    /// itilmez, yalıtılır; öteki kol atama konumu gibi hedefe itilir
+    /// (type-inference.md §4, §5; ADR-0041). Kök konumdaki match'in `case`
+    /// kolu (ADR-0083 Karar 10.1, #662) ve `if`'in, iç match'in kolu
+    /// (#667) buradan yazılır.
     pub(crate) fn emit_arm(&mut self, idx: Idx<Expr>, target: Option<Sig>) -> String {
+        self.emit_arm_prec(idx, target, PREC_TERNARY)
+    }
+
+    /// `emit_arm`, üst işlecin önceliğiyle.
+    pub(crate) fn emit_arm_prec(
+        &mut self,
+        idx: Idx<Expr>,
+        target: Option<Sig>,
+        parent_prec: u8,
+    ) -> String {
         if self.trit_product_int_side(idx).is_some() {
             if let Some(text) = self.isolate_if_dependent(idx, target) {
                 return text;
             }
         }
-        self.emit_assigned(idx, target)
+        self.emit_assigned_prec(idx, target, parent_prec)
     }
 
     /// Check kipinde itme (ADR-0041): aritmetik işlemin literal olmayan
@@ -1268,14 +1305,28 @@ impl<'a> Emitter<'a> {
                     width: 1,
                     signed: false,
                 });
+                // Hedefe yazılan `if`in kolları itilir (ADR-0177, #667);
+                // işlenen olan `if` kollarını işlenen gibi yalıtır.
+                let push = self.push_arms_of == Some(idx);
                 let c = self.emit_prec(cond, one_bit, PREC_UNARY, false);
                 // Koşul kendi Yosys bölgesidir; iki kol bir bölgedir (#604).
                 self.narrowed = 0;
-                let t = self.emit_operand(then_expr, ctx, PREC_UNARY, false);
+                let t = if push {
+                    self.emit_arm_prec(then_expr, ctx, PREC_UNARY)
+                } else {
+                    self.emit_operand(then_expr, ctx, PREC_UNARY, false)
+                };
                 let t_narrowed = std::mem::take(&mut self.narrowed);
                 // İç içe ternary parantezlenir (§5.4)
                 let e = if matches!(ast.exprs[else_expr].kind, ExprKind::If { .. }) {
-                    format!("({})", self.emit_prec(else_expr, ctx, PREC_TERNARY, false))
+                    let inner = if push {
+                        self.emit_arm_prec(else_expr, ctx, PREC_TERNARY)
+                    } else {
+                        self.emit_prec(else_expr, ctx, PREC_TERNARY, false)
+                    };
+                    format!("({inner})")
+                } else if push {
+                    self.emit_arm_prec(else_expr, ctx, PREC_UNARY)
                 } else {
                     self.emit_operand(else_expr, ctx, PREC_UNARY, false)
                 };
