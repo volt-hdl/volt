@@ -300,6 +300,20 @@ iN::MIN'dir. En üstte geniş bir hedefe yazılan çarpım öteki aritmetik
 gibi hedefe itilir (§5, ADR-0041) ve hedef genişliğinde hesaplanır
 (ADR-0062 Karar 2): sarmaz.
 
+Seçim, `if` ya da `match` ifadesinin koludur (ADR-0177): geniş bir hedefe
+yazılan `if` ya da `match` ifadesinin kolu olan çarpım iN'de sarar. Kolun
+sıradan aritmetiği ise check kipinde hedefe itilir ve hedef genişliğinde
+hesaplanır (§4, §5); `match` ifadesinin kolu `if` ifadesinin koluyla aynı
+kuralı izler (§3.9).
+
+```
+// x : i8 = -128, t = -1, sel = true; a : u8 = 0, b : u8 = 1
+let p : i12 = if sel { t * x } else { 0 }               // -128: kol, i8'de sarar
+let q : i12 = match sel { true => t * x, _ => 0 }       // -128: kol, i8'de sarar
+let r : u12 = if sel { a - b } else { 0 }               // 4095: kola itilir
+let u : u12 = match sel { true => a - b, _ => 0 }       // 4095: kola itilir
+```
+
 ```
 // x : i8 = -128, t = -1
 let y : i12 = t * x            // +128: en üstte, hedefe itilir
@@ -859,6 +873,17 @@ fn check(&mut self, expr: Idx<Expr>, expected: TypeId) -> Result<()> {
             self.check(*cond, self.bool_ty())?;
             self.check(*then_expr, expected)?;
             self.check(*else_expr, expected)
+        }
+
+        // Match ifadesi: if ile aynı kural, beklenen tip her kola itilir
+        // (§3.9, ADR-0177)
+        ExprKind::Match { scrutinee, arms } => {
+            let s = self.synth(*scrutinee);
+            self.check_match_patterns(span, s, arms, /*is_expr*/ true);
+            for arm in arms {
+                self.check(arm.body, expected)?;
+            }
+            Ok(())
         }
 
         // Diğerleri: sentezle ve karşılaştır
