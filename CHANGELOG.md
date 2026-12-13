@@ -5,6 +5,28 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+### Geliştirici notu — metamorfik testte tipli `let`'in ara `let`'e taşınması (#678)
+
+- Metamorfik teste (ADR-0117) iki yeniden yazım eklendi
+  (`crates/volt-driver/tests/metamorphic/rewrites/typed_let.rs`).
+  `typed-let-to-intermediate`, `let y : T = e`'yi `let y_mm : T = e` ve
+  `let y : T = y_mm` yapar; `arm-to-typed-let`, sağ tarafı bütün bir `if`
+  ya da `match` ifadesi olan tipli `let`'in kollarını `T` tipli taze ara
+  `let`'lere taşır (`let y_mm0 : T = a`, `let y : T = if c { y_mm0 } else
+  { ... }`). Kaynak: type-inference.md §3.9 (tipli `let` check kipi
+  konumudur), §4 ve §5 (beklenen tip `if`'in iki dalına ve `match`'in her
+  koluna itilir, ADR-0041), ADR-0177 Karar 1 ve 3. Trit çarpımı olabilecek
+  kol (köşeli parantez dışında `*` taşıyan) taşınmaz: kolda kendi
+  iN'inde sarar, tipli `let`'in tamamı olunca hedefe itilir (type-inference.md
+  §3.3, ADR-0145 Karar 8, ADR-0177 Karar 2). Ürün davranışı değişmez.
+  0.1.17 sürüm dosyasıyla ölçüldü: ilk yeniden yazım #667'nin biçiminde
+  iki tarafta da aynı yanlış SV'yi üretir (511 = 511), ikincisi #667'yi
+  yakalar (kol `a - b`, u12: özgün 511, yeniden yazılmış 4095).
+
 ## [0.1.18] - 2026-12-13
 
 ### Behavior changes

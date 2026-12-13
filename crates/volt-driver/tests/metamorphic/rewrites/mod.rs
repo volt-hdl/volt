@@ -8,6 +8,7 @@ pub mod clock_alias;
 pub mod if_match;
 pub mod match_form;
 pub mod shorthand;
+pub mod typed_let;
 
 use crate::metamorphic::edit::Edit;
 
@@ -161,6 +162,57 @@ module M {
 }
 ";
 
+/// A typed `let` at module level, in `comb` and in `on`, each with a wider
+/// type than its value's natural width.
+const TYPED_LET_EXAMPLE: &str = "module M {
+    in  clk : clock
+    in  a : u8
+    in  b : u8
+    out y : u12
+    out z : u12
+    out q : u12
+    reg r : u12 = 0
+    let s : u12 = a - b
+    y = s
+    comb {
+        let d : u12 = if a > b { a - b } else { b - a }
+        z = d
+    }
+    on clk {
+        let e : u12 = r + (a ^ b)
+        r <= e
+    }
+    q = r
+}
+";
+
+/// #667's shape (an `if` arm `a - b` bound to a typed `let` wider than its
+/// natural width) and its `match` form. Measured with the 0.1.17 release
+/// (#678): there `t` was 511 for a = 0, b = 1, sel = true, and 4095 once
+/// `arm-to-typed-let` moved the arm to a typed `let` of its own, so the
+/// hardware relation fails on 0.1.17; since #667 both are 4095.
+const ARM_EXAMPLE: &str = "module M {
+    in  clk : clock
+    in  a   : u8
+    in  b   : u8
+    in  sel : bool
+    in  s   : u2
+    out y   : u12
+    out z   : u12
+    out q   : u12
+    reg r : u12 = 0
+    let t : u12 = if sel { a - b } else { 0 }
+    let m : u12 = match s { 0 => a - b, 1 => a + b, _ => 0 }
+    y = t
+    z = m
+    on clk {
+        let n : u12 = if sel { r - 1 } else if s == 2 { a - b } else { r }
+        r <= n
+    }
+    q = r
+}
+";
+
 const ALIAS_EXAMPLE: &str = "type Clk = clock
 module M {
     in  clk : Clk
@@ -270,6 +322,31 @@ pub const ALL: &[Rewrite] = &[
         extra_codes: &[],
         sites: clock_alias::alias_to_clock,
         examples: &[ALIAS_EXAMPLE],
+    },
+    Rewrite {
+        id: "typed-let-to-intermediate",
+        construct: "a typed let and an intermediate typed let of the same type",
+        source: "type-inference.md §3.9: a typed let is a check-mode position, the expected type is \
+                 pushed into the expression and the result has that type; §4 and §5 (ADR-0041): \
+                 pushed arithmetic is computed at the target's width; so `let y : T = e` and \
+                 `let y_mm : T = e` + `let y : T = y_mm` both push T into e",
+        issue: 667,
+        extra_codes: &[],
+        sites: typed_let::let_to_intermediate,
+        examples: &[TYPED_LET_EXAMPLE],
+    },
+    Rewrite {
+        id: "arm-to-typed-let",
+        construct: "an if or match arm of a typed let and an intermediate typed let of its type",
+        source: "type-inference.md §4: check mode pushes the expected type of a typed let (§3.9) \
+                 into both branches of an if and every arm of a match, the check a typed let of \
+                 that type makes; ADR-0177 Decisions 1 and 3: ordinary arithmetic in an arm is \
+                 pushed to the target. Not moved: a possible Trit product arm, which wraps in its \
+                 own iN (type-inference.md §3.3, ADR-0145 Decision 8, ADR-0177 Decision 2)",
+        issue: 667,
+        extra_codes: &[],
+        sites: typed_let::arm_to_let,
+        examples: &[ARM_EXAMPLE],
     },
 ];
 
