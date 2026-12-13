@@ -470,7 +470,7 @@ exclude_re = [
     # A1. `if x > y` runs in no arm but the one after `if x == y` (the same
     # Exact/Exact pattern), so x != y there and `>=` picks the same side
     # (#232, gate run 44597750883).
-    # expect: crates/volt-hir/src/timing.rs:703:55: replace > with >= in ModuleTiming<'a>::combine_operands
+    # expect: crates/volt-hir/src/timing.rs:725:55: replace > with >= in ModuleTiming<'a>::combine_operands
     "volt-hir/src/timing\\.rs:\\d+:\\d+: replace > with >= in ModuleTiming<'a>::combine_operands$",
     # A2, assumes register_write_help is called for no register but one whose
     # source does not match its declaration (`n.saturating_add(1) != want`
@@ -479,7 +479,7 @@ exclude_re = [
     # a register written from a value one cycle younger than its
     # declaration gets no E5010 (timing_tests::annotated_reg_chain_clean;
     # #232, gate run 44597750883).
-    # expect: crates/volt-hir/src/timing.rs:783:18: replace < with <= in ModuleTiming<'a>::register_write_help
+    # expect: crates/volt-hir/src/timing.rs:805:18: replace < with <= in ModuleTiming<'a>::register_write_help
     "volt-hir/src/timing\\.rs:\\d+:\\d+: replace < with <= in ModuleTiming<'a>::register_write_help$",
     # A2, assumes the sole caller, ModuleTiming::check_declared, calls
     # declared_mismatch when got != want and never otherwise (`if got != want`), so
@@ -489,7 +489,7 @@ exclude_re = [
     # wire_declared_with_the_right_count_passes,
     # output_port_declared_with_the_right_count_passes; #354 gate run
     # 44580231247).
-    # expect: crates/volt-hir/src/timing.rs:938:24: replace > with >= in declared_mismatch
+    # expect: crates/volt-hir/src/timing.rs:960:24: replace > with >= in declared_mismatch
     "volt-hir/src/timing\\.rs:\\d+:\\d+: replace > with >= in declared_mismatch$",
     # A2, assumes lowering a module that has no struct-typed signal, no
     # instance of a module with struct ports and no struct value (ADR-0077
