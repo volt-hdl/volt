@@ -7,7 +7,10 @@
 //! Sabitler ve literaller zamanlama taşımaz (her gecikmeyle uyumlu).
 //! Geri beslemeli register'lar (sayaç, pc) sabit bir gecikmeye
 //! oturmadığından çözümsüz kalır ve serbest sayılır; kesin denetim
-//! açık `Delayed` anotasyonlarıyla kurulur.
+//! açık `Delayed` anotasyonlarıyla kurulur. Birden çok yerden yazılan bir
+//! tanım (`comb` ya da `on` bloğunun dalları) yazımlarının birleşimidir:
+//! farklı gecikmeli yazımlar, aynı seçimin ifade biçimi gibi E5010 alır
+//! (`check_sources`, #217).
 //!
 //! Kaçış noktaları (bilinçli yeniden zamanlama):
 //!   * `delay<K>(x)` — gecikmeye K ekler; register EKLEMEZ, denetlenmeyen
@@ -407,15 +410,36 @@ impl<'a> ModuleTiming<'a> {
                 // iddiası, başlatıcısı denetlenmez (ADR-0038 §3).
                 Some(_) if !is_reg && self.pinned.contains(&def) => {}
                 Some(decl) => self.check_declared(def, &srcs, decl, is_reg),
-                None => {
-                    for s in &srcs {
-                        if is_reg && self.is_path_to(s.rhs, def) {
-                            continue; // tutma (hold) yazımı serbest
-                        }
-                        self.delay_of(s.rhs, true);
-                    }
-                }
+                None => self.check_sources(def, &srcs, is_reg),
             }
+        }
+    }
+
+    /// Bir tanımın yazımları: her biri kendi içinde, sonra birbiriyle
+    /// (#217). `comb { if c { w = a } else { w = b } }` ile
+    /// `let w = if c { a } else { b }` aynı donanımdır: tanım, sürücülerinin
+    /// birleşimidir (ADR-0037 §1, type-inference.md §12). Yazımlar kaynak
+    /// sırasıyla `combine_operands`'tan geçer; tanı ifade biçimindekiyle
+    /// aynıdır: ilk yazılan değer birincil, ona uymayan ikincil etiket,
+    /// help genç değerin aşama register'ı (ADR-0125, ADR-0127). Tutma
+    /// yazımı (`r <= r`) karşılaştırmaya girmez.
+    fn check_sources(&mut self, def: DefId, srcs: &[Source], is_reg: bool) {
+        let mut acc: Option<((Delay, Span), Idx<Expr>)> = None;
+        for s in srcs {
+            if is_reg && self.is_path_to(s.rhs, def) {
+                continue; // tutma (hold) yazımı serbest
+            }
+            let d = self.delay_of(s.rhs, true);
+            acc = Some(match acc {
+                None => (d, s.rhs),
+                Some((prev, prev_e)) => {
+                    let joined = self.combine_operands(prev, d, [Some(prev_e), Some(s.rhs)], true);
+                    // Birleşimin temsilcisi: önceki bir değer taşıyorsa o,
+                    // taşımıyorsa (`Any`) yeni yazım.
+                    let e = if prev.0 == Delay::Any { s.rhs } else { prev_e };
+                    (joined, e)
+                }
+            });
         }
     }
 
@@ -438,9 +462,7 @@ impl<'a> ModuleTiming<'a> {
             // Çıkış portunun bildirimi sınırdaki sözdür, yeniden zamanlama
             // iddiası değil: sürücüsündeki karışım her zamanki gibi E5010.
             if matches!(self.res.def_kind(def), DefKind::Port { .. }) {
-                for s in srcs {
-                    self.delay_of(s.rhs, true);
-                }
+                self.check_sources(def, srcs, false);
             }
             self.mixed = false;
             let got = self.compute_def(def);

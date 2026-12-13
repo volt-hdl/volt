@@ -2492,7 +2492,8 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #212: 2121 açılan `for` ve generic gövdede `declassify`.
     // #658: 658 literal aritmetiğinin `as`'ı.
     // #667: 667 `if` ifadesinin kolu hedefe itilir.
-    assert_eq!(total, 186, "ui/pass 186 dosya içermeli");
+    // #217: 2171 aynı gecikmeli comb ve `on` yazımları, geri besleme.
+    assert_eq!(total, 187, "ui/pass 187 dosya içermeli");
     // F1b öncesi 02 ve 19 'out out : u8' yazıyordu (port adı olarak
     // 'out' anahtar kelimesi); fixture'lar 'result' olarak düzeltildi,
     // artık tamamı temiz ayrışmalı. F4b 23_provable_invariant'ı ekledi;
@@ -2586,10 +2587,11 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // (bütçenin altındaki ve tam bütçedeki blok `for` kümesi, ADR-0174),
     // #210 2101'i (sınıflandırılmamış giriş portunun örnek başına okunan
     // çıkışı), #211 2111'i (@Sec etiketli wire ve `let`), #212 2121'i
-    // (açılan `for` ve generic gövdede `declassify`).
+    // (açılan `for` ve generic gövdede `declassify`), #217 2171'i (aynı
+    // gecikmeli comb ve `on` yazımları, geri besleme).
     assert_eq!(
-        clean, 186,
-        "186/186 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
+        clean, 187,
+        "187/187 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
     );
 }
 
