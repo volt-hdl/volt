@@ -670,8 +670,11 @@ fn ui_pass_files_have_no_semantic_errors() {
     // generic gövdede.
     // #658: 658 literal aritmetiğinin `as`'ı.
     // #667: 667 `if` ifadesinin kolu hedefe itilir.
+    // #217: 2171 aynı gecikmeli comb ve `on` yazımları, literal varsayılan,
+    // tutma yazımı, comb wire'ı üzerinden geri besleme, karışım üstünde
+    // bildirilmiş wire.
     // #245: 2451-2453 aşama sınırını geçen `bits<8>`, `bits<W>`, `bits<1>`.
-    assert_eq!(checked, 189);
+    assert_eq!(checked, 190);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
@@ -1408,4 +1411,74 @@ fn ui_fail_315_builtin_unknown_port_assign_e1009() {
 #[test]
 fn ui_fail_316_rdc_converge_derived_clock_e3003() {
     assert_ui_fail("fail/316_rdc_converge_derived_clock.volt");
+}
+
+// ═══ #217: bir tanımın farklı gecikmeli yazımları (ADR-0037) ═══════
+
+/// Her `//~^ ERROR` satırının üstündeki satırda tam bir E5010 birincil
+/// konumu bulunur, başka E5010 ve başka hata yoktur.
+fn assert_e5010_lines(rel: &str) {
+    let path = format!("{}/../../tests/ui/{rel}", env!("CARGO_MANIFEST_DIR"));
+    let src = std::fs::read_to_string(&path).expect("ui dosyası okunmalı");
+    let mut want: Vec<u32> = src
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.trim_start().starts_with("//~^ ERROR"))
+        .map(|(i, _)| i as u32) // 0-tabanlı i = üstteki satırın 1-tabanlı numarası
+        .collect();
+    want.sort_unstable();
+    let result = analyze_file(rel);
+    let mut map = SourceMap::new();
+    map.add_file(rel, src.clone());
+    let mut got: Vec<u32> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.code.as_str() == "E5010")
+        .filter_map(|d| d.primary_span())
+        .map(|s| map.line_col_utf8(s.span).0)
+        .collect();
+    got.sort_unstable();
+    assert_eq!(got, want, "{rel}: E5010 satırları");
+    let errors: Vec<&str> = result
+        .error_codes()
+        .into_iter()
+        .filter(|c| c.starts_with('E'))
+        .collect();
+    assert!(errors.iter().all(|c| *c == "E5010"), "{rel}: {errors:?}");
+}
+
+#[test]
+fn ui_fail_2171_comb_mixed_delay_wire_e5010() {
+    assert_ui_fail("fail/2171_comb_mixed_delay_wire.volt");
+    assert_e5010_lines("fail/2171_comb_mixed_delay_wire.volt");
+}
+
+#[test]
+fn ui_fail_2172_comb_mixed_delay_match_and_default_e5010() {
+    assert_e5010_lines("fail/2172_comb_mixed_delay_match_and_default.volt");
+}
+
+#[test]
+fn ui_fail_2173_comb_mixed_delay_output_port_e5010() {
+    assert_e5010_lines("fail/2173_comb_mixed_delay_output_port.volt");
+}
+
+#[test]
+fn ui_fail_2174_register_mixed_delay_writes_e5010() {
+    assert_e5010_lines("fail/2174_register_mixed_delay_writes.volt");
+}
+
+#[test]
+fn ui_fail_2175_comb_mixed_delay_part_writes_e5010() {
+    assert_e5010_lines("fail/2175_comb_mixed_delay_part_writes.volt");
+}
+
+#[test]
+fn ui_pass_2171_comb_same_delay_and_feedback_is_clean() {
+    let result = analyze_file("pass/2171_comb_same_delay_and_feedback.volt");
+    assert!(
+        result.diagnostics.is_empty(),
+        "temiz geçmeli: {:?}",
+        result.error_codes()
+    );
 }

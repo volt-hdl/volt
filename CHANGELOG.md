@@ -9,6 +9,39 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
+- **Davranış değişikliği.** `@strict_timing` modülünde bir sinyale
+  farklı gecikmeli değerler yazan dallar `E5010` alır (#217; sessiz
+  yanlış düzeltmesi, ADR-0100; ADR-0037 §1 ve type-inference.md §12:
+  kombinasyonel bir değer sürücülerinin birleşimidir, register kaynağının
+  gecikmesi + 1'dir). 0.1.18'de `comb { if x[0] { w = a } else { w = b }
+  }` (`a : Delayed<u32, 1>`, `b : Delayed<u32, 2>`) tanısız derleniyordu,
+  oysa aynı seçimin `let w = if x[0] { a } else { b }` biçimi `E5010`
+  alıyordu: farklı çevrimlerin değerleri, `@strict_timing`'in reddetmeyi
+  vaat ettiği biçimde karışıyordu. Aynı boşluk `comb` bloğundaki `match`
+  kollarında, bir varsayılan yazımın ardından gelen `else`'siz `if`'te,
+  bir wire'ın bitlerinin ayrı yazımlarında, `Delayed<T, N>` bildirilmiş
+  ya da bildirilmemiş bir çıkış portunun `comb` yazımlarında ve `on`
+  bloğunda bir register'ın dallardaki yazımlarında (`if c { r <= a }
+  else { r <= b }`) da vardı. Şimdi bunların her biri ifade biçimiyle
+  aynı `E5010`'u alır: ilk yazılan değerin altında "this value is 1 cycle
+  old", ona uymayan değerin altında "this value is 2 cycles old", help'te
+  genç değer için aşama register'ı. Değişmeyenler: aynı gecikmeli
+  yazımlar, literal ve sabit yazımlar, tutma yazımı `r <= r`, geri
+  besleme döngüleri (sayaç, pc) ve `Delayed<T, N>` bildirilmiş bir
+  `wire` ya da `let`'in üstündeki karışım (yeniden zamanlama iddiası,
+  ADR-0037). Üretilen SystemVerilog değişmez. Depodaki 618 girdilik
+  derlemde (examples, templates, demo, kitabın 33 `volt` bloğu,
+  `tests/ui/pass`, `tests/real_bugs`, `tests/fixtures`; `volt check
+  --format json`, `volt build --single-file
+  --emit=sva,sdc,xdc,rust,c,regmap`) yalnız #217'nin yeni yeniden
+  üretimi değişti; başka hiçbir tanı, çıktı ve çıkış kodu değişmedi.
+  Kimi etkiler: `@strict_timing` modülünde bir sinyale farklı aşamalardan
+  gelen değerleri dallarda yazan tasarımlar; 0.1.18 bu karışımı
+  SystemVerilog'a yazıyordu. Yapılacak: help'in gösterdiği aşama
+  register'ını ekleyip iki değeri aynı yaşa getirin; karışım bilinçliyse
+  (forwarding) hedefi `wire w : Delayed<T, N>` diye bildirin. Son hanede
+  çıkar (ADR-0100).
+
 ### Düzeltilen — pipeline'da aşama sınırını geçen `bits<K>` değeri derlenir (#245)
 
 - Tipi `bits<K>` olan bir aşama değeri (`bits<8>`, `const W` ile

@@ -202,6 +202,10 @@ const HAND: &[(&str, Hand, &str)] = &[
     ("timing.drop-retiming | tests/ui/pass/44_delayed_aligned.volt | let asserted: Delayed annotation removed", Hand::Expect(&["E5010"]), "ADR-0037: the arms s2 (2) and s1 (1) are combined without the retiming assertion"),
     ("timing.drop-retiming | tests/ui/pass/160_delayed_declared_counts.volt | let s: Delayed annotation removed", Hand::Safe(&[]), "type-inference.md §12: s = b is inferred as 2 cycles, the delay the annotation declared; nothing is mixed"),
     ("timing.drop-retiming | tests/ui/pass/160_delayed_declared_counts.volt | let f: Delayed annotation removed", Hand::Expect(&["E5010"]), "ADR-0037: the arms a (1) and b (2) are combined without the retiming assertion"),
+    // ── timing.let-choice-to-comb (#217): the choice of a retiming
+    //    assertion, written in a comb block to a plain wire ──
+    ("timing.let-choice-to-comb | tests/ui/pass/44_delayed_aligned.volt | let asserted: choice moved to a comb block", Hand::Expect(&["E5010"]), "ADR-0037 §1 / type-inference.md §12: the wire is the join of its comb writes s2 (2) and s1 (1), with no retiming assertion; the let form without its annotation is E5010 too (timing.drop-retiming)"),
+    ("timing.let-choice-to-comb | tests/ui/pass/160_delayed_declared_counts.volt | let f: choice moved to a comb block", Hand::Expect(&["E5010"]), "ADR-0037 §1 / type-inference.md §12: the wire is the join of its comb writes a (1) and b (2), with no retiming assertion; the let form without its annotation is E5010 too (timing.drop-retiming)"),
     ("cdc.extern-domain-merge | tests/ui/pass/62_extern_domains.volt | ExtAsyncFifo: @Dst -> @Src", Hand::Expect(&["E3014"]), "K8a: the instance binds wr_clk to sys_clk and rd_clk to pix_clk, now the same symbolic domain"),
     ("cdc.extern-domain-merge | tests/ui/pass/168_extern_pll_clock_domains.volt | Pll: @Fast -> @Osc", Hand::Expect(&["E3001"]), "K1/K8a: c0 is declared @Osc now, the input clock's domain; Sink's dst_clk is bound to an @Osc clock, so s.q is @Osc and y is @Fast: E3001 (K6)"),
     ("cdc.extern-domain-merge | tests/ui/pass/174_raw_reset_to_child_pll_clock.volt | Pll: @Core -> @Osc", Hand::Expect(&["E3001"]), "K1/K8a: c0 is declared @Osc now, the input clock's domain; CoreCnt's clk is bound to an @Osc clock, so c.q is @Osc and PllCnt's q is @Core: E3001 (K6)"),
@@ -311,6 +315,10 @@ const KNOWN_MISSES: &[(&str, u32)] = &[
     ),
     (
         "timing.declared-delay-shift | tests/ui/pass/44_delayed_aligned.volt | let asserted: Delayed N 1 -> 2",
+        358,
+    ),
+    (
+        "timing.declared-delay-shift | tests/ui/pass/2171_comb_same_delay_and_feedback.volt | wire fw: Delayed N 2 -> 3",
         358,
     ),
 ];

@@ -191,6 +191,13 @@ pub fn kinds() -> Vec<Kind> {
             sites: drop_retiming,
         },
         Kind {
+            name: "timing.let-choice-to-comb",
+            spec: "ADR-0037 §1 + type-inference.md §12 (a comb wire is the join of its writes; if/else arms of different stages written in a comb block without the retiming assertion: E5010, as in the let form, #217)",
+            expect: None,
+            near_miss: false,
+            sites: let_choice_to_comb,
+        },
+        Kind {
             name: "timing.declared-delay-shift",
             spec: "type-inference.md §12 / ADR-0126 (a declared Delayed<T, N> on a let, wire or output port must equal the value's exact delay: E5010)",
             expect: Some(&["E5010"]),
@@ -1104,6 +1111,113 @@ fn drop_retiming(src: &Source) -> Sites {
         ));
     }
     number(out)
+}
+
+/// A module-level `let NAME : Delayed<T, N> = if C { A } else { B }` (the
+/// retiming assertion over a choice; the initializer on the same line or
+/// alone on the next) becomes the same choice written in a comb block to
+/// a plain wire: `wire NAME : T` and
+/// `comb { if C { NAME = A } else { NAME = B } }` (#217).
+fn let_choice_to_comb(src: &Source) -> Sites {
+    let mut out = Vec::new();
+    for m in src.modules().iter().filter(|m| !m.is_extern) {
+        for i in m.start + 1..m.end {
+            if m.on_blocks.iter().any(|b| i >= b.line && i <= b.end) {
+                continue;
+            }
+            let raw = &src.lines[i];
+            let t = code_part(raw).trim_start();
+            let Some((name, after)) = t.strip_prefix("let ").and_then(|r| r.split_once(':')) else {
+                continue;
+            };
+            let name = name.trim();
+            let Some((ty, init)) = after.split_once('=') else {
+                continue;
+            };
+            let Some(inner) = ty
+                .trim()
+                .strip_prefix("Delayed<")
+                .and_then(|r| r.strip_suffix('>'))
+            else {
+                continue;
+            };
+            let Some((inner_ty, _)) = inner.rsplit_once(',') else {
+                continue;
+            };
+            if !is_ident(name) {
+                continue;
+            }
+            let (init, next) = if init.trim().is_empty() && i + 1 < m.end {
+                (src.code(i + 1).trim(), Some(i + 1))
+            } else {
+                (init.trim(), None)
+            };
+            let Some((cond, a, b)) = split_if_else(init) else {
+                continue;
+            };
+            let indent = &raw[..raw.len() - raw.trim_start().len()];
+            let wire = format!("{indent}wire {name} : {}", inner_ty.trim());
+            let comb =
+                format!("{indent}comb {{ if {cond} {{ {name} = {a} }} else {{ {name} = {b} }} }}");
+            let mut lines = src.lines.clone();
+            match next {
+                Some(j) => {
+                    lines[i] = wire;
+                    lines[j] = comb;
+                }
+                None => {
+                    lines[i] = wire;
+                    lines.insert(i + 1, comb);
+                }
+            }
+            out.push((
+                format!("let {name}: choice moved to a comb block"),
+                Source::join(&lines, src.trailing_newline),
+            ));
+        }
+    }
+    number(out)
+}
+
+/// `if C { A } else { B }` (no `else if`, nothing after it) → (C, A, B).
+fn split_if_else(e: &str) -> Option<(&str, &str, &str)> {
+    let rest = e.strip_prefix("if ")?;
+    let open = rest.find('{')?;
+    let close = matching_brace(rest, open)?;
+    let tail = rest[close + 1..]
+        .trim_start()
+        .strip_prefix("else")?
+        .trim_start();
+    if !tail.starts_with('{') {
+        return None;
+    }
+    let close2 = matching_brace(tail, 0)?;
+    if !tail[close2 + 1..].trim().is_empty() {
+        return None;
+    }
+    Some((
+        rest[..open].trim(),
+        rest[open + 1..close].trim(),
+        tail[1..close2].trim(),
+    ))
+}
+
+/// The `}` that closes the `{` at byte `open`.
+fn matching_brace(s: &str, open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (k, c) in s[open..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(open + k);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// `let`, `wire` or `out` declared `Delayed<T, N>`: N becomes N + 1, a

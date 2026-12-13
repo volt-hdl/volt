@@ -399,3 +399,118 @@ module M {
         assert!(h.contains("is not such a register"), "{h}");
     }
 }
+
+/// Bir etiket: altındaki kaynak metni, etiketin kendisi, birincil mi.
+type Label = (String, String, bool);
+
+/// Bir tanının kaynaktaki görünüşü: ileti, etiketler, notlar ve help (#217).
+type Rendered = (String, Vec<Label>, Vec<String>, String);
+
+fn rendered(src: &str, d: &Diagnostic) -> Rendered {
+    let spans = d
+        .spans
+        .iter()
+        .map(|s| {
+            let text = src[s.span.start as usize..s.span.end as usize].to_string();
+            (text, s.label.clone(), s.primary)
+        })
+        .collect();
+    let notes = d.notes.iter().map(|n| n.text.clone()).collect();
+    (
+        d.message.clone(),
+        spans,
+        notes,
+        d.help.clone().expect("help"),
+    )
+}
+
+#[test]
+fn the_comb_form_of_a_choice_gets_the_diagnostic_of_its_let_form() {
+    // #217: `comb { if c { w = a } else { w = b } }` ile
+    // `let w = if c { a } else { b }` aynı donanımdır; aynı E5010'u, aynı
+    // değerlerin altında aynı etiketlerle, aynı neden ve help ile alır
+    // (ADR-0125, ADR-0127). Etiketler: ilk yazılan değer birincil, ona
+    // uymayan ikincil.
+    let body = |rest: &str| {
+        format!(
+            "@strict_timing
+module M {{
+    in  clk : clock
+    in  x   : u32
+    out y   : u32
+    reg a : Delayed<u32, 1> = 0
+    reg b : Delayed<u32, 2> = 0
+    on clk {{ a <= x  b <= a }}
+{rest}
+}}
+"
+        )
+    };
+    let let_src = body("    let w = if x[0] { a } else { b }\n    y = w");
+    let comb_src =
+        body("    wire w : u32\n    comb { if x[0] { w = a } else { w = b } }\n    y = w");
+    let reg_src =
+        body("    reg w : u32 = 0\n    on clk { if x[0] { w <= a } else { w <= b } }\n    y = w");
+    let reg_expr_src =
+        body("    reg w : u32 = 0\n    on clk { w <= if x[0] { a } else { b } }\n    y = w");
+    let one = |src: &str| {
+        let d = e5010(src);
+        assert_eq!(d.len(), 1, "tek E5010 beklenir: {d:?}");
+        rendered(src, &d[0])
+    };
+    let want = one(&let_src);
+    assert_eq!(
+        want.1,
+        [
+            (
+                "a".to_string(),
+                "this value is 1 cycle old".to_string(),
+                true
+            ),
+            (
+                "b".to_string(),
+                "this value is 2 cycles old".to_string(),
+                false
+            ),
+        ]
+    );
+    assert_eq!(one(&comb_src), want);
+    assert_eq!(one(&reg_src), one(&reg_expr_src));
+    assert_eq!(one(&reg_src), want);
+}
+
+#[test]
+fn a_literal_write_among_the_writes_keeps_the_named_stage_register() {
+    // #217: literal zamanlama taşımaz (type-inference.md §12); `a` ile `b`
+    // karşılaştırılır ve help genç değer `a`'nın aşama register'ını adıyla
+    // verir. Literal ilk yazım da olsa ikisinin arasında da olsa aynı.
+    for writes in [
+        "w = 0\n        if x[0] { w = a } else { w = b }",
+        "if x[0] { w = a } else if x[1] { w = 0 } else { w = b }",
+    ] {
+        let src = format!(
+            "@strict_timing
+module M {{
+    in  clk : clock
+    in  x   : u32
+    out y   : u32
+    reg a : Delayed<u32, 1> = 0
+    reg b : Delayed<u32, 2> = 0
+    on clk {{ a <= x  b <= a }}
+    wire w : u32
+    comb {{
+        {writes}
+    }}
+    y = w
+}}
+"
+        );
+        assert_contains(
+            &help(&src),
+            &[
+                "`reg a_d2 : Delayed<u32, 2> = 0`",
+                "write `a_d2 <= a` in the `on clk` block",
+            ],
+        );
+    }
+}
