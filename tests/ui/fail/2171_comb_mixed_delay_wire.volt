@@ -3,8 +3,8 @@
 // one wire in two branches combines values of different cycles, the same
 // choice as `let w = if x[0] { a } else { b }` (ADR-0037: a combinational
 // value is the join of what drives it; type-inference.md §12). The comb
-// form gets the same E5010, at the same places: the first value written
-// and the value that does not match it.
+// form gets the same E5010, at the same places: the value of the earlier
+// write and the value that does not match it.
 
 @strict_timing
 module CombMixedDelayWire {
