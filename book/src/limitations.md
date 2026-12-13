@@ -167,11 +167,6 @@ such as `aw_valid` that you did not write. Do not declare these names
 next to an `@mmio` module. Tracked in
 [issue #244](https://github.com/volt-hdl/volt/issues/244).
 
-**A `bits<K>` value cannot cross a pipeline stage.** It is rejected with
-`E2003` on a literal that the compiler generates. Carry the value as
-`uK` across the stage and cast it back to `bits<K>` where it is used.
-Tracked in [issue #245](https://github.com/volt-hdl/volt/issues/245).
-
 **`frequency = 100mhz` gets errors that do not say what is wrong.** The
 domain key gets `W0020` "unknown domain key: 'mhz'" followed by `E0001`.
 Write `100.mhz`. Tracked in

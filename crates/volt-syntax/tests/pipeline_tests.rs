@@ -163,6 +163,192 @@ fn bool_value_bubbles_to_false() {
     assert!(matches!(r.ast.exprs[init].kind, ExprKind::BoolLit(false)));
 }
 
+/// `name` register'ına on bloklarında atanan sağ taraflar (her dal).
+fn assigned_rhs(
+    ast: &SourceFile,
+    m: &ModuleDecl,
+    name: &str,
+) -> Vec<volt_ast::Idx<volt_ast::Expr>> {
+    fn walk(
+        ast: &SourceFile,
+        b: volt_ast::Idx<volt_ast::Block>,
+        name: &str,
+        out: &mut Vec<volt_ast::Idx<volt_ast::Expr>>,
+    ) {
+        for s in &ast.blocks[b].stmts {
+            match s {
+                BlockStmt::NonBlockAssign { lhs, rhs, .. } if lhs.base.text == name => {
+                    out.push(*rhs)
+                }
+                BlockStmt::If(i) => walk_if(ast, i, name, out),
+                _ => {}
+            }
+        }
+    }
+    fn walk_if(
+        ast: &SourceFile,
+        i: &volt_ast::IfStmt,
+        name: &str,
+        out: &mut Vec<volt_ast::Idx<volt_ast::Expr>>,
+    ) {
+        walk(ast, i.then_block, name, out);
+        match &i.else_branch {
+            Some(volt_ast::ElseBranch::Block(b)) => walk(ast, *b, name, out),
+            Some(volt_ast::ElseBranch::If(inner)) => walk_if(ast, inner, name, out),
+            None => {}
+        }
+    }
+    let mut out = Vec::new();
+    for &si in &m.body {
+        if let StmtKind::On(on) = &ast.stmts[si].kind {
+            walk(ast, on.body, name, &mut out);
+        }
+    }
+    out
+}
+
+/// `e`, `0 as bits<…>` biçiminde mi (#245); öyleyse bits genişlik ifadesi.
+fn bits_zero_width(ast: &SourceFile, e: volt_ast::Idx<volt_ast::Expr>) -> Option<&ExprKind> {
+    let ExprKind::Cast { expr, ty } = &ast.exprs[e].kind else {
+        return None;
+    };
+    let ExprKind::IntLit {
+        value: 0,
+        suffix: None,
+        ..
+    } = ast.exprs[*expr].kind
+    else {
+        return None;
+    };
+    match ast.types[*ty].kind {
+        volt_ast::TypeRefKind::Bits(w) => Some(&ast.exprs[w].kind),
+        _ => None,
+    }
+}
+
+/// #245: sınırı geçen `bits<K>` değerinin register'ı `bits<K>` tipinde,
+/// init, bubble ve flush değeri `0 as bits<K>` olmalı (ADR-0038 §2:
+/// "sayısal → 0"; bits<N> tipsiz literal kabul etmez, type-inference
+/// §3.6: soneksiz literal `as` ile bits<N>'e dönüşür).
+#[test]
+fn bits_value_register_keeps_bits_type_and_zero_is_cast() {
+    let src = "pipeline(3) P {
+    in clk : clock
+    in x : bits<8>
+    in h : bool
+    in r : bool
+    out y : bits<8>
+    stage F { let a : bits<8> = x }
+    stage D {
+        let b : bits<8> = a
+        stall when h
+    }
+    stage E { let c : bits<8> = b }
+    flush F, D when r
+    y = stage(E).c
+}
+";
+    let r = p(src);
+    assert!(r.diagnostics.is_empty(), "{:?}", r.error_codes());
+    let m = module(&r);
+    // ADR-0038 §4–5: D'deki stall F'yi tutar ve D sınırına bubble sokar;
+    // flush iki sınırı da sıfırlar. f_a_r: flush; d_b_r: flush + bubble.
+    for (reg_name, nzeros) in [("f_a_r", 1), ("d_b_r", 2)] {
+        let reg = m
+            .body
+            .iter()
+            .find_map(|&si| match &r.ast.stmts[si].kind {
+                StmtKind::Reg(reg) if reg.name.text == reg_name => Some(reg),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{reg_name} üretilmeli"));
+        let ty = reg.ty.expect("register tipi açık yazılmalı");
+        let volt_ast::TypeRefKind::Bits(w) = r.ast.types[ty].kind else {
+            panic!(
+                "{reg_name}: bits<8> bekleniyor, bulunan {:?}",
+                r.ast.types[ty].kind
+            );
+        };
+        assert!(
+            matches!(r.ast.exprs[w].kind, ExprKind::IntLit { value: 8, .. }),
+            "{reg_name}: genişlik 8 bekleniyor"
+        );
+        assert!(
+            matches!(
+                bits_zero_width(&r.ast, reg.init),
+                Some(ExprKind::IntLit { value: 8, .. })
+            ),
+            "{reg_name}: init 0 as bits<8> değil: {:?}",
+            r.ast.exprs[reg.init].kind
+        );
+        // Normal yazım (yol) dışındaki her atama sıfırdır: flush, bubble.
+        let zeros: Vec<_> = assigned_rhs(&r.ast, m, reg_name)
+            .into_iter()
+            .filter(|&e| !matches!(r.ast.exprs[e].kind, ExprKind::Path(_)))
+            .collect();
+        assert_eq!(
+            zeros.len(),
+            nzeros,
+            "{reg_name}: sıfır atamaları: {zeros:?}"
+        );
+        for z in zeros {
+            assert!(
+                matches!(
+                    bits_zero_width(&r.ast, z),
+                    Some(ExprKind::IntLit { value: 8, .. })
+                ),
+                "{reg_name}: sıfır 0 as bits<8> değil: {:?}",
+                r.ast.exprs[z].kind
+            );
+        }
+    }
+}
+
+/// #245: `bits<W>` (const genişlik) için register ve sıfır aynı genişlik
+/// ifadesini taşır.
+#[test]
+fn bits_const_width_value_zero_is_cast_to_same_width() {
+    let src = "const W : u32 = 8
+pipeline(2) P {
+    in clk : clock
+    in x : bits<W>
+    out y : bits<W>
+    stage F { let a : bits<W> = x }
+    stage D { let b : bits<W> = a }
+    y = stage(D).b
+}
+";
+    let r = p(src);
+    assert!(r.diagnostics.is_empty(), "{:?}", r.error_codes());
+    let m = r
+        .ast
+        .items
+        .iter()
+        .find_map(|&i| match &r.ast.items_arena[i].kind {
+            ItemKind::Module(m) => Some(m),
+            _ => None,
+        })
+        .expect("modül bekleniyor");
+    let reg = m
+        .body
+        .iter()
+        .find_map(|&si| match &r.ast.stmts[si].kind {
+            StmtKind::Reg(reg) if reg.name.text == "f_a_r" => Some(reg),
+            _ => None,
+        })
+        .expect("f_a_r üretilmeli");
+    let ty = reg.ty.expect("register tipi açık yazılmalı");
+    assert!(
+        matches!(r.ast.types[ty].kind, volt_ast::TypeRefKind::Bits(_)),
+        "bits<W> bekleniyor, bulunan {:?}",
+        r.ast.types[ty].kind
+    );
+    match bits_zero_width(&r.ast, reg.init) {
+        Some(ExprKind::Path(path)) => assert_eq!(path.segments[0].text, "W"),
+        other => panic!("init 0 as bits<W> değil: {other:?}"),
+    }
+}
+
 // ═══ E5011: yapı hataları ═════════════════════════════════════════
 
 #[test]

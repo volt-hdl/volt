@@ -152,7 +152,9 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // gövdede `declassify`. #658: 658 literal aritmetiğinin `as`'ı.
     // #667: 667 `if` ifadesinin kolu hedefe itilir. #217: 2171 aynı
     // gecikmeli comb ve `on` yazımları, geri besleme, bildirimli wire.
-    assert_eq!((built, check_only), (187, 0));
+    // #245: 2451 aşama sınırını geçen `bits<8>` (stall, flush), 2452
+    // `bits<W>`, 2453 `bits<1>`.
+    assert_eq!((built, check_only), (190, 0));
 }
 
 #[test]
