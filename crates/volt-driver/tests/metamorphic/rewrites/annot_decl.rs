@@ -51,7 +51,7 @@ fn parents(src: &str, toks: &[Tok]) -> Vec<Option<usize>> {
 }
 
 /// Is `open` the `{` of a module body (a `module` token on its line)?
-fn is_module_body(src: &str, toks: &[Tok], open: usize) -> bool {
+pub fn is_module_body(src: &str, toks: &[Tok], open: usize) -> bool {
     let mut s = open;
     while s > 0 && !toks[s].line_start {
         s -= 1;
@@ -75,7 +75,7 @@ fn typed_annot(src: &str, toks: &[Tok], k: usize) -> Option<usize> {
 /// The end (exclusive) of the expression that starts at `from`: the next
 /// token at bracket depth 0 that starts a line or is `;`, or the `}` that
 /// closes the enclosing block.
-fn expr_end(src: &str, toks: &[Tok], from: usize) -> usize {
+pub fn expr_end(src: &str, toks: &[Tok], from: usize) -> usize {
     let mut depth = 0i32;
     for (m, x) in toks.iter().enumerate().skip(from) {
         let s = lex::text(src, x);

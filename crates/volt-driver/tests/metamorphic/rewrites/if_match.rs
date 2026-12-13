@@ -44,7 +44,7 @@ fn whole_operand(src: &str, toks: &[Tok], first: usize, last: usize) -> bool {
 /// the first and the last token of the else part). The else part is a
 /// `{ e }` block (the first and last token are its braces) or an `else
 /// if` chain (from its `if` to its final `}`).
-fn if_expr(src: &str, toks: &[Tok], k: usize) -> Option<(usize, usize, usize, usize)> {
+pub fn if_expr(src: &str, toks: &[Tok], k: usize) -> Option<(usize, usize, usize, usize)> {
     let open = body_open(src, toks, k)?;
     let close = lex::closing(src, toks, open)?;
     if close == open + 1 || toks.get(close + 1).map(|x| lex::text(src, x)) != Some("else") {
