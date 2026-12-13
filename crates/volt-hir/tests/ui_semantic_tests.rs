@@ -670,7 +670,8 @@ fn ui_pass_files_have_no_semantic_errors() {
     // generic gövdede.
     // #658: 658 literal aritmetiğinin `as`'ı.
     // #667: 667 `if` ifadesinin kolu hedefe itilir.
-    assert_eq!(checked, 186);
+    // #245: 2451-2453 aşama sınırını geçen `bits<8>`, `bits<W>`, `bits<1>`.
+    assert_eq!(checked, 189);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

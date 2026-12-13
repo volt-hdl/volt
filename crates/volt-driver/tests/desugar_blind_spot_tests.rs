@@ -941,7 +941,7 @@ pipeline(2) P {
 
 /// `sint<N>` de bir aşama sınırını geçer (ADR-0041, ADR-0038). Kör nokta:
 /// `copy_ty`'nin `SIntN` kolu silinince sıfır başlangıç değeri E2005
-/// alıyordu. (`bits<K>` aynı yolda bugün E2003 alıyor: #245.)
+/// alıyordu. (`bits<K>` aynı yolda E2003 alıyordu: #245, aşağıda.)
 #[test]
 fn a_sint_n_value_crosses_a_stage_boundary() {
     let src = "const W : u32 = 8
@@ -956,6 +956,34 @@ pipeline(2) P {
 ";
     let got = check("sint-n", src);
     assert_eq!(got, vec![], "{got:?}");
+}
+
+/// `bits<K>` de bir aşama sınırını geçer (ADR-0038 §2 `bits<K>`'yi sayar;
+/// #245): `bits<8>`, `bits<W>` (const) ve `bits<1>` tanısız derlenir.
+/// Hata: sıfır başlangıç ve bubble değeri tipsiz `0` literaliydi, `bits<N>`
+/// literal kabul etmez ve tasarım E2003 alıyordu. Kör nokta: `copy_ty`'nin
+/// `Bits` kolu silinince register'ın tipi kaybolur ve aynı girdi E2005 alır.
+#[test]
+fn a_bits_value_crosses_a_stage_boundary() {
+    for (tag, decl, ty) in [
+        ("bits-8", "", "bits<8>"),
+        ("bits-w", "const W : u32 = 8\n", "bits<W>"),
+        ("bits-1", "", "bits<1>"),
+    ] {
+        let src = format!(
+            "{decl}pipeline(2) P {{
+    in  clk : clock
+    in  x : {ty}
+    out y : {ty}
+    stage F {{ let a : {ty} = x }}
+    stage D {{ let b : {ty} = a }}
+    y = stage(D).b
+}}
+"
+        );
+        let got = check(tag, &src);
+        assert_eq!(got, vec![], "{ty}: {got:?}");
+    }
 }
 
 // ═══ Üretilen @mmio metninin iki değişmezi (ADR-0044 §2; ADR-0109 §4 A2) ═
@@ -1374,4 +1402,124 @@ fn hardware_bits_fields_reset_to_zero_at_every_width() {
         return;
     };
     sim_and_lint("zero", ZERO_FORMS, 2, &verilator, &["Z", "Forms"]);
+}
+
+// ═══ bits<K> değerinin sınır register'ı ve sıfırı (ADR-0038 §2–5; #245) ═══
+
+/// `bits<K>` değerleri aşama sınırlarını geçer: `Bits8` üç aşamalı, D'de
+/// stall ve F, D'de flush; `BitsW` `bits<W>` (W = 12) ve `bits<1>`, F'de
+/// flush. Sınır register'larının reset, bubble ve flush değeri 0'dır.
+const BITS_ZERO: &str = r#"const W : u32 = 12
+pipeline(3) Bits8 {
+    in  clk  : clock
+    in  x    : u8
+    in  hold : bool
+    in  fl   : bool
+    out y    : u8
+    stage F { let a : bits<8> = x as bits<8> }
+    stage D {
+        let b : bits<8> = a
+        stall when hold
+    }
+    stage E { let c : bits<8> = b }
+    flush F, D when fl
+    y = stage(E).c as u8
+}
+pipeline(2) BitsW {
+    in  clk : clock
+    in  x   : u12
+    in  e   : u1
+    in  fl  : bool
+    out y   : u12
+    out z   : u1
+    stage F {
+        let a : bits<W> = x as bits<W>
+        let k : bits<1> = e as bits<1>
+    }
+    stage D {
+        let b : bits<W> = a
+        let m : bits<1> = k
+    }
+    flush F when fl
+    y = stage(D).b as u12
+    z = stage(D).m as u1
+}
+test "bits<8>: hold, bubble and flush" {
+    let dut = Bits8 { };
+    dut.hold = false;
+    dut.fl = false;
+    dut.x = 0x11;
+    step(1);
+    assert_eq(dut.y, 0);
+    dut.x = 0x22;
+    step(1);
+    assert_eq(dut.y, 0x11);
+    dut.x = 0x33;
+    dut.hold = true;
+    step(1);
+    assert_eq(dut.y, 0);
+    dut.x = 0x44;
+    dut.hold = false;
+    step(1);
+    assert_eq(dut.y, 0x22);
+    dut.x = 0x55;
+    step(1);
+    assert_eq(dut.y, 0x44);
+    dut.x = 0x66;
+    dut.fl = true;
+    step(1);
+    assert_eq(dut.y, 0);
+    dut.x = 0x77;
+    dut.fl = false;
+    step(1);
+    assert_eq(dut.y, 0);
+    dut.x = 0x88;
+    step(1);
+    assert_eq(dut.y, 0x77);
+}
+test "bits<W> and bits<1>: flush" {
+    let dut = BitsW { };
+    dut.fl = false;
+    dut.x = 0xABC;
+    dut.e = 1;
+    step(1);
+    assert_eq(dut.y, 0xABC);
+    assert_eq(dut.z, 1);
+    dut.x = 0xDEF;
+    dut.fl = true;
+    step(1);
+    assert_eq(dut.y, 0);
+    assert_eq(dut.z, 0);
+    dut.x = 0x123;
+    dut.fl = false;
+    step(1);
+    assert_eq(dut.y, 0x123);
+    assert_eq(dut.z, 1);
+}
+"#;
+
+/// #245: `bits<K>` değerinin sınır register'ı `bits<K>` tipindedir ve
+/// reset, bubble ve flush değeri 0'dır (ADR-0038 §2: "sayısal → 0";
+/// §4–5: stall önekin son sınırına bubble sokar, önceki sınırlar tutar;
+/// flush listelenen sınırlara init değerini yazar; öncelik flush > hold >
+/// bubble > normal). Önce tasarım E2003 ile reddediliyordu.
+///
+/// Beklenen (elle; register'lar 0'dan başlar, her `step(1)` bir kenar):
+/// Bits8, y = d_b_r: x=0x11 → f_a_r=0x11, d_b_r=0, y=0. x=0x22 → y=0x11.
+/// hold, x=0x33 → f_a_r 0x22'yi tutar, d_b_r'ye bubble: y=0. Bırak, x=0x44
+/// → d_b_r=0x22 (tutulan değer), y=0x22. x=0x55 → y=0x44. fl, x=0x66 → iki
+/// sınır da 0: y=0. Bırak, x=0x77 → d_b_r=f_a_r=0 (F'nin flush'ı): y=0.
+/// x=0x88 → y=0x77. BitsW, y = f_a_r, z = f_k_r: x=0xABC, e=1 → 0xABC, 1;
+/// fl → 0, 0; bırak, x=0x123 → 0x123, 1.
+///
+/// Ayrıca `volt check` tanısızdır ve üretilen `Bits8.sv`, `BitsW.sv`
+/// `verilator --lint-only -Wall`'dan bulgusuz geçer.
+#[test]
+fn pipeline_bits_values_reset_bubble_and_flush_to_zero() {
+    let got = check("bits-zero-check", BITS_ZERO);
+    assert_eq!(got, vec![], "{got:?}");
+    let Some(verilator) = tools::require(tools::Tool::Verilator) else {
+        return;
+    };
+    sim_and_lint("bits-zero", BITS_ZERO, 2, &verilator, &["Bits8", "BitsW"]);
 }

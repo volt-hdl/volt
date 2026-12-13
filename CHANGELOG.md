@@ -5,6 +5,24 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+### Düzeltilen — pipeline'da aşama sınırını geçen `bits<K>` değeri derlenir (#245)
+
+- Tipi `bits<K>` olan bir aşama değeri (`bits<8>`, `const W` ile
+  `bits<W>`, `bits<1>`) aşama sınırını geçince tasarım artık `E2003` ile
+  reddedilmez ("type mismatch: expected 'bits<8>', found 'integer
+  literal'"; tanı kullanıcının `let` satırını gösteriyordu, oysa literal
+  derleyicinin ürettiği başlangıç değeriydi). ADR-0038 §2 sınırı geçen
+  değerin tipi için `bool`, `uN`, `iN` ve `bits<K>`'yi sayar; sınır
+  register'ı `bits<K>` tipindedir ve reset, bubble ve flush değeri
+  `0 as bits<K>` olarak kurulur (type-inference.md §3.6: soneksiz literal
+  `as` ile `bits<N>`'e dönüşür). Üretilen SystemVerilog `uK` ile aynıdır
+  (`f_a_r <= 8'd0;`). Önce reddedilen bir girdi derlenir; kabul edilen
+  hiçbir girdinin çıktısı değişmez. Son hanede çıkar (ADR-0100).
+
 ## [0.1.18] - 2026-12-13
 
 ### Behavior changes
