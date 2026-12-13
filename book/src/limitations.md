@@ -40,7 +40,6 @@ workaround; the paragraphs below give more detail.
 - [#154](https://github.com/volt-hdl/volt/issues/154): a struct `let`'s flattened field shadows a port or signal of the same name in the generated SystemVerilog, so a read of that port in the block reads the field (measured with `volt test`); do not name a port or signal `<let>_<field>`, rename the `let`.
 - [#155](https://github.com/volt-hdl/volt/issues/155): a module-level `let` named like a bundle port or `regs` is accepted, and the name means two things; give the `let` a name of its own.
 - [#161](https://github.com/volt-hdl/volt/issues/161): a constant imported with `use … as` is written into the SystemVerilog under its alias, a name that does not exist there, and Verilator then rejects the file; import the constant without `as`.
-- [#217](https://github.com/volt-hdl/volt/issues/217): `E5010` is missed when values of different delays meet in a `comb` block; write the choice as a `let` (`let w = if x[0] { a } else { b }`), which gets `E5010`.
 - [#220](https://github.com/volt-hdl/volt/issues/220): an `@mmio` module accepts an unaligned base address and a repeated argument, and a `*/` in a `///` comment ends the C comment of the generated header; use a base address that is a multiple of 4, each argument once, and no `*/` in the comments of an `@mmio` module.
 - [#229](https://github.com/volt-hdl/volt/issues/229): a port bound twice in one instance takes the last binding, and `@false_path` or `@multicycle` on a struct port constrains nothing; bind each port once, and declare such inputs as plain ports.
 - [#231](https://github.com/volt-hdl/volt/issues/231): `@false_path` and `@multicycle` are written to the SDC file without a check, and the timing tool then leaves the path untimed; `volt explain E6003` and `E6004` say that Volt proves them ([#345](https://github.com/volt-hdl/volt/issues/345)). Treat both attributes as your own claim and check every path you mark.
@@ -161,24 +160,12 @@ parameter with `Trit` itself, `module M<const S : Trit>`: S then follows
 the rules of a `Trit` signal, and the same expression gives -2. Tracked
 in [issue #484](https://github.com/volt-hdl/volt/issues/484).
 
-**`E5010` is missed in a `comb` block.** In an `@strict_timing` module,
-choosing between values of different delays inside a `comb` block
-(`comb { if x[0] { w = a } else { w = b } }`) compiles, while the same
-choice written as `let w = if x[0] { a } else { b }` gets `E5010`. Write
-such a choice as a `let`. Tracked in
-[issue #217](https://github.com/volt-hdl/volt/issues/217).
-
 **An `@mmio` module next to a declared AXI bundle name does not
 compile.** When the file declares `AxiWriteAddr` or another of the five
 AXI bundle names itself, the generated module reports `E1001` for names
 such as `aw_valid` that you did not write. Do not declare these names
 next to an `@mmio` module. Tracked in
 [issue #244](https://github.com/volt-hdl/volt/issues/244).
-
-**A `bits<K>` value cannot cross a pipeline stage.** It is rejected with
-`E2003` on a literal that the compiler generates. Carry the value as
-`uK` across the stage and cast it back to `bits<K>` where it is used.
-Tracked in [issue #245](https://github.com/volt-hdl/volt/issues/245).
 
 **`frequency = 100mhz` gets errors that do not say what is wrong.** The
 domain key gets `W0020` "unknown domain key: 'mhz'" followed by `E0001`.

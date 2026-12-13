@@ -1298,14 +1298,23 @@ impl Parser<'_> {
     }
 
     /// Tipin sıfırı: bubble/init değeri (bool → false, sayısal → 0).
+    /// `bits<K>` tipsiz literal kabul etmez (E2003, #245): sıfırı
+    /// `0 as bits<K>` olur; soneksiz literal `as` ile `bits<N>`'e dönüşür
+    /// (type-inference §3.6) ve SV'de `uN`'in sıfırıyla aynı `K'd0` çıkar.
     fn zero_expr(&mut self, ty: Idx<TypeRef>, span: Span) -> Idx<Expr> {
+        let lit = ExprKind::IntLit {
+            value: 0,
+            suffix: None,
+            base: NumBase::Dec,
+        };
         let kind = match self.ast.types[ty].kind {
             TypeRefKind::Bool => ExprKind::BoolLit(false),
-            _ => ExprKind::IntLit {
-                value: 0,
-                suffix: None,
-                base: NumBase::Dec,
-            },
+            TypeRefKind::Bits(_) => {
+                let expr = self.ast.exprs.alloc(Expr { span, kind: lit });
+                let ty = self.copy_ty(ty, span);
+                ExprKind::Cast { expr, ty }
+            }
+            _ => lit,
         };
         self.ast.exprs.alloc(Expr { span, kind })
     }
