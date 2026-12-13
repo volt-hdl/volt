@@ -26,9 +26,9 @@
 //!
 //! are one design (`arm-to-typed-let`): §4 pushes `T` into each arm, the
 //! check a typed `let` of `T` makes. An `else if` chain is followed to its
-//! last arm. The first form alone keeps the expression where it was: on
+//! last arm. The earlier form keeps the expression where it was: on
 //! 0.1.17 both of its sides computed #667's arm at its natural width
-//! (511), and only the second moves the arm to another check-mode
+//! (511); the second form alone moves the arm to another check-mode
 //! position (#678).
 //!
 //! Exception (type-inference.md §3.3, ADR-0145 Decision 8, ADR-0177
@@ -45,7 +45,7 @@
 //! different delays is a retiming assertion that is not compared (§12),
 //! while an intermediate `let` of one arm is compared with its delay.
 //!
-//! Scope: a `let` with a type, first on its line, at module level or inside
+//! Scope: a `let` with a type, at the start of its line, at module level or inside
 //! `comb` and `on` (at any depth there); not in a `fn`, a `test`, a
 //! `pipeline` or a module-level `for`; not with a width expression in its
 //! type (`uint<i + 1>`) inside a `for` of a process: the rewrite writes the
@@ -120,7 +120,7 @@ struct TypedLet {
     value: (usize, usize),
 }
 
-/// `let y : T = e` at `k`, first on its line, in a module body or a
+/// `let y : T = e` at `k`, at the start of its line, in a module body or a
 /// process.
 fn typed_let(src: &str, toks: &[Tok], block: &[Block], k: usize) -> Option<TypedLet> {
     let t = |m: usize| toks.get(m).map(|x| lex::text(src, x));
@@ -416,7 +416,7 @@ mod tests {
     #[test]
     fn not_sites() {
         for src in [
-            // No type, a let that is not first on its line.
+            // No type, a let that is not at the start of its line.
             "module M {\n    let c = Child { x }\n    comb { let y : u8 = a }\n}\n",
             // A fn, a test, a pipeline, a module-level for.
             "fn f(x: u8) -> u9 {\n    let y : u9 = x + 1\n    y\n}\n",
