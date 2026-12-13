@@ -130,6 +130,51 @@ fn the_help_code_applied_to_the_example_removes_e5010() {
     }
 }
 
+/// #217: aynı seçimin comb biçimi let biçiminin help'ini alır; help'in
+/// kodu (aşama register'ı, `on clk` içindeki yüklemesi ve genç değerin
+/// yerine son register) comb biçimine uygulanınca E5010 gider ve yeni tanı
+/// çıkmaz (iki dilde).
+#[test]
+fn the_help_code_applied_to_the_comb_form_removes_e5010() {
+    let src = "@strict_timing
+module P {
+    in  clk : clock
+    in  x   : u32
+    out y   : u32
+    reg a : Delayed<u32, 1> = 0
+    reg b : Delayed<u32, 2> = 0
+    on clk { a <= x  b <= a }
+    wire w : u32
+    comb { if x[0] { w = a } else { w = b } }
+    y = w
+}
+";
+    for lang in ["en", "tr"] {
+        let diags = check(&format!("comb-{lang}"), lang, src);
+        assert_eq!(diags.len(), 1, "{lang}: {diags:?}");
+        assert_eq!(diags[0].0, "E5010", "{lang}: {diags:?}");
+        let parts = code_parts(&diags[0].1);
+        let decl = parts
+            .iter()
+            .find(|p| p.starts_with("reg "))
+            .unwrap_or_else(|| panic!("help'te reg bildirimi yok: {}", diags[0].1));
+        let load = parts
+            .iter()
+            .find(|p| p.contains(" <= "))
+            .unwrap_or_else(|| panic!("help'te yükleme yok: {}", diags[0].1));
+        let (reg, value) = load.split_once(" <= ").expect("yükleme");
+        assert_eq!(value, "a", "genç değer a: {}", diags[0].1);
+        let applied = src
+            .replace(
+                "    on clk { a <= x  b <= a }",
+                &format!("    {decl}\n    on clk {{ a <= x  b <= a  {load} }}"),
+            )
+            .replace("w = a }", &format!("w = {reg} }}"));
+        let after = check(&format!("comb-applied-{lang}"), lang, &applied);
+        assert!(after.is_empty(), "{lang}: {after:?}\n{applied}");
+    }
+}
+
 const ALIGNED_TEST: &str = r#"
 test "both values are of the same age" {
     let dut = P { };

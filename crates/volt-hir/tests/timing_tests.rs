@@ -1017,3 +1017,169 @@ module M {
         0
     );
 }
+
+// ═══ #217: bir tanımın birden çok yazımı ═══════════════════════════
+//
+// Bir `comb` bloğu ya da `on` bloğu aynı hedefe birden çok yerden yazınca
+// hedef, sürücülerinin birleşimidir (ADR-0037, type-inference.md §12):
+// farklı çevrimlerin değerleri, aynı seçimin `let`/ifade biçimi gibi
+// E5010 alır.
+
+/// `a` (1), `a2` (1), `b` (2), `c` (3) aşama register'ları; `body` modül
+/// gövdesinin geri kalanı.
+fn stages(body: &str) -> String {
+    format!(
+        "@strict_timing
+module M {{
+    in  clk : clock
+    in  x   : u32
+    out y   : u32
+    reg a  : Delayed<u32, 1> = 0
+    reg a2 : Delayed<u32, 1> = 0
+    reg b  : Delayed<u32, 2> = 0
+    reg c  : Delayed<u32, 3> = 0
+    on clk {{ a <= x  a2 <= x ^ 1  b <= a  c <= b }}
+{body}
+}}
+"
+    )
+}
+
+#[test]
+fn comb_writes_of_different_delays_to_one_wire_are_e5010() {
+    let src = stages(
+        "    wire w : u32
+    comb { if x[0] { w = a } else { w = b } }
+    y = w",
+    );
+    assert_eq!(e5010_count(&src), 1);
+}
+
+#[test]
+fn comb_writes_and_the_let_form_give_the_same_count() {
+    // Aynı seçim üç biçimde: let, wire'a ifade, comb deyimi.
+    let forms = [
+        "    let w = if x[0] { a } else { b }\n    y = w",
+        "    wire w : u32\n    w = if x[0] { a } else { b }\n    y = w",
+        "    wire w : u32\n    comb { if x[0] { w = a } else { w = b } }\n    y = w",
+    ];
+    for f in forms {
+        assert_eq!(e5010_count(&stages(f)), 1, "{f}");
+    }
+}
+
+#[test]
+fn comb_writes_of_the_same_delay_are_clean() {
+    let src = stages(
+        "    wire w : u32
+    comb { if x[0] { w = a } else { w = a2 } }
+    y = w",
+    );
+    assert_eq!(e5010_count(&src), 0);
+}
+
+#[test]
+fn a_literal_default_in_comb_takes_the_delay_of_the_other_write() {
+    let src = stages(
+        "    wire w : u32
+    comb {
+        w = 0
+        if x[0] { w = b }
+    }
+    y = w",
+    );
+    assert_eq!(e5010_count(&src), 0);
+}
+
+#[test]
+fn three_comb_writes_of_three_delays_are_one_e5010() {
+    // Kaskad bastırma: ilk uyuşmazlıktan sonra hedef serbesttir, üçüncü
+    // yazım ikinci bir tanı doğurmaz; `y = w` de yeni bir tanı almaz.
+    let src = stages(
+        "    wire w : u32
+    comb { if x[0] { w = a } else if x[1] { w = b } else { w = c } }
+    y = w",
+    );
+    assert_eq!(e5010_count(&src), 1);
+}
+
+#[test]
+fn a_mix_inside_one_comb_write_is_reported_once() {
+    // Yazımın kendi içindeki karışım kendi tanısını alır; hedef serbest
+    // kalır, yazımlar arası karşılaştırma ikinci bir tanı eklemez.
+    let src = stages(
+        "    wire w : u32
+    comb { if x[0] { w = a + b } else { w = c } }
+    y = w",
+    );
+    assert_eq!(e5010_count(&src), 1);
+}
+
+#[test]
+fn comb_writes_in_a_non_strict_module_stay_silent() {
+    let src = stages(
+        "    wire w : u32
+    comb { if x[0] { w = a } else { w = b } }
+    y = w",
+    )
+    .replacen("@strict_timing\n", "", 1);
+    assert_eq!(e5010_count(&src), 0);
+}
+
+#[test]
+fn register_writes_of_different_delays_are_e5010() {
+    let src = stages(
+        "    reg r : u32 = 0
+    on clk { if x[0] { r <= a } else { r <= b } }
+    y = r",
+    );
+    assert_eq!(e5010_count(&src), 1);
+}
+
+#[test]
+fn a_hold_write_is_not_compared_with_the_other_writes() {
+    let src = stages(
+        "    reg r : u32 = 0
+    on clk { if x[0] { r <= a } else { r <= r } }
+    y = r",
+    );
+    assert_eq!(e5010_count(&src), 0);
+}
+
+#[test]
+fn a_declared_wire_over_a_mix_is_the_retiming_assertion() {
+    // ADR-0037 / type-inference.md §12: açık anotasyonlu wire'ın karışımı
+    // yeniden zamanlama iddiasıdır, denetlenmez.
+    let src = stages(
+        "    wire w : Delayed<u32, 2>
+    comb { if x[0] { w = a } else { w = b } }
+    y = w",
+    );
+    assert_eq!(e5010_count(&src), 0);
+}
+
+#[test]
+fn a_declared_output_port_with_mixed_drivers_is_e5010() {
+    // Çıkış portunun bildirimi sınırdaki sözdür, iddia değil (ADR-0126):
+    // sürücüleri arasındaki karışım E5010.
+    let src = stages("    comb { if x[0] { y = a } else { y = b } }").replacen(
+        "out y   : u32",
+        "out y   : Delayed<u32, 2>",
+        1,
+    );
+    assert_eq!(e5010_count(&src), 1);
+}
+
+#[test]
+fn a_feedback_loop_through_a_comb_wire_is_unconstrained() {
+    // Sayaç sabit bir gecikmeye oturmaz (ADR-0037 §4): `nxt`'nin `cnt + 1`
+    // yazımı serbesttir, giriş gecikmeli yazımla karşılaştırılmaz.
+    let src = stages(
+        "    reg cnt : u32 = 0
+    wire nxt : u32
+    on clk { cnt <= nxt }
+    comb { if x[0] { nxt = cnt + 1 } else { nxt = a } }
+    y = nxt",
+    );
+    assert_eq!(e5010_count(&src), 0);
+}
