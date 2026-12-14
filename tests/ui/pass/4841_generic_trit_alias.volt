@@ -81,23 +81,23 @@ module GenericTritAlias {
     out qn : u8
     out iy : i8
 
-    let i = Idle<-1> { x: x }
-    iy = i.y
-    let p = Scaled<1> { x: x, c: c }
-    let n = Scaled<-1> { x: x, c: c }
-    let z = Scaled<0> { x: x, c: c }
-    let h = Chained<-1> { x: x }
-    let q = Pair<7, 1> { x: x }
-    py = p.y
-    pz = p.z
-    pm = p.m
-    pv = p.v
-    pw = p.w
-    pk = p.k
-    pe = p.e
-    ny = n.y
-    zy = z.y
-    cy = h.y
-    qy = q.y
-    qn = q.n
+    let si = Idle<-1> { x: x }
+    iy = si.y
+    let sp = Scaled<1> { x: x, c: c }
+    let sn = Scaled<-1> { x: x, c: c }
+    let sz = Scaled<0> { x: x, c: c }
+    let sh = Chained<-1> { x: x }
+    let sq = Pair<7, 1> { x: x }
+    py = sp.y
+    pz = sp.z
+    pm = sp.m
+    pv = sp.v
+    pw = sp.w
+    pk = sp.k
+    pe = sp.e
+    ny = sn.y
+    zy = sz.y
+    cy = sh.y
+    qy = sq.y
+    qn = sq.n
 }

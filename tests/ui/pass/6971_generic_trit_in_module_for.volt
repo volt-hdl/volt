@@ -42,8 +42,12 @@ module GenericTritInModuleFor {
     out p0 : i8
     out p1 : i8
     out n0 : Trit
+    out n1 : Trit
+    out s0 : i3
     out s1 : i3
     out k0 : u8
+    out k1 : u8
+    out q0 : i8
     out q1 : i8
     out a0 : i8
     out a1 : i8
@@ -53,8 +57,12 @@ module GenericTritInModuleFor {
     p0 = t.ps[0]
     p1 = t.ps[1]
     n0 = t.ns[0]
+    n1 = t.ns[1]
+    s0 = t.ss[0]
     s1 = t.ss[1]
     k0 = t.ks[0]
+    k1 = t.ks[1]
+    q0 = t.qs[0]
     q1 = t.qs[1]
     a0 = u.ps[0]
     a1 = u.ps[1]
