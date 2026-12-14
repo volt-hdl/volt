@@ -110,10 +110,22 @@ impl Resolver<'_> {
         //    gölgelemesi (W1002), aynı kapsamdaki port/sinyal (E1003) ve
         //    parametrenin kök öğeyi gölgelemesi (W1002, #122) şablondaki
         //    gibi çözülür (#130).
+        //    Parametrenin bildirilen tipi de şablondaki gibi, bildiriminin
+        //    ardından modül kapsamında çözülür (ADR-0176): tip denetimi
+        //    takma adla verilen tipi (`type W = Trit`, `const S : W`) buradan
+        //    okur (#484). Tip referansı şablonundur, her monomorfta aynı
+        //    tanıma çözülür.
         self.declare_generics(&m.generics, scope);
         let mono = self.ast.generate.mono_generics.get(&m.name.span).cloned();
-        for name in mono.unwrap_or_default() {
-            self.declare_checked(&name, DefKind::GenericParam, scope, false);
+        let declared = self.ast.generate.mono_params.get(&m.name.span);
+        let types: Vec<_> = declared
+            .map(|params| params.iter().map(|p| p.ty).collect())
+            .unwrap_or_default();
+        for (i, name) in mono.unwrap_or_default().iter().enumerate() {
+            self.declare_checked(name, DefKind::GenericParam, scope, false);
+            if let Some(&ty) = types.get(i) {
+                self.resolve_type(ty, scope);
+            }
         }
 
         // 2. Portlar — birbirini görebilir, sıra anlamsal bilgi taşımaz.

@@ -45,7 +45,6 @@ workaround; the paragraphs below give more detail.
 - [#231](https://github.com/volt-hdl/volt/issues/231): `@false_path` and `@multicycle` are written to the SDC file without a check, and the timing tool then leaves the path untimed; `volt explain E6003` and `E6004` say that Volt proves them ([#345](https://github.com/volt-hdl/volt/issues/345)). Treat both attributes as your own claim and check every path you mark.
 - [#311](https://github.com/volt-hdl/volt/issues/311): in `volt test` with Verilator 5.054, a signed `>>` of a sum wider than 64 bits, whose width is one more than a multiple of 32, by a port that an instance ties to a constant gives `...0001` instead of all ones for a negative value; this is a Verilator bug ([verilator#9256](https://github.com/verilator/verilator/issues/9256)), and synthesis and `volt verify` give all ones. Make the amount a `const` or a generic parameter of the module that shifts; the details are under [Simulation and tests](#simulation-and-tests).
 - [#467](https://github.com/volt-hdl/volt/issues/467): the SystemVerilog generator recognizes a `Trit` by the form of the expression, and it does not recognize a `Trit` output of an instance (`c.t`): in an untyped `let`, `-(c.t * x)` with `x : i8` gets 8 bits where the same expression on a `Trit` port gets 9, so with t = -1 and x = -128 it gives -128 instead of +128 (measured with `volt test`); give such a `let` its type, `let n : i9 = -(c.t * x)`.
-- [#484](https://github.com/volt-hdl/volt/issues/484): a generic `const S : W` whose type is an alias of `Trit` (`type W = Trit`) is still typed as an integer literal, the bug that 0.1.7 fixed for `const S : Trit`: `(-S * x) as i12` gives +2 where a `Trit` signal gives -2, and `x[S]` compiles without `E2003` (measured with `volt test`); declare the parameter with `Trit` itself, `const S : Trit`.
 - [#527](https://github.com/volt-hdl/volt/issues/527) (suspected): the cell patterns of a built-in primitive's registers (`fifo_wgray_reg*` of an `AsyncFifo` instance `fifo`) and of a reset synchronizer (`rst_sync_clk_stage0_reg*`) are not checked against the module's registers, and the pattern of a register is not checked against instance names: a register named `fifo_wgray_regx`, or an instance named `slow_reg_u` next to a constrained register `slow` (`get_cells {slow_reg*}`), would get the other constraint too, without `E0017`. This was found by reading the patterns, not measured in a timing tool. Do not start a register name with such a generated name, and do not start an instance name with `<register>_reg` (`slow_u`, not `slow_reg_u`).
 - [#567](https://github.com/volt-hdl/volt/issues/567): in the SystemVerilog body of an `extern`, a variable whose initial value is not a constant (`logic [7:0] snap = a;`, or `initial snap = a;`) gets that value once, at time 0, and `volt test` follows SystemVerilog, but `volt verify` reads it as a continuous assignment that follows `a`, so a contract that `volt test` breaks can be reported verified (measured with Yosys 0.66, the tool that `volt verify` runs); write `assign snap = a;` for a value that follows `a`, and a constant (`logic [7:0] snap = 8'd5;`) for a value at time 0. The details are under [Formal verification](#formal-verification).
 
@@ -71,7 +70,6 @@ bugs of this kind, each with its workaround.
 - [#445](https://github.com/volt-hdl/volt/issues/445): `prev()` of a literal (`invariant: prev(5) == a`) passes `volt check`, but `volt test` and `volt verify` stop with `E2005` ("cannot determine the width of the prev() argument"); give the literal its width: `prev(5 as u8)`.
 - [#474](https://github.com/volt-hdl/volt/issues/474): a variable index narrower or wider than the address of its base (`r[i] <= true` with `r : u8` and `i : u2`; `TABLE[i]` with `TABLE : [u8; 4]` and `i : u3`) passes `volt check`, and `volt test` stops with Verilator's `WIDTHEXPAND` or `WIDTHTRUNC`; declare the index at the address width of the base (`i : u3` for a `u8`, `i : u2` for a 4-element array) or convert it, `r[i as u3]` and `TABLE[i as u2]` (the `W2010` of `as u2` says that the upper bit is cut). The help of `E2003` for a `Trit` index writes `as u3`, the address width of a `u8`: on a 4-element array write `TABLE[(t as i3 + 1) as u2]`.
 - [#478](https://github.com/volt-hdl/volt/issues/478): a clock port that clocks nothing but the capture register of a `sync()` (`z = sync(e, b_clk)` with `in e : bool @A` and no `on a_clk` block) gets a false `W1001` ("unused input port: 'a_clk'"); the generated SystemVerilog uses the port, so ignore the warning and do not rename the port as its help says.
-- [#485](https://github.com/volt-hdl/volt/issues/485): a generic `Trit` parameter that the module does not use accepts an argument other than -1, 0 or +1 (`G<2>`) without `E2011`, and a negative generic argument beyond the range of a 128-bit integer gets `E2008` ("must be a compile-time constant") instead of `E2010`; give a `Trit` parameter -1, 0 or +1, and every parameter a value that fits its type.
 - [#506](https://github.com/volt-hdl/volt/issues/506): using an instance as a value (`y = s` with `let s = Sub { clk: clk }`) gets an English `E2003` that names the type in Turkish ("expected 'u8', found 'modül örneği'"); the error is right: read an output of the instance, `y = s.q`.
 - [#516](https://github.com/volt-hdl/volt/issues/516): a generic `@mmio` module (`@mmio(...) pub module Pwm<const W : u32>`) gets its AXI4-Lite register block in the SystemVerilog, but `--emit=c,rust,regmap` writes nothing and says that the unit has no `@mmio` module, with exit code 0; keep the generic logic in a generic module and put `@mmio` on a module without generic parameters that instantiates it, as `examples/pwm/` does.
 - [#517](https://github.com/volt-hdl/volt/issues/517): a `[bool; 1]` port or signal (also a generic `[bool; CH]` with `CH = 1`) is declared without a range (`output logic q`) and selected as `q[0 +: 1]`, so `volt check` and `volt build` pass and Verilator stops `volt test` ("Illegal bit or array select"); declare one bit as `bool`, or use two or more elements.
@@ -146,20 +144,9 @@ bits wide; with t = -1 and x = -128, `n0` is +128 and `n1` is -128
 (measured with `volt test`). A `Trit` port, signal, struct field, array
 element, function parameter and a `let` in a `comb` or `on` block are
 recognized, and so is a generic `const S : Trit` parameter, whose type
-the generator reads from the type checker (a parameter declared through
-an alias of `Trit` is the case below). Give a `let` that holds a `Trit`
-product or `-t` its type: `let n1 : i9 = -(c.t * x)` gives +128. Tracked
-in [issue #467](https://github.com/volt-hdl/volt/issues/467).
-
-**A generic `Trit` parameter declared through a type alias is typed as
-a literal.** With `type W = Trit` and `module M<const S : W>`, the type
-checker still reads S as an integer literal, as it read every generic
-`Trit` parameter in 0.1.6: in `M<1>` with `x : i2 = -2`,
-`(-S * x) as i12` gives +2, where a `Trit` signal t = -1 gives -2, and
-`x[S]` compiles without `E2003` (measured with `volt test`). Declare the
-parameter with `Trit` itself, `module M<const S : Trit>`: S then follows
-the rules of a `Trit` signal, and the same expression gives -2. Tracked
-in [issue #484](https://github.com/volt-hdl/volt/issues/484).
+the generator reads from the type checker. Give a `let` that holds a
+`Trit` product or `-t` its type: `let n1 : i9 = -(c.t * x)` gives +128.
+Tracked in [issue #467](https://github.com/volt-hdl/volt/issues/467).
 
 **An `@mmio` module next to a declared AXI bundle name does not
 compile.** When the file declares `AxiWriteAddr` or another of the five

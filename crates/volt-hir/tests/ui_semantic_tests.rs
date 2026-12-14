@@ -674,7 +674,9 @@ fn ui_pass_files_have_no_semantic_errors() {
     // tutma yazımı, comb wire'ı üzerinden geri besleme, karışım üstünde
     // bildirilmiş wire.
     // #245: 2451-2453 aşama sınırını geçen `bits<8>`, `bits<W>`, `bits<1>`.
-    assert_eq!(checked, 190);
+    // #484: 4841 takma adla bildirilen generic Trit parametresi.
+    // #697: 6971 modül düzeyi `for` gövdesindeki generic Trit parametresi.
+    assert_eq!(checked, 192);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

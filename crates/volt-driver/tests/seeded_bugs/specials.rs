@@ -94,7 +94,109 @@ const SH_K11: &str = "grammar-full.ebnf FieldInit (`x` is `x: x`, #204) + domain
 const SH_E4007: &str = "grammar-full.ebnf FieldInit (`x` is `x: x`, #204) + ADR-0050 §4 (valid reads a literal that reads ready): E4007";
 const SH_E5010: &str = "grammar-full.ebnf FieldInit (`x` is `x: x`, #204) + ADR-0037 (a literal of a 1-cycle and a 2-cycle value under @strict_timing): E5010";
 
+// ── generic Trit parameters (#484, #485, #697; ADR-0176) ─────────────
+const UI4841: &str = "tests/ui/pass/4841_generic_trit_alias.volt";
+const UI6971: &str = "tests/ui/pass/6971_generic_trit_in_module_for.volt";
+const TRIT_INDEX: &str = "type-inference.md sec. 3.2 (a generic parameter declared `Trit` is a Trit wherever it is read; an alias names its target type) + sec. 3.5 / ADR-0146 (a Trit is not an index: E2003)";
+const TRIT_SET: &str = "ADR-0003 (the value set of Trit is {-1, 0, +1}) + type-inference.md sec. 3.2 (an argument outside the set gets E2011, as a literal in a Trit context does)";
+const TRIT_ASSIGN: &str = "type-inference.md sec. 3.2 (a generic parameter declared `Trit` is a Trit wherever it is read) + sec. 5 (a Trit is not assignable to iN: E2003)";
+
 pub const SPECIALS: &[Special] = &[
+    // ── a generic parameter declared through an alias of Trit (#484), an
+    //    argument outside the value set for a parameter the module does not
+    //    read (#485) and a parameter read in a module-level `for` (#697):
+    //    before the fixes each of these compiled and the hardware took the
+    //    parameter for an integer ─────────────────────────────────────────
+    Special {
+        kind: "trit.generic-alias",
+        design: UI4841,
+        site: "Scaled.e = x[S] (S : W)",
+        edits: &[("    e = S == 1", "    e = x[S]")],
+        codes: &["E2003"],
+        near_miss: false,
+        spec: TRIT_INDEX,
+    },
+    Special {
+        kind: "trit.generic-alias",
+        design: UI4841,
+        site: "Chained.y = S (S : V)",
+        edits: &[("    let p = -S * x\n    y = p", "    let p = -S * x\n    y = S")],
+        codes: &["E2003"],
+        near_miss: false,
+        spec: TRIT_ASSIGN,
+    },
+    Special {
+        kind: "trit.generic-argument-out-of-set",
+        design: UI4841,
+        site: "Chained<-2> (S : V, read)",
+        edits: &[("Chained<-1>", "Chained<-2>")],
+        codes: &["E2011"],
+        near_miss: false,
+        spec: TRIT_SET,
+    },
+    Special {
+        kind: "trit.generic-argument-out-of-set",
+        design: UI4841,
+        site: "Idle<-2> (S : W, not read)",
+        edits: &[("Idle<-1>", "Idle<-2>")],
+        codes: &["E2011"],
+        near_miss: false,
+        spec: TRIT_SET,
+    },
+    Special {
+        kind: "trit.generic-argument-out-of-set",
+        design: UI4841,
+        site: "Idle<0> (S : W, not read)",
+        edits: &[("Idle<-1>", "Idle<0>")],
+        codes: &[],
+        near_miss: true,
+        spec: TRIT_SET,
+    },
+    Special {
+        kind: "trit.generic-alias",
+        design: UI4841,
+        site: "Pair.n = K + 1 (K : u8, next to S : W)",
+        edits: &[("    n = K\n", "    n = K + 1\n")],
+        codes: &[],
+        near_miss: true,
+        spec: "ADR-0148 sec. 3 (a parameter of an integer type is typed as an unsuffixed literal; the Trit parameter next to it does not change that)",
+    },
+    Special {
+        kind: "trit.generic-in-module-for",
+        design: UI6971,
+        site: "Taps: ks[i] = x[S] in the for",
+        edits: &[("        ks[i] = K + 1", "        ks[i] = x[S] as u8")],
+        codes: &["E2003"],
+        near_miss: false,
+        spec: TRIT_INDEX,
+    },
+    Special {
+        kind: "trit.generic-in-module-for",
+        design: UI6971,
+        site: "Taps: qs[a + b] = S in the nested for",
+        edits: &[("            qs[a + b] = -S * x", "            qs[a + b] = S")],
+        codes: &["E2003"],
+        near_miss: false,
+        spec: TRIT_ASSIGN,
+    },
+    Special {
+        kind: "trit.generic-in-module-for",
+        design: UI6971,
+        site: "AliasTaps<2, 2> (S : W, read in the for)",
+        edits: &[("AliasTaps<2, -1>", "AliasTaps<2, 2>")],
+        codes: &["E2011"],
+        near_miss: false,
+        spec: TRIT_SET,
+    },
+    Special {
+        kind: "trit.generic-in-module-for",
+        design: UI6971,
+        site: "Taps: ks[i] = K + 2 in the for",
+        edits: &[("        ks[i] = K + 1", "        ks[i] = K + 2")],
+        codes: &[],
+        near_miss: true,
+        spec: "ADR-0148 sec. 3 (K : u8 is typed as an unsuffixed literal; `K + 2` is literal arithmetic and fits u8)",
+    },
     // ── a signal as a register's reset value (#209): loaded while reset
     //    is asserted, outside the clock-domain and trust checks ──────────
     Special {

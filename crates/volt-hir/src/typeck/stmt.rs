@@ -29,6 +29,7 @@ impl TypeChecker<'_, '_> {
             }
         }
         self.collect_out_ports(m);
+        self.trit_params_used.clear();
         for &stmt in &m.body {
             self.check_stmt(stmt);
         }
@@ -36,6 +37,7 @@ impl TypeChecker<'_, '_> {
         for c in &m.contracts {
             self.check_contract(c);
         }
+        self.check_trit_args(m);
         let mut diags = Vec::new();
         self.drivers
             .check_undriven_outputs(m, self.res, &self.ast.generate, &mut diags);

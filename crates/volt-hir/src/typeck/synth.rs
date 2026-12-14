@@ -4,8 +4,7 @@
 //! modülündedir.
 
 use volt_ast::{
-    ArrayLitKind, BinOp, Expr, ExprKind, FieldInit, Idx, IntSuffix, ItemKind, MatchArm,
-    TypeRefKind, UnOp,
+    ArrayLitKind, BinOp, Expr, ExprKind, FieldInit, Idx, IntSuffix, ItemKind, MatchArm, UnOp,
 };
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::Span;
@@ -110,6 +109,7 @@ impl TypeChecker<'_, '_> {
             ExprKind::IntLit { value, .. } if self.is_generic_trit(expr) => {
                 let trit = self.types.intern(Ty::Trit);
                 self.check_int_lit(*value, trit, span);
+                self.note_trit_param_use(expr);
                 trit
             }
             ExprKind::IntLit { value, suffix, .. } => self.synth_int_lit(*value, *suffix, span),
@@ -169,14 +169,16 @@ impl TypeChecker<'_, '_> {
     /// (`GenerateInfo::generic_literals`); tipi Trit ise literal Trit'tir:
     /// S'nin geçtiği her ifade aynı yerdeki bir Trit sinyalinin tipini alır
     /// (`-S` Trit, `S * x` iN, `x[S]` E2003). Trit dışındaki tiplerin
-    /// literali literal kalır. Takma ad (`type W = Trit`) görülmez:
-    /// şablonun tip yolları çözülmez, literal kalır.
+    /// literali literal kalır. Bildirilen tip bir takma adla da verilebilir
+    /// (`type W = Trit`, `const S : W`; #484, ADR-0176): ad çözücü monomorfun
+    /// parametre tiplerini çözer, takma ad hedefine kadar izlenir
+    /// ([`TypeChecker::declared_trit`]).
     pub(super) fn is_generic_trit(&self, expr: Idx<Expr>) -> bool {
         self.ast
             .generate
             .generic_literals
             .get(&expr)
-            .is_some_and(|&ty| matches!(self.ast.types[ty].kind, TypeRefKind::Trit))
+            .is_some_and(|&ty| self.declared_trit(ty))
     }
 
     /// §3.5 — indeks/aralık/parça seçimi: taban ve alt ifadeler
