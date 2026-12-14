@@ -101,6 +101,49 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   süre alanı dışında); fark yok. İçe aktarma tanıları (`E1004`, `E1006`,
   `E1010`, `E1011`) aynı metin ve sırayla çıkar.
 
+### Geliştirici notu — Trit'in kodlaması tek yerde, izin listesi testi (#436, 2026-12-14)
+
+- Kullanıcıya görünen değişiklik yok: üretilen dosyalar, tanılar ve çıkış
+  kodları aynı. ADR-0139 Aşama 1'in zemini (kodlama bilgisi tek yerde,
+  §2).
+- `Trit`'in kodlaması (ADR-0003, ADR-0062: 2 bit, işaretli, +1 = `01`,
+  0 = `00`, -1 = `11`, `10` kullanılmaz) `volt_ast::trit_code`'da durur:
+  işaret, kod tablosu, değer ↔ kod çevirisi ve bir desenin işaretli
+  okunuşu. Bit sayısı `volt_ast::bit_width::Scalar`'da kalır. Kodu elle
+  yazan yerler tabloyu okur: SV üreticisinin `Trit * x` seçicisi
+  (`2'sb01`, `2'sb11`), dalga süzgecinin Trit tablosu ve `invalid -2`
+  etiketi, struct düzeninin Trit yaprağının işareti, tip denetiminin
+  `is_signed`'ı, üreticinin `sig_of_typeref`'i.
+- İzin listesi testi (`crates/volt-driver/tests/signal_class_callers_tests.rs`,
+  ADR-0137 §4'ün düzeni): `trit_code`'u okuyan her fonksiyon
+  `ALLOWED_TRIT`'te nedeniyle durur (7 yer); listede olmayan yeni bir
+  okuyan, artık okumayan bir girdi, öğeyi tek tek içe aktaran bir `use`
+  ve bir Trit kodunu SV literali olarak elle yazan bir kaynak testi
+  düşürür. Kodlamanın bir sonucunu tabloyu okumadan bilen yerler
+  (`TRIT_UNLINKED`, 9 yer: ör. `bits → struct` yasağı, `is_trit`) ayrı
+  listededir; test her birinin hâlâ var olduğunu denetler, liste
+  bağlandıkça küçülür. `volt explain waves`'in `invalid -2` metni bir
+  testle tabloya bağlıdır.
+- "bool, clock ve reset 1 bittir" bilgisini elle yazan yerler `Scalar`'ı
+  okur: struct'ın dizi alanı (`struct_layout`), `bool ↔ u1` ve
+  `Trit → iN` dönüşüm kuralı, `bool` deseninin genişliği, `@mmio` alanı,
+  üreticinin `Sig::BIT`'i ve onu elle yazan 20 yer (koşul, kontrat,
+  karşılaştırma, primitiflerin `bool` portları), testbench'in otomatik
+  reset portu. E5010 önerisinin register bedeli genişliği tip denetiminin
+  `bit_width`'inden okur; bedeli yazılan tipler (`bool`, `uN`, `iN`,
+  `bits<N>`) aynı kalır.
+- Çıktı karşılaştırması (ADR-0136'nın yöntemi): main'in (0.1.19) ve dalın
+  ikilisi 1 184 girdide (examples, templates, demo, kitabın 32 `volt`
+  bloğu, `tests/ui/pass`, `tests/ui/fail`, `tests/ui/multifile`,
+  `tests/real_bugs`, `tests/fixtures`, `tests/suggestions`,
+  `tests/quickfix`, `tests/fuzz_regressions`) `volt build --single-file
+  --emit=sva,sdc,xdc,rust,c,regmap`, `volt check --format json` (İngilizce
+  ve Türkçe) ve `volt check` ile koştu: çıkış kodları, üretilen 1 407
+  dosya ve iletiler bayt bayt aynı (süre alanı dışında). Dalga formu
+  bilgisi (çeviri tabloları ve oturum metni) derlenen her birim için üç
+  SVA kipinde iki kodla üretildi: 1 398 üretim, 57 Trit tablosu, çıktı
+  bayt bayt aynı.
+
 ## [0.1.19] - 2026-12-13
 
 ### Behavior changes

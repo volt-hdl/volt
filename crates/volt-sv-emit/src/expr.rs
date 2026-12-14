@@ -10,6 +10,7 @@
 //! Verilator `-Wall` WIDTHEXPAND uyarısı üretmez ve genişleme SV
 //! bağlam kurallarına değil metne yazılır.
 
+use volt_ast::bit_width::Scalar;
 use volt_ast::{BinOp, Expr, ExprKind, Idx, MatchArmBody, NumBase, TypeRefKind, UnOp};
 use volt_diagnostics::{lstr, ErrorCode};
 
@@ -24,9 +25,10 @@ pub struct Sig {
 }
 
 impl Sig {
-    /// Tek bitlik işaretsiz sinyal (reset, senkronizör aşaması).
+    /// Tek bitlik işaretsiz sinyal: `bool`, saat ve reset (genişlik
+    /// `Scalar`'dan, #436), senkronizör aşaması.
     pub(crate) const BIT: Sig = Sig {
-        width: 1,
+        width: Scalar::Bool.bits(),
         signed: false,
     };
 
@@ -366,10 +368,7 @@ impl<'a> Emitter<'a> {
             ExprKind::IntLit { suffix, .. } => suffix
                 .map(suffix_sig)
                 .or_else(|| self.checked_trit_sig(idx)),
-            ExprKind::BoolLit(_) => Some(Sig {
-                width: 1,
-                signed: false,
-            }),
+            ExprKind::BoolLit(_) => Some(Sig::BIT),
             ExprKind::Path(path) if path.segments.len() >= 2 => self.enum_variant_sig(path),
             ExprKind::Path(path) => {
                 let ty = match self.resolve(idx) {
@@ -391,10 +390,7 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::Binary { op, lhs, rhs } => {
                 if is_comparison_or_logical(*op) {
-                    return Some(Sig {
-                        width: 1,
-                        signed: false,
-                    });
+                    return Some(Sig::BIT);
                 }
                 // Kaydırma sonucu SOL operandın genişlik ve işaretini taşır
                 // (ADR-0036) — miktar operandı sonucu etkilemez. İşaret bilgisi
@@ -417,10 +413,7 @@ impl<'a> Emitter<'a> {
                     (None, None) => None,
                 }
             }
-            ExprKind::Unary { op: UnOp::Not, .. } => Some(Sig {
-                width: 1,
-                signed: false,
-            }),
+            ExprKind::Unary { op: UnOp::Not, .. } => Some(Sig::BIT),
             ExprKind::Unary { operand, .. } => {
                 let operand = *operand;
                 self.width_of(operand)
@@ -515,10 +508,7 @@ impl<'a> Emitter<'a> {
         let port = info.prim.port(field)?;
         Some(match port.kind {
             PortKind::Data => info.data,
-            PortKind::Bool | PortKind::Clock => Sig {
-                width: 1,
-                signed: false,
-            },
+            PortKind::Bool | PortKind::Clock => Sig::BIT,
             PortKind::Addr => Sig {
                 width: info.dim.trailing_zeros(),
                 signed: false,
@@ -1337,10 +1327,7 @@ impl<'a> Emitter<'a> {
                 else_expr,
             } => {
                 let (cond, then_expr, else_expr) = (*cond, *then_expr, *else_expr);
-                let one_bit = Some(Sig {
-                    width: 1,
-                    signed: false,
-                });
+                let one_bit = Some(Sig::BIT);
                 // Hedefe yazılan `if`in kolları itilir (ADR-0177, #667);
                 // işlenen olan `if` kollarını işlenen gibi yalıtır.
                 let push = self.push_arms_of == Some(idx);
@@ -1504,10 +1491,7 @@ impl<'a> Emitter<'a> {
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => {
                 self.comparison_ctx(lhs, rhs)
             }
-            BinOp::And | BinOp::Or | BinOp::Imp => Some(Sig {
-                width: 1,
-                signed: false,
-            }),
+            BinOp::And | BinOp::Or | BinOp::Imp => Some(Sig::BIT),
             // Kaydırmada sol operanda dış bağlam itilmez (ADR-0036); sol
             // operand doğal genişliğindedir (`(a + b) >> n` taşmayı okur, #117).
             BinOp::Shl | BinOp::Shr => self.natural_sig(lhs),

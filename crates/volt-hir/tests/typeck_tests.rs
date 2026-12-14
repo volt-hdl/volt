@@ -776,3 +776,36 @@ fn cast_roundtrip_through_signed_is_clean() {
     );
     assert!(c.is_empty(), "{c:?}");
 }
+
+/// `Trit → iN` her `N ≥ 2`'de geçerlidir (ADR-0003: 2 bitlik işaretli kod
+/// işaret genişletilir); 2 bitin altı ve işaretsiz hedef E2009 (#436:
+/// sınır `Scalar::Trit.bits()`'ten okunur).
+#[test]
+fn cast_trit_to_a_signed_type_needs_at_least_the_trit_width() {
+    for ty in ["i2", "i3", "i8", "i64"] {
+        let src =
+            format!("module M {{\n    in  w : Trit\n    out y : {ty}\n\n    y = w as {ty}\n}}\n");
+        let result = check(&src);
+        assert!(!result.has_errors(), "{ty}: {:?}", result.error_codes());
+    }
+    for ty in ["i1", "u2", "u8", "bits<2>"] {
+        let src =
+            format!("module M {{\n    in  w : Trit\n    out y : {ty}\n\n    y = w as {ty}\n}}\n");
+        let c = codes(&src);
+        assert_eq!(c, ["E2009"], "{ty}");
+    }
+}
+
+/// `bool ↔ uN` yalnız `N = 1`'de geçerlidir (#436: genişlik
+/// `Scalar::Bool.bits()`'ten okunur).
+#[test]
+fn cast_between_bool_and_an_unsigned_type_needs_one_bit() {
+    for ty in ["u2", "u8", "u64"] {
+        let to =
+            format!("module M {{\n    in  f : bool\n    out y : {ty}\n\n    y = f as {ty}\n}}\n");
+        assert_eq!(codes(&to), ["E2009"], "bool as {ty}");
+        let from =
+            format!("module M {{\n    in  b : {ty}\n    out z : bool\n\n    z = b as bool\n}}\n");
+        assert_eq!(codes(&from), ["E2009"], "{ty} as bool");
+    }
+}

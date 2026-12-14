@@ -18,6 +18,7 @@
 //! biri yol deseni olan `_`'sız `match`'lerde E0014'ü buraya erteler; sınanan enum değilse (yol deseni
 //! + sayısal sınanan) desen E2003 alır ve parser'ın E0014'ü aynen verilir.
 
+use volt_ast::bit_width::Scalar;
 use volt_ast::match_cover::{ArmCover, Leaf, Unreachable};
 use volt_ast::{Expr, ExprKind, Idx, MatchArm, MatchStmt, Pattern, PatternKind};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
@@ -253,7 +254,7 @@ impl TypeChecker<'_, '_> {
     fn bit_pattern_width(&self, scrut_ty: TypeId) -> Option<u16> {
         match *self.types.ty(scrut_ty) {
             Ty::Bits { width } => Some(width),
-            Ty::Bool => Some(1),
+            Ty::Bool => u16::try_from(Scalar::Bool.bits()).ok(),
             Ty::UInt { .. }
             | Ty::SInt { .. }
             | Ty::Trit

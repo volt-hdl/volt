@@ -2723,7 +2723,7 @@ impl<'a> Emitter<'a> {
             // ADR-0003: 2 bit işaretli depolama (+1 = 01, 0 = 00, -1 = 11).
             TypeRefKind::Trit => Some(Sig {
                 width: scalar?,
-                signed: true,
+                signed: volt_ast::trit_code::SIGNED,
             }),
             // Ham reset GİRİŞ portu (ADR-0065) buraya gelmez; kalan konumlar.
             TypeRefKind::Reset(_) => {

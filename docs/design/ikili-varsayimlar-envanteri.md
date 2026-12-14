@@ -766,6 +766,60 @@ Aşama 1'in izin listesi testinin başlangıç listesi budur.
 Ters durum: `volt-hir/src/timing.rs:736` `stage_register_help` Trit'in
 genişliğini bilmez (`None`) ve öneride bedel yazmaz.
 
+### #436'dan sonra (2026-12-14)
+
+Kodlama `volt_ast::trit_code`'da durur (işaret, kod tablosu, değer ↔ kod,
+işaretli okunuş); bit sayısı `Scalar`'da kalır. Yukarıdaki tablo o günün
+kaydıdır; bugünkü durum `crates/volt-driver/tests/signal_class_callers_tests.rs`'teki
+iki listedir ve test onları güncel tutar: `ALLOWED_TRIT` (tabloyu okuyan
+her fonksiyon; listede olmayan bir okuyan ve kodu SV literali olarak elle
+yazan bir kaynak testi düşürür) ve `TRIT_UNLINKED` (kodlamanın bir
+sonucunu tabloyu okumadan bilen yerler; bağlandıkça küçülür). Satır
+numarası tutulmaz (ADR-0133'teki gerekçe).
+
+| Yer | #436'dan sonra |
+|---|---|
+| `struct_layout.rs` `leaf_or_nested` | işareti `trit_code::SIGNED`'dan okur (`ALLOWED_TRIT`) |
+| `ty.rs` `TypeArena::is_signed` | Trit kolu `trit_code::SIGNED` (`ALLOWED_TRIT`) |
+| `struct_layout.rs` `LeafKind`, `has_enum_or_trit` | değişmedi (`TRIT_UNLINKED`; ADR-0077 Karar 4'ün kuralı) |
+| `lib.rs` `sig_of_typeref` | işareti `trit_code::SIGNED`'dan okur (`ALLOWED_TRIT`) |
+| `trit.rs` `TRIT_POS`, `TRIT_NEG` | kalktı; `sv_code` literali tablodan kurar (`ALLOWED_TRIT`) |
+| `trit.rs` `try_emit_trit_mul` | `trit_code::POS` ve `NEG`'i okur (`ALLOWED_TRIT`) |
+| `trit.rs` `trit_sum_sig` | değişmedi (`TRIT_UNLINKED`; #467) |
+| `trit.rs` `is_trit` | değişmedi (`TRIT_UNLINKED`; #467) |
+| `waves.rs` `trit_table` | satırlar `trit_code::TABLE`'dan (`ALLOWED_TRIT`) |
+| `waves.rs` `invalid_label` | `trit_code::UNUSED` ve işaretli okunuşu (`ALLOWED_TRIT`) |
+| `waves.rs` `wave_signal_of`, `instance_wave_outputs` | genişlik `Scalar::Trit.bits()`; listeden çıktı |
+| `cast.rs` `check_cast_legal` | sınır `Scalar::Trit.bits()`; kural `TRIT_UNLINKED` (Aşama 3) |
+| `structs.rs` `check_bits_to_struct`; `instance.rs` `check_memory_element` | değişmedi (`TRIT_UNLINKED`) |
+| `binop.rs` `trit_arith_result` | değişmedi (`TRIT_UNLINKED`; tip kuralı) |
+| `sim_port.rs` `scalar_width` | değişmedi (`TRIT_UNLINKED`; #430) |
+| `sim_struct.rs` `LeafLabel::render` | Trit'i tanımaz: düzenin `signed` ve `width`'ini okur; listeden çıktı |
+| `explain/topics.rs` "invalid −2" | metin elle; bir test onu `trit_code`'un okunuşuna bağlar |
+
+Tabloda olmayıp bu karşılaştırmada bulunan yerler:
+
+- `volt-difftest/src/harness.rs` `vectors`: Trit portuna `00`, `01`, `11`
+  kodlarını sürer. Başvuru modeli bilerek bağımsızdır (ADR-0108);
+  `TRIT_UNLINKED`'de kalıcı girdi.
+- `volt-hir/src/typeck/matching.rs` `bit_pattern_width` (ADR-0173,
+  envanterden sonra): `bool` deseni 1 bit; `Scalar`'ı okur.
+- `volt-sv-emit/src/builtin_prim.rs`: primitiflerin `bool` portları için
+  13 fonksiyonda elle yazılmış 1 bitlik imza; `expr.rs`
+  `builtin_field_sig`. Hepsi `Sig::BIT`'i okur (genişliği `Scalar`'dan).
+- `volt-hir/src/typeck/diag.rs` `literal_overflow`: `bool` deseninin üst
+  sınırı 1 (ADR-0173). Genişlik değil değer aralığıdır; bağlanmadı.
+- `volt-sv-emit/src/let_width.rs` `checked_trit`, `checked_trit_sig`,
+  `checked_trit_range` (#463, #468): Trit'in genişliğini ve işaretini tip
+  denetiminin tablosundan okur, kodlamayı bilmez.
+
+"1 bit" yerleri (madde 13): `difftest/ast.rs` (bilerek bağımsız) dışında
+hepsi `Scalar`'ı ya da `Sig::BIT`'i okur. `timing.rs`
+`stage_register_help` genişliği `TypeArena::bit_width`'ten okur; bedeli
+yazılan tipler (`bool`, `uN`, `iN`, `bits<N>`) aynı kaldı, Trit, enum,
+struct ve dizi için bedel yazmak iletiyi değiştirir (açık bulgu 6'nın
+kalanı, bakımcının kararı).
+
 ## Açık bulgular
 
 Envanterin yan ürünüdür. Hiçbiri koşturulmadı: kod ve spec okunarak
