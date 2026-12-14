@@ -1,6 +1,7 @@
 //! Tip dönüşümü `as` (type-inference.md §3.6): genişletme serbest,
 //! daraltma uyarılı (W2010), tanımsız dönüşüm E2009.
 
+use volt_ast::bit_width::Scalar;
 use volt_ast::{Expr, Idx, TypeRef};
 use volt_diagnostics::{lstr, ErrorCode};
 use volt_span::Span;
@@ -108,15 +109,19 @@ impl TypeChecker<'_, '_> {
                 true
             }
             // Bool ↔ 1-bit.
-            (Ty::Bool, Ty::UInt { width: 1 }) | (Ty::UInt { width: 1 }, Ty::Bool) => true,
+            (Ty::Bool, Ty::UInt { width }) | (Ty::UInt { width }, Ty::Bool)
+                if u32::from(width) == Scalar::Bool.bits() =>
+            {
+                true
+            }
             // İşaret değişimi — açık cast ile serbest.
             (Ty::UInt { .. }, Ty::SInt { .. }) | (Ty::SInt { .. }, Ty::UInt { .. }) => true,
             // bits<N> ↔ sayısal, aynı genişlikte.
             (Ty::Bits { width: a }, Ty::UInt { width: b })
             | (Ty::UInt { width: a }, Ty::Bits { width: b })
             | (Ty::Bits { width: a }, Ty::SInt { width: b }) => a == b,
-            // Trit → işaretli (genişleme, en az 2 bit).
-            (Ty::Trit, Ty::SInt { width }) => width >= 2,
+            // Trit → işaretli (genişleme, en az Trit'in genişliği).
+            (Ty::Trit, Ty::SInt { width }) => u32::from(width) >= Scalar::Trit.bits(),
             // Sayısal → Trit YASAK: sessiz kırpma olur.
             _ => false,
         };

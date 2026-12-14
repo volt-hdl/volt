@@ -14,6 +14,8 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
+use volt_ast::bit_width::Scalar;
+use volt_ast::trit_code;
 use volt_ast::{ItemKind, ModuleDecl, PortDir, StmtKind, TypeRefKind};
 
 use crate::Emitter;
@@ -162,22 +164,34 @@ pub fn filter_text(table: &WaveTable) -> String {
 /// Geçersiz kodun etiketi: Trit'te işaretli değer (`10` = -2), enum'da
 /// kodun kendisi.
 fn invalid_label(table: &WaveTable, code: u128) -> String {
-    if table.name == TRIT_TABLE && code == 0b10 {
-        return "?red?invalid -2".to_string();
+    let unused = trit_code::UNUSED;
+    match trit_code::signed_reading(unused) {
+        Some(value) if table.name == TRIT_TABLE && code == u128::from(unused) => {
+            format!("?red?invalid {value}")
+        }
+        _ => format!("?red?invalid {code}"),
     }
-    format!("?red?invalid {code}")
 }
 
-/// Trit çeviri tablosu: `01` +1, `00` 0, `11` -1 (ADR-0062 kodlaması).
+/// Trit değerinin dalga formundaki adı: `+1`, `0`, `-1`.
+fn trit_label(value: i8) -> String {
+    if value == 0 {
+        "0".to_string()
+    } else {
+        format!("{value:+}")
+    }
+}
+
+/// Trit çeviri tablosu: `01` +1, `00` 0, `11` -1 (ADR-0062 kodlaması;
+/// satırlar kodlama katmanından, `volt_ast::trit_code`, #436).
 pub fn trit_table() -> WaveTable {
     WaveTable {
         name: TRIT_TABLE.to_string(),
-        width: 2,
-        entries: vec![
-            (0b00, "0".to_string()),
-            (0b01, "+1".to_string()),
-            (0b11, "-1".to_string()),
-        ],
+        width: trit_code::WIDTH,
+        entries: trit_code::TABLE
+            .iter()
+            .map(|&(value, code)| (u128::from(code), trit_label(value)))
+            .collect(),
     }
 }
 
@@ -264,7 +278,7 @@ impl<'a> Emitter<'a> {
         if self.trits.contains(name) && !is_array {
             return Some(WaveSignal {
                 name: name.to_string(),
-                width: 2,
+                width: Scalar::Trit.bits(),
                 table: TRIT_TABLE.to_string(),
             });
         }
@@ -303,7 +317,7 @@ impl<'a> Emitter<'a> {
             } else if matches!(self.ast.types[resolved].kind, TypeRefKind::Trit) {
                 out.push(WaveSignal {
                     name: wire,
-                    width: 2,
+                    width: Scalar::Trit.bits(),
                     table: TRIT_TABLE.to_string(),
                 });
             }

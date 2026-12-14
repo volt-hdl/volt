@@ -22,7 +22,6 @@ use volt_ast::{
     BinOp, ClockEdge, Contract, ContractKind, Expr, ExprKind, Idx, ItemKind, ModuleDecl, UnOp,
 };
 
-use crate::expr::Sig;
 use crate::reach::{instance_children, instance_subtree};
 use crate::reset_sync::{self, RESET_SYNC_STAGES};
 use crate::SourceText;
@@ -168,12 +167,6 @@ pub(crate) struct ResetHold {
     raw_clocks: Vec<String>,
 }
 
-/// `1'b0/1'b1` bağlamı: kontrat ifadeleri 1-bit boolean'dır.
-pub(crate) const ONE_BIT: Option<Sig> = Some(Sig {
-    width: 1,
-    signed: false,
-});
-
 impl<'a> Emitter<'a> {
     /// Modülün tüm kontratlarını property bloklarına çevirir; kontrat
     /// ya da saat yoksa None. `indent` blokların taban girintisi.
@@ -302,7 +295,7 @@ impl<'a> Emitter<'a> {
             let prop = self.contract_prop(module, &name, c, steps);
             self.sva_props.push(prop);
             let comment = self.contract_comment(c, &ind);
-            let expr = self.emit_expr(c.expr, ONE_BIT);
+            let expr = self.emit_cond(c.expr);
             let stmt = |verb: &str| {
                 if clock.info.reset.is_none() {
                     format!("{verb} ({expr}); // volt:{name}")
@@ -509,8 +502,8 @@ impl<'a> Emitter<'a> {
         } = &self.ast.exprs[c.expr].kind
         {
             let (lhs, rhs) = (*lhs, *rhs);
-            let a = self.emit_expr(lhs, ONE_BIT);
-            let b = self.emit_expr(rhs, ONE_BIT);
+            let a = self.emit_cond(lhs);
+            let b = self.emit_cond(rhs);
             return format!("{a} |-> {b}");
         }
         if c.kind == ContractKind::Ensures {
@@ -527,13 +520,13 @@ impl<'a> Emitter<'a> {
                 } = &self.ast.exprs[lhs].kind
                 {
                     let operand = *operand;
-                    let a = self.emit_expr(operand, ONE_BIT);
-                    let b = self.emit_expr(rhs, ONE_BIT);
+                    let a = self.emit_cond(operand);
+                    let b = self.emit_cond(rhs);
                     return format!("{a} |-> {b}");
                 }
             }
         }
-        self.emit_expr(c.expr, ONE_BIT)
+        self.emit_cond(c.expr)
     }
 
     /// Ayrı mod: kontrol modülü + bind. Portlar `(.*)` ile hedef modül

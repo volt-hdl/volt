@@ -27,10 +27,23 @@
 //! ürettiği senkronizör, reset zinciri ve primitif register'larının adları
 //! kısıt modelinde ikinci kez yazılır (`cells::generated_flop`); kopyanın
 //! çağıranları [`ALLOWED_CELLS`]'te, onu kaldıracak adımla (B2) durur.
+//!
+//! `Trit`'in kodlaması da (#436, ADR-0139 Aşama 1): 2 bit, işaretli,
+//! +1 = `01`, 0 = `00`, -1 = `11`, `10` kullanılmaz (ADR-0003, ADR-0062).
+//! Tablo tek yerde (`volt_ast::trit_code`; bit sayısı
+//! `volt_ast::bit_width::Scalar`); onu okuyanlar [`ALLOWED_TRIT`]'te
+//! durur. Kodlamanın bir sonucunu tabloyu okumadan bilen yerler
+//! (`10` geçersiz bir koddur, Trit işaretli bir sayıya genişler, ...)
+//! okunacak bir ad taşımaz: onlar [`TRIT_UNLINKED`]'de, bağlandıkça
+//! küçülen listede durur ve test her birinin hâlâ var olduğunu ve Trit'i
+//! andığını denetler. Kodu SV literali olarak elle yazan bir yer
+//! (`2'sb11`) ayrıca aranır ([`hand_written_trit_codes`]).
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+
+use volt_ast::trit_code;
 
 /// İzinli bir çağıran: dosya (depo köküne göre), fonksiyon ve neden.
 struct Allowed {
@@ -143,6 +156,132 @@ const ALLOWED_CELLS: [Allowed; 3] = [
     },
 ];
 
+/// `Trit`'in kodlamasını kodlama katmanından (`volt_ast::trit_code`)
+/// okuyanlar (#436). Bit sayısını `Scalar::bits`'ten okumak buraya girmez
+/// (ADR-0139 §2: genişliğin yeri orası).
+const ALLOWED_TRIT: [Allowed; 7] = [
+    Allowed {
+        file: "crates/volt-ast/src/struct_layout.rs",
+        function: "leaf_or_nested",
+        reason: "Trit yaprağının işareti (`Leaf::signed`): struct düzeni Trit'in kodunu dile \
+                 açar (ADR-0077 Karar 3); test raporu ve SV dilimi işareti buradan okur",
+        until: "kalıcı: struct düzeni kodlama katmanının parçasıdır (ADR-0139 §2)",
+    },
+    Allowed {
+        file: "crates/volt-hir/src/ty.rs",
+        function: "is_signed",
+        reason: "tip denetiminin işaret kaynağı (ADR-0141): Trit'in işaretli oluşu değer \
+                 kümesinin değil 2 bitlik kodun bilgisidir",
+        until: "ADR-0139 Aşama 2: ara temsil kodlamayı değer kümesinden ayrı taşır",
+    },
+    Allowed {
+        file: "crates/volt-sv-emit/src/lib.rs",
+        function: "sig_of_typeref",
+        reason: "Trit sinyalinin SV bildirimi (`logic signed [1:0]`): üretici işareti AST \
+                 tipinden kurar",
+        until: "ADR-0139 Aşama 2: üretici kodlamayı ara temsilden okur",
+    },
+    Allowed {
+        file: "crates/volt-sv-emit/src/trit.rs",
+        function: "sv_code",
+        reason: "`Trit * x` seçicisinin karşılaştırdığı kodun SV literali (ADR-0062 Karar 2)",
+        until: "ADR-0139 Aşama 2: üretici kodlamayı ara temsilden okur",
+    },
+    Allowed {
+        file: "crates/volt-sv-emit/src/trit.rs",
+        function: "try_emit_trit_mul",
+        reason: "seçici +1 ve -1'in kodunu seçer; öteki iki kod `else` dalında 0 verir \
+                 (ADR-0062 Karar 2)",
+        until: "ADR-0139 Aşama 2: üretici kodlamayı ara temsilden okur",
+    },
+    Allowed {
+        file: "crates/volt-sv-emit/src/waves.rs",
+        function: "trit_table",
+        reason: "dalga süzgecinin kod → değer satırları (ADR-0092): görüntüleyici kodu görür",
+        until: "kalıcı: dalga dosyası kodu taşır; tablo kodlama katmanından okunur",
+    },
+    Allowed {
+        file: "crates/volt-sv-emit/src/waves.rs",
+        function: "invalid_label",
+        reason: "kullanılmayan kodun dalga formundaki etiketi: işaretli okunuşu (`invalid -2`)",
+        until: "kalıcı: dalga dosyası kodu taşır; etiket kodlama katmanından okunur",
+    },
+];
+
+/// `Trit`'in kodlamasının bir sonucunu tabloyu okumadan bilen yer: dosya,
+/// fonksiyon, bildiği ve onu listeden çıkaracak adım.
+struct Unlinked {
+    file: &'static str,
+    function: &'static str,
+    knows: &'static str,
+    until: &'static str,
+}
+
+/// Envanterin (`docs/design/ikili-varsayimlar-envanteri.md`, "Trit'in
+/// temsilini bilen yerler") tablosundan kalanlar (#436). Liste taşındıkça
+/// küçülür; yeni bir girdi bir ADR ister.
+const TRIT_UNLINKED: [Unlinked; 9] = [
+    Unlinked {
+        file: "crates/volt-ast/src/struct_layout.rs",
+        function: "has_enum_or_trit",
+        knows: "Trit yaprağında her kod geçerli değildir (`10`): `bits → struct` yasağı",
+        until: "kalıcı: ADR-0077 Karar 4'ün kuralı; kullanılmayan kodun varlığını \
+                `trit_code::UNUSED` taşır",
+    },
+    Unlinked {
+        file: "crates/volt-hir/src/typeck/structs.rs",
+        function: "check_bits_to_struct",
+        knows: "ham bitler geçersiz bir Trit kodu taşıyabilir (E2009)",
+        until: "kalıcı: ADR-0077 Karar 4'ün kuralı (`has_enum_or_trit`'i okur)",
+    },
+    Unlinked {
+        file: "crates/volt-hir/src/typeck/instance.rs",
+        function: "check_memory_element",
+        knows: "RAM öğesinin başlangıç bitleri geçersiz bir Trit kodu olabilir (E2009)",
+        until: "kalıcı: ADR-0087'nin kuralı",
+    },
+    Unlinked {
+        file: "crates/volt-hir/src/typeck/cast.rs",
+        function: "check_cast_legal",
+        knows: "Trit yalnız işaretli sayıya genişler (genişlik `Scalar`'dan); sayısal → Trit \
+                yasak, çünkü her kod bir değer değildir",
+        until: "ADR-0139 Aşama 3: değer kümesi sınırının kuralları kendi ADR'siyle",
+    },
+    Unlinked {
+        file: "crates/volt-hir/src/typeck/binop.rs",
+        function: "trit_arith_result",
+        knows: "Trit yalnız işaretli tiple çarpılır; Trit ± Trit i3'tür",
+        until: "kalıcı: type-inference.md §3.3'ün tip kuralı (değer kümesi, kod değil)",
+    },
+    Unlinked {
+        file: "crates/volt-hir/src/sim_port.rs",
+        function: "scalar_width",
+        knows: "test dili Trit portunu sayı olarak yazmaz (kodu dışarı açmaz)",
+        until: "#430: test dili Trit'i -1, 0, 1 değeriyle sürer ve bekler",
+    },
+    Unlinked {
+        file: "crates/volt-sv-emit/src/trit.rs",
+        function: "is_trit",
+        knows: "tanımadığı Trit'in çarpımı düz SV `*` olur: yalnız 2 bitlik ikiye tümleyen \
+                kodda doğru",
+        until: "#467: üretici Trit'i sözdiziminden değil tip denetiminin tablosundan tanır",
+    },
+    Unlinked {
+        file: "crates/volt-sv-emit/src/trit.rs",
+        function: "trit_sum_sig",
+        knows: "Trit ± Trit 3 bit işaretlidir (tip denetiminin `trit_arith_result`'ının \
+                kopyası; yalnız `width_of` okur)",
+        until: "#467: Trit aritmetiğinin genişliği her yerde tip denetiminin tablosundan",
+    },
+    Unlinked {
+        file: "crates/volt-difftest/src/harness.rs",
+        function: "vectors",
+        knows: "Trit portunun giriş vektörleri `00`, `01`, `11` kodlarıdır",
+        until: "kalıcı: başvuru modeli derleyiciden bağımsızdır, `volt-*` bağımlılığı almaz \
+                (ADR-0108)",
+    },
+];
+
 /// İzlenen bir sözdizimsel kural: adı, tanımının dosyası (taranmaz), izin
 /// listesi, çağrıyı gizleyen joker içe aktarma ve hata metninin parçaları.
 struct Tracked {
@@ -215,6 +354,25 @@ const GENERATED_FLOPS: Tracked = Tracked {
           aktarmayı adıyla yaz.",
 };
 
+const TRIT_CODE: Tracked = Tracked {
+    name: "trit_code",
+    definition: "crates/volt-ast/src/trit_code.rs",
+    allowed: &ALLOWED_TRIT,
+    // Öğeyi tek tek içe aktarmak da (`use volt_ast::trit_code::POS`)
+    // kullanımı adsız bırakır: modül adıyla okunur.
+    glob: "trit_code::",
+    what: "`Trit`'in kodlamasını (`volt_ast::trit_code`) okuyanlar izin listesiyle uyuşmuyor",
+    why: "`Trit`'in kodu (2 bit, işaretli, +1 = `01`, -1 = `11`, `10` kullanılmaz; ADR-0062) \
+          tek yerde durur ve onu bilen her yer sayılır: kodu bilen yer ne kadar azsa \
+          kodlamayı ara temsilin arkasına almak o kadar küçük bir iştir (ADR-0139 §2, Aşama \
+          1). Tabloyu okumayan bir kopya ondan ayrışabilir.",
+    how: "yeni kod Trit'in kodunu bilmek zorunda mı? Değilse tip denetiminin sonucunu \
+          (genişlik ve işaret: `TypeArena::bit_width`, `is_signed`) ya da `Scalar::bits`'i \
+          okusun. Zorundaysa `volt_ast::trit_code`'u modül adıyla okusun (`trit_code::POS`) \
+          ve nedeniyle, onu kaldıracak adımla `ALLOWED_TRIT`'e girsin. Artık okumayan \
+          girdiyi sil.",
+};
+
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -277,6 +435,10 @@ fn references(text: &str, t: &Tracked) -> (Vec<String>, Vec<String>) {
         let code = code_of(line);
         let trimmed = code.trim_start();
         let import = trimmed.starts_with("use ") || trimmed.starts_with("pub use ");
+        // Modül bildirimi (`pub mod trit_code;`) başvuru değildir.
+        if trimmed.starts_with("mod ") || trimmed.starts_with("pub mod ") {
+            continue;
+        }
         // `alias::*` içe aktarması çağrıları adsız bırakır; başka adla içe
         // aktarma da öyle.
         if import && code.contains(t.glob) {
@@ -300,9 +462,8 @@ fn references(text: &str, t: &Tracked) -> (Vec<String>, Vec<String>) {
     (calls, bad_imports)
 }
 
-/// Bütün `src/` dosyalarındaki (dosya, fonksiyon) başvuruları ve kural dışı
-/// içe aktarmalar.
-fn scan(t: &Tracked) -> (BTreeSet<(String, String)>, Vec<String>) {
+/// Bütün `crates/*/src/**/*.rs` dosyaları: (depo köküne göre yol, metin).
+fn sources() -> Vec<(String, String)> {
     let root = repo_root();
     let mut files = Vec::new();
     let crates = std::fs::read_dir(root.join("crates")).expect("crates/ okunmalı");
@@ -311,19 +472,30 @@ fn scan(t: &Tracked) -> (BTreeSet<(String, String)>, Vec<String>) {
     for dir in dirs {
         rust_files(&dir.join("src"), &mut files);
     }
+    files
+        .into_iter()
+        .map(|path| {
+            let rel = path
+                .strip_prefix(&root)
+                .unwrap_or(&path)
+                .display()
+                .to_string()
+                .replace('\\', "/");
+            let text = std::fs::read_to_string(&path).expect("kaynak okunmalı");
+            (rel, text)
+        })
+        .collect()
+}
+
+/// Bütün `src/` dosyalarındaki (dosya, fonksiyon) başvuruları ve kural dışı
+/// içe aktarmalar.
+fn scan(t: &Tracked) -> (BTreeSet<(String, String)>, Vec<String>) {
     let mut found = BTreeSet::new();
     let mut bad = Vec::new();
-    for path in files {
-        let rel = path
-            .strip_prefix(&root)
-            .unwrap_or(&path)
-            .display()
-            .to_string()
-            .replace('\\', "/");
+    for (rel, text) in sources() {
         if rel == t.definition {
             continue;
         }
-        let text = std::fs::read_to_string(&path).expect("kaynak okunmalı");
         let (calls, imports) = references(&text, t);
         for f in calls {
             found.insert((rel.clone(), f));
@@ -462,4 +634,255 @@ fn the_scanner_finds_calls_by_function_and_ignores_comments() {
         bad,
         vec!["use volt_ast::alias::signal_class as sc;".to_string()]
     );
+}
+
+#[test]
+fn every_reader_of_the_trit_encoding_is_on_the_allowlist() {
+    check_tracked(&TRIT_CODE);
+}
+
+/// `fn ad` satırından bir sonraki `fn` satırına kadar olan metin, yorumsuz.
+fn function_text(text: &str, name: &str) -> Option<String> {
+    let mut out: Option<String> = None;
+    for line in text.lines() {
+        match (fn_name(line), out.is_some()) {
+            (Some(found), false) if found == name => out = Some(String::new()),
+            (Some(_), true) => break,
+            _ => {}
+        }
+        if let Some(body) = out.as_mut() {
+            body.push_str(code_of(line));
+            body.push('\n');
+        }
+    }
+    out
+}
+
+/// [`TRIT_UNLINKED`]'in bir kaynak ağacına göre eskimiş girdileri: dosyası
+/// ya da fonksiyonu kalmamış, ya da fonksiyonu artık Trit'i anmayan.
+fn stale_unlinked(sources: &[(String, String)]) -> Vec<String> {
+    let mut stale = Vec::new();
+    for u in &TRIT_UNLINKED {
+        let Some((_, text)) = sources.iter().find(|(rel, _)| rel == u.file) else {
+            stale.push(format!("{}: dosya yok", u.file));
+            continue;
+        };
+        match function_text(text, u.function) {
+            None => stale.push(format!("{} `{}`: fonksiyon yok", u.file, u.function)),
+            Some(body) if !body.to_lowercase().contains("trit") => {
+                stale.push(format!("{} `{}`: artık Trit'i anmıyor", u.file, u.function))
+            }
+            Some(_) => {}
+        }
+    }
+    stale
+}
+
+/// Tabloyu okumadan bilen yerler: her girdi hâlâ var ve Trit'i anıyor.
+/// Yeni bir yeri bu test bulamaz (okunacak bir ad yoktur); bulduğu,
+/// taşınmış ya da silinmiş bir yerin listede kalmasıdır.
+#[test]
+fn every_unlinked_trit_place_still_exists_and_mentions_trit() {
+    let mut report = String::new();
+    for u in &TRIT_UNLINKED {
+        let _ = writeln!(
+            report,
+            "  {} `{}`: {} | {}",
+            u.file, u.function, u.knows, u.until
+        );
+    }
+    println!(
+        "tabloyu okumadan bilen yerler ({}):\n{report}",
+        TRIT_UNLINKED.len()
+    );
+    let stale = stale_unlinked(&sources());
+    assert!(
+        stale.is_empty(),
+        "`Trit`'in kodlamasını tabloyu okumadan bilen yerlerin listesi eskimiş\n\
+         ne oldu:\n  {}\n\
+         neden: liste ikili varsayımlar envanterinin Trit satırlarını \
+         güncel tutar (ADR-0139 Aşama 1); taşınan ya da kalkan bir yer listede kalırsa liste \
+         küçülmez.\n\
+         ne yapabilirsin: yer `volt_ast::trit_code`'u okumaya başladıysa girdiyi \
+         `TRIT_UNLINKED`'den sil (tarama onu `ALLOWED_TRIT`'te ister); adı değiştiyse girdiyi \
+         düzelt; kalktıysa sil.",
+        stale.join("\n  ")
+    );
+}
+
+/// `Trit` kodlarının SV literalleri (`2'sb00` ... `2'sb11`), tablodan.
+fn trit_sv_literals() -> Vec<String> {
+    let width = trit_code::WIDTH;
+    (0..1u32 << width)
+        .map(|code| format!("{width}'sb{code:0digits$b}", digits = width as usize))
+        .collect()
+}
+
+/// Bir kaynak metinde, yorum dışında, bir Trit kodunu SV literali olarak
+/// elle yazan fonksiyonlar.
+fn hand_written_trit_codes(text: &str) -> Vec<String> {
+    let literals = trit_sv_literals();
+    let mut out = Vec::new();
+    let mut current: Option<String> = None;
+    for line in text.lines() {
+        if let Some(name) = fn_name(line) {
+            current = Some(name.to_string());
+        }
+        let code = code_of(line);
+        if literals.iter().any(|l| code.contains(l.as_str())) {
+            out.push(
+                current
+                    .clone()
+                    .unwrap_or_else(|| "<fonksiyon dışı>".to_string()),
+            );
+        }
+    }
+    out
+}
+
+/// Kodu elle yazan yer yok: üretici literali `trit_code`'dan kurar.
+#[test]
+fn no_source_writes_a_trit_code_as_an_sv_literal_by_hand() {
+    let mut found = Vec::new();
+    for (rel, text) in sources() {
+        for function in hand_written_trit_codes(&text) {
+            found.push(format!("{rel} `{function}`"));
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "bir `Trit` kodu SV literali olarak elle yazılmış\n\
+         ne oldu:\n  {}\n\
+         neden: Trit'in kodları tek yerde durur (`volt_ast::trit_code`, ADR-0139 §2); elle \
+         yazılan bir `2'sb11` tablodan ayrışabilir ve tarama onu okuyan olarak sayamaz.\n\
+         ne yapabilirsin: literali tablodan kur (`volt-sv-emit/src/trit.rs` `sv_code`) ve \
+         okuyan fonksiyonu `ALLOWED_TRIT`'e ekle.",
+        found.join("\n  ")
+    );
+}
+
+/// `volt explain waves`'in metni kullanılmayan kodu tablonun okuduğu gibi
+/// adlandırır (`invalid -2`); metin elle yazılıdır, bu test onu tabloya
+/// bağlar.
+#[test]
+fn the_explain_text_names_the_unused_trit_code_as_the_table_reads_it() {
+    let path = "crates/volt-diagnostics/src/explain/topics.rs";
+    let text = std::fs::read_to_string(repo_root().join(path)).expect("kaynak okunmalı");
+    let reading = trit_code::signed_reading(trit_code::UNUSED).expect("iki bitlik kod");
+    let label = format!("'invalid {reading}'");
+    assert_eq!(label, "'invalid -2'");
+    assert_eq!(
+        text.matches(label.as_str()).count(),
+        2,
+        "{path}: `{label}` İngilizce ve Türkçe metinde birer kez geçmeli"
+    );
+}
+
+/// Okuyan tarayıcısı: modül bildirimi başvuru değildir, öğeyi tek tek içe
+/// aktarmak kural dışıdır, modül adıyla okuma fonksiyonuna bağlanır.
+#[test]
+fn the_trit_scanner_counts_module_reads_and_rejects_item_imports() {
+    let text = "pub mod trit_code;\n\
+                use volt_ast::trit_code;\n\
+                use volt_ast::trit_code::POS;\n\
+                use volt_ast::trit_code::{NEG, ZERO};\n\
+                fn reads() -> u32 {\n    \
+                    trit_code::POS\n\
+                }\n\
+                fn silent() -> u32 {\n    \
+                    // trit_code::NEG yorumda\n    \
+                    my_trit_code()\n\
+                }\n";
+    let (calls, bad) = references(text, &TRIT_CODE);
+    assert_eq!(calls, vec!["reads".to_string()]);
+    assert_eq!(
+        bad,
+        vec![
+            "use volt_ast::trit_code::POS;".to_string(),
+            "use volt_ast::trit_code::{NEG, ZERO};".to_string(),
+        ]
+    );
+}
+
+/// Elle yazılan kodun tarayıcısı: dört literalin her biri bulunur, yorumdaki
+/// ve işaretsiz (`2'b11`, enum kodu) yazım sayılmaz.
+#[test]
+fn the_hand_written_code_scanner_finds_each_signed_literal() {
+    assert_eq!(trit_sv_literals(), ["2'sb00", "2'sb01", "2'sb10", "2'sb11"]);
+    let text = "const TOP: &str = \"2'sb10\";\n\
+                fn zero() -> &'static str {\n    \"2'sb00\"\n}\n\
+                fn pos() -> &'static str {\n    \"x == 2'sb01\"\n}\n\
+                fn neg() -> &'static str {\n    \"2'sb11\"\n}\n\
+                fn clean() -> &'static str {\n    \
+                    // 2'sb11 yorumda\n    \
+                    \"2'b11 3'sb011\"\n\
+                }\n";
+    assert_eq!(
+        hand_written_trit_codes(text),
+        ["<fonksiyon dışı>", "zero", "pos", "neg"]
+    );
+}
+
+/// Eskimiş girdi: dosyası olmayan, fonksiyonu olmayan ve Trit'i anmayan
+/// yer ayrı ayrı bildirilir; bugünkü ağaçta hiçbiri yok.
+#[test]
+fn a_stale_unlinked_entry_is_reported_with_its_reason() {
+    assert_eq!(stale_unlinked(&sources()), Vec::<String>::new());
+    let first = &TRIT_UNLINKED[0];
+    let second = &TRIT_UNLINKED[1];
+    let mut tree: Vec<(String, String)> = sources()
+        .into_iter()
+        .filter(|(rel, _)| rel != first.file)
+        .collect();
+    for (rel, text) in &mut tree {
+        if rel == second.file {
+            *text = format!(
+                "fn {}() {{\n    // Trit yorumda\n    0\n}}\n",
+                second.function
+            );
+        }
+    }
+    let stale = stale_unlinked(&tree);
+    assert!(
+        stale.contains(&format!("{}: dosya yok", first.file)),
+        "{stale:?}"
+    );
+    assert!(
+        stale.contains(&format!(
+            "{} `{}`: artık Trit'i anmıyor",
+            second.file, second.function
+        )),
+        "{stale:?}"
+    );
+    let third = TRIT_UNLINKED
+        .iter()
+        .find(|u| u.file != first.file && u.file != second.file)
+        .expect("üçüncü dosya");
+    for (rel, text) in &mut tree {
+        if rel == third.file {
+            *text = "fn other() {}\n".to_string();
+        }
+    }
+    assert!(
+        stale_unlinked(&tree).contains(&format!(
+            "{} `{}`: fonksiyon yok",
+            third.file, third.function
+        )),
+        "{third:?}",
+        third = third.function
+    );
+}
+
+#[test]
+fn function_text_is_the_function_without_its_comments() {
+    let text = "fn a() {\n    1 // bir\n}\n\nfn b() {\n    2\n}\n";
+    assert_eq!(
+        function_text(text, "a").as_deref(),
+        Some("fn a() {\n    1 \n}\n\n")
+    );
+    assert_eq!(
+        function_text(text, "b").as_deref(),
+        Some("fn b() {\n    2\n}\n")
+    );
+    assert_eq!(function_text(text, "c"), None);
 }

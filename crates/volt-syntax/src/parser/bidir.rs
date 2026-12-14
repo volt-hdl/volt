@@ -41,7 +41,7 @@ use volt_diagnostics::{
 use volt_span::Span;
 
 use super::desugar::{collect_arm_idxs, expr_children, lvalue_suffix_exprs};
-use super::mono::scope::Scopes;
+use super::mono::scope::{Roots, Scopes};
 use super::mono::unroll::decl_name;
 use super::Parser;
 
@@ -205,6 +205,7 @@ impl Parser<'_> {
     /// (bundle alanı `inout` olabilir).
     pub(crate) fn expand_bidir_ports(&mut self) {
         let items: Vec<_> = self.ast.items.clone();
+        let roots = Roots::default();
         for item in items {
             let (ports, is_module): (BidirPorts, bool) = match &self.ast.items_arena[item].kind {
                 ItemKind::Module(m) => (bidir_ports(&m.ports), true),
@@ -247,7 +248,7 @@ impl Parser<'_> {
             let mut referenced: HashSet<String> = HashSet::new();
             // Taban kapsam zincirinde çözülür (#137): blok `let`'i ya da
             // döngü değişkeni portu gölgeler.
-            self.scopes = Scopes::module(&self.ast, item);
+            self.scopes = Scopes::module(&self.ast, item, &roots);
             for e in contracts {
                 self.rw_bidir_expr(e, &table, &mut referenced);
             }

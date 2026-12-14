@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use volt_ast::bit_width::Scalar;
+use volt_ast::trit_code;
 
 /// Arena'daki bir tipin opak kimliği.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -318,7 +319,8 @@ impl TypeArena {
     /// ADR-0056, ADR-0077).
     pub fn is_signed(&self, id: TypeId) -> bool {
         match self.ty(id) {
-            Ty::SInt { .. } | Ty::SIntFlex { .. } | Ty::Trit => true,
+            Ty::SInt { .. } | Ty::SIntFlex { .. } => true,
+            Ty::Trit => trit_code::SIGNED,
             Ty::Delayed { inner, .. } => self.is_signed(*inner),
             Ty::Bool
             | Ty::UInt { .. }

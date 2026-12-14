@@ -9,6 +9,46 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
+- **Davranış değişikliği.** Daha geniş bir hedefe yazılan değer, üretilen
+  SystemVerilog'da her yazma yerinde kendi genişliğinde hesaplanır, sonra
+  genişletilir (#686, #687, #689; sessiz yanlış düzeltmesi, ADR-0100;
+  ADR-0175). Kaydırma ve `~` işlenenin tipindedir, genişlemez
+  (type-inference.md §3.3, §3.4); aynı işaretli dar değer, tipi yazılmış
+  hedefe örtük genişler (§5, ADR-0041). 0.1.19 bu kuralı atamada, `let`'te
+  ve kullanıcı modülünün port bağlamasında uyguluyordu, ama şu yerlerde
+  ifadeyi çıplak yazıyordu ve SystemVerilog onu hedefin genişliğinde
+  hesaplıyordu:
+  - yerleşik primitifin veri girişi (SyncFifo, AsyncFifo, Ram,
+    DualPortRam, AsyncDualPortRam, HandshakeSync, ShiftRegister):
+    `wr_data: a << 4` (`a : u8`, öğe `u12`) `a = 0xFF` için `0x0F0`
+    yerine `0xFF0` saklıyordu, tanısız; `~a` `0x000` yerine `0xF00`
+    (bu ve aşağıdakilerin çoğu Verilator'da `WIDTHEXPAND` uyarısıyla,
+    `volt test` bu yüzden duruyordu; `a << 4` uyarısız geçiyordu);
+  - primitife verilen struct değerinin alanı: alanından dar bir değer
+    (`SQ { y: n, x: a }`, `x : u12`, `a : u8`) öteki alanları kaydırıyordu
+    (`y` 10 yerine 0 okunuyordu);
+  - register'ın reset değeri: `reg r : u12 = K << 4` (`K : u8 = 0xFF`)
+    `0x0F0` yerine `0xFF0`'a sıfırlanıyordu; dizi register'ının reset
+    değerinin elemanları (`[K << 4; 2]`, `[K << 4, ~K]`) da;
+  - dizi literalinin elemanı: `r <= [a << 4, ~a]` (`r : [u12; 2]`);
+  - kontratlarda `--emit=sva` biçiminde `prev()`'in argümanı: `prev(x - y)
+    + w == v` içinde çıkarma `prev()`'in dokuz biti yerine dış toplamın
+    on bitinde yapılıyordu (`volt test` ve `volt verify`'ın yardımcı
+    register biçimi doğruydu).
+  Şimdi bunların her biri `direct = a << 4` atamasıyla aynı değeri verir
+  ve Verilator uyarı vermez. En üstte hedefe itilen aritmetik (`a + b`,
+  `a - b`, `-s`) bu yerlerde zaten doğruydu, değişmedi; adres girişleri
+  `bits<N>`'dir, etkilenmez. Depodaki 644 girdilik derlemde (examples,
+  templates, demo, kitabın 33 `volt` bloğu, `tests/ui/pass`,
+  `tests/ui/multifile`, `tests/real_bugs`, `tests/fixtures`; `volt check
+  --format json`, `volt build --single-file
+  --emit=sva,sdc,xdc,rust,c,regmap`) hiçbir tanı, çıktı ve çıkış kodu
+  değişmedi. Kimi etkiler: bu yerlerden birine hedeften dar bir kaydırma,
+  `~` ya da bunları içeren bir ifade yazan tasarımlar; 0.1.19'un ürettiği
+  donanım kaynağın söylediğinden farklı bir değer saklıyordu. Yapılacak:
+  yeniden derleyin. Değeri önce hedefin tipinde bir `let`'e alma ya da
+  `as` ile genişletme (`let v : u12 = a << 4`) geçici çözümü artık
+  gerekmez; yerinde kalması zararsızdır.
 - **Davranış değişikliği.** Tipi bir takma adla yazılan generic Trit
   parametresi (`type W = Trit`, `module M<const S : W>`) artık Trit
   tiplenir (#484; sessiz yanlış düzeltmesi, ADR-0100; ADR-0176,
@@ -39,7 +79,12 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   -2; döngü gövdesinde `u[S]`, `ys[i] = S` (i8) ve `u[S + 1]` tanısız
   derleniyordu, `S * 2` `E2011` almıyordu. Şimdi döngü gövdesindeki S
   dışındakiyle aynı tiplenir ve aynı değeri verir; açılım `S + 1`'i
-  tamsayı literaline katlamaz (Trit toplamı, i3). Kimi etkiler: generic
+  tamsayı literaline katlamaz (Trit toplamı, i3). Tipi bir tamsayı tipinin
+  takma adı olan parametrenin (`type B = u8`, `const K : B`) `for`
+  gövdesindeki literal aritmetiği de artık katlanmaz; bu yüzden bazı
+  ifadelerin SV metni 0.1.19'dan bir parantezle ayrılabilir (ör. `u >> (K
+  + 1)` için `u >> (6)`); değer aynıdır ve metin aynı ifadenin `for`
+  dışındaki metniyle aynıdır. Kimi etkiler: generic
   Trit parametresini modül düzeyi `for` gövdesinde okuyan tasarımlar:
   çarpımın değeri köşe girdide değişir, S'yi indeks ya da tamsayı olarak
   kullanan satır `E2003`, küme dışı sabitle işlem `E2011` alır.
@@ -88,6 +133,100 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   bildirilen ya da modül düzeyi `for` gövdesinde okunan bir generic Trit
   parametresi, kullanılmayan parametreye küme dışı argüman ve tanımsız
   parametre tipi yoktu.
+
+### Düzeltilen — ayrıştırma süresi modül sayısıyla doğrusal büyür (#691)
+
+- Birim sonu açılım geçişleri (`@mmio`, monomorfizasyon ile modül düzeyi
+  `for` açılımı, bundle, çift yönlü port, otomatik kontrat) her modül
+  için bir kapsam zinciri kurar; zincirin kök kapsamı (dosyadan görünen
+  kök öğeler) her kuruluşta birimin bütün öğeleri gezilerek yeniden
+  dolduruluyordu, modül başına yedi keze kadar. M modüllü bir birimde bu
+  M² öğeye bakıştı. Kök kapsam artık geçiş ve dosya başına bir kez
+  kurulur, zincirler onu paylaşır. 100 modüllü bir girdide kök kapsamlar
+  için bakılan öğe sayısı 70 801'den 404'e iner (geçiş sayısı × öğe
+  sayısı).
+- Birim yükleyicisi (`volt check`, `volt build`, `volt test`, dil
+  sunucusu) her dosyayı iki kez açıyordu: bir kez `use` satırlarını
+  bulmak için, bir kez birim için. Keşif geçişi artık dosyanın öğelerini
+  açılım zinciri olmadan okur; açılım dosya başına bir kez, birim
+  ayrıştırmasında koşar. (Sözcük çözümleme ve öğe ayrıştırması hâlâ iki
+  kez yapılır; ikisi de doğrusaldır: 1000 modülde 7 ms.)
+- Ölçüm (Ryzen 9 8945H, Windows 11, rustc 1.95.0; aynı anda başka
+  derlemeler koşuyordu, işlemci yükü %11-39; süreler 5 koşunun
+  ortancası, önce ve sonra art arda ölçüldü):
+
+  | Ölçüm | 0.1.19 | Şimdi |
+  |---|---|---|
+  | `parser/parse_10625_satir` benchmark'ı (625 modül) | 109 ms | 6,1 ms |
+  | `volt check`, 100 bağımsız küçük modül | 27 ms | 20 ms |
+  | `volt check`, 500 modül | 228 ms | 58 ms |
+  | `volt check`, 1000 modül | 775 ms | 119 ms |
+  | `volt check`, 3000 modül | 6197 ms | 435 ms |
+  | `volt check`, 1000 modül ve onları zincirleyen üst modül | 1416 ms | 573 ms |
+  | 1000 modülün süresi / 100 modülünki | 28,5 | 5,9 |
+  | birim yükleme payı, 3000 modül | 4764 ms | 55 ms |
+
+  Benchmark'ın 2026-09-03 tabanı 1,80 ms'ydi; o tarihten beri `parse`
+  birim sonu açılım zincirini de koşar, kalan fark doğrusal iştir.
+  Zincirli girdide kalan süre ayrıştırıcının dışındadır (#692).
+  `crates/volt-syntax/benches/baseline.json` yeni sayılarla, makine,
+  işletim sistemi ve Rust sürümüyle birlikte yenilendi.
+- Büyümeyi süre ölçmeden yakalayan bir test eklendi
+  (`the_root_scope_work_of_a_unit_grows_with_its_items_not_their_square`):
+  yalnız test derlemesinde derlenen bir sayaç kök kapsam kurulurken
+  bakılan öğeleri sayar; 100 ve 1000 modüllü girdide iş geçiş sayısı ×
+  öğe sayısıdır. Test eski kodda düşer (70 801, beklenen 404).
+- Tanıların ve üretilen dosyaların metni ve sırası değişmez: depodaki
+  1072 girdilik derlemde (examples, templates, kitabın 33 `volt` bloğu,
+  `tests/ui`, `tests/real_bugs`, `tests/fixtures`) ve sentetik
+  girdilerde `volt check --format json` ile `volt build --single-file
+  --emit=sva,sdc,xdc,rust,c,regmap` çıktıları 0.1.19 ikilisiyle bayt bayt
+  karşılaştırıldı (çıkış kodu, stdout, stderr, üretilen 5795 dosya; iki
+  süre alanı dışında); fark yok. İçe aktarma tanıları (`E1004`, `E1006`,
+  `E1010`, `E1011`) aynı metin ve sırayla çıkar.
+
+### Geliştirici notu — Trit'in kodlaması tek yerde, izin listesi testi (#436, 2026-12-14)
+
+- Kullanıcıya görünen değişiklik yok: üretilen dosyalar, tanılar ve çıkış
+  kodları aynı. ADR-0139 Aşama 1'in zemini (kodlama bilgisi tek yerde,
+  §2).
+- `Trit`'in kodlaması (ADR-0003, ADR-0062: 2 bit, işaretli, +1 = `01`,
+  0 = `00`, -1 = `11`, `10` kullanılmaz) `volt_ast::trit_code`'da durur:
+  işaret, kod tablosu, değer ↔ kod çevirisi ve bir desenin işaretli
+  okunuşu. Bit sayısı `volt_ast::bit_width::Scalar`'da kalır. Kodu elle
+  yazan yerler tabloyu okur: SV üreticisinin `Trit * x` seçicisi
+  (`2'sb01`, `2'sb11`), dalga süzgecinin Trit tablosu ve `invalid -2`
+  etiketi, struct düzeninin Trit yaprağının işareti, tip denetiminin
+  `is_signed`'ı, üreticinin `sig_of_typeref`'i.
+- İzin listesi testi (`crates/volt-driver/tests/signal_class_callers_tests.rs`,
+  ADR-0137 §4'ün düzeni): `trit_code`'u okuyan her fonksiyon
+  `ALLOWED_TRIT`'te nedeniyle durur (7 yer); listede olmayan yeni bir
+  okuyan, artık okumayan bir girdi, öğeyi tek tek içe aktaran bir `use`
+  ve bir Trit kodunu SV literali olarak elle yazan bir kaynak testi
+  düşürür. Kodlamanın bir sonucunu tabloyu okumadan bilen yerler
+  (`TRIT_UNLINKED`, 9 yer: ör. `bits → struct` yasağı, `is_trit`) ayrı
+  listededir; test her birinin hâlâ var olduğunu denetler, liste
+  bağlandıkça küçülür. `volt explain waves`'in `invalid -2` metni bir
+  testle tabloya bağlıdır.
+- "bool, clock ve reset 1 bittir" bilgisini elle yazan yerler `Scalar`'ı
+  okur: struct'ın dizi alanı (`struct_layout`), `bool ↔ u1` ve
+  `Trit → iN` dönüşüm kuralı, `bool` deseninin genişliği, `@mmio` alanı,
+  üreticinin `Sig::BIT`'i ve onu elle yazan 20 yer (koşul, kontrat,
+  karşılaştırma, primitiflerin `bool` portları), testbench'in otomatik
+  reset portu. E5010 önerisinin register bedeli genişliği tip denetiminin
+  `bit_width`'inden okur; bedeli yazılan tipler (`bool`, `uN`, `iN`,
+  `bits<N>`) aynı kalır.
+- Çıktı karşılaştırması (ADR-0136'nın yöntemi): main'in (0.1.19) ve dalın
+  ikilisi 1 184 girdide (examples, templates, demo, kitabın 32 `volt`
+  bloğu, `tests/ui/pass`, `tests/ui/fail`, `tests/ui/multifile`,
+  `tests/real_bugs`, `tests/fixtures`, `tests/suggestions`,
+  `tests/quickfix`, `tests/fuzz_regressions`) `volt build --single-file
+  --emit=sva,sdc,xdc,rust,c,regmap`, `volt check --format json` (İngilizce
+  ve Türkçe) ve `volt check` ile koştu: çıkış kodları, üretilen 1 407
+  dosya ve iletiler bayt bayt aynı (süre alanı dışında). Dalga formu
+  bilgisi (çeviri tabloları ve oturum metni) derlenen her birim için üç
+  SVA kipinde iki kodla üretildi: 1 398 üretim, 57 Trit tablosu, çıktı
+  bayt bayt aynı.
 
 ### Geliştirici notu — generic Trit parametresi için seeded-bug türleri (#484, #485, #697)
 

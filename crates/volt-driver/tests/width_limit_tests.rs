@@ -319,6 +319,19 @@ fn a_struct_layout_takes_field_widths_up_to_65535() {
     assert_eq!(field("[bits<0>; 2]"), Err(UnknownWidth));
 }
 
+/// `bool` elemanlı dizi alanı düzende eleman başına bir bit tutar (ADR-0056
+/// paketlenmiş vektör kuralı; `bool` bir bittir): `[bool; 3]` üç bit,
+/// yanındaki `bool` ile dört; `[bool; 1]` bir bit, yanındakiyle iki.
+/// Beklenen değerler elle hesaplandı. #436'nın mutasyon kapısında kaçan
+/// mutantı (dizi elemanında `bool` kolunun silinmesi: alan "desteklenmiyor"
+/// hatasına düşer) bu test yakalar.
+#[test]
+fn a_bool_array_field_takes_one_bit_per_element() {
+    let field = |ty: &str| struct_width(&format!("struct S {{\n    a : {ty}\n    b : bool\n}}\n"));
+    assert_eq!(field("[bool; 3]"), Ok(4));
+    assert_eq!(field("[bool; 1]"), Ok(2));
+}
+
 /// Enum taban tipinin genişliği de `1..=65535` aralığındadır: dışındaki
 /// genişlik bir kodlama genişliği olarak kabul edilmez (tanısı E2025'te).
 #[test]
