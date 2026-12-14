@@ -192,3 +192,41 @@ fn the_fold_leaves_a_literal_that_may_be_a_trit() {
     let ty = r.ast.generate.generic_literals[&e];
     assert!(matches!(r.ast.types[ty].kind, TypeRefKind::Trit));
 }
+
+/// Adı `u` ya da `i` ile başlayan takma ad bir tamsayı tipinin yazılışı
+/// değildir: genişliği adında yazılı tip `u`/`i` ve ardından yalnız
+/// rakamdır, en az bir rakam (`u128`). `type iw = Trit`, `type u = Trit`
+/// ve `type i8x = Trit` ile bildirilen parametrenin literali katlanmaz;
+/// katlanırsa `S + 1` (Trit toplamı, i3) tamsayı literali 2 olurdu (#697).
+#[test]
+fn an_alias_named_like_the_start_of_an_integer_type_is_not_folded() {
+    for alias in ["iw", "u", "i", "i8x", "ux1", "u_8"] {
+        let src = format!(
+            "type {alias} = Trit
+
+module G<const N : u32, const S : {alias}> {{
+    out ys : [i3; 4]
+    for k in 0..N {{
+        ys[k] = S + 1
+    }}
+}}
+
+module Top {{
+    out y : i3
+    let g = G<2, 1> {{ }}
+    y = g.ys[0]
+}}
+"
+        );
+        let r = parse(FileId(0), &src);
+        assert_eq!(r.error_codes(), Vec::<&str>::new(), "type {alias} = Trit");
+        let values = assigned(&r.ast, "G_2_1");
+        assert_eq!(values.len(), 2);
+        for e in values {
+            let ExprKind::Binary { lhs, .. } = &r.ast.exprs[e].kind else {
+                panic!("type {alias} = Trit: `S + 1` katlandı");
+            };
+            assert_eq!(declared(&r.ast, &src, *lhs), Some(alias));
+        }
+    }
+}
