@@ -169,10 +169,7 @@ pub(crate) struct ResetHold {
 }
 
 /// `1'b0/1'b1` bağlamı: kontrat ifadeleri 1-bit boolean'dır.
-pub(crate) const ONE_BIT: Option<Sig> = Some(Sig {
-    width: 1,
-    signed: false,
-});
+pub(crate) const ONE_BIT: Option<Sig> = Some(Sig::BIT);
 
 impl<'a> Emitter<'a> {
     /// Modülün tüm kontratlarını property bloklarına çevirir; kontrat

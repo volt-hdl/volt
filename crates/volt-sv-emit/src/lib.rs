@@ -2412,10 +2412,7 @@ impl<'a> Emitter<'a> {
 
     fn emit_if(&mut self, if_stmt: &'a IfStmt, indent: usize, lines: &mut Vec<String>) {
         let ind = " ".repeat(indent);
-        let one_bit = Some(Sig {
-            width: 1,
-            signed: false,
-        });
+        let one_bit = Some(Sig::BIT);
         let cond = self.emit_expr(if_stmt.cond, one_bit);
         lines.push(format!("{ind}if ({cond}) begin"));
         lines.extend(self.emit_block(if_stmt.then_block, indent + 4));
@@ -2727,7 +2724,7 @@ impl<'a> Emitter<'a> {
             // ADR-0003: 2 bit işaretli depolama (+1 = 01, 0 = 00, -1 = 11).
             TypeRefKind::Trit => Some(Sig {
                 width: scalar?,
-                signed: true,
+                signed: volt_ast::trit_code::SIGNED,
             }),
             // Ham reset GİRİŞ portu (ADR-0065) buraya gelmez; kalan konumlar.
             TypeRefKind::Reset(_) => {

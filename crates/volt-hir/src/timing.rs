@@ -757,12 +757,14 @@ impl<'a> ModuleTiming<'a> {
     /// önerilen adlar boşsa kod adıyla yazılır; değilse genel biçim.
     fn stage_register_help(&self, value: Option<Idx<Expr>>, young: u32, old: u32) -> String {
         let k = old - young;
-        let ty = value
-            .and_then(|e| self.typeck.expr_types.get(&e))
-            .map(|&id| self.typeck.types.ty(id));
-        let bits = ty.and_then(|t| match t {
-            Ty::Bool => Some(1),
-            Ty::UInt { width } | Ty::SInt { width } | Ty::Bits { width } => Some(*width),
+        let id = value.and_then(|e| self.typeck.expr_types.get(&e)).copied();
+        let ty = id.map(|id| self.typeck.types.ty(id));
+        // Bedeli yazılan tipler (`bool` ve sayısal) bu önerinin seçimidir;
+        // genişlikleri tip denetiminin tek kaynağından okunur (#436).
+        let bits = id.zip(ty).and_then(|(id, t)| match t {
+            Ty::Bool | Ty::UInt { .. } | Ty::SInt { .. } | Ty::Bits { .. } => {
+                self.typeck.types.bit_width(id)
+            }
             Ty::Trit
             | Ty::Clock
             | Ty::Reset { .. }
@@ -916,7 +918,7 @@ fn stage_registers(k: u32) -> String {
 }
 
 /// Aşama register'larının bedeli: "K register(s) of W bits".
-fn register_cost(k: u32, bits: Option<u16>) -> String {
+fn register_cost(k: u32, bits: Option<u32>) -> String {
     let regs = if k == 1 {
         "1 register".to_string()
     } else {

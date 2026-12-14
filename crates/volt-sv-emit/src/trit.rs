@@ -7,15 +7,20 @@
 //! `Trit * x` çarpan yerine seçici üretir — +1 → x, -1 → -x, 0 → 0
 //! (type-inference.md §3.3 "ternary MAC").
 
+use volt_ast::trit_code;
 use volt_ast::{BinOp, Expr, ExprKind, Idx, NumBase, TypeRef, TypeRefKind, UnOp};
 
 use crate::expr::{sv_prec, Sig, PREC_UNARY};
 use crate::scope::Res;
 use crate::Emitter;
 
-/// +1 ve -1'in SV kodlaması.
-const TRIT_POS: &str = "2'sb01";
-const TRIT_NEG: &str = "2'sb11";
+/// Bir Trit kodunun SV literali (`2'sb01`); genişlik, işaret ve kod
+/// kodlama katmanından (`volt_ast::trit_code`, #436).
+fn sv_code(code: u32) -> String {
+    let width = trit_code::WIDTH;
+    let sign = if trit_code::SIGNED { "s" } else { "" };
+    format!("{width}'{sign}b{code:0digits$b}", digits = width as usize)
+}
 
 impl Emitter<'_> {
     /// Tip `Trit` ya da `[Trit; N]` mi (dizi elemanı da Trit taşır).
@@ -159,8 +164,9 @@ impl Emitter<'_> {
         let sel = self.emit_prec(t, None, sv_prec(BinOp::Eq) + 1, false);
         let val = self.emit_operand(x, ctx, PREC_UNARY, false);
         let zero = self.fmt_int(0, NumBase::Dec, ctx, span);
+        let (pos, neg) = (sv_code(trit_code::POS), sv_code(trit_code::NEG));
         Some(format!(
-            "{sel} == {TRIT_POS} ? {val} : ({sel} == {TRIT_NEG} ? -({val}) : {zero})"
+            "{sel} == {pos} ? {val} : ({sel} == {neg} ? -({val}) : {zero})"
         ))
     }
 }

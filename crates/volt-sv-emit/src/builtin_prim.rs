@@ -118,10 +118,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         } else {
-            Sig {
-                width: 1,
-                signed: false,
-            }
+            Sig::BIT
         };
 
         // Sabit argüman (T'den sonra): primitifin kuralına uymalı.
@@ -318,10 +315,7 @@ impl<'a> Emitter<'a> {
     // ═══ AsyncFifo — gray kod pointer'lı çift saatli FIFO ═══════════
 
     fn emit_async_fifo(&mut self, i: &str, info: &BuiltinInst) -> String {
-        let one_bit = Sig {
-            width: 1,
-            signed: false,
-        };
+        let one_bit = Sig::BIT;
         let w = info.data.decl_type();
         let aw = info.dim.trailing_zeros(); // adres genişliği
         let pw = aw + 1; // pointer genişliği (sarma biti dahil)
@@ -428,10 +422,7 @@ impl<'a> Emitter<'a> {
     // ═══ HandshakeSync — 4-fazlı req/ack, veri kaynakta stabil ══════
 
     fn emit_handshake_sync(&mut self, i: &str, info: &BuiltinInst) -> String {
-        let one_bit = Sig {
-            width: 1,
-            signed: false,
-        };
+        let one_bit = Sig::BIT;
         let w = info.data.decl_type();
         let send = self.builtin_input(info, "send", one_bit);
         let data_in = self.builtin_input(info, "data_in", info.data);
@@ -503,10 +494,7 @@ impl<'a> Emitter<'a> {
     // ═══ PulseSync — toggle + kenar sezimi ══════════════════════════
 
     fn emit_pulse_sync(&mut self, i: &str, info: &BuiltinInst) -> String {
-        let one_bit = Sig {
-            width: 1,
-            signed: false,
-        };
+        let one_bit = Sig::BIT;
         let pulse_in = self.builtin_input(info, "pulse_in", one_bit);
         let src = info.src_clock.clone();
         let dst = info.dst_clock.clone();
@@ -550,10 +538,7 @@ impl<'a> Emitter<'a> {
     // ═══ SyncFifo — tek saatli, sayaç tabanlı FIFO (ADR-0029) ═══════
 
     fn emit_sync_fifo(&mut self, i: &str, info: &BuiltinInst) -> String {
-        let one_bit = Sig {
-            width: 1,
-            signed: false,
-        };
+        let one_bit = Sig::BIT;
         let w = info.data.decl_type();
         let aw = info.addr_width();
         let pw = aw + 1; // doluluk sayacı genişliği (DEPTH dahil)
@@ -620,10 +605,7 @@ impl<'a> Emitter<'a> {
     // ═══ Ram — tek portlu senkron RAM (ADR-0029) ════════════════════
 
     fn emit_ram(&mut self, i: &str, info: &BuiltinInst) -> String {
-        let one_bit = Sig {
-            width: 1,
-            signed: false,
-        };
+        let one_bit = Sig::BIT;
         let w = info.data.decl_type();
         let aw = info.addr_width();
         let depth = info.dim;
@@ -661,10 +643,7 @@ impl<'a> Emitter<'a> {
     // ═══ DualPortRam — aynı saatte iki bağımsız port (ADR-0029) ═════
 
     fn emit_dual_port_ram(&mut self, i: &str, info: &BuiltinInst) -> String {
-        let one_bit = Sig {
-            width: 1,
-            signed: false,
-        };
+        let one_bit = Sig::BIT;
         let w = info.data.decl_type();
         let aw = info.addr_width();
         let depth = info.dim;
@@ -715,10 +694,7 @@ impl<'a> Emitter<'a> {
     // ═══ AsyncDualPortRam — domain-aware çift saatli bellek (ADR-0049) ═
 
     fn emit_async_dual_port_ram(&mut self, i: &str, info: &BuiltinInst) -> String {
-        let one_bit = Sig {
-            width: 1,
-            signed: false,
-        };
+        let one_bit = Sig::BIT;
         let w = info.data.decl_type();
         let aw = info.addr_width();
         let depth = info.dim;
@@ -766,10 +742,7 @@ impl<'a> Emitter<'a> {
     // ═══ Counter — enable/clear'lı sarmalı sayaç (ADR-0029) ═════════
 
     fn emit_counter(&mut self, i: &str, info: &BuiltinInst) -> String {
-        let one_bit = Sig {
-            width: 1,
-            signed: false,
-        };
+        let one_bit = Sig::BIT;
         let width = info.dim;
         let idx_hi = width - 1;
         let enable = self.builtin_input(info, "enable", one_bit);
@@ -811,10 +784,7 @@ impl<'a> Emitter<'a> {
     // ═══ ShiftRegister — seri-paralel dönüşüm (ADR-0029) ════════════
 
     fn emit_shift_register(&mut self, i: &str, info: &BuiltinInst) -> String {
-        let one_bit = Sig {
-            width: 1,
-            signed: false,
-        };
+        let one_bit = Sig::BIT;
         let len = info.dim;
         let w = info.data.width as u64;
         let tw = len * w; // taps genişliği
@@ -929,10 +899,7 @@ impl<'a> Emitter<'a> {
     // ═══ EdgeDetect — tek saatli kenar algılama (ADR-0029) ══════════
 
     fn emit_edge_detect(&mut self, i: &str, info: &BuiltinInst) -> String {
-        let one_bit = Sig {
-            width: 1,
-            signed: false,
-        };
+        let one_bit = Sig::BIT;
         let signal = self.builtin_input(info, "signal", one_bit);
         let clk = info.src_clock.clone();
 
@@ -1106,10 +1073,7 @@ impl<'a> Emitter<'a> {
                 // toggle bütünlüğüne indirgendi: toggle yalnız pulse_in'e
                 // yanıt olarak değişir. Gözlemciler: 1 çevrim gecikmeli
                 // toggle ve pulse_in (kaynak alan).
-                let one_bit = Sig {
-                    width: 1,
-                    signed: false,
-                };
+                let one_bit = Sig::BIT;
                 let pulse_in = self.builtin_input(info, "pulse_in", one_bit);
                 let src_edge = edge_of(&info.src_clock);
                 out.push_str(&format!("    logic {i}_toggle_d;\n"));
@@ -1230,10 +1194,7 @@ impl<'a> Emitter<'a> {
                     width: aw,
                     signed: false,
                 };
-                let one_bit = Sig {
-                    width: 1,
-                    signed: false,
-                };
+                let one_bit = Sig::BIT;
                 let wr_addr = self.builtin_input(info, "wr_addr", addr_sig);
                 let rd_addr = self.builtin_input(info, "rd_addr", addr_sig);
                 let wr_en = self.builtin_input(info, "wr_en", one_bit);
@@ -1287,10 +1248,7 @@ impl<'a> Emitter<'a> {
                 push_prop(self, format!("{i}_cov_0"), "cover");
             }
             BuiltinPrim::ShiftRegister => {
-                let one_bit = Sig {
-                    width: 1,
-                    signed: false,
-                };
+                let one_bit = Sig::BIT;
                 let shift_en = self.builtin_input(info, "shift_en", one_bit);
                 out.push_str(&self.prim_contract_line(
                     module_name,

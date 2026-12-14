@@ -15,6 +15,7 @@
 use crate::bit_width::Scalar;
 use crate::const_eval::MAX_WIDTH;
 use crate::enum_layout;
+use crate::trit_code;
 use crate::{Expr, Idx, ItemKind, SourceFile, StructDecl, TypeRef, TypeRefKind};
 
 /// Düzleştirme bütçesi (ADR-0067 sınırlarıyla aynı): yaprak sayısı.
@@ -254,7 +255,7 @@ fn leaf_or_nested(
         TypeRefKind::SInt(n) => (u32::from(*n), LeafKind::Plain, true),
         TypeRefKind::Bits(e) | TypeRefKind::UIntN(e) => (width(eval(*e))?, LeafKind::Plain, false),
         TypeRefKind::SIntN(e) => (width(eval(*e))?, LeafKind::Plain, true),
-        TypeRefKind::Trit => (Scalar::Trit.bits(), LeafKind::Trit, true),
+        TypeRefKind::Trit => (Scalar::Trit.bits(), LeafKind::Trit, trit_code::SIGNED),
         TypeRefKind::Array { elem, len } => {
             let elem_w = array_elem_width(ast, *elem, &field, eval)?;
             let n = width(eval(*len))?;
@@ -313,7 +314,7 @@ fn array_elem_width(
         _ => Err(LayoutError::UnknownWidth),
     };
     match &ast.types[target].kind {
-        TypeRefKind::Bool => Ok(1),
+        TypeRefKind::Bool => Ok(Scalar::Bool.bits()),
         TypeRefKind::UInt(n) | TypeRefKind::SInt(n) => Ok(u32::from(*n)),
         TypeRefKind::Bits(e) | TypeRefKind::UIntN(e) | TypeRefKind::SIntN(e) => width(eval(*e)),
         TypeRefKind::Path { path, .. }

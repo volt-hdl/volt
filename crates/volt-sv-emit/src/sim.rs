@@ -108,7 +108,7 @@ pub fn collect_sim_ports(src: &SourceFile, module: &ModuleDecl) -> Vec<SimPort> 
             is_input: false,
             is_clock: false,
             reset: Some(SimReset::Auto(cfg.polarity)),
-            bits: Some(1),
+            bits: Some(volt_ast::bit_width::Scalar::Reset.bits()),
         });
     }
     ports

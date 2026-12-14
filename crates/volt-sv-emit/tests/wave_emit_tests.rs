@@ -292,3 +292,49 @@ module Weights {
     let paths: Vec<&str> = session.traces.iter().map(|t| t.path.as_str()).collect();
     assert_eq!(paths, ["TOP.Weights.one[1:0]"]);
 }
+
+/// Kullanılmayan kodun etiketi (#436): Trit tablosunda işaretli okunuş
+/// (`10` = -2, ADR-0062), enum tablosunda kodun kendisi; enum'un `10`
+/// kodu boş olsa da Trit'in etiketini almaz, Trit'in geçerli kodları da
+/// geçersiz görünmez.
+#[test]
+fn the_unused_code_is_labelled_by_its_table() {
+    use volt_sv_emit::WaveTable;
+
+    let info = waves(HIERARCHY);
+    let trit = info
+        .tables
+        .iter()
+        .find(|t| t.name == "Trit")
+        .expect("Trit tablosu");
+    assert_eq!(
+        filter_text(trit),
+        "# Volt: Trit (2 bit) - GTKWave translate filter (ADR-0092)\n\
+         00 0\n01 +1\n10 ?red?invalid -2\n11 -1\n"
+    );
+    let gap = WaveTable {
+        name: "Gap".to_string(),
+        width: 2,
+        entries: vec![
+            (0, "A".to_string()),
+            (1, "B".to_string()),
+            (3, "D".to_string()),
+        ],
+    };
+    assert_eq!(
+        filter_text(&gap),
+        "# Volt: Gap (2 bit) - GTKWave translate filter (ADR-0092)\n\
+         00 A\n01 B\n10 ?red?invalid 2\n11 D\n"
+    );
+    // Trit adlı tabloda `10` dışındaki boş kod kendi sayısıyla yazılır.
+    let sparse = WaveTable {
+        name: "Trit".to_string(),
+        width: 2,
+        entries: vec![(0, "0".to_string())],
+    };
+    assert_eq!(
+        filter_text(&sparse),
+        "# Volt: Trit (2 bit) - GTKWave translate filter (ADR-0092)\n\
+         00 0\n01 ?red?invalid 1\n10 ?red?invalid -2\n11 ?red?invalid 3\n"
+    );
+}

@@ -25,6 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use volt_ast::alias::{signal_class, SignalClass};
+use volt_ast::bit_width::Scalar;
 use volt_ast::mmio::{FieldDesc, FieldKind, RegAccess, RegDesc, RegMap};
 use volt_ast::mmio_names::Origin;
 use volt_ast::{
@@ -105,7 +106,7 @@ enum FieldTy {
 impl FieldTy {
     fn width(self) -> u32 {
         match self {
-            FieldTy::Bool => 1,
+            FieldTy::Bool => Scalar::Bool.bits(),
             FieldTy::Bits(w) | FieldTy::UInt(w) => w,
         }
     }
