@@ -206,6 +206,39 @@ fn without_the_table_a_trit_comparison_still_emits() {
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
 }
 
+/// Tablosuz üretimde bir ifadenin Trit oluşu sözdiziminden tanınır (#467,
+/// ADR-0178 Karar 2: `is_trit_by_shape`). Trit çarpımı kapalıdır ve soneksiz
+/// literal karşı yanın tipini alır (type-inference.md §3.3, §4): `a * 1`,
+/// `1 * a` ve `a * b` Trit'tir, öyleyse onun `x : i8` ile çarpımı Trit
+/// aritmetiğidir ve tablosuz genişliği yoktur: E2005 dış çarpımın tamamını
+/// gösterir. İç çarpım Trit sayılmasaydı dış çarpım sıradan tam sayı
+/// çarpımı olur, E2005 yalnız iç çarpımı gösterirdi. #467'nin mutasyon
+/// kapısında kaçan iki mutantı (çarpım kolunda `||` → `&&`) bu test yakalar.
+#[test]
+fn without_the_table_a_trit_product_is_recognized_by_its_shape() {
+    for inner in ["a * 1", "1 * a", "a * b"] {
+        let src = format!(
+            "module M {{ in a : Trit in b : Trit in x : i8 out y : i8 y = ({inner}) * x }}"
+        );
+        let parsed = volt_syntax::parser::parse(FileId(0), &src);
+        let out = volt_sv_emit::emit(&parsed.ast, "test.volt");
+        let spans: Vec<&str> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_str() == "E2005")
+            .map(|d| {
+                let span = d.primary_span().expect("konum").span;
+                &src[span.start as usize..span.end as usize]
+            })
+            .collect();
+        let outer = format!("({inner}) * x");
+        assert!(
+            spans.contains(&outer.as_str()),
+            "{inner}: E2005 dış çarpımı göstermeli; gösterdikleri: {spans:?}"
+        );
+    }
+}
+
 /// ADR-0145 Karar 8: `Trit × iN` bir işlemin işleneniyken iN'de sarar. İtilen
 /// `+`'nın işleneni olan çarpım kendi genişliğinde (i13) hesaplanır ve
 /// `14'($signed(...))` ile yalıtılır; tip denetimi o işlenene hedef tipi
