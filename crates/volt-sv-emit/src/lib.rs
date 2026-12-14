@@ -2156,7 +2156,7 @@ impl<'a> Emitter<'a> {
                         lines.extend(self.array_reset_lines(&reg.name.text, reg.init, sig, n));
                         continue;
                     }
-                    let init = self.emit_expr(reg.init, sig);
+                    let init = self.emit_assigned(reg.init, sig);
                     lines.push(format!("{} <= {};", reg.name.text, init));
                 }
             }
@@ -2184,7 +2184,7 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::ArrayLit(ArrayLitKind::Repeat { value, .. }) => {
                 let value = *value;
-                let v = self.emit_expr(value, sig);
+                let v = self.emit_assigned(value, sig);
                 vec![format!(
                     "for (int volt_i = 0; volt_i < {n}; volt_i = volt_i + 1) {name}[volt_i] <= {v};"
                 )]
@@ -2195,7 +2195,7 @@ impl<'a> Emitter<'a> {
                     .iter()
                     .enumerate()
                     .map(|(k, &e)| {
-                        let v = self.emit_expr(e, sig);
+                        let v = self.emit_assigned(e, sig);
                         format!("{name}[{k}] <= {v};")
                     })
                     .collect()
@@ -2219,7 +2219,7 @@ impl<'a> Emitter<'a> {
             | ExprKind::Concat(_)
             | ExprKind::Todo { .. }
             | ExprKind::Error => {
-                let v = self.emit_expr(init, sig);
+                let v = self.emit_assigned(init, sig);
                 vec![format!("{name} <= {v};")]
             }
         }
@@ -2272,7 +2272,7 @@ impl<'a> Emitter<'a> {
         let ind = " ".repeat(indent);
         let scrut_sig = self.scrutinee_sig(m.scrutinee);
         let scrut_enum = self.enum_of_expr(m.scrutinee);
-        let scrut = self.emit_expr(m.scrutinee, scrut_sig);
+        let scrut = self.emit_in_own_type(m.scrutinee, scrut_sig);
         // ADR-0074 Karar 4: erişilemez kol atlanır; kapsayıcı `_`'sız enum
         // match'inde son adlı kol `default` olur (geçersiz kodlar dahil).
         let plan = scrut_enum.map(|d| self.enum_match_plan(&m.arms, d));
@@ -2379,9 +2379,9 @@ impl<'a> Emitter<'a> {
                     Some(v) => {
                         Some(self.fmt_int(v, volt_ast::NumBase::Dec, Some(sig), ast.exprs[*e].span))
                     }
-                    None => Some(self.emit_expr(*e, scrut_sig)),
+                    None => Some(self.emit_in_own_type(*e, scrut_sig)),
                 },
-                _ => Some(self.emit_expr(*e, scrut_sig)),
+                _ => Some(self.emit_in_own_type(*e, scrut_sig)),
             },
             PatternKind::Or(alts) => {
                 if alts
@@ -2412,11 +2412,7 @@ impl<'a> Emitter<'a> {
 
     fn emit_if(&mut self, if_stmt: &'a IfStmt, indent: usize, lines: &mut Vec<String>) {
         let ind = " ".repeat(indent);
-        let one_bit = Some(Sig {
-            width: 1,
-            signed: false,
-        });
-        let cond = self.emit_expr(if_stmt.cond, one_bit);
+        let cond = self.emit_cond(if_stmt.cond);
         lines.push(format!("{ind}if ({cond}) begin"));
         lines.extend(self.emit_block(if_stmt.then_block, indent + 4));
         let mut current = if_stmt.else_branch.as_ref();
@@ -2433,7 +2429,7 @@ impl<'a> Emitter<'a> {
                     break;
                 }
                 Some(ElseBranch::If(elif)) => {
-                    let cond = self.emit_expr(elif.cond, one_bit);
+                    let cond = self.emit_cond(elif.cond);
                     lines.push(format!("{ind}end else if ({cond}) begin"));
                     lines.extend(self.emit_block(elif.then_block, indent + 4));
                     current = elif.else_branch.as_ref();

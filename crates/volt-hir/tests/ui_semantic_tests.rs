@@ -674,7 +674,7 @@ fn ui_pass_files_have_no_semantic_errors() {
     // tutma yazımı, comb wire'ı üzerinden geri besleme, karışım üstünde
     // bildirilmiş wire.
     // #245: 2451-2453 aşama sınırını geçen `bits<8>`, `bits<W>`, `bits<1>`.
-    assert_eq!(checked, 190);
+    assert_eq!(checked, 191);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
