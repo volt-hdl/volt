@@ -785,8 +785,8 @@ numarası tutulmaz (ADR-0133'teki gerekçe).
 | `lib.rs` `sig_of_typeref` | işareti `trit_code::SIGNED`'dan okur (`ALLOWED_TRIT`) |
 | `trit.rs` `TRIT_POS`, `TRIT_NEG` | kalktı; `sv_code` literali tablodan kurar (`ALLOWED_TRIT`) |
 | `trit.rs` `try_emit_trit_mul` | `trit_code::POS` ve `NEG`'i okur (`ALLOWED_TRIT`) |
-| `trit.rs` `trit_sum_sig` | değişmedi (`TRIT_UNLINKED`; #467) |
-| `trit.rs` `is_trit` | değişmedi (`TRIT_UNLINKED`; #467) |
+| `trit.rs` `trit_sum_sig` | değişmedi (`TRIT_UNLINKED`); işlenenlerin Trit oluşu #467'den beri tablodan (ADR-0178) |
+| `trit.rs` `is_trit` | #467 (ADR-0178): tip denetiminin tablosunu okur; sözdizimsel tanıma `trit_shape.rs` `is_trit_by_shape`'te, tablonun tanımadığı düğüm için (`TRIT_UNLINKED`, çağıranı `ALLOWED_TRIT_SHAPE`) |
 | `waves.rs` `trit_table` | satırlar `trit_code::TABLE`'dan (`ALLOWED_TRIT`) |
 | `waves.rs` `invalid_label` | `trit_code::UNUSED` ve işaretli okunuşu (`ALLOWED_TRIT`) |
 | `waves.rs` `wave_signal_of`, `instance_wave_outputs` | genişlik `Scalar::Trit.bits()`; listeden çıktı |

@@ -154,7 +154,7 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // gecikmeli comb ve `on` yazımları, geri besleme, bildirimli wire.
     // #245: 2451 aşama sınırını geçen `bits<8>` (stall, flush), 2452
     // `bits<W>`, 2453 `bits<1>`.
-    assert_eq!((built, check_only), (191, 0));
+    assert_eq!((built, check_only), (192, 0));
 }
 
 #[test]

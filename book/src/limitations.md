@@ -44,7 +44,6 @@ workaround; the paragraphs below give more detail.
 - [#229](https://github.com/volt-hdl/volt/issues/229): a port bound twice in one instance takes the last binding, and `@false_path` or `@multicycle` on a struct port constrains nothing; bind each port once, and declare such inputs as plain ports.
 - [#231](https://github.com/volt-hdl/volt/issues/231): `@false_path` and `@multicycle` are written to the SDC file without a check, and the timing tool then leaves the path untimed; `volt explain E6003` and `E6004` say that Volt proves them ([#345](https://github.com/volt-hdl/volt/issues/345)). Treat both attributes as your own claim and check every path you mark.
 - [#311](https://github.com/volt-hdl/volt/issues/311): in `volt test` with Verilator 5.054, a signed `>>` of a sum wider than 64 bits, whose width is one more than a multiple of 32, by a port that an instance ties to a constant gives `...0001` instead of all ones for a negative value; this is a Verilator bug ([verilator#9256](https://github.com/verilator/verilator/issues/9256)), and synthesis and `volt verify` give all ones. Make the amount a `const` or a generic parameter of the module that shifts; the details are under [Simulation and tests](#simulation-and-tests).
-- [#467](https://github.com/volt-hdl/volt/issues/467): the SystemVerilog generator recognizes a `Trit` by the form of the expression, and it does not recognize a `Trit` output of an instance (`c.t`): in an untyped `let`, `-(c.t * x)` with `x : i8` gets 8 bits where the same expression on a `Trit` port gets 9, so with t = -1 and x = -128 it gives -128 instead of +128 (measured with `volt test`); give such a `let` its type, `let n : i9 = -(c.t * x)`.
 - [#484](https://github.com/volt-hdl/volt/issues/484): a generic `const S : W` whose type is an alias of `Trit` (`type W = Trit`) is still typed as an integer literal, the bug that 0.1.7 fixed for `const S : Trit`: `(-S * x) as i12` gives +2 where a `Trit` signal gives -2, and `x[S]` compiles without `E2003` (measured with `volt test`); declare the parameter with `Trit` itself, `const S : Trit`.
 - [#527](https://github.com/volt-hdl/volt/issues/527) (suspected): the cell patterns of a built-in primitive's registers (`fifo_wgray_reg*` of an `AsyncFifo` instance `fifo`) and of a reset synchronizer (`rst_sync_clk_stage0_reg*`) are not checked against the module's registers, and the pattern of a register is not checked against instance names: a register named `fifo_wgray_regx`, or an instance named `slow_reg_u` next to a constrained register `slow` (`get_cells {slow_reg*}`), would get the other constraint too, without `E0017`. This was found by reading the patterns, not measured in a timing tool. Do not start a register name with such a generated name, and do not start an instance name with `<register>_reg` (`slow_u`, not `slow_reg_u`).
 - [#567](https://github.com/volt-hdl/volt/issues/567): in the SystemVerilog body of an `extern`, a variable whose initial value is not a constant (`logic [7:0] snap = a;`, or `initial snap = a;`) gets that value once, at time 0, and `volt test` follows SystemVerilog, but `volt verify` reads it as a continuous assignment that follows `a`, so a contract that `volt test` breaks can be reported verified (measured with Yosys 0.66, the tool that `volt verify` runs); write `assign snap = a;` for a value that follows `a`, and a constant (`logic [7:0] snap = 8'd5;`) for a value at time 0. The details are under [Formal verification](#formal-verification).
@@ -133,23 +132,6 @@ a type** (`in x : uint<N>`) is rejected with `E2021` ("this is a generic
 parameter (runtime value)"), also in a file loaded with `use`. Instantiate
 the module once, for example `Fir<8> { ... }`. Tracked in
 [issue #172](https://github.com/volt-hdl/volt/issues/172).
-
-**A `Trit` output of an instance is not recognized as a `Trit`.** The
-SystemVerilog generator decides whether a value is a `Trit` from the form
-of the expression, not from its type, and a `Trit` product or `-t` in a
-form it does not recognize gets the width of a two-bit integer in an
-untyped `let`, the bug that 0.1.5 fixed for the other forms. A `Trit`
-read from an instance output is such a form: with `let c = Child { a: t }`
-and `out t : Trit` in `Child`, `let n1 = -(c.t * x)` with `x : i8` is
-declared 8 bits wide, where `let n0 = -(t * x)` on the `Trit` port is 9
-bits wide; with t = -1 and x = -128, `n0` is +128 and `n1` is -128
-(measured with `volt test`). A `Trit` port, signal, struct field, array
-element, function parameter and a `let` in a `comb` or `on` block are
-recognized, and so is a generic `const S : Trit` parameter, whose type
-the generator reads from the type checker (a parameter declared through
-an alias of `Trit` is the case below). Give a `let` that holds a `Trit`
-product or `-t` its type: `let n1 : i9 = -(c.t * x)` gives +128. Tracked
-in [issue #467](https://github.com/volt-hdl/volt/issues/467).
 
 **A generic `Trit` parameter declared through a type alias is typed as
 a literal.** With `type W = Trit` and `module M<const S : W>`, the type

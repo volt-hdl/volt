@@ -49,6 +49,34 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   yeniden derleyin. Değeri önce hedefin tipinde bir `let`'e alma ya da
   `as` ile genişletme (`let v : u12 = a << 4`) geçici çözümü artık
   gerekmez; yerinde kalması zararsızdır.
+- **Davranış değişikliği.** SystemVerilog üreticisi bir ifadenin `Trit`
+  olduğunu tip denetiminin cevabından okur, ifadenin biçiminden tahmin
+  etmez (#467; sessiz yanlış düzeltmesi, ADR-0100; ADR-0178). `Trit * iN`
+  bir `iN`'dir ve çarpansız seçiciyle yazılır (type-inference.md §3.3,
+  ADR-0062); `-(iN)` bir `i(N+1)`'dir (§3.4). 0.1.19 şu değerleri `Trit`
+  olarak tanımıyor, iki bitlik tam sayı sayıyordu:
+  - bir örneğin `Trit` çıkışı (`c.t`), dizi çıkışının elemanı
+    (`c.ts[1]`) ve struct çıkışının alanı (`c.w.t`);
+  - yerleşik primitifin `Trit` çıkışı (`ShiftRegister<Trit, N>.data_out`,
+    `SyncFifo<Trit, N>.rd_data`);
+  - `as Trit` dönüşümünün sonucu;
+  - struct sabitinin `Trit` alanı (`KW.t`);
+  - bunlardan birini tutan tipsiz `let`, `comb` ya da `on` bloğunun
+    yereli, `if` kolu ve fonksiyon argümanı.
+
+  Tipsiz bir `let`'te `-(E * x)`, `x : i8`, 9 yerine 8 bit bildiriliyor
+  ve çarpım `*` ile yazılıyordu: x = -128 ve t = +1 ya da -1 iken üretilen
+  donanım +128 yerine -128 veriyordu, tanı yoktu (Verilator'da ölçüldü:
+  aynı test 0.1.19'da 384 okur, bu sürümde 128). Bu sürümde tel 9 bittir
+  ve çarpım seçicidir; değer yalnız `x`'in en küçük değerinde değişir,
+  öteki girişlerde aynıdır. Bildirilmiş bir `Trit` adı (port, `wire`,
+  `reg`, tipli `let`, struct alanı, dizi elemanı, fonksiyon parametresi)
+  zaten tanınıyordu, değişmedi. Kimi etkiler: yukarıdaki değerlerden
+  birinin çarpımını ya da eksisini tipsiz bir `let`'e, bir `comb`/`on`
+  yereline ya da bir fonksiyon gövdesine yazan tasarımlar. Yapılacak:
+  yeniden derleyin. `let n : i9 = -(c.t * x)` gibi tipi yazılmış `let`
+  geçici çözümü artık gerekmez; yerinde kalması zararsızdır. Tanı, yazım
+  ve seçenek değişmedi.
 
 ### Düzeltilen — ayrıştırma süresi modül sayısıyla doğrusal büyür (#691)
 
