@@ -13,7 +13,7 @@ use volt_ast::{
 use volt_span::Span;
 
 use super::super::handshake::has_attr;
-use super::super::mono::scope::Scopes;
+use super::super::mono::scope::{Roots, Scopes};
 use super::super::mono::unroll::{decl_name, eval_const, Consts};
 use super::NO_AUTO_CONTRACTS;
 
@@ -143,6 +143,7 @@ pub(super) fn scan_module(
     consts: &Consts,
     item: Idx<Item>,
     m: &ModuleDecl,
+    roots: &Roots,
 ) -> Option<Scan> {
     let clock = m
         .ports
@@ -161,7 +162,7 @@ pub(super) fn scan_module(
             tainted: HashSet::new(),
             matches: Vec::new(),
         },
-        scopes: contract_chain(ast, item, m),
+        scopes: contract_chain(ast, item, m, roots),
         snapshot: None,
         conds: Vec::new(),
         arms: Vec::new(),
@@ -210,8 +211,8 @@ pub(super) fn scan_module(
 /// bildirimi görür; sınırdaki ya da sabit yazmadaki ad hem yazmanın
 /// bulunduğu yerde hem kontratta kök const'a bağlı olmalıdır. Bloklar bu
 /// zincirin üstüne kendi yerellerini ekler (#138).
-fn contract_chain(ast: &SourceFile, item: Idx<Item>, m: &ModuleDecl) -> Scopes {
-    let mut chain = Scopes::module(ast, item);
+fn contract_chain(ast: &SourceFile, item: Idx<Item>, m: &ModuleDecl, roots: &Roots) -> Scopes {
+    let mut chain = Scopes::module(ast, item, roots);
     for &si in &m.body {
         if let Some(name) = decl_name(&ast.stmts[si].kind) {
             chain.declare_outer(name);

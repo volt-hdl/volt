@@ -32,7 +32,7 @@ pub(crate) mod unroll;
 
 use std::collections::HashMap;
 
-use scope::{ArgValue, Scopes};
+use scope::{ArgValue, Roots, Scopes};
 use unroll::{collect_consts, decl_name, eval_const, eval_const_scoped, visible_const_in, Consts};
 use volt_ast::builtin::BuiltinPrim;
 use volt_ast::{
@@ -62,6 +62,7 @@ pub fn monomorphize(ast: &mut SourceFile) -> Vec<Diagnostic> {
         next_ctx: 1,
         budget: ExpansionBudget::default(),
         copied_declassify: Vec::new(),
+        roots: Roots::default(),
         ast,
     };
     mono.run();
@@ -276,6 +277,9 @@ struct Mono<'a> {
     budget: ExpansionBudget,
     /// `declassify` kaydı monomorflara kopyalanan şablon düğümleri (#212).
     copied_declassify: Vec<Idx<Expr>>,
+    /// Geçişin kök kapsamları (#691): öğe listesi [`Mono::rebuild_items`]'a
+    /// kadar değişmez, monomorflar köke o zaman girer.
+    roots: Roots,
 }
 
 impl Mono<'_> {
@@ -319,6 +323,7 @@ impl Mono<'_> {
             &mut self.next_ctx,
             &mut self.budget,
             &mut self.diagnostics,
+            &self.roots,
         );
         let requests = self.collect_requests(item);
         let mut created = Vec::new();
@@ -346,7 +351,7 @@ impl Mono<'_> {
         // Adıyla verilen argüman ancak modül kapsamında gölgelenmeyen bir
         // kök const'a bağlanır (name-resolution.md §4): port, generic
         // parametre ve gövdenin modül düzeyi bildirimleri onu örter.
-        let mut chain = Scopes::module(self.ast, item);
+        let mut chain = Scopes::module(self.ast, item, &self.roots);
         for &stmt in &m.body {
             if let Some(name) = decl_name(&self.ast.stmts[stmt].kind) {
                 chain.declare_outer(name);

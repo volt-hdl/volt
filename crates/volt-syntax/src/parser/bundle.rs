@@ -32,7 +32,7 @@ use volt_span::{FileId, Span};
 
 use super::desugar::{collect_arm_idxs, expr_children, lvalue_suffix_exprs};
 use super::handshake::{has_attr, HandshakeInfo, HANDSHAKE, NO_PROTOCOL_CHECK};
-use super::mono::scope::{invisible_name, invisible_name_error, Scopes};
+use super::mono::scope::{invisible_name, invisible_name_error, Roots, Scopes};
 use super::mono::unroll::{collect_consts, decl_name, eval_const_scoped, Consts};
 use super::Parser;
 
@@ -181,13 +181,14 @@ impl Parser<'_> {
         let plain = self.collect_plain_struct_defs();
         let consts = collect_consts(&self.ast);
         let items: Vec<_> = self.ast.items.clone();
+        let roots = Roots::default();
         for item in items {
             let item_span = self.ast.items_arena[item].span;
             let item_no_check = has_attr(&self.ast.items_arena[item].attrs, NO_PROTOCOL_CHECK);
             let is_module = matches!(self.ast.items_arena[item].kind, ItemKind::Module(_));
             // Dizi uzunluğu portların görüldüğü modül kapsamında çözülür
             // (#136): aynı adlı port kök const'u gölgeler.
-            self.scopes = Scopes::module(&self.ast, item);
+            self.scopes = Scopes::module(&self.ast, item, &roots);
             if let ItemKind::Extern(x) = &self.ast.items_arena[item].kind {
                 for p in &x.ports {
                     self.scopes.declare_outer(&p.name);
@@ -311,7 +312,7 @@ impl Parser<'_> {
             // görmediği adlar olarak), modül gövdesinin bildirimleri sırayla,
             // blokların yerelleri. Yerel, bundle portunu gölgeler.
             let module_chain = |ast: &volt_ast::SourceFile| {
-                let mut chain = Scopes::module(ast, item);
+                let mut chain = Scopes::module(ast, item, &roots);
                 for name in &vanished {
                     chain.declare_vanishing(name);
                 }
