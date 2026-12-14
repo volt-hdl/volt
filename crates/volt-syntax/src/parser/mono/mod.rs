@@ -36,8 +36,8 @@ use scope::{ArgValue, Roots, Scopes};
 use unroll::{collect_consts, decl_name, eval_const, eval_const_scoped, visible_const_in, Consts};
 use volt_ast::builtin::BuiltinPrim;
 use volt_ast::{
-    Expr, ExprKind, GenericArg, GenericParamKind, Idx, InstanceDecl, Item, ItemKind, Name,
-    SourceFile, Stmt, StmtKind, TypeRef, TypeRefKind,
+    Expr, ExprKind, GenericArg, GenericParamKind, Idx, InstanceDecl, Item, ItemKind, MonoParam,
+    Name, SourceFile, Stmt, StmtKind, TypeRef, TypeRefKind,
 };
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::Span;
@@ -226,6 +226,8 @@ struct Request {
     target: String,
     target_span: Span,
     args: Vec<ArgInfo>,
+    /// Her argümanın kaynaktaki konumu (ADR-0176).
+    arg_spans: Vec<Span>,
 }
 
 /// Bir monomorf adını ilk kuran örnekleme: çakışma tanısı iki şablonu ve
@@ -386,25 +388,37 @@ impl Mono<'_> {
             .iter()
             .map(|a| self.arg_info(a, chain))
             .collect();
+        let arg_spans = inst
+            .generic_args
+            .iter()
+            .map(|a| match a {
+                GenericArg::Const(e) => self.ast.exprs[*e].span,
+                GenericArg::Type(t) => self.ast.types[*t].span,
+            })
+            .collect();
         Some(Request {
             stmt,
             target: head.text.clone(),
             target_span: head.span,
             args,
+            arg_spans,
         })
     }
 
-    /// Argümanın değeri (#471): çıplak literal 2^128 - 1'e kadar (#207);
-    /// negatif literal, sabit aritmetik ve kök const'un adı ayrıştırıcının
-    /// sabit değerlendirmesiyle (`i128`). Ayrıştırıcı çıplak bir adı tip
-    /// sayar (`M<NEG>` → `GenericArg::Type`); ad bir kök const'unsa değeri
+    /// Argümanın değeri (#471): çıplak literal 2^128 - 1'e kadar (#207),
+    /// negatif literal de (`M<-K>`, `M<(-K)>`; #485): değer işaret ve
+    /// büyüklüktür, büyüklüğü `i128`'e sığmayan negatif literal de bir
+    /// sabittir ve parametrenin tipine sığıp sığmadığı denetlenir (E2010).
+    /// Sabit aritmetik ve kök const'un adı ayrıştırıcının sabit
+    /// değerlendirmesiyle (`i128`). Ayrıştırıcı çıplak bir adı tip sayar
+    /// (`M<NEG>` → `GenericArg::Type`); ad bir kök const'unsa değeri
     /// onunkidir.
     fn arg_info(&self, arg: &GenericArg, chain: &Scopes) -> ArgInfo {
         let root_const = |name: &str| !chain.bound_above_root(name);
         match arg {
-            GenericArg::Const(e) => match &self.ast.exprs[*e].kind {
-                ExprKind::IntLit { value, .. } => ArgInfo::Lit(ArgValue::new(false, *value)),
-                _ => match eval_const_scoped(self.ast, &self.consts, *e, 0, &root_const) {
+            GenericArg::Const(e) => match self.signed_literal(*e) {
+                Some(v) => ArgInfo::Lit(v),
+                None => match eval_const_scoped(self.ast, &self.consts, *e, 0, &root_const) {
                     Some(v) => ArgInfo::Lit(ArgValue::of_i128(v)),
                     None => ArgInfo::Other(self.ast.exprs[*e].span),
                 },
@@ -413,6 +427,22 @@ impl Mono<'_> {
                 Some(v) => ArgInfo::Lit(ArgValue::of_i128(v)),
                 None => ArgInfo::Other(self.ast.types[*t].span),
             },
+        }
+    }
+
+    /// Literal ya da `-literal` argümanın değeri. Sıfırın işareti yoktur
+    /// (`-0` ile `0` aynı monomorfu adlandırır).
+    fn signed_literal(&self, e: Idx<Expr>) -> Option<ArgValue> {
+        let magnitude = |e: Idx<Expr>| match self.ast.exprs[e].kind {
+            ExprKind::IntLit { value, .. } => Some(value),
+            _ => None,
+        };
+        match &self.ast.exprs[e].kind {
+            ExprKind::Unary {
+                op: volt_ast::UnOp::Neg,
+                operand,
+            } => magnitude(*operand).map(|mag| ArgValue::new(mag != 0, mag)),
+            _ => magnitude(e).map(|mag| ArgValue::new(false, mag)),
         }
     }
 
@@ -479,6 +509,7 @@ impl Mono<'_> {
                 (item, true)
             }
         };
+        self.record_arg_sites(item, &req.arg_spans);
         self.rewrite_instance(req.stmt, mangled);
         is_new.then_some(item)
     }
@@ -529,6 +560,21 @@ impl Mono<'_> {
         Some(values)
     }
 
+    /// Monomorfu adlandıran örneklemenin argüman konumları, parametre
+    /// sırasıyla (`GenerateInfo::mono_params`, ADR-0176): tip denetimi
+    /// kümenin dışındaki Trit argümanını bu konumda bildirir (#485).
+    fn record_arg_sites(&mut self, item: Idx<Item>, arg_spans: &[Span]) {
+        let ItemKind::Module(m) = &self.ast.items_arena[item].kind else {
+            return;
+        };
+        let key = m.name.span;
+        if let Some(params) = self.ast.generate.mono_params.get_mut(&key) {
+            for (param, &span) in params.iter_mut().zip(arg_spans) {
+                param.args.push(span);
+            }
+        }
+    }
+
     /// Şablonu klonlar; `values` generic parametrelerin sırasıyla değeri.
     fn clone_template(
         &mut self,
@@ -567,11 +613,22 @@ impl Mono<'_> {
             let attrs = cloner.clone_attrs(&attrs_src);
             let copied = cloner.take_copied_declassify();
             self.copied_declassify.extend(copied);
-            // Çözücü parametreleri bu tablodan bildirir (gölgeleme, E1003).
+            // Çözücü parametreleri bu tablodan bildirir (gölgeleme, E1003)
+            // ve bildirilen tiplerini çözer (ADR-0176); ikisi tek yazımdır.
             let names = params.iter().map(|(n, _, _)| cloner.tag_name(n)).collect();
-            cloner
-                .ast
-                .write(|ast| ast.generate.mono_generics.insert(module.name.span, names));
+            let declared = params
+                .iter()
+                .map(|&(_, value, ty)| MonoParam {
+                    ty,
+                    negative: value.neg,
+                    magnitude: value.mag,
+                    args: Vec::new(),
+                })
+                .collect();
+            cloner.ast.write(|ast| {
+                ast.generate.mono_generics.insert(module.name.span, names);
+                ast.generate.mono_params.insert(module.name.span, declared);
+            });
             (attrs, ItemKind::Module(module))
         };
         restore_module_shallow(self.ast, template, template_decl);

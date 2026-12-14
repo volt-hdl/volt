@@ -49,6 +49,90 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   yeniden derleyin. Değeri önce hedefin tipinde bir `let`'e alma ya da
   `as` ile genişletme (`let v : u12 = a << 4`) geçici çözümü artık
   gerekmez; yerinde kalması zararsızdır.
+- **Davranış değişikliği.** Tipi bir takma adla yazılan generic Trit
+  parametresi (`type W = Trit`, `module M<const S : W>`) artık Trit
+  tiplenir (#484; sessiz yanlış düzeltmesi, ADR-0100; ADR-0176,
+  type-inference.md §3.2: `Trit` bildirilen parametre okunduğu her yerde
+  Trit'tir). 0.1.19 takma adı izlemiyor, S'yi tamsayı literali sayıyordu:
+  `M<1>` içinde `z : i2 = -2` ile `(-S * z) as i12` +2 veriyordu (`const
+  S : Trit` ile ve bir Trit sinyaliyle -2), `(-S * x) < 0` ve tipsiz `let
+  q = -S * x` de yanlış değer veriyordu; `x[S]` ve `y = S` (y : i8)
+  tanısız derleniyordu, küme dışı argüman (`M<2>`) `E2011` yerine `W2010`
+  alıyordu. Öte yandan `match S { … }` `E2005`, `let ls = S` sonra `-ls *
+  z` `E2001` ile reddediliyordu. Şimdi takma adlı (ve takma ad zinciriyle
+  bildirilen, `type V = W`) parametre `const S : Trit` ile aynı tiplenir,
+  aynı değeri ve aynı tanıları verir (Verilator 5.054'te on biçim, dört
+  şablon: 40 testin 40'ı; 0.1.19'da 12'si düşüyordu). Kimi etkiler:
+  generic Trit parametresini bir takma adla bildiren tasarımlar; bunların
+  S'li çarpımının değeri köşe girdide (iN'in en küçük değeri) değişir,
+  S'yi indeks ya da tamsayı olarak kullanan satırları `E2003` alır.
+  Yapılacak: `E2003` alan satırda Trit'i help'in gösterdiği gibi
+  dönüştürmek (`S as i8`); geniş sonuç isteyen çarpımda işleneni
+  genişletmek (`-S * (z as i12)`).
+- **Davranış değişikliği.** Generic `const S : Trit` parametresi modül
+  düzeyi `for` gövdesinde de Trit tiplenir (#697; sessiz yanlış
+  düzeltmesi, ADR-0100; ADR-0176). 0.1.19'da modül düzeyi `for` ve iç içe
+  `for` gövdesindeki S tamsayı literaliydi (döngü açılımı gövdeyi yeniden
+  klonlarken literalin bildirilen tipini taşımıyordu): `Taps<2, 1>`
+  içinde `for i in 0..N { ms[i] = (-S * z) as i12 }` z = -2 ile +2
+  veriyordu, aynı ifade döngünün dışında ve `comb`/`on` içindeki `for`'da
+  -2; döngü gövdesinde `u[S]`, `ys[i] = S` (i8) ve `u[S + 1]` tanısız
+  derleniyordu, `S * 2` `E2011` almıyordu. Şimdi döngü gövdesindeki S
+  dışındakiyle aynı tiplenir ve aynı değeri verir; açılım `S + 1`'i
+  tamsayı literaline katlamaz (Trit toplamı, i3). Tipi bir tamsayı tipinin
+  takma adı olan parametrenin (`type B = u8`, `const K : B`) `for`
+  gövdesindeki literal aritmetiği de artık katlanmaz; bu yüzden bazı
+  ifadelerin SV metni 0.1.19'dan bir parantezle ayrılabilir (ör. `u >> (K
+  + 1)` için `u >> (6)`); değer aynıdır ve metin aynı ifadenin `for`
+  dışındaki metniyle aynıdır. Kimi etkiler: generic
+  Trit parametresini modül düzeyi `for` gövdesinde okuyan tasarımlar:
+  çarpımın değeri köşe girdide değişir, S'yi indeks ya da tamsayı olarak
+  kullanan satır `E2003`, küme dışı sabitle işlem `E2011` alır.
+  Yapılacak: yukarıdaki maddedeki gibi (`S as i8`; işleneni genişletmek).
+- **Davranış değişikliği.** Gövdesi parametreyi okumayan modülde generic
+  Trit parametresinin {-1, 0, +1} dışındaki argümanı `E2011` alır (#485;
+  yanlış tanı düzeltmesi, ADR-0100; ADR-0176, type-inference.md §3.2:
+  "kümenin dışındaki argüman Trit bağlamındaki literal gibi E2011 alır").
+  0.1.19 değeri yalnız S'nin okunduğu yerde denetliyordu: `module G<const
+  S : Trit> { … }` S'yi okumuyorsa `G<2>` ve `G<-2>` tanısız derleniyordu.
+  Şimdi tanı argümanın konumundadır ("Trit literal must be {-1, 0, +1}",
+  "2 is not in this set"), monomorfu adlandıran her örneklemede bir kez.
+  S'yi okuyan modülde tanı önceki gibi okunduğu yerdedir, ikinci bir tanı
+  eklenmez. Kimi etkiler: kullanılmayan bir Trit parametresine küme dışı
+  argüman veren tasarımlar. Yapılacak: argümanı -1, 0 ya da 1 yapmak.
+- **Davranış değişikliği.** Örneklenen bir generic modülün parametre
+  tipindeki tanımsız ad `E1001` alır (ADR-0176; yanlış tanı düzeltmesi,
+  ADR-0100). 0.1.19'da `module M<const S : Missing>` yalnız hiç
+  örneklenmediğinde `E1001` alıyordu; `M<1>` yazılınca şablon öğe
+  listesinden çıkıyor, parametre tipi hiç çözülmüyor ve tasarım tanısız
+  derleniyordu. Şimdi örneklenen şablon da aynı konumda aynı `E1001`'i
+  alır (birden çok monomorfun tanısı tek tanıya katlanır). Kimi etkiler:
+  generic parametresinin tipinde yazım hatası ya da tanımsız ad olan ve
+  o modülü örnekleyen tasarımlar. Yapılacak: tipi düzeltmek (`u32`,
+  `Trit`, tanımlı bir takma ad).
+- **Davranış değişikliği.** Büyüklüğü `i128`'e sığmayan negatif generic
+  argüman `E2008` yerine `E2010` alır (#485; yanlış tanı düzeltmesi,
+  ADR-0100; ADR-0176, sv-mapping.md §9: argüman parametrenin tipine
+  sığmalıdır). 0.1.19 `-K` argümanını `i128` ile değerlendiriyordu: `const
+  K : i8` için `M<-170141183460469231731687303715884105728>` (-2^127)
+  ve daha küçükleri "sabit değil" (`E2008`) sayılıyordu, oysa argüman bir
+  sabittir ve tipe sığmamaktadır; `sint<128>` parametresinin en küçük
+  değeri -2^127 de reddediliyordu. Şimdi `-K` (K bir literal) işaret ve
+  büyüklük olarak okunur: tipe sığmayan `E2010` alır ("minimum -128"),
+  `sint<128>`'e -2^127 kabul edilir. Aritmetikle yazılan argüman (`M<0 -
+  K>`, K `i128`'e sığmıyor) `E2008` kalır. Kimi etkiler: tanının koduna
+  bakan betikler; kabul edilen hiçbir girdi reddedilmez.
+- Yukarıdaki beş maddenin taraması: depodaki 625 girdilik derlemde
+  (examples, templates, demo, kitabın 33 `volt` bloğu, `tests/ui/pass`,
+  `tests/real_bugs`, `tests/fixtures`; `volt check --format json`, `volt
+  build --single-file --emit=sva,sdc,xdc,rust,c,regmap`; 0.1.19 ikilisi
+  ile bu değişikliğin ikilisi) dört girdi farklıdır ve dördü de bu
+  değişikliğin eklediği dosyalardır (#484 ve #697'nin yeniden üretimleri
+  ve `tests/ui/pass` örnekleri). Var olan 621 girdinin tanıları, çıkış
+  kodları ve üretilen dosyaları bayt bayt aynıdır: depoda takma adla
+  bildirilen ya da modül düzeyi `for` gövdesinde okunan bir generic Trit
+  parametresi, kullanılmayan parametreye küme dışı argüman ve tanımsız
+  parametre tipi yoktu.
 - **Davranış değişikliği.** SystemVerilog üreticisi bir ifadenin `Trit`
   olduğunu tip denetiminin cevabından okur, ifadenin biçiminden tahmin
   etmez (#467; sessiz yanlış düzeltmesi, ADR-0100; ADR-0178). `Trit * iN`
@@ -171,6 +255,18 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   bilgisi (çeviri tabloları ve oturum metni) derlenen her birim için üç
   SVA kipinde iki kodla üretildi: 1 398 üretim, 57 Trit tablosu, çıktı
   bayt bayt aynı.
+
+### Geliştirici notu — generic Trit parametresi için seeded-bug türleri (#484, #485, #697)
+
+- Seeded-bug derlemine (ADR-0113) üç tür eklendi
+  (`crates/volt-driver/tests/seeded_bugs/specials.rs`):
+  `trit.generic-alias` (takma adlı parametre indeks olur, i8'e atanır),
+  `trit.generic-argument-out-of-set` (okunan ve okunmayan parametreye
+  küme dışı argüman) ve `trit.generic-in-module-for` (modül düzeyi ve iç
+  içe `for` gövdesinde aynıları); her türün sessiz kalması gereken yakın
+  ıskası vardır. Beklenen kodlar spec'ten: type-inference.md §3.2, §3.5,
+  §5, ADR-0003. Düzeltmelerden önce bu mutantların sekizi de tanısız
+  derleniyordu.
 
 ## [0.1.19] - 2026-12-13
 

@@ -138,6 +138,12 @@ const FORMS: &[(&str, &str, &str)] = &[
 ];
 
 fn design() -> String {
+    design_with("Trit")
+}
+
+/// Tasarım, F'nin parametresi `const S : {param_ty}` ile. `V` ve `W` Trit'in
+/// takma adlarıdır (`type V = W`, `type W = Trit`; #484).
+fn design_with(param_ty: &str) -> String {
     let mut ports = String::new();
     let mut body = String::new();
     for (k, (ty, s, t)) in FORMS.iter().enumerate() {
@@ -200,11 +206,14 @@ fn design() -> String {
         tests.push_str("}\n\n");
     }
     format!(
-        "fn scale(a : Trit, v : i8) -> i8 {{
+        "type V = W
+type W = Trit
+
+fn scale(a : Trit, v : i8) -> i8 {{
     a * v
 }}
 
-module F<const S : Trit> {{
+module F<const S : {param_ty}> {{
     in  clk : clock
     in  x   : i8
     in  z   : i2
@@ -242,6 +251,42 @@ fn every_form_with_s_equals_the_form_with_a_trit_signal_in_verilator() {
     let (_, out) = volt(
         "sim",
         &design(),
+        &["test", "generic_trit.volt", "--target-dir", "build"],
+    );
+    assert!(out.contains("test result: ok. 4 passed; 0 failed"), "{out}");
+}
+
+/// #484 (ADR-0176): parametrenin tipi Trit'in takma adıyla da verilebilir
+/// (`const S : W`, `type W = Trit`; zincir `type V = W`). Takma ad hedef
+/// tipini adlandırır: S yine Trit'tir, tasarım tanısız denetlenir. Main'de
+/// (560199fb) takma adlı S literal tipleniyordu: aynı tasarım E2001, E2003
+/// ve E2005 alıyordu.
+#[test]
+fn the_design_with_an_alias_typed_parameter_checks_without_a_diagnostic() {
+    for ty in ["W", "V"] {
+        let (ok, out) = volt(
+            "alias-check",
+            &design_with(ty),
+            &["check", "generic_trit.volt"],
+        );
+        assert!(ok, "const S : {ty}\n{out}");
+        assert!(
+            out.contains("Result 0 error(s), 0 warning(s)"),
+            "const S : {ty}\n{out}"
+        );
+    }
+}
+
+/// #484: takma ad zinciriyle bildirilen S'nin her biçimi, aynı yerdeki Trit
+/// sinyalinin değerini verir (A15 köşesi dahil dört vektör).
+#[test]
+fn every_form_with_an_alias_typed_s_equals_the_form_with_a_trit_signal_in_verilator() {
+    if tools::require(tools::Tool::Verilator).is_none() {
+        return;
+    }
+    let (_, out) = volt(
+        "alias-sim",
+        &design_with("V"),
         &["test", "generic_trit.volt", "--target-dir", "build"],
     );
     assert!(out.contains("test result: ok. 4 passed; 0 failed"), "{out}");

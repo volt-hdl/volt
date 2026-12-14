@@ -77,4 +77,4 @@ değişir (yanlıştan doğruya). Sessiz yanlış düzeltmesidir (ADR-0100). Tan
 - Genişlik gölgesi (ADR-0136 Aşama 1) fn açılımının kopyalarını karşılaştırmaz (#702); `flip(c.t, x)` biçimini
   bu ADR'nin Verilator testi tutar.
 - #484 (takma adla bildirilen generic Trit parametresi) bu ADR'nin konusu değildir: orada tip denetimi literale
-  Trit demiyordu; tablo doğru olunca bu okuma onu da taşır.
+  Trit demiyordu (ADR-0176 düzeltti); tablo doğru olunca bu okuma onu da taşır.

@@ -153,8 +153,10 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // #667: 667 `if` ifadesinin kolu hedefe itilir. #217: 2171 aynı
     // gecikmeli comb ve `on` yazımları, geri besleme, bildirimli wire.
     // #245: 2451 aşama sınırını geçen `bits<8>` (stall, flush), 2452
-    // `bits<W>`, 2453 `bits<1>`.
-    assert_eq!((built, check_only), (192, 0));
+    // `bits<W>`, 2453 `bits<1>`. #484 (ADR-0176): 4841 takma adla
+    // bildirilen generic Trit parametresi. #697: 6971 modül düzeyi `for`
+    // gövdesindeki generic Trit parametresi.
+    assert_eq!((built, check_only), (194, 0));
 }
 
 #[test]

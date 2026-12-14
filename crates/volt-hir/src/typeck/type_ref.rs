@@ -133,6 +133,42 @@ impl TypeChecker<'_, '_> {
         })
     }
 
+    /// Tip referansı `Trit` mi: `Trit`'in kendisi ya da ona çözülen bir
+    /// takma ad zinciri (`type V = W`, `type W = Trit`). Tipi kurmaz, yalnız
+    /// çözücünün bağladığı takma adları hedefine kadar izler. Zincir
+    /// birimdeki öğelerden uzun olamaz: kendine dönen zincir (takma ad
+    /// döngüsü) bu sınırda biter ve Trit değildir.
+    pub(super) fn declared_trit(&self, mut ty_idx: Idx<TypeRef>) -> bool {
+        for _ in 0..=self.ast.items_arena.len() {
+            match &self.ast.types[ty_idx].kind {
+                TypeRefKind::Trit => return true,
+                TypeRefKind::Path { .. } => {}
+                TypeRefKind::Bool
+                | TypeRefKind::Clock
+                | TypeRefKind::Reset(_)
+                | TypeRefKind::UInt(_)
+                | TypeRefKind::SInt(_)
+                | TypeRefKind::Bits(_)
+                | TypeRefKind::UIntN(_)
+                | TypeRefKind::SIntN(_)
+                | TypeRefKind::Array { .. }
+                | TypeRefKind::Tuple(_)
+                | TypeRefKind::Error => return false,
+            }
+            let Some(&def) = self.res.type_resolutions.get(&ty_idx) else {
+                return false;
+            };
+            let Some(&item_idx) = self.res.item_of_def.get(&def) else {
+                return false;
+            };
+            let ItemKind::TypeAlias(alias) = &self.ast.items_arena[item_idx].kind else {
+                return false;
+            };
+            ty_idx = alias.target;
+        }
+        false
+    }
+
     fn resolve_named_type(&mut self, ty_idx: Idx<TypeRef>) -> TypeId {
         let ast = self.ast;
         let Some(&def) = self.res.type_resolutions.get(&ty_idx) else {
