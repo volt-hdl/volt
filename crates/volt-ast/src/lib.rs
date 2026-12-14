@@ -87,6 +87,19 @@ pub struct SourceFile {
     pub shorthands: Vec<Name>,
 }
 
+/// Monomorf modülün bir const generic parametresi
+/// ([`GenerateInfo::mono_params`]).
+#[derive(Debug, Clone)]
+pub struct MonoParam {
+    /// Parametrenin bildirilen tipi: şablondaki tip referansı.
+    pub ty: Idx<TypeRef>,
+    /// Argümanın değeri: işaret ve büyüklük (2^128 - 1'e kadar, #207).
+    pub negative: bool,
+    pub magnitude: u128,
+    /// Bu monomorfu adlandıran her örneklemede argümanın konumu.
+    pub args: Vec<Span>,
+}
+
 /// Modül seviyesi `for` açılımının izi (ADR-0056). Parser her
 /// yinelemeyi gövdenin klonu olarak modül gövdesine yazar; klonun
 /// span'leri kaynak konumu korur ama benzersiz bir `Span.ctx` taşır
@@ -123,6 +136,13 @@ pub struct GenerateInfo {
     /// parametrenin literali Trit tiplidir (#468), öteki tiplerin literali
     /// literal kalır.
     pub generic_literals: HashMap<Idx<Expr>, Idx<TypeRef>>,
+    /// Monomorf modülün const generic parametrelerinin bildirilen tipi ve
+    /// argümanı (ADR-0176): klonun ad span'i (`mono_generics`'in anahtarı) →
+    /// parametreler, şablondaki sırayla. Ad çözücü tipleri monomorfun modül
+    /// kapsamında çözer (takma ad: `type W = Trit`, `const S : W`; #484);
+    /// tip denetimi bildirilen tipi `Trit` olan parametrenin argümanını
+    /// değer kümesine karşı denetler (#485).
+    pub mono_params: HashMap<Span, Vec<MonoParam>>,
     /// Modül düzeyi `for` açılımında (ADR-0056) döngü değişkeninin yerine
     /// geçen literal (negatif değerde `-` düğümü) ve iki işleneni literale
     /// inince katlanan aritmetik (`i + 1` → `1`) → onu kuran döngü

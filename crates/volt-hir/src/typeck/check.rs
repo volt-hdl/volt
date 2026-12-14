@@ -262,13 +262,7 @@ impl TypeChecker<'_, '_> {
             }
             Ty::Trit => {
                 if !matches!(value, 0 | 1) {
-                    self.error(
-                        ErrorCode::E2011,
-                        span,
-                        lstr!(en: "Trit literal must be {{-1, 0, +1}}"; tr: "Trit literali {{-1, 0, +1}} olmalı"),
-                        lstr!(en: "{value} is not in this set"; tr: "{value} bu kümede değil"),
-                        lstr!(en: "make the value -1, 0 or 1"; tr: "değeri -1, 0 veya 1 yapın"),
-                    );
+                    self.trit_out_of_set(&value.to_string(), span);
                 }
             }
             Ty::Bool => {
@@ -296,6 +290,17 @@ impl TypeChecker<'_, '_> {
                 self.err_type_mismatch(expected, lit, span);
             }
         }
+    }
+
+    /// E2011: Trit bağlamındaki değer {-1, 0, +1} kümesinin dışında.
+    pub(super) fn trit_out_of_set(&mut self, value: &str, span: Span) {
+        self.error(
+            ErrorCode::E2011,
+            span,
+            lstr!(en: "Trit literal must be {{-1, 0, +1}}"; tr: "Trit literali {{-1, 0, +1}} olmalı"),
+            lstr!(en: "{value} is not in this set"; tr: "{value} bu kümede değil"),
+            lstr!(en: "make the value -1, 0 or 1"; tr: "değeri -1, 0 veya 1 yapın"),
+        );
     }
 
     /// Sonekli literal kendi tipine sığmalı (§3.1, E2010).

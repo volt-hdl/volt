@@ -59,6 +59,9 @@ fn every_side_table_is_listed() {
                 mono_generics: _,
                 // Monomorfizasyonun kendisi yazar (`Cloner::subst_generic`).
                 generic_literals: _,
+                // Monomorfizasyonun kendisi yazar (`Mono::clone_template`,
+                // `Mono::record_arg_sites`).
+                mono_params: _,
                 // Açılımın kendisi yazar; iç içe döngüde dışınki klona geçer.
                 loop_literals: _,
             },

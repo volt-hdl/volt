@@ -369,7 +369,7 @@ impl<'a> Cloner<'a> {
                 value,
                 suffix: None,
                 ..
-            } => i128::try_from(*value).ok(),
+            } if !self.keeps_declared_type(e) => i128::try_from(*value).ok(),
             _ => None,
         };
         let (l, r) = (lit(lhs)?, lit(rhs)?);
@@ -386,6 +386,33 @@ impl<'a> Cloner<'a> {
             suffix: None,
             base: NumBase::Dec,
         })
+    }
+
+    /// Generic parametrenin literali, bildirilen tipi bir tamsayı tipi
+    /// olarak yazılmamışsa (`Trit`, ya da bir takma ad olabilecek bir ad)
+    /// katlanmaz (#697): tip denetimi onu bildirilen tipiyle tipler
+    /// (`S + 1`, S : Trit, i3'tür; katlanırsa bir tamsayı literali olurdu).
+    /// Tamsayı tipli parametrenin (`const W : u32`, `uint<N>`, `i128`)
+    /// literali soneksiz literal gibi tiplenir (ADR-0148 §3) ve katlanır.
+    fn keeps_declared_type(&self, e: Idx<Expr>) -> bool {
+        let Some(&ty) = self.ast.generate.generic_literals.get(&e) else {
+            return false;
+        };
+        match &self.ast.types[ty].kind {
+            TypeRefKind::UInt(_)
+            | TypeRefKind::SInt(_)
+            | TypeRefKind::UIntN(_)
+            | TypeRefKind::SIntN(_) => false,
+            TypeRefKind::Path { path, .. } => !is_sized_int_name(path),
+            TypeRefKind::Trit
+            | TypeRefKind::Bool
+            | TypeRefKind::Clock
+            | TypeRefKind::Reset(_)
+            | TypeRefKind::Bits(_)
+            | TypeRefKind::Array { .. }
+            | TypeRefKind::Tuple(_)
+            | TypeRefKind::Error => true,
+        }
     }
 
     /// Katlanan aritmetiğin işlenenlerini kuran döngü değişkenleri (önce
@@ -633,10 +660,18 @@ impl<'a> Cloner<'a> {
         // Döngü literalinin yan tablo girişi düğümün kendi yazımıdır: bütçe
         // (düğüm sayısı ve değişkenin adı, `tag_path`) #635 öncesiyle aynı
         // kalır; ad paylaşılır (`Arc`), kopyalanmaz.
+        // Generic parametrenin literali de (#697): modül düzeyi `for`
+        // açılımı monomorfun gövdesini yineleme başına yeniden klonlar,
+        // literalin bildirilen tipi klona geçer. Geçmezse tip denetimi
+        // döngü gövdesindeki `const S : Trit`'i literal sayar.
+        let carried = self.ast.generate.generic_literals.get(&e).copied();
         let new = self.ast.write(|ast| {
             let new = ast.exprs.alloc(Expr { span, kind });
             if let Some(lit) = loop_lit {
                 ast.generate.loop_literals.insert(new, lit);
+            }
+            if let Some(ty) = carried {
+                ast.generate.generic_literals.insert(new, ty);
             }
             new
         });
@@ -1300,4 +1335,16 @@ impl<'a> Cloner<'a> {
             }),
         }
     }
+}
+
+/// `u128`, `i200` gibi genişliği adında yazılı tamsayı tipi (ayrıştırıcı
+/// 64 bitten geniş olanı yol olarak taşır): `u` ya da `i`, ardından yalnız
+/// rakam.
+fn is_sized_int_name(path: &Path) -> bool {
+    let [only] = path.segments.as_slice() else {
+        return false;
+    };
+    only.text
+        .strip_prefix(['u', 'i'])
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }

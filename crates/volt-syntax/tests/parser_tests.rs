@@ -2494,7 +2494,9 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #667: 667 `if` ifadesinin kolu hedefe itilir.
     // #217: 2171 aynı gecikmeli comb ve `on` yazımları, geri besleme.
     // #245: 2451-2453 aşama sınırını geçen `bits<K>` değerleri.
-    assert_eq!(total, 191, "ui/pass 191 dosya içermeli");
+    // #484: 4841 takma adla bildirilen generic Trit parametresi.
+    // #697: 6971 modül düzeyi `for` gövdesindeki generic Trit parametresi.
+    assert_eq!(total, 193, "ui/pass 193 dosya içermeli");
     // F1b öncesi 02 ve 19 'out out : u8' yazıyordu (port adı olarak
     // 'out' anahtar kelimesi); fixture'lar 'result' olarak düzeltildi,
     // artık tamamı temiz ayrışmalı. F4b 23_provable_invariant'ı ekledi;
@@ -2590,10 +2592,12 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // çıkışı), #211 2111'i (@Sec etiketli wire ve `let`), #212 2121'i
     // (açılan `for` ve generic gövdede `declassify`), #217 2171'i (aynı
     // gecikmeli comb ve `on` yazımları, geri besleme), #245 2451-2453'ü
-    // (aşama sınırını geçen `bits<K>` değerleri).
+    // (aşama sınırını geçen `bits<K>` değerleri), #484 4841'i ve #697 6971'i
+    // (takma adla bildirilen ve modül düzeyi `for` gövdesindeki generic Trit
+    // parametresi).
     assert_eq!(
-        clean, 191,
-        "191/191 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
+        clean, 193,
+        "193/193 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
     );
 }
 

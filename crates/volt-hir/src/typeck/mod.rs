@@ -41,6 +41,7 @@ mod diag;
 mod enums;
 mod func;
 mod gated;
+mod generic_arg;
 mod instance;
 mod literal_fold;
 mod matching;
@@ -153,6 +154,7 @@ pub fn typecheck<'a>(
         width_target: None,
         enum_codes: HashMap::new(),
         literal_values: HashMap::new(),
+        trit_params_used: HashSet::new(),
     };
     checker.run();
     let mut consts = checker.ev.values();
@@ -269,6 +271,11 @@ struct TypeChecker<'a, 'ev> {
     /// değişkensiz literal aritmetiği (`literal_fold`) ve yerleşik
     /// primitifin sabit argümanı ([`TypeckResult::consts`]).
     literal_values: HashMap<Idx<Expr>, i128>,
+    /// Denetlenen monomorfta gövdenin tiplediği generic Trit parametreleri
+    /// (bildirilen tipin referansıyla): değerleri kullanıldıkları yerde
+    /// denetlendi, argümanın kendisi ikinci bir E2011 almaz
+    /// (`generic_arg::check_trit_args`, #485).
+    trit_params_used: HashSet<Idx<TypeRef>>,
 }
 
 /// E2001 operand uyumsuzluğunun bağlamı (#170, `TypeChecker::width_target`).
