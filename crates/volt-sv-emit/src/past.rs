@@ -60,10 +60,14 @@ impl<'a> Emitter<'a> {
             }
         }
         let depth = self.prev_depth(args);
-        // `$past`'in argümanı öz-belirlenimlidir: bağlam yoksa değer
-        // `prev(x)`'in genişliğinde hesaplanır (`a + b` taşmasıyla, #413).
-        let ctx = ctx.or_else(|| self.prev_sig(call));
-        let inner = self.emit_expr(x, ctx);
+        // `$past`'in argümanı öz-belirlenimlidir: değer `prev(x)`'in kendi
+        // genişliğinde hesaplanır (`a + b` taşmasıyla, #413), çağrı daha
+        // geniş bir bağlamda dursa da (`prev(a - b) + w`, w : u9: dış
+        // bağlam 10 bittir, `a - b` 9 bitte sarar; type-inference.md
+        // §3.10, #689). Genişliği olmayan argüman (`prev(5)`) bağlamla
+        // boyutlanır.
+        let own = self.prev_sig(call).or(ctx);
+        let inner = self.emit_in_own_type(x, own);
         if depth == 1 {
             format!("$past({inner})")
         } else {
@@ -159,7 +163,7 @@ impl<'a> Emitter<'a> {
             };
             // Kaynak register'ın genişliğinde (atamanın bağlamı): `a + b`
             // taşmasıyla yazılır, Verilator WIDTHEXPAND vermez.
-            let src = self.emit_expr(x, Some(sig));
+            let src = self.emit_in_own_type(x, Some(sig));
             let idx = match chains.iter().position(|c| c.src == src && c.sig == sig) {
                 Some(i) => i,
                 None => {

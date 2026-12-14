@@ -34,7 +34,7 @@
 use volt_ast::ModuleDecl;
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan};
 
-use crate::sva::{harness_steps, kind_slot, sva_construct, ONE_BIT};
+use crate::sva::{harness_steps, kind_slot, sva_construct};
 use crate::{ClockPort, Emitter};
 
 /// İhlal geri çağrısı: `volt_contract_fail("Modül.ad")`.
@@ -160,7 +160,7 @@ impl<'a> Emitter<'a> {
         span: volt_span::Span,
     ) -> Option<String> {
         let before = self.diagnostics.len();
-        let text = self.emit_expr(expr, ONE_BIT);
+        let text = self.emit_cond(expr);
         if !self.diagnostics[before..]
             .iter()
             .any(|d| !d.code.is_warning())
