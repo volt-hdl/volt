@@ -303,11 +303,12 @@ impl<'a> Emitter<'a> {
         Some(out)
     }
 
-    /// Giriş bağlaması ifadesi.
+    /// Giriş bağlaması ifadesi: `port`'un tipine (`target`) yazılan değer,
+    /// kullanıcı modülünün port bağlaması gibi (`emit_assigned`, #686).
     /// Bileşik ifadeler her zaman parantezlenir.
-    fn builtin_input(&mut self, info: &BuiltinInst, port: &'static str, ctx: Sig) -> String {
+    fn builtin_input(&mut self, info: &BuiltinInst, port: &'static str, target: Sig) -> String {
         match info.inputs.get(port) {
-            Some(e) => format!("({})", self.emit_expr(*e, Some(ctx))),
+            Some(e) => format!("({})", self.emit_assigned(*e, Some(target))),
             None => "(1'b0)".to_string(), // erişilmez: ön geçiş eksikliği reddetti
         }
     }

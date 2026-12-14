@@ -889,9 +889,42 @@ impl<'a> Emitter<'a> {
 
     // ═══ İfade üretimi ════════════════════════════════════════════
 
-    /// Üst düzey ifade — dış parantez yok.
-    pub(crate) fn emit_expr(&mut self, idx: Idx<Expr>, ctx: Option<Sig>) -> String {
-        self.emit_prec(idx, ctx, PREC_TERNARY, false)
+    // Bir ifadeyi bağlamıyla yazan `emit_prec` bu modüle özeldir (#689):
+    // bağlamı ifadeden geniş olan bir yazma yeri SV'de ifadeyi hedefin
+    // genişliğinde hesaplatır (`a << 4`, a : u8, 12 bitlik hedefte `ff0`;
+    // Volt'ta `0f0`, #686, #687). Dışarıdaki yazma yeri konumunu adıyla
+    // seçer: hedefe yazılan değer `emit_assigned`, işlenen `emit_operand`,
+    // `if`/`match` kolu `emit_arm`, bağlamsız konum `emit_plain`, 1 bitlik
+    // koşul `emit_cond`, bağlamı ifadenin kendi tipi olan konum
+    // `emit_in_own_type`.
+
+    /// 1 bitlik koşul (`if`, kontrat, etkinleştirme): ifade `bool`'dur,
+    /// bağlam onun kendi genişliğidir. Dış parantez yok.
+    pub(crate) fn emit_cond(&mut self, idx: Idx<Expr>) -> String {
+        let one_bit = Some(Sig {
+            width: 1,
+            signed: false,
+        });
+        self.emit_prec(idx, one_bit, PREC_TERNARY, false)
+    }
+
+    /// Bağlamı ifadenin KENDİ tipi olan konum: `own`, tip denetiminin bu
+    /// ifadeye verdiği genişlik ve işarettir (`match` sınananı, desen
+    /// literali, `prev()` argümanı); `None` bağlamsız konumdur. Daha geniş
+    /// bir hedefin imzası buraya verilmez: o konum `emit_assigned`'dır.
+    /// Dış parantez yok.
+    pub(crate) fn emit_in_own_type(&mut self, idx: Idx<Expr>, own: Option<Sig>) -> String {
+        self.emit_in_own_type_prec(idx, own, PREC_TERNARY)
+    }
+
+    /// `emit_in_own_type`, üst işlecin önceliğiyle.
+    pub(crate) fn emit_in_own_type_prec(
+        &mut self,
+        idx: Idx<Expr>,
+        own: Option<Sig>,
+        parent_prec: u8,
+    ) -> String {
+        self.emit_prec(idx, own, parent_prec, false)
     }
 
     /// İndeks/aralık/kaydırma miktarı gibi konumlar: literal ve sabit
@@ -1014,7 +1047,10 @@ impl<'a> Emitter<'a> {
     /// dönüşümleri onu kurar, düğümden sonra dış bölgeninkiyle birleşir.
     /// Sonucu 1 bit olan düğüm (karşılaştırma, mantık işlemi, `!`)
     /// işlenenlerini kendi bölgesinde hesaplar: genişlik üst bölgeye geçmez.
-    pub(crate) fn emit_prec(
+    ///
+    /// Modüle özeldir: dışarıdaki yazma yeri konumunu adlı bir girişle
+    /// seçer (`emit_cond`'un üstündeki not, #689).
+    fn emit_prec(
         &mut self,
         idx: Idx<Expr>,
         ctx: Option<Sig>,
@@ -1329,29 +1365,43 @@ impl<'a> Emitter<'a> {
             ExprKind::Error => ("1'b0".to_string(), PREC_ATOM), // parse tanısı zaten var
             // Struct yaprakları MSB'den (ADR-0077 Karar 3/5): her öğe kendi
             // yaprak genişliğinde yazılır (literal yaprak boyutlanır).
+            // Skaler yaprağın değeri o yaprağa yazılan değerdir (check
+            // kipi, type-inference.md §4): yapraktan dar değer açıkça
+            // genişletilir, genişliğe bağlı olan önce kendi genişliğinde
+            // yalıtılır. Birleştirmenin öğesi SV'de öz-belirlenimlidir: dar
+            // yazılan öğe sonraki yaprakları kaydırırdı (#686). Dizi yaprağı
+            // paketlenmiş vektördür (ADR-0056): literali iç birleştirmedir,
+            // elemanları bu koldan geçer.
             ExprKind::Concat(parts) => {
                 let parts = parts.clone();
                 let items: Vec<String> = parts
                     .iter()
                     .map(|&(e, t)| {
                         let sig = self.leaf_sig(t, span);
-                        self.emit_prec(e, sig, PREC_TERNARY, false)
+                        let leaf = crate::alias::resolve(self.ast, t);
+                        if matches!(self.ast.types[leaf].kind, TypeRefKind::Array { .. }) {
+                            self.emit_prec(e, sig, PREC_TERNARY, false)
+                        } else {
+                            self.emit_assigned(e, sig)
+                        }
                     })
                     .collect();
                 (format!("{{{}}}", items.join(", ")), PREC_ATOM)
             }
             // Dizi literalleri (ADR-0035): tekrar → '{default: v},
             // liste → '{a, b, ...}. Reg init/reset konumunda kullanılır.
+            // Eleman, eleman tipine yazılan değerdir (bağlam eleman
+            // imzasıdır): `emit_assigned` (#687).
             ExprKind::ArrayLit(volt_ast::ArrayLitKind::Repeat { value, .. }) => {
                 let value = *value;
-                let v = self.emit_prec(value, ctx, PREC_TERNARY, false);
+                let v = self.emit_assigned(value, ctx);
                 (format!("'{{default: {v}}}"), PREC_ATOM)
             }
             ExprKind::ArrayLit(volt_ast::ArrayLitKind::List(items)) => {
                 let items = items.clone();
                 let parts = items
                     .iter()
-                    .map(|&i| self.emit_prec(i, ctx, PREC_TERNARY, false))
+                    .map(|&i| self.emit_assigned(i, ctx))
                     .collect::<Vec<_>>()
                     .join(", ");
                 (format!("'{{{parts}}}"), PREC_ATOM)

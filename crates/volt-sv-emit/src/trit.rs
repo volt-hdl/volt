@@ -161,7 +161,7 @@ impl Emitter<'_> {
             return None;
         };
         let span = self.ast.exprs[x].span;
-        let sel = self.emit_prec(t, None, sv_prec(BinOp::Eq) + 1, false);
+        let sel = self.emit_in_own_type_prec(t, None, sv_prec(BinOp::Eq) + 1);
         let val = self.emit_operand(x, ctx, PREC_UNARY, false);
         let zero = self.fmt_int(0, NumBase::Dec, ctx, span);
         let (pos, neg) = (sv_code(trit_code::POS), sv_code(trit_code::NEG));

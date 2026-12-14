@@ -9,6 +9,47 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
+- **Davranış değişikliği.** Daha geniş bir hedefe yazılan değer, üretilen
+  SystemVerilog'da her yazma yerinde kendi genişliğinde hesaplanır, sonra
+  genişletilir (#686, #687, #689; sessiz yanlış düzeltmesi, ADR-0100;
+  ADR-0175). Kaydırma ve `~` işlenenin tipindedir, genişlemez
+  (type-inference.md §3.3, §3.4); aynı işaretli dar değer, tipi yazılmış
+  hedefe örtük genişler (§5, ADR-0041). 0.1.19 bu kuralı atamada, `let`'te
+  ve kullanıcı modülünün port bağlamasında uyguluyordu, ama şu yerlerde
+  ifadeyi çıplak yazıyordu ve SystemVerilog onu hedefin genişliğinde
+  hesaplıyordu:
+  - yerleşik primitifin veri girişi (SyncFifo, AsyncFifo, Ram,
+    DualPortRam, AsyncDualPortRam, HandshakeSync, ShiftRegister):
+    `wr_data: a << 4` (`a : u8`, öğe `u12`) `a = 0xFF` için `0x0F0`
+    yerine `0xFF0` saklıyordu, tanısız; `~a` `0x000` yerine `0xF00`
+    (bu ve aşağıdakilerin çoğu Verilator'da `WIDTHEXPAND` uyarısıyla,
+    `volt test` bu yüzden duruyordu; `a << 4` uyarısız geçiyordu);
+  - primitife verilen struct değerinin alanı: alanından dar bir değer
+    (`SQ { y: n, x: a }`, `x : u12`, `a : u8`) öteki alanları kaydırıyordu
+    (`y` 10 yerine 0 okunuyordu);
+  - register'ın reset değeri: `reg r : u12 = K << 4` (`K : u8 = 0xFF`)
+    `0x0F0` yerine `0xFF0`'a sıfırlanıyordu; dizi register'ının reset
+    değerinin elemanları (`[K << 4; 2]`, `[K << 4, ~K]`) da;
+  - dizi literalinin elemanı: `r <= [a << 4, ~a]` (`r : [u12; 2]`);
+  - kontratlarda `--emit=sva` biçiminde `prev()`'in argümanı: `prev(x - y)
+    + w == v` içinde çıkarma `prev()`'in dokuz biti yerine dış toplamın
+    on bitinde yapılıyordu (`volt test` ve `volt verify`'ın yardımcı
+    register biçimi doğruydu).
+  Şimdi bunların her biri `direct = a << 4` atamasıyla aynı değeri verir
+  ve Verilator uyarı vermez. En üstte hedefe itilen aritmetik (`a + b`,
+  `a - b`, `-s`) bu yerlerde zaten doğruydu, değişmedi; adres girişleri
+  `bits<N>`'dir, etkilenmez. Depodaki 644 girdilik derlemde (examples,
+  templates, demo, kitabın 33 `volt` bloğu, `tests/ui/pass`,
+  `tests/ui/multifile`, `tests/real_bugs`, `tests/fixtures`; `volt check
+  --format json`, `volt build --single-file
+  --emit=sva,sdc,xdc,rust,c,regmap`) hiçbir tanı, çıktı ve çıkış kodu
+  değişmedi. Kimi etkiler: bu yerlerden birine hedeften dar bir kaydırma,
+  `~` ya da bunları içeren bir ifade yazan tasarımlar; 0.1.19'un ürettiği
+  donanım kaynağın söylediğinden farklı bir değer saklıyordu. Yapılacak:
+  yeniden derleyin. Değeri önce hedefin tipinde bir `let`'e alma ya da
+  `as` ile genişletme (`let v : u12 = a << 4`) geçici çözümü artık
+  gerekmez; yerinde kalması zararsızdır.
+
 ### Geliştirici notu — Trit'in kodlaması tek yerde, izin listesi testi (#436, 2026-12-14)
 
 - Kullanıcıya görünen değişiklik yok: üretilen dosyalar, tanılar ve çıkış
