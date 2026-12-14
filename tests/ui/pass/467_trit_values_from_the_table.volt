@@ -89,9 +89,9 @@ module TritValues {
     m_ifarm = q_ifarm
     // A function parameter whose argument is an instance output.
     m_fnarg = flip(c.t, x)
-    // A local of a comb block that holds an instance output.
+    // A local of a comb block that holds an element of an array output.
     comb {
-        let tc = c.t
+        let tc = c.ts[0]
         let q_comb = -(tc * x)
         m_comb = q_comb
     }
