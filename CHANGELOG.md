@@ -50,6 +50,57 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `as` ile genişletme (`let v : u12 = a << 4`) geçici çözümü artık
   gerekmez; yerinde kalması zararsızdır.
 
+### Düzeltilen — ayrıştırma süresi modül sayısıyla doğrusal büyür (#691)
+
+- Birim sonu açılım geçişleri (`@mmio`, monomorfizasyon ile modül düzeyi
+  `for` açılımı, bundle, çift yönlü port, otomatik kontrat) her modül
+  için bir kapsam zinciri kurar; zincirin kök kapsamı (dosyadan görünen
+  kök öğeler) her kuruluşta birimin bütün öğeleri gezilerek yeniden
+  dolduruluyordu, modül başına yedi keze kadar. M modüllü bir birimde bu
+  M² öğeye bakıştı. Kök kapsam artık geçiş ve dosya başına bir kez
+  kurulur, zincirler onu paylaşır. 100 modüllü bir girdide kök kapsamlar
+  için bakılan öğe sayısı 70 801'den 404'e iner (geçiş sayısı × öğe
+  sayısı).
+- Birim yükleyicisi (`volt check`, `volt build`, `volt test`, dil
+  sunucusu) her dosyayı iki kez açıyordu: bir kez `use` satırlarını
+  bulmak için, bir kez birim için. Keşif geçişi artık dosyanın öğelerini
+  açılım zinciri olmadan okur; açılım dosya başına bir kez, birim
+  ayrıştırmasında koşar. (Sözcük çözümleme ve öğe ayrıştırması hâlâ iki
+  kez yapılır; ikisi de doğrusaldır: 1000 modülde 7 ms.)
+- Ölçüm (Ryzen 9 8945H, Windows 11, rustc 1.95.0; aynı anda başka
+  derlemeler koşuyordu, işlemci yükü %11-39; süreler 5 koşunun
+  ortancası, önce ve sonra art arda ölçüldü):
+
+  | Ölçüm | 0.1.19 | Şimdi |
+  |---|---|---|
+  | `parser/parse_10625_satir` benchmark'ı (625 modül) | 109 ms | 6,1 ms |
+  | `volt check`, 100 bağımsız küçük modül | 27 ms | 20 ms |
+  | `volt check`, 500 modül | 228 ms | 58 ms |
+  | `volt check`, 1000 modül | 775 ms | 119 ms |
+  | `volt check`, 3000 modül | 6197 ms | 435 ms |
+  | `volt check`, 1000 modül ve onları zincirleyen üst modül | 1416 ms | 573 ms |
+  | 1000 modülün süresi / 100 modülünki | 28,5 | 5,9 |
+  | birim yükleme payı, 3000 modül | 4764 ms | 55 ms |
+
+  Benchmark'ın 2026-09-03 tabanı 1,80 ms'ydi; o tarihten beri `parse`
+  birim sonu açılım zincirini de koşar, kalan fark doğrusal iştir.
+  Zincirli girdide kalan süre ayrıştırıcının dışındadır (#692).
+  `crates/volt-syntax/benches/baseline.json` yeni sayılarla, makine,
+  işletim sistemi ve Rust sürümüyle birlikte yenilendi.
+- Büyümeyi süre ölçmeden yakalayan bir test eklendi
+  (`the_root_scope_work_of_a_unit_grows_with_its_items_not_their_square`):
+  yalnız test derlemesinde derlenen bir sayaç kök kapsam kurulurken
+  bakılan öğeleri sayar; 100 ve 1000 modüllü girdide iş geçiş sayısı ×
+  öğe sayısıdır. Test eski kodda düşer (70 801, beklenen 404).
+- Tanıların ve üretilen dosyaların metni ve sırası değişmez: depodaki
+  1072 girdilik derlemde (examples, templates, kitabın 33 `volt` bloğu,
+  `tests/ui`, `tests/real_bugs`, `tests/fixtures`) ve sentetik
+  girdilerde `volt check --format json` ile `volt build --single-file
+  --emit=sva,sdc,xdc,rust,c,regmap` çıktıları 0.1.19 ikilisiyle bayt bayt
+  karşılaştırıldı (çıkış kodu, stdout, stderr, üretilen 5795 dosya; iki
+  süre alanı dışında); fark yok. İçe aktarma tanıları (`E1004`, `E1006`,
+  `E1010`, `E1011`) aynı metin ve sırayla çıkar.
+
 ## [0.1.19] - 2026-12-13
 
 ### Behavior changes

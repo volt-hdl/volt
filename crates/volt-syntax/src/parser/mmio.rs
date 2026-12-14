@@ -36,7 +36,7 @@ use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::{FileId, Span};
 
 use super::desugar::{collect_arm_idxs, expr_children, lvalue_suffix_exprs};
-use super::mono::scope::Scopes;
+use super::mono::scope::{Roots, Scopes};
 use super::mono::unroll::decl_name;
 use super::{GeneratedSource, Parser};
 
@@ -404,6 +404,7 @@ impl Parser<'_> {
         let items: Vec<_> = self.ast.items.clone();
         // ADR-0079 §2: birimdeki sürücü dosya kökleri (`build/sw/<kök>.*`).
         let mut stems: Vec<(String, String)> = Vec::new();
+        let roots = Roots::default();
         for item in items {
             let regs = match &mut self.ast.items_arena[item].kind {
                 ItemKind::Module(m) => std::mem::take(&mut m.mmio_regs),
@@ -447,7 +448,7 @@ impl Parser<'_> {
             self.check_driver_names(&map, &infos);
             self.check_driver_stem(item, &module_name, &mut stems);
             self.regmaps.push(map);
-            self.rewrite_user_side(item, &infos, from);
+            self.rewrite_user_side(item, &infos, from, &roots);
             self.splice(item, gen);
         }
     }
@@ -985,7 +986,13 @@ impl Parser<'_> {
     /// `handle`: `regs` tutamacının bildirim yeri sayılan `@mmio` niteliği.
     /// Tutamaç modül kapsamının adıdır (ADR-0044 §1); blok `let`'i ya da
     /// döngü değişkeni onu gölgeler (name-resolution.md §2, §6; #137).
-    fn rewrite_user_side(&mut self, item: Idx<volt_ast::Item>, regs: &[RegInfo], handle: Span) {
+    fn rewrite_user_side(
+        &mut self,
+        item: Idx<volt_ast::Item>,
+        regs: &[RegInfo],
+        handle: Span,
+        roots: &Roots,
+    ) {
         let (body, contracts) = match &self.ast.items_arena[item].kind {
             ItemKind::Module(m) => (
                 m.body.clone(),
@@ -1013,7 +1020,7 @@ impl Parser<'_> {
             span: handle,
         };
         let module_chain = |ast: &volt_ast::SourceFile| {
-            let mut chain = Scopes::module(ast, item);
+            let mut chain = Scopes::module(ast, item, roots);
             chain.declare_vanishing(&handle);
             chain
         };

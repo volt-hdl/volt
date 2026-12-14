@@ -48,7 +48,7 @@ use volt_span::{FileId, Span};
 use super::budget::{ExpansionBudget, MAX_EXPANSION_NODES};
 use super::clone::{BlockRole, Cloner};
 use super::scope::{
-    invisible_name, invisible_name_error, shadowing_warning, Binding, Entry, Scopes,
+    invisible_name, invisible_name_error, shadowing_warning, Binding, Entry, Roots, Scopes,
 };
 
 /// Açılabilecek en fazla yineleme (const-eval.md §8, E2027).
@@ -80,6 +80,7 @@ pub(super) fn unroll_module(
     next_ctx: &mut u16,
     budget: &mut ExpansionBudget,
     diagnostics: &mut Vec<Diagnostic>,
+    roots: &Roots,
 ) {
     let has_for = match &ast.items_arena[item].kind {
         ItemKind::Module(m) => m
@@ -92,7 +93,7 @@ pub(super) fn unroll_module(
         return;
     }
     let consts = collect_consts(ast);
-    let mut chain = Scopes::module(ast, item);
+    let mut chain = Scopes::module(ast, item, roots);
     let ItemKind::Module(m) = &mut ast.items_arena[item].kind else {
         return;
     };

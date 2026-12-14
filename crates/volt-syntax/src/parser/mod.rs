@@ -104,6 +104,21 @@ pub fn parse_on_current_stack(file: FileId, source: &str) -> ParseResult {
     parser.finish()
 }
 
+/// Kaynak dosyanın öğelerini ayrıştırır, birim sonu desugar zincirini
+/// (`@mmio`, monomorfizasyon, `for` açılımı, bundle, çift yönlü port,
+/// otomatik kontrat) koşmaz. Birim yükleyicisinin keşif geçişi içindir
+/// (#691): `package` ve `use` bildirimleri öğelerle birlikte okunur ve
+/// desugar onlara dokunmaz, bu yüzden `packages` ile `uses` [`parse`]'ınkiyle
+/// aynıdır; dosyanın tanıları ve açılmış AST'si birim ayrıştırmasından
+/// ([`parse_unit`]) gelir. [`parse`] gibi derleyici yığınında koşar.
+pub fn parse_items(file: FileId, source: &str) -> ParseResult {
+    crate::with_compiler_stack(|| {
+        let mut parser = Parser::new(file, source);
+        parser.parse_items_only();
+        parser.finish()
+    })
+}
+
 /// Birden çok dosyayı TEK derleme birimine ayrıştırır (ADR-0042).
 /// Dosyalar sırayla aynı arena'lara eklenir; her düğümün span'i kendi
 /// dosyasını taşır. Monomorfizasyon tüm dosyalar okunduktan sonra bir
