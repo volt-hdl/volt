@@ -189,8 +189,9 @@ impl Loader {
         self.stack.push(fid);
 
         // Ön ayrıştırma: yalnız package/use okunur (tanılar birim
-        // ayrıştırmasında yeniden üretilir).
-        let pre = volt_syntax::parse(fid, &text);
+        // ayrıştırmasında yeniden üretilir). Desugar zinciri koşmaz (#691):
+        // dosya bir kez, birim ayrıştırmasında açılır.
+        let pre = volt_syntax::parse_items(fid, &text);
         let declared: Option<PackagePath> = pre
             .ast
             .packages

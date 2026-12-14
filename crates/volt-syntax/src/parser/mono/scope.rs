@@ -33,13 +33,14 @@
 //! değerlendirmesi kök const'u yalnız [`Scopes::bound_above_root`] yanlışsa
 //! kabul eder.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use volt_ast::visibility::{item_name, RootFilter};
 use volt_ast::{Idx, Item, ItemKind, Name, SourceFile};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
-use volt_span::Span;
+use volt_span::{FileId, Span};
 
 /// Const generic argümanın değeri: işaret ve büyüklük. Büyüklük 2^128 -
 /// 1'e kadar çıkar (#207), değer negatif olabilir (#471: `M<-1>`). Sıfırın
@@ -136,6 +137,21 @@ pub(crate) fn entries_copied() -> usize {
     ENTRIES_COPIED.with(std::cell::Cell::get)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Bu iş parçacığında kök kapsam kurulurken bakılan öğeler (#691, yalnız
+    /// test derlemesinde): [`root_frame`] birimin her öğesi için bir artırır.
+    static ROOT_ITEMS_SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Bu iş parçacığında şimdiye kadar kök kapsam kurulurken bakılan öğe
+/// sayısı (#691). Ayrıştırmadan önceki ve sonraki değerin farkı o
+/// ayrıştırmanın kök kapsamlara harcadığı iştir.
+#[cfg(test)]
+pub(crate) fn root_items_scanned() -> usize {
+    ROOT_ITEMS_SCANNED.with(std::cell::Cell::get)
+}
+
 impl Clone for Frame {
     fn clone(&self) -> Self {
         #[cfg(test)]
@@ -160,35 +176,83 @@ pub(crate) struct Scopes {
     frames: Vec<Rc<Frame>>,
 }
 
+/// Bir desugar geçişinin kök kapsamları (#691): dosya → o dosyadan görünen
+/// kök öğelerin kapsamı. Kök kapsam dosyaya bağlıdır, modüle değil; bir
+/// geçiş her modül için zincir kurar ([`Scopes::module`]) ve kökü her
+/// seferinde yeniden kurmak M modüllü birimde M² öğeye bakıyordu (625
+/// modüllü benchmark girdisinde ayrıştırmanın 100 ms'si). Geçiş kökü dosya
+/// başına bir kez kurar; zincirler onu paylaşır (`Rc`), yazmazlar: her
+/// bildirim kökün üstündeki kapsamlara gider.
+///
+/// Bir geçiş boyunca geçerlidir: kök, `SourceFile::items` listesinden ve
+/// dosya kapsamlarından kurulur ve geçişler (`@mmio`, monomorfizasyon ile
+/// `for` açılımı, bundle, çift yönlü port, otomatik kontrat) çalışırken
+/// listeyi ve öğe adlarını değiştirmez. Monomorfizasyon listeyi geçişin
+/// sonunda yeniler; bu yüzden her geçiş kendi `Roots`'unu açar.
+#[derive(Debug, Default)]
+pub(crate) struct Roots {
+    frames: RefCell<HashMap<FileId, Rc<Frame>>>,
+}
+
+impl Roots {
+    /// `file` dosyasının kök kapsamı; geçişte ilk istendiğinde kurulur.
+    fn frame(&self, ast: &SourceFile, file: FileId) -> Rc<Frame> {
+        Rc::clone(
+            self.frames
+                .borrow_mut()
+                .entry(file)
+                .or_insert_with(|| Rc::new(root_frame(ast, file))),
+        )
+    }
+}
+
+/// `file` dosyasından görünen kök öğeler (§3.3, #139): kendi dosyasının
+/// öğeleri ve `use` ile getirilenler (takma adlılar yerel adlarıyla). Başka
+/// dosyanın getirilmemiş öğesi kökte yoktur: onu ne gölgeleme (W1002) ne de
+/// sabit değerlendirmesi görür.
+fn root_frame(ast: &SourceFile, file: FileId) -> Frame {
+    let mut root = Frame::default();
+    // Aynı adın ilk bildirimi bağlı kalır ([`Scopes::declare`] gibi).
+    let mut declare = |name: &Name| {
+        root.names.entry(name.text.clone()).or_insert(Entry {
+            binding: Binding::Outer,
+            span: name.span,
+            resolver_sees: true,
+        });
+    };
+    let filter = RootFilter::new(ast.file_scopes.as_ref());
+    for &i in &ast.items {
+        #[cfg(test)]
+        ROOT_ITEMS_SCANNED.with(|c| c.set(c.get() + 1));
+        let it = &ast.items_arena[i];
+        let Some(name) = item_name(&it.kind) else {
+            continue;
+        };
+        if filter.sees(file, &name.text, it.span.file) {
+            declare(name);
+        }
+    }
+    let imported = ast.file_scopes.as_ref().and_then(|s| s.get(&file));
+    for (local, (_, item, name)) in imported.map(|s| &s.origin).into_iter().flatten() {
+        if local != item {
+            declare(name);
+        }
+    }
+    root
+}
+
 impl Scopes {
     /// Bir modül gövdesinin kapsam zinciri: kök kapsam ve modül kapsamı
     /// (monomorfun generic parametreleri, portlar). Modül gövdesinin
     /// bildirimlerini gezen geçit sırayla ekler (§4, §5).
     ///
-    /// Kök kapsam, modülün dosyasından görünen öğelerdir (§3.3, #139):
-    /// kendi dosyasının öğeleri ve `use` ile getirilenler (takma adlılar
-    /// yerel adlarıyla). Başka dosyanın getirilmemiş öğesi kökte yoktur:
-    /// onu ne gölgeleme (W1002) ne de sabit değerlendirmesi görür.
-    pub(crate) fn module(ast: &SourceFile, item: Idx<Item>) -> Scopes {
-        let mut chain = Scopes::default();
-        chain.push();
+    /// Kök kapsam modülün dosyasından görünen öğelerdir ([`root_frame`]);
+    /// geçişin `roots`'undan alınır, zincirler arasında paylaşılır (#691).
+    pub(crate) fn module(ast: &SourceFile, item: Idx<Item>, roots: &Roots) -> Scopes {
         let file = ast.items_arena[item].span.file;
-        let filter = RootFilter::new(ast.file_scopes.as_ref());
-        for &i in &ast.items {
-            let it = &ast.items_arena[i];
-            let Some(name) = item_name(&it.kind) else {
-                continue;
-            };
-            if filter.sees(file, &name.text, it.span.file) {
-                chain.declare_outer(name);
-            }
-        }
-        let imported = ast.file_scopes.as_ref().and_then(|s| s.get(&file));
-        for (local, (_, item, name)) in imported.map(|s| &s.origin).into_iter().flatten() {
-            if local != item {
-                chain.declare_outer(name);
-            }
-        }
+        let mut chain = Scopes {
+            frames: vec![roots.frame(ast, file)],
+        };
         chain.push();
         if let ItemKind::Module(m) = &ast.items_arena[item].kind {
             if let Some(params) = ast.generate.mono_generics.get(&m.name.span) {
@@ -598,13 +662,112 @@ module M {
             .copied()
             .find(|&i| matches!(ast.items_arena[i].kind, ItemKind::Module(_)))
             .expect("modül");
-        let s = Scopes::module(ast, item);
+        let s = Scopes::module(ast, item, &Roots::default());
         assert!(s.bound_above_root("K"));
         assert!(!s.bound_above_root("J"));
         assert!(!s.bound_above_root("M"));
         assert!(s.resolve("J").is_some());
         assert!(s.resolve("y").is_some());
         assert!(!s.is_local("K"));
+    }
+
+    /// #691: kök kapsam bir geçişte dosya başına bir kez kurulur ve
+    /// zincirler onu paylaşır. Sayaç kurulurken bakılan her öğeyi sayar
+    /// (üç öğe: iki const, bir modül); aynı `Roots` ile ikinci zincir hiç
+    /// öğeye bakmaz, yeni bir `Roots` yeniden kurar.
+    #[test]
+    fn a_pass_builds_the_root_scope_of_a_file_once_and_its_chains_share_it() {
+        let src = "const K : u32 = 1
+const J : u32 = 2
+module M {
+    in  a : u8
+    out y : u8
+    y = a
+}
+";
+        let parsed = crate::parse(volt_span::FileId(0), src);
+        let ast = &parsed.ast;
+        let item = *ast.items.last().expect("modül");
+        let roots = Roots::default();
+        let before = root_items_scanned();
+        let mut first = Scopes::module(ast, item, &roots);
+        assert_eq!(root_items_scanned() - before, 3, "ilk zincir kökü kurar");
+        let second = Scopes::module(ast, item, &roots);
+        assert_eq!(root_items_scanned() - before, 3, "ikinci zincir paylaşır");
+        assert!(Rc::ptr_eq(&first.frames[0], &second.frames[0]));
+        // Zincire yazılan ad kökün üstüne gider: paylaşılan kök ve öteki
+        // zincir onu görmez.
+        first.declare_outer(&name("extra", 90));
+        assert!(first.resolve("extra").is_some());
+        assert!(second.resolve("extra").is_none());
+        assert!(second.resolve("K").is_some() && second.resolve("M").is_some());
+        let third = Scopes::module(ast, item, &Roots::default());
+        assert_eq!(root_items_scanned() - before, 6, "yeni geçiş yeniden kurar");
+        assert!(third.resolve("J").is_some());
+    }
+
+    /// `n` modül ve bir `struct port`: her modül birim sonu geçişlerinin
+    /// zincir kurduğu yapıları taşır (modül düzeyi `for`, bundle portu,
+    /// çift yönlü port, saatli register).
+    fn modules_that_every_pass_walks(n: usize) -> String {
+        let mut src = String::from(
+            "struct port Link {
+    out valid : bool
+    in  ready : bool
+}
+",
+        );
+        for i in 0..n {
+            src.push_str(&format!(
+                "module M{i} {{
+    in  clk : clock
+    in  w : bits<8>
+    inout dq : bits<8>
+    out link : Link
+    out y : [bool; 2]
+    reg acc : u8 = 0
+    on clk {{
+        acc <= acc + 1
+        dq.drive(w)
+    }}
+    for k in 0..2 {{
+        y[k] = link.ready
+    }}
+    link.valid = true
+}}
+"
+            ));
+        }
+        src
+    }
+
+    /// #691: `Scopes::module` kökü her çağrıda yeniden kuruyordu ve modül
+    /// başına sekiz yerden çağrılıyordu: M modüllü birimde M² öğeye bakış
+    /// (625 modüllü benchmark girdisi 1,80 ms'den 87,5 ms'ye çıkmıştı). Kök
+    /// geçiş başına bir kez kurulur: iş, zincir kuran geçiş sayısı (dört:
+    /// monomorfizasyon ile `for` açılımı, bundle, çift yönlü port, otomatik
+    /// kontrat; `@mmio` modülü yok) çarpı öğe sayısıdır. Eski kod 100 modülde
+    /// 70 801 öğeye bakıyordu (bugün 404).
+    #[test]
+    fn the_root_scope_work_of_a_unit_grows_with_its_items_not_their_square() {
+        for n in [100, 1000] {
+            let src = modules_that_every_pass_walks(n);
+            let before = root_items_scanned();
+            let parsed = crate::parse_on_current_stack(volt_span::FileId(0), &src);
+            let scanned = root_items_scanned() - before;
+            assert!(
+                parsed.error_codes().is_empty(),
+                "{:?}",
+                parsed.error_codes()
+            );
+            let items = n + 1;
+            assert_eq!(parsed.ast.items.len(), items);
+            assert_eq!(
+                scanned,
+                4 * items,
+                "{n} modül: kök kapsamlar için {scanned} öğeye bakıldı"
+            );
+        }
     }
 
     /// Sayaç (#446): bir kapsamın kopyası `names` ve `pending` girdilerinin

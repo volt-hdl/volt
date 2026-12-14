@@ -31,7 +31,7 @@ use std::collections::HashSet;
 use volt_ast::{enum_layout, ContractKind, Expr, ExprKind, Idx, ItemKind, SourceFile, UnOp};
 
 use super::handshake::has_attr;
-use super::mono::scope::Scopes;
+use super::mono::scope::{Roots, Scopes};
 use super::mono::unroll::{collect_consts, visible_const, Consts};
 use super::Parser;
 
@@ -47,6 +47,7 @@ impl Parser<'_> {
 fn add_auto_contracts(ast: &mut SourceFile) {
     let consts = collect_consts(ast);
     let mut used = gen::used_zero_spans(ast);
+    let roots = Roots::default();
     let items: Vec<_> = ast.items.clone();
     for item in items {
         let it = &ast.items_arena[item];
@@ -56,7 +57,7 @@ fn add_auto_contracts(ast: &mut SourceFile) {
         let ItemKind::Module(m) = &it.kind else {
             continue;
         };
-        let Some(scan) = scan::scan_module(ast, &consts, item, m) else {
+        let Some(scan) = scan::scan_module(ast, &consts, item, m, &roots) else {
             continue;
         };
         let user = user_contracts(ast, m);
