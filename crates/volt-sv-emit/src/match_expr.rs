@@ -338,7 +338,7 @@ impl<'a> Emitter<'a> {
     ) -> Option<ExprMatchPlan> {
         let scrut_sig = self.scrutinee_sig(scrutinee);
         let scrut_enum: Option<&'a EnumDecl> = self.enum_of_expr(scrutinee);
-        let scrut = self.emit_prec(scrutinee, scrut_sig, PREC_EQ, false);
+        let scrut = self.emit_in_own_type_prec(scrutinee, scrut_sig, PREC_EQ);
         let enum_plan = scrut_enum.map(|d| self.enum_match_plan(arms, d));
         let skip = match &enum_plan {
             Some(p) => p.skip.clone(),

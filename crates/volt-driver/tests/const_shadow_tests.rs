@@ -590,13 +590,30 @@ const LIMITS: [(Class, &str, usize); 6] = [
     // (ADR-0177) ve işlenenini `fold_literal_arith`'e sorar:
     // tests/ui/pass/600:56 `if A + 1 > 255 { P { a: (A + 1) / 4 } }`
     // kolundaki `A + 1` (tablo 256). Üretilen SV değişmedi.
-    (Class::B2, "üretici değeri SV ifadesi olarak yazıyor", 136),
+    // +4 #686/#689'dan (bakımcı onayı 2026-12-14): struct'ın paketlenmiş
+    // vektörünün yaprağı ve dizi literalinin elemanı hedefe yazılan değer
+    // gibi `emit_assigned`'dan, yani `pushes_into`'dan geçer (ADR-0175) ve
+    // işlenenini `fold_literal_arith`'e sorar; gölge daha çok okuma
+    // kaydeder. tests/ui/pass/600 satır 48, 51, 52 ve 57'deki `A + 1`
+    // (`P { a: (A + 1) / 2 }`, `[(A + 1) / 2, 1]`, `SA { v: [...] }`,
+    // `[(A + 1) / 2; 2]`; tablo 256). Üretilen SV değişmedi.
+    (Class::B2, "üretici değeri SV ifadesi olarak yazıyor", 140),
     // #422'nin kalanı: üretici E0003/E2005 verir (`5 as u8` enum değeri).
     (Class::B2, "üretici reddediyor (E0003/E2005)", 2),
     (Class::B2, "üretici kodlamıyor", 1),
     // Struct indirgemesinin kurduğu düğümler (yaprak dilimlerinin
     // sınırları) ve kökeni yazılmamış fn açılımı kopyaları.
-    (Class::Unmatched, "kopya düğüm, kökü yok", 418),
+    // +44 #686/#689'dan (bakımcı onayı 2026-12-14): paketlenmiş vektörün
+    // yaprağı `emit_assigned`'dan geçer (ADR-0175), o da yaprak diliminin
+    // kendi genişliğini okur (`expr.rs::own_width`); gölge kökü olmayan bu
+    // düğümlerde daha çok okuma kaydeder. Var olan dosyalardan +30:
+    // tests/ui/pass/610 (26), tests/real_bugs/610 (2), tests/ui/pass/618
+    // (2), hepsi `d as SP` biçimindeki struct dönüşümünün yaprak
+    // dilimleri. Bu PR'ın eklediği dosyalardan +14:
+    // tests/real_bugs/686_prim_input_width.volt (7) ve
+    // tests/ui/pass/686_wide_target_writes.volt (7), primitife verilen
+    // struct değeri ve okunan alanları. Üretilen SV değişmedi.
+    (Class::Unmatched, "kopya düğüm, kökü yok", 462),
 ];
 
 /// Gölgenin kararı (ADR-0171): bilinen listede olmayan (a) yok, (c)

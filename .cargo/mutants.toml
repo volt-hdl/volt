@@ -317,9 +317,9 @@ exclude_re = [
     # With either mutant the SV of parser_scope_sim_tests::
     # trit_products_of_every_precedence_class_have_their_value is byte
     # identical, the simulation passes and verilator -Wall is clean.
-    # expect: crates/volt-sv-emit/src/trit.rs:159:62: replace + with * in Emitter<'_>::try_emit_trit_mul
+    # expect: crates/volt-sv-emit/src/trit.rs:159:74: replace + with * in Emitter<'_>::try_emit_trit_mul
     "volt-sv-emit/src/trit\\.rs:\\d+:\\d+: replace \\+ with \\* in Emitter<'_>::try_emit_trit_mul$",
-    # expect: crates/volt-sv-emit/src/trit.rs:159:62: replace + with - in Emitter<'_>::try_emit_trit_mul
+    # expect: crates/volt-sv-emit/src/trit.rs:159:74: replace + with - in Emitter<'_>::try_emit_trit_mul
     "volt-sv-emit/src/trit\\.rs:\\d+:\\d+: replace \\+ with - in Emitter<'_>::try_emit_trit_mul$",
     # A2 (unreachable), assumes every Path has at least one segment: the
     # grammar starts a path with an identifier (parse_path) and every

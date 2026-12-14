@@ -331,6 +331,44 @@ fn sva_past_of_a_sum_keeps_its_carry() {
     assert!(!out.contains("$past(a + b)"), "{out}");
 }
 
+/// `prev(x)` daha geniş bir işlemin işleneniyken de `x` kendi genişliğinde
+/// hesaplanır (type-inference.md §3.10: değer `x`'in doğal
+/// genişliğindedir; #689, ADR-0175): `prev(a - b) + w` (w : u9) on bitte
+/// yapılır, `a - b` dokuz bitte sarar. `$past`'in argümanı dış bağlamın
+/// on bitiyle yazılınca (`$past(10'(a) - 10'(b))`) a = 0, b = 1 için 1023
+/// olurdu; `prev(a - b)` 511'dir. Dış sarma ADR-0041'in atom
+/// genişletmesidir (`10'(...)`), işlenenlerin dokuz biti `a - b`'nin doğal
+/// genişliği. Yardımcı register biçimi (`volt test`, `volt verify`) zaten
+/// dokuz bitliktir.
+#[test]
+fn sva_past_of_a_difference_under_a_wider_sum_keeps_its_own_width() {
+    let src = "module Q {
+    in  clk : clock
+    in  a   : u8
+    in  b   : u8
+    in  w   : u9
+    in  x   : u10
+    out y   : u10
+    reg r : u10 = 0
+    on clk { r <= x }
+    y = r
+    invariant: prev(a - b) + w == x
+}";
+    let out = sv(src, SvaMode::Inline);
+    assert!(
+        out.contains("10'($past(9'(a) - 9'(b))) + 10'(w) == x"),
+        "{out}"
+    );
+    for mode in [SvaMode::Immediate, SvaMode::Simulation] {
+        let out = sv(src, mode);
+        assert!(out.contains("logic [8:0] past_e1_1;"), "{mode:?}: {out}");
+        assert!(
+            out.contains("past_e1_1 <= 9'(a) - 9'(b);"),
+            "{mode:?}: {out}"
+        );
+    }
+}
+
 /// Generic parametre derinliği (`prev(x, D)`, `G<3>`) monomorflamada
 /// literal olur; zincir üç halkadır, 1'e düşmez (#413'ün `prev_depth`
 /// incelemesi). Sabit olmayan öteki derinlikler isim çözümlemede E5017.
