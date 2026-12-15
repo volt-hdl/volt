@@ -649,6 +649,7 @@ fn new_emitter<'a>(
         trits: HashSet::new(),
         array_dims: HashMap::new(),
         packed_arrays: HashMap::new(),
+        packed_lits: HashMap::new(),
         builtin_insts: HashMap::new(),
         user_insts: HashMap::new(),
         consts: collect_consts(ast),
@@ -951,6 +952,10 @@ pub(crate) struct Emitter<'a> {
     /// erişimi `ad[W*i +: W]` part-select'tir; `symbols` toplam
     /// genişliği taşır.
     pub(crate) packed_arrays: HashMap<String, (Sig, u32)>,
+    /// Paketlenmiş bir diziye yazılan dizi literalleri (#135): literal →
+    /// hedefin eleman imzası ve uzunluğu. Yazma yeri doldurur
+    /// (`note_packed`); işaretsiz literal dizi register'ınındır (ADR-0035).
+    pub(crate) packed_lits: HashMap<Idx<Expr>, (Sig, u32)>,
     /// Modül içi yerleşik CDC primitif örnekleri (ADR-0027): örnek adı →
     /// doğrulanmış bilgi. Ön geçişte doldurulur ki `f.rd_data` alan
     /// erişimleri deyim sırasından bağımsız `f_rd_data`'ya çevrilsin.
@@ -1688,6 +1693,7 @@ impl<'a> Emitter<'a> {
                     ))
                 }
                 StmtKind::Assign(assign) => {
+                    self.note_packed_target(&assign.lhs, assign.rhs);
                     let target = SyncTarget {
                         dest: &assign.lhs.base.text,
                         sliced: !assign.lhs.suffixes.is_empty(),
@@ -2157,6 +2163,9 @@ impl<'a> Emitter<'a> {
                         lines.extend(self.array_reset_lines(&reg.name.text, reg.init, sig, n));
                         continue;
                     }
+                    // Struct register'ının dizi alanı paketlenmiştir (ADR-0077).
+                    let array = self.packed_arrays.get(&reg.name.text).copied();
+                    self.note_packed(reg.init, array);
                     let init = self.emit_assigned(reg.init, sig);
                     lines.push(format!("{} <= {};", reg.name.text, init));
                 }
@@ -2235,6 +2244,7 @@ impl<'a> Emitter<'a> {
         for stmt in &ast.blocks[block].stmts {
             match stmt {
                 BlockStmt::NonBlockAssign { lhs, rhs, .. } => {
+                    self.note_packed_target(lhs, *rhs);
                     let sig = self.lvalue_sig(lhs);
                     let lhs_s = self.emit_lvalue(lhs);
                     if self.as_match(*rhs).is_some() {
@@ -2245,6 +2255,7 @@ impl<'a> Emitter<'a> {
                     lines.push(format!("{ind}{lhs_s} <= {rhs_s};"));
                 }
                 BlockStmt::BlockAssign { lhs, rhs, .. } => {
+                    self.note_packed_target(lhs, *rhs);
                     let sig = self.lvalue_sig(lhs);
                     let lhs_s = self.emit_lvalue(lhs);
                     if self.as_match(*rhs).is_some() {
@@ -2477,6 +2488,14 @@ impl<'a> Emitter<'a> {
             }
         }
         out
+    }
+
+    /// `lv = value`: hedef paketlenmiş bir diziyse değerindeki dizi
+    /// literallerini işaretler (ADR-0056, #135). Dizi register'ı
+    /// `packed_arrays`'te yoktur (ADR-0035).
+    fn note_packed_target(&mut self, lv: &LValue, value: Idx<Expr>) {
+        let array = self.packed_arrays.get(&lv.base.text).copied();
+        self.note_packed(value, array);
     }
 
     fn lvalue_sig(&mut self, lv: &LValue) -> Option<Sig> {

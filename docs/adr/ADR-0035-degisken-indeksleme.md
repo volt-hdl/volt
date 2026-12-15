@@ -1,6 +1,7 @@
 # ADR-0035: Değişken Dizi İndeksi ve Indexed Part-Select
 
 > Statü: Uygulandı
+> İlgili: ADR-0179 (atama deseni unpacked dizinindir; paketlenmiş diziye yazılan literal birleştirmedir, #135)
 > Tarih: 2026-09-10
 > Etkilenen: grammar-full.ebnf §11/§13 (PostfixSuffix, LValueSuffix),
 > type-inference.md §3.5, sv-mapping.md §2/§5, volt-ast

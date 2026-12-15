@@ -161,6 +161,34 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   yeniden derleyin. `let n : i9 = -(c.t * x)` gibi tipi yazılmış `let`
   geçici çözümü artık gerekmez; yerinde kalması zararsızdır. Tanı, yazım
   ve seçenek değişmedi.
+- **Davranış değişikliği.** Paketlenmiş bir diziye yazılan dizi literali,
+  elemanlarını yazıldıkları sırayla yerine koyar: i. öğe i. elemandır
+  (#135; sessiz yanlış düzeltmesi, ADR-0100; ADR-0179). Dizi tipli port,
+  dizi tipli `wire` ve struct'ın dizi alanı paketlenmiş vektördür, eleman 0
+  alt bitlerdedir (ADR-0056). 0.1.19 bunlara yazılan `[a, b]` ve `[v; N]`
+  literalini dizi register'ının biçimiyle (`'{a, b}`, `'{default: v}`)
+  yazıyordu:
+  - bir bitlik elemanlarda (`bool`, `u1`) sıra ters çıkıyordu, tanı yoktu:
+    `out led : [bool; 4]`, `led = [true, false, false, false]` led[0]
+    yerine led[3]'ü 1 yapıyordu; `if` ve `match` kolundaki `[x; N]` de
+    yanlış değer verebiliyordu;
+  - daha geniş elemanlarda (`u8`, `i8`, `Trit`, ...) `volt check` ve `volt
+    build` geçiyor, `volt test` Verilator'da duruyordu ("Assignment
+    pattern missed initializing elements", `WIDTHTRUNC`).
+
+  Şimdi liste literali `{b, a}`, tekrar literali `{N{v}}` yazılır ve her
+  eleman eleman tipinin genişliğindedir. Kural paketlenmiş hedefin yazıldığı
+  her yerde aynıdır: atama, `comb` bloğu, `if` ve `match` kolu, çocuk
+  modülün dizi portu, struct'ın dizi alanı (struct register'ının alanı ve
+  reset değeri dahil). Dizi register'ı (`reg r : [T; N]`) zaten doğruydu,
+  çıktısı değişmedi. Kimi etkiler: bir bitlik elemanlı liste literalini bir
+  porta, tele ya da çocuk portuna yazan tasarımlar; ürettikleri donanımda
+  elemanların sırası değişir ve kaynağın söylediği olur. Yapılacak:
+  yeniden derleyin. Ters sırayı dengelemek için literali tersten yazdıysanız
+  ya da okuyan tarafta indeksi çevirdiyseniz bunu geri alın. Elemanları tek
+  tek atama (`comb { xs[0] = x0  xs[1] = x1 }`) geçici çözümü artık
+  gerekmez; yerinde kalması zararsızdır. Depodaki 1203 girdilik derlemde
+  hiçbir çıktı değişmedi. Tanı, yazım ve seçenek değişmedi.
 
 ### Düzeltilen — ayrıştırma süresi modül sayısıyla doğrusal büyür (#691)
 
