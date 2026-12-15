@@ -329,7 +329,11 @@ The open bugs for "Known bugs" come from the open issues with the
 milestone, and the maintainer's triage notes ([Scope](#scope)). Silent wrong
 results and suspected ones go in the list "Wrong results without a
 diagnostic", the others in "Errors, false warnings and failures"; the
-"Known issues" section of the release notes says the same.
+"Known issues" section of the release notes says the same. When the
+release changes the SystemVerilog generator, build the entries and
+paragraphs that quote generated SystemVerilog again with the new binary
+and compare: a fix elsewhere can change the quoted line, or turn an error
+of the tool into a wrong result (#135 in v0.1.20).
 
 Output in the book comes from a real run on the system the page names,
 never typed by hand (AGENTS.md, "Book writing rules"). Build `volt` from

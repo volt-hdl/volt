@@ -31,12 +31,13 @@ the cut operand of `+`, `-` and `*`
 ([#266](https://github.com/volt-hdl/volt/issues/266)) are under
 [Language](#language) below.
 
-**Wrong results without a diagnostic.** These open bugs of Volt 0.1.19
+**Wrong results without a diagnostic.** These open bugs of Volt 0.1.20
 compile without an error and give a result other than the one the source
 says. "Suspected" marks a bug that was found by reading the code and has
 not been reproduced by running it yet. Each entry ends with its
 workaround; the paragraphs below give more detail.
 
+- [#135](https://github.com/volt-hdl/volt/issues/135): an array literal of one-bit elements (`bool`, `u1`) written to an array `wire`, an output port or the array input of an instance puts its elements in reverse order: `led = [true, false, false, false]` with `out led : [bool; 4]` sets `led[3]` and not `led[0]` (measured with `volt test`, which gives no warning; 0.1.19 does the same). When an element of such a literal is the name of a signal (`[x0, x1]`, also `[x0; 4]`), or when the elements are wider than one bit, Verilator stops `volt test` with a width warning instead. Assign the elements one by one, `led[0] = x0`, …, and for the array input of an instance bind a `wire` assigned that way; the reset value of an array register and `r <= [x0, x1]` are not affected.
 - [#154](https://github.com/volt-hdl/volt/issues/154): a struct `let`'s flattened field shadows a port or signal of the same name in the generated SystemVerilog, so a read of that port in the block reads the field (measured with `volt test`); do not name a port or signal `<let>_<field>`, rename the `let`.
 - [#155](https://github.com/volt-hdl/volt/issues/155): a module-level `let` named like a bundle port or `regs` is accepted, and the name means two things; give the `let` a name of its own.
 - [#161](https://github.com/volt-hdl/volt/issues/161): a constant imported with `use … as` is written into the SystemVerilog under its alias, a name that does not exist there, and Verilator then rejects the file; import the constant without `as`.
@@ -47,7 +48,7 @@ workaround; the paragraphs below give more detail.
 - [#527](https://github.com/volt-hdl/volt/issues/527) (suspected): the cell patterns of a built-in primitive's registers (`fifo_wgray_reg*` of an `AsyncFifo` instance `fifo`) and of a reset synchronizer (`rst_sync_clk_stage0_reg*`) are not checked against the module's registers, and the pattern of a register is not checked against instance names: a register named `fifo_wgray_regx`, or an instance named `slow_reg_u` next to a constrained register `slow` (`get_cells {slow_reg*}`), would get the other constraint too, without `E0017`. This was found by reading the patterns, not measured in a timing tool. Do not start a register name with such a generated name, and do not start an instance name with `<register>_reg` (`slow_u`, not `slow_reg_u`).
 - [#567](https://github.com/volt-hdl/volt/issues/567): in the SystemVerilog body of an `extern`, a variable whose initial value is not a constant (`logic [7:0] snap = a;`, or `initial snap = a;`) gets that value once, at time 0, and `volt test` follows SystemVerilog, but `volt verify` reads it as a continuous assignment that follows `a`, so a contract that `volt test` breaks can be reported verified (measured with Yosys 0.66, the tool that `volt verify` runs); write `assign snap = a;` for a value that follows `a`, and a constant (`logic [7:0] snap = 8'd5;`) for a value at time 0. The details are under [Formal verification](#formal-verification).
 
-**Errors, false warnings and failures.** These open bugs of Volt 0.1.19
+**Errors, false warnings and failures.** These open bugs of Volt 0.1.20
 do not give a wrong result: Volt stops with an error or warns where
 nothing is wrong, a step fails, or a command uses something other than
 what you gave it without saying so. The paragraphs below describe more
@@ -85,6 +86,8 @@ bugs of this kind, each with its workaround.
 - [#674](https://github.com/volt-hdl/volt/issues/674): a `declassify()` in the body of a module-level `for` whose range is empty (`for i in 0..0`, or `for i in 0..N` in a generic module instantiated with `N = 0`) gets a `W3008` ("deliberate trust downgrade") that names the source level "unclassified", while the same run says with `W1001` that the secret input is never read: the loop has no iteration, `volt build` writes no statement for it, and the design makes no downgrade there. No workaround is needed: the warning can be ignored; a loop whose range is always empty can be removed, and the `W3008` goes with it.
 - [#676](https://github.com/volt-hdl/volt/issues/676): on Windows, when the Verilator that Volt runs is a `.bat` or `.cmd` file that starts the program (`VOLT_VERILATOR` naming such a file) and the program does not answer, `volt doctor` reports "Verilator did not answer within 5 s (unresponsive)" but returns when that program ends, because ending the `.bat` file does not end the program it started (measured with a `.bat` file whose program runs 15 s: `volt doctor` took 15 s); point `VOLT_VERILATOR` at the program itself, the `.exe` file: `volt doctor` then returns after 5 s and ends the program.
 - [#683](https://github.com/volt-hdl/volt/issues/683): a `match` with enum path patterns on an untyped `let` bound to an enum-typed name (`let e = e0` with `let e0 : E = if ea { E::A } else { E::B }`, then `match e { E::A => x, E::B => 0 }`) gets `E0003` ("not supported yet: path and tuple patterns in 'match'") at each pattern, although `e` has the type `E`; write the type of the `let`, `let e : E = e0`: the `match` then compiles.
+- [#690](https://github.com/volt-hdl/volt/issues/690): a child module whose registers on one clock are the stages of a `sync3()` and nothing else (`q = sync3(d, b_clk)` next to an `extern` clocked by `a_clk`, both domains with an asynchronous reset) gets a false `E3003` at its instance in the parent ("reset 'rst_n' of instance 'u' is released on clock 'a_clk', but the registers it resets run on 'b_clk'"), while the same child with `sync()` compiles; do what the help says: give the child a raw reset port, `in rst_n : reset(async, active_low)`, and bind the raw reset of the parent to it (`rst_n: ext_rst_n`): the child then adds the reset synchronizer on `b_clk` itself, and the design compiles.
+- [#704](https://github.com/volt-hdl/volt/issues/704): the range check of a generic argument has three gaps. A parameter whose type is an alias of an integer type (`type B = i8`, `const K : B`) accepts `M<300>`, and `const K : i128` accepts 2¹²⁷, both without `E2010`; the module then works with the number you wrote. An argument written as arithmetic whose value is below the range of a 128-bit integer gets `E2008` ("must be a compile-time constant") instead of `E2010`. Declare the parameter with the type itself, `const K : i8`, or with `sint<128>` in place of `i128`, and write a large negative argument as one literal: each of these gets `E2010` for a value that does not fit.
 
 **A struct `let` whose flattened field name equals another name.** A
 struct `let` in a block becomes one signal per field in the generated
@@ -186,10 +189,18 @@ plain ports. Tracked in
 (`p = a`). Tracked in
 [issue #218](https://github.com/volt-hdl/volt/issues/218).
 
-**An array literal assigned to an array `wire` fails in Verilator.**
-`xs = [x0, x1]` with `wire xs : [u8; 2]` is written as
-`assign xs = '{x0, x1};`. Assign the elements one by one:
-`comb { xs[0] = x0  xs[1] = x1 }`. Tracked in
+**An array literal written to an array `wire` or port has the wrong
+form.** `xs = [x0, x1]` with `wire xs : [u8; 2]` is written as
+`assign xs = '{16'(x0), 16'(x1)};`, a pattern that fits an array
+register but not the packed vector that holds a `wire` or a port, and
+Verilator stops `volt test` with `WIDTHTRUNC`. With one-bit elements the
+pattern fits the vector from its highest bit down, so the elements land
+in reverse order: `led = [true, false, false, false]` with
+`out led : [bool; 4]` sets `led[3]`, and `volt test` reports nothing.
+Assign the elements one by one, at module level (`xs[0] = x0`,
+`xs[1] = x1`) or in a block: `comb { xs[0] = x0  xs[1] = x1 }`. Array
+registers are not affected, neither their reset value nor
+`r <= [x0, x1]`. Tracked in
 [issue #135](https://github.com/volt-hdl/volt/issues/135).
 
 **A constant index of a wider type than the address stops `volt test`.**
