@@ -8,10 +8,9 @@
 //! (type-inference.md §3.3 "ternary MAC").
 
 use volt_ast::trit_code;
-use volt_ast::{BinOp, Expr, ExprKind, Idx, NumBase, TypeRef, TypeRefKind, UnOp};
+use volt_ast::{BinOp, Expr, ExprKind, Idx, NumBase, TypeRef, TypeRefKind};
 
 use crate::expr::{sv_prec, Sig, PREC_UNARY};
-use crate::scope::Res;
 use crate::Emitter;
 
 /// Bir Trit kodunun SV literali (`2'sb01`); genişlik, işaret ve kod
@@ -49,67 +48,17 @@ impl Emitter<'_> {
         }
     }
 
-    /// İfade Trit değer mi üretir. Bilinmeyen biçimler `false` döner:
-    /// o zaman jenerik `*` basılır — işaretli i2 kodlamasında yine
-    /// aritmetik olarak doğrudur, yalnız çarpan üretir.
+    /// İfade Trit değer mi üretir (#467, ADR-0178). Cevap tip denetiminin
+    /// tablosundandır: tablo ifadeyi tanıyorsa (kendisi ya da fn açılımının
+    /// kopyasıysa kökeni) onun dediği olur, sözdizimi `true` dese de.
+    /// Çarpımın seçici olarak basılması (ADR-0062) ve Trit aritmetiğinin
+    /// genişliği (ADR-0145) bu tek cevaba bağlıdır. Tablonun tanımadığı
+    /// düğümde (üreticinin kurduğu kopyalar; tablosuz üretim) cevap
+    /// [`Emitter::is_trit_by_shape`]'tendir (trit_shape.rs).
     pub(crate) fn is_trit(&self, idx: Idx<Expr>) -> bool {
-        match &self.ast.exprs[idx].kind {
-            ExprKind::Path(_) | ExprKind::Index { .. } => {
-                let base = if let ExprKind::Index { base, .. } = &self.ast.exprs[idx].kind {
-                    *base
-                } else {
-                    idx
-                };
-                // Ad kapsam zinciriyle çözülür (scope.rs).
-                match self.resolve(base) {
-                    Res::Module => self
-                        .module_path(base)
-                        .is_some_and(|n| self.trits.contains(n)),
-                    Res::Const { ty, .. } => self.is_trit_typeref(ty),
-                    // Süreç yereli (`comb`/`on` bloğunun `let`'i, #463).
-                    Res::Local(i) => self.proc.locals[i].trit,
-                    Res::Loop(_) | Res::Unbound => false,
-                }
-            }
-            ExprKind::Unary {
-                op: UnOp::Neg,
-                operand,
-            } => self.is_trit(*operand),
-            // Trit çarpımı kapalıdır; soneksiz literal karşı yanın tipini
-            // alır (type-inference.md §3.3, §4): `t * u`, `t * 1`, `(-1) * t`.
-            ExprKind::Binary {
-                op: BinOp::Mul,
-                lhs,
-                rhs,
-            } => {
-                let (l, r) = (self.is_trit(*lhs), self.is_trit(*rhs));
-                (l && (r || self.is_unsized_literal(*rhs))) || (r && self.is_unsized_literal(*lhs))
-            }
-            // Literalin tipini yalnız tip denetimi bilir: generic `const S
-            // : Trit` parametresinin yerine geçen literal Trit'tir (#468).
-            // Üretici onu sözdiziminden tanımaz; tablodan okur.
-            ExprKind::IntLit { .. } => self.checked_trit(idx),
-            // Kolları Trit olan `if` ve match ifadesi (`value_arms`; kol
-            // listesi boş olmaz).
-            kind @ (ExprKind::If { .. } | ExprKind::Match { .. }) => crate::expr::value_arms(kind)
-                .unwrap_or_default()
-                .into_iter()
-                .all(|e| self.is_trit(e)),
-            ExprKind::BoolLit(_)
-            | ExprKind::StringLit(_)
-            | ExprKind::Binary { .. }
-            | ExprKind::Unary { .. }
-            | ExprKind::Range { .. }
-            | ExprKind::PartSelect { .. }
-            | ExprKind::Field { .. }
-            | ExprKind::Call { .. }
-            | ExprKind::Cast { .. }
-            | ExprKind::StructLit { .. }
-            | ExprKind::ArrayLit(_)
-            | ExprKind::TupleLit(_)
-            | ExprKind::Concat(_)
-            | ExprKind::Todo { .. }
-            | ExprKind::Error => false,
+        match self.checked_value(idx) {
+            Some(_) => self.checked_trit(idx),
+            None => self.is_trit_by_shape(idx),
         }
     }
 

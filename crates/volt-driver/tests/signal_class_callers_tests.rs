@@ -260,18 +260,21 @@ const TRIT_UNLINKED: [Unlinked; 9] = [
         until: "#430: test dili Trit'i -1, 0, 1 değeriyle sürer ve bekler",
     },
     Unlinked {
-        file: "crates/volt-sv-emit/src/trit.rs",
-        function: "is_trit",
-        knows: "tanımadığı Trit'in çarpımı düz SV `*` olur: yalnız 2 bitlik ikiye tümleyen \
-                kodda doğru",
-        until: "#467: üretici Trit'i sözdiziminden değil tip denetiminin tablosundan tanır",
+        file: "crates/volt-sv-emit/src/trit_shape.rs",
+        function: "is_trit_by_shape",
+        knows: "tablonun tanımadığı düğümde tanımadığı Trit'in çarpımı düz SV `*` olur: \
+                yalnız 2 bitlik ikiye tümleyen kodda doğru (tablodaki düğümün cevabı \
+                tablodandır, #467)",
+        until: "ADR-0136 Aşama 3: üretici ara temsili okur, sözdizimsel tanıma kalkar \
+                (ADR-0178 Karar 2)",
     },
     Unlinked {
         file: "crates/volt-sv-emit/src/trit.rs",
         function: "trit_sum_sig",
         knows: "Trit ± Trit 3 bit işaretlidir (tip denetiminin `trit_arith_result`'ının \
                 kopyası; yalnız `width_of` okur)",
-        until: "#467: Trit aritmetiğinin genişliği her yerde tip denetiminin tablosundan",
+        until: "ADR-0136 Aşama 3: toplamın genişliği ara temsilden (işlenenlerin Trit oluşu \
+                #467'den beri tablodan; 3 bit burada yazılı kaldı)",
     },
     Unlinked {
         file: "crates/volt-difftest/src/harness.rs",
@@ -352,6 +355,32 @@ const GENERATED_FLOPS: Tracked = Tracked {
           gelir. Üretilen bir flop'u adlandırmak gerekiyorsa nedenini ve onu kaldıracak adımı \
           (B2, RTL IR) yazarak `ALLOWED_CELLS`'e ekle. Artık çağırmayan girdiyi sil; içe \
           aktarmayı adıyla yaz.",
+};
+
+/// Trit'in sözdiziminden tanınmasını çağıranlar (#467, ADR-0178 Karar 2).
+const ALLOWED_TRIT_SHAPE: [Allowed; 1] = [Allowed {
+    file: "crates/volt-sv-emit/src/trit.rs",
+    function: "is_trit",
+    reason: "tip denetiminin tablosunda olmayan düğüm: üreticinin kendi kurduğu kopyalar \
+             (fn açılımının ve struct indirgemesinin kopyaları) ve tablosuz üretim; \
+             tablodaki düğümün cevabı tablodandır",
+    until: "ADR-0136 Aşama 3: üretici ara temsili okur (v0.2.0)",
+}];
+
+const TRIT_SHAPE: Tracked = Tracked {
+    name: "is_trit_by_shape",
+    definition: "crates/volt-sv-emit/src/trit_shape.rs",
+    allowed: &ALLOWED_TRIT_SHAPE,
+    glob: "trit_shape::*",
+    what: "Trit'in sözdiziminden tanınmasının (`is_trit_by_shape`) çağıranları izin \
+           listesiyle uyuşmuyor",
+    why: "bir ifadenin Trit oluşunu tip denetimi bilir ve tabloya yazar; üretici onu \
+          biçiminden tahmin edince tanımadığı biçimde çarpım seçici yerine `*`, eksi de bir \
+          bit dar yazıldı ve değer sessizce yanlış çıktı (#463, #467). Tahmin yalnız tablonun \
+          tanımadığı düğüm için, tek çağıranla kalır (ADR-0178).",
+    how: "yeni kod `Emitter::is_trit`'i çağırsın: tabloyu önce o okur. Sözdizimsel tanımayı \
+          doğrudan çağırmak gerekiyorsa nedenini ve onu kaldıracak adımı yazarak \
+          `ALLOWED_TRIT_SHAPE`'e ekle; önce bir ADR. Artık çağırmayan girdiyi sil.",
 };
 
 const TRIT_CODE: Tracked = Tracked {
@@ -634,6 +663,11 @@ fn the_scanner_finds_calls_by_function_and_ignores_comments() {
         bad,
         vec!["use volt_ast::alias::signal_class as sc;".to_string()]
     );
+}
+
+#[test]
+fn every_caller_of_the_syntactic_trit_recognition_is_on_the_allowlist() {
+    check_tracked(&TRIT_SHAPE);
 }
 
 #[test]

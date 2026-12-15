@@ -39,6 +39,7 @@ mod sva;
 mod sync_capture;
 mod template;
 mod trit;
+mod trit_shape;
 mod unfoldable;
 mod waves;
 // Yalnız testlerin açtığı gölgeler: sabit değer (ADR-0171) ve genişlik

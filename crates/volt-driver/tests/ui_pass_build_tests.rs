@@ -156,7 +156,7 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // `bits<W>`, 2453 `bits<1>`. #484 (ADR-0176): 4841 takma adla
     // bildirilen generic Trit parametresi. #697: 6971 modül düzeyi `for`
     // gövdesindeki generic Trit parametresi.
-    assert_eq!((built, check_only), (193, 0));
+    assert_eq!((built, check_only), (194, 0));
 }
 
 #[test]
