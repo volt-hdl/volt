@@ -72,28 +72,133 @@ fn typed_annot(src: &str, toks: &[Tok], k: usize) -> Option<usize> {
     (at > k + 2 && toks.get(d)?.kind == Kind::Ident && t(d + 1) != Some("(")).then_some(d + 1)
 }
 
-/// The end (exclusive) of the expression that starts at `from`: the next
-/// token at bracket depth 0 that starts a line or is `;`, or the `}` that
-/// closes the enclosing block.
+/// The binary operators (operator-precedence.md §1).
+const BINARY: &[&str] = &[
+    "->", "||", "&&", "==", "!=", "<", ">", "<=", ">=", "|", "^", "&", "<<", ">>", "+", "-", "*",
+    "/", "%",
+];
+
+/// The end (exclusive) of the expression that starts at `from`; `from`
+/// itself when no expression starts there.
+///
+/// A line break does not end an expression: it is white space
+/// (grammar-full.ebnf §16). The expression ends at the token that no rule
+/// of §13 can add to it, so `else`, an operator, `.`, `(`, `[` or `as` at
+/// the start of a line still belongs to it (#685). Precedence does not
+/// move the end and is not looked at. The rule is written here from the
+/// grammar because a rewrite does not use the compiler's parser
+/// (ADR-0117 §2).
 pub fn expr_end(src: &str, toks: &[Tok], from: usize) -> usize {
-    let mut depth = 0i32;
-    for (m, x) in toks.iter().enumerate().skip(from) {
-        let s = lex::text(src, x);
-        if m > from && depth == 0 && (x.line_start || s == ";") {
-            return m;
-        }
-        match s {
-            "(" | "[" | "{" => depth += 1,
-            ")" | "]" | "}" => {
-                depth -= 1;
-                if depth < 0 {
-                    return m;
+    expr(src, toks, from, true)
+}
+
+fn at<'a>(src: &'a str, toks: &[Tok], m: usize) -> &'a str {
+    toks.get(m).map_or("", |x| lex::text(src, x))
+}
+
+/// The end of the bracket that opens at `m`, or of the source.
+fn group_end(src: &str, toks: &[Tok], m: usize) -> usize {
+    lex::closing(src, toks, m).map_or(toks.len(), |c| c + 1)
+}
+
+/// An operand, then postfixes and binary operators with their operands.
+/// `struct_lit`: may `Name {` open a struct literal? Not in the condition
+/// of an `if` or the subject of a `match`, where the `{` is the body's.
+fn expr(src: &str, toks: &[Tok], from: usize, struct_lit: bool) -> usize {
+    let mut m = operand(src, toks, from, struct_lit);
+    while m > from {
+        m = match at(src, toks, m) {
+            "(" | "[" => group_end(src, toks, m),
+            "." => m + 1 + usize::from(toks.get(m + 1).is_some_and(|x| x.kind == Kind::Ident)),
+            "as" => type_end(src, toks, m + 1),
+            op if BINARY.contains(&op) => operand(src, toks, m + 1, struct_lit),
+            _ => break,
+        };
+    }
+    m
+}
+
+/// The prefix operators and the primary expression at `m`; `m` after the
+/// prefix operators when there is none.
+fn operand(src: &str, toks: &[Tok], mut m: usize, struct_lit: bool) -> usize {
+    while matches!(at(src, toks, m), "!" | "~" | "-") {
+        m += 1;
+    }
+    let body = |m: usize| match at(src, toks, m) {
+        "{" => group_end(src, toks, m),
+        _ => m,
+    };
+    match at(src, toks, m) {
+        "(" | "[" => group_end(src, toks, m),
+        "if" => loop {
+            m = body(expr(src, toks, m + 1, false));
+            if at(src, toks, m) != "else" {
+                return m;
+            }
+            m += 1;
+            if at(src, toks, m) != "if" {
+                return body(m);
+            }
+        },
+        "match" => body(expr(src, toks, m + 1, false)),
+        "todo" => m + 1 + usize::from(at(src, toks, m + 1) == "!"),
+        "true" | "false" | "stage" => m + 1,
+        s => match toks.get(m).map(|x| x.kind) {
+            Some(Kind::Number | Kind::Str) => m + 1,
+            Some(Kind::Ident) if !lex::is_keyword(s) => {
+                let end = path_end(src, toks, m);
+                if struct_lit {
+                    body(end)
+                } else {
+                    end
                 }
             }
-            _ => {}
-        }
+            _ => m,
+        },
     }
-    toks.len()
+}
+
+/// `a::b::c` at `m`.
+fn path_end(src: &str, toks: &[Tok], mut m: usize) -> usize {
+    while at(src, toks, m + 1) == "::" && toks.get(m + 2).is_some_and(|x| x.kind == Kind::Ident) {
+        m += 2;
+    }
+    m + 1
+}
+
+/// The type of a cast at `m`: a bracketed type, or a name with its generic
+/// arguments, whose `>` (or `>>`, two of them) is no operator.
+fn type_end(src: &str, toks: &[Tok], m: usize) -> usize {
+    match toks.get(m).map(|x| x.kind) {
+        Some(Kind::Punct) if matches!(at(src, toks, m), "(" | "[") => {
+            return group_end(src, toks, m);
+        }
+        Some(Kind::Ident) => {}
+        _ => return m,
+    }
+    let mut m = path_end(src, toks, m);
+    if at(src, toks, m) != "<" {
+        return m;
+    }
+    let mut open = 0usize;
+    loop {
+        m = match at(src, toks, m) {
+            "" | ";" | "{" | "}" => return m,
+            "(" | "[" => group_end(src, toks, m),
+            "<" => {
+                open += 1;
+                m + 1
+            }
+            s @ (">" | ">>" | ">>>") => {
+                open = open.saturating_sub(s.len());
+                if open == 0 {
+                    return m + 1;
+                }
+                m + 1
+            }
+            _ => m + 1,
+        };
+    }
 }
 
 /// `wire w : T @D` + `w = e` → `let w : T @D = e`.
@@ -253,5 +358,145 @@ mod tests {
         );
         let back = apply(&r.text, wire_to_let(&r.text)).text;
         assert_eq!(back, src);
+    }
+
+    /// The text of the value that `expr_end` finds after `= ` in `src`,
+    /// followed by another statement.
+    fn value(src: &str) -> &str {
+        let toks = lex::lex(src);
+        let eq = toks.iter().position(|x| lex::text(src, x) == "=").unwrap();
+        let end = expr_end(src, &toks, eq + 1);
+        &src[toks[eq + 1].start..toks[end - 1].end]
+    }
+
+    /// The whole value `e` is found, whatever statement follows it.
+    #[track_caller]
+    fn whole(e: &str) {
+        for next in [
+            "\n    o = w\n}",
+            "\n    let v : u8 = 1\n}",
+            ";\n    o = w\n}",
+            "\n}",
+            " }",
+            "",
+        ] {
+            let src = format!("w = {e}{next}");
+            assert_eq!(value(&src), e, "{src}");
+        }
+    }
+
+    #[test]
+    fn expr_end_of_one_line() {
+        for e in [
+            "a",
+            "a + b * 2",
+            "!a && -b < ~c",
+            "a -> b || c",
+            "f(a, b)[3:0].x",
+            "if c { a } else { b }",
+            "match s { 0 => a, _ => b }",
+            "S { x: a, y }",
+            "pkg::E::B",
+            "[0; 4]",
+            "true",
+            "stage(X).y",
+            "delay<2>(a)",
+            "todo!(\"later\")",
+            "todo!",
+        ] {
+            whole(e);
+        }
+    }
+
+    /// #685: `else` at the start of a line belongs to the `if` before it.
+    #[test]
+    fn expr_end_of_an_if_over_several_lines() {
+        whole("if c { a }\n    else { b }");
+        whole("if c {\n        a\n    }\n    else {\n        b\n    }");
+        whole("if c { a }\n    else if d { b }\n    else if e { f }\n    else { 0 }");
+        whole("if c { a }\n    // why\n    else\n    if d\n    { b } else\n    { 0 }");
+        whole("if c { if d { a }\n  else { b } }\n    else { (if e { a }\n  else { b }) }");
+        // The `else` of an outer `if` statement is not the value's.
+        assert_eq!(value("w = a\n    else { b }\n"), "a");
+        assert_eq!(
+            value("w = if c { a } else { b }\n    else { d }\n"),
+            "if c { a } else { b }"
+        );
+    }
+
+    #[test]
+    fn expr_end_of_nested_brackets() {
+        whole("f(\n    a,\n    (b\n        + [c, d][0])\n)");
+        whole("match s {\n        0 => a\n        1 => b\n            + c,\n        _ => { d }\n    }");
+        whole("S {\n        x: (a),\n        y,\n    }");
+    }
+
+    /// A line break is white space (grammar-full.ebnf §16): an operator or
+    /// a postfix at the start of a line continues the expression, and an
+    /// operator at the end of a line waits for its operand.
+    #[test]
+    fn expr_end_where_a_line_continues_the_value() {
+        for op in BINARY {
+            whole(&format!("a\n    {op} b"));
+            whole(&format!("a {op}\n    b"));
+        }
+        whole("a && b\n    && (c\n        || d)\n    || !\n    e");
+        whole("if c { a } else { b }\n    + 1");
+        whole("match s { 0 => a, _ => b }\n    & m");
+        whole("a\n    as u16");
+        whole("a as\n    u16");
+        whole("f\n    (a)\n    [0]\n    .x");
+        whole("match\n    s\n    { 0 => a, _ => b }");
+        whole("pkg\n    ::E\n    ::B");
+    }
+
+    /// The `>` that closes the arguments of a cast's type is not an
+    /// operator waiting for its operand.
+    #[test]
+    fn expr_end_after_the_type_of_a_cast() {
+        whole("a as bits<8>");
+        whole("a as uint<(1 << N)>");
+        whole("a as pkg::Pair<uint<8>, [u8; 2]>");
+        whole("a as Box<Box<uint<8>>>");
+        whole("a as [uint<8>; 4]");
+        whole("a as uint<8>\n    + 1");
+        whole("a as uint<8> > b");
+    }
+
+    /// Text that is no expression: the end is where the expression stops,
+    /// and a statement is never taken for an operand.
+    #[test]
+    fn expr_end_of_broken_values() {
+        assert_eq!(value("w = a +\n    let v = 1\n"), "a +");
+        assert_eq!(value("w = if c { a }\n    o = w\n"), "if c { a }");
+        assert_eq!(value("w = a b\n"), "a");
+        assert_eq!(value("w = a as uint<8\n}\n"), "a as uint<8");
+        assert_eq!(value("w = f(a\n"), "f(a");
+        for src in ["w = ", "w = }", "w = + a", "w =\n    let v = 1\n"] {
+            let toks = lex::lex(src);
+            assert_eq!(expr_end(src, &toks, 2), 2, "{src}");
+        }
+    }
+
+    /// #685 in the two rewrites of this file.
+    #[test]
+    fn a_value_that_continues_on_the_next_lines() {
+        let l = "module M {\n    let w : u8 @A = if c { a }\n                    else if d { b }\n                    else { 0 }\n                  ^ m\n    o = w\n}\n";
+        let w = "module M {\n    wire w : u8 @A\n    w = if c { a }\n                    else if d { b }\n                    else { 0 }\n                  ^ m\n    o = w\n}\n";
+        // The value is the last part of both forms, so a cut would not show
+        // in the text: it shows in the range the rewrite's own text maps to.
+        let r = apply(l, let_to_wire(l));
+        assert_eq!(r.text, w);
+        let end = |src: &str| src.find("^ m").unwrap() + 3;
+        assert_eq!(
+            r.to_orig(r.text.find("wire").unwrap()),
+            (l.find("let").unwrap(), end(l))
+        );
+        let r = apply(w, wire_to_let(w));
+        assert_eq!(r.text, l);
+        assert_eq!(
+            r.to_orig(r.text.find("let").unwrap()),
+            (w.find("wire").unwrap(), end(w))
+        );
     }
 }

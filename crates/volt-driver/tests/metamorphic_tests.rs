@@ -525,6 +525,28 @@ Known hardware failures that did not show with seed {seed} ({}; not judged: only
     );
 }
 
+/// #685: the typed `let`s of `examples/soc/bus.volt` hold `if` chains whose
+/// lines start with `else`. `examples/` is in the nightly tier alone, so
+/// this design's codes are compared here, on every pull request.
+#[test]
+fn bus_example_keeps_its_codes() {
+    let id = "examples/soc/bus.volt";
+    let d = corpus::load(&metamorphic::repo(), Tier::Nightly)
+        .into_iter()
+        .find(|d| d.id == id)
+        .unwrap_or_else(|| panic!("{id} is not in the nightly corpus"));
+    let base = metamorphic::temp_base("bus");
+    let o = metamorphic::run_design(&d, rewrites::ALL, None, &base, "bus");
+    let _ = std::fs::remove_dir_all(&base);
+    assert!(o.failures.is_empty(), "{:#?}", o.failures);
+    for r in ["typed-let-to-intermediate", "arm-to-typed-let"] {
+        assert!(
+            o.per_rewrite.get(r).is_some_and(|c| c.sites > 0),
+            "{r}: no site in {id}"
+        );
+    }
+}
+
 #[test]
 fn rewrite_examples_keep_their_meaning() {
     let sim = sim();

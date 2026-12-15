@@ -379,6 +379,21 @@ mod tests {
         );
     }
 
+    /// #685: the value of `wr_pending` in `examples/soc/bus.volt` goes on
+    /// with `else` at the start of a line.
+    #[test]
+    fn a_value_over_several_lines_moves_whole() {
+        let src = "module M {\n    let p : bool = if s == 0 { a }\n                   else if s == 1 { b }\n                   else { c }\n    let q : bool = p\n                   && a\n    y = q\n}\n";
+        assert_eq!(
+            apply(src, let_to_intermediate(src)).text,
+            "module M {\n    let p_mm : bool = if s == 0 { a }\n                   else if s == 1 { b }\n                   else { c }\n    let p : bool = p_mm\n    let q_mm : bool = p\n                   && a\n    let q : bool = q_mm\n    y = q\n}\n"
+        );
+        assert_eq!(
+            apply(src, arm_to_let(src)).text,
+            "module M {\n    let p_mm0 : bool = a\n    let p_mm1 : bool = b\n    let p_mm2 : bool = c\n    let p : bool = if s == 0 { p_mm0 }\n                   else if s == 1 { p_mm1 }\n                   else { p_mm2 }\n    let q : bool = p\n                   && a\n    y = q\n}\n"
+        );
+    }
+
     /// ADR-0177 Decision 2: an arm that is a `Trit` product wraps in its own
     /// `iN`, the whole value of a typed `let` is pushed; the rewrite cannot
     /// see the types and moves no arm with a `*` outside brackets.
