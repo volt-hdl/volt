@@ -490,10 +490,15 @@ impl<'a> Emitter<'a> {
                     signed: false,
                 })
             }
+            // Paketlenmiş diziye yazılan literal bütün vektördür (#135);
+            // dizi register'ınınki unpacked'tır, genişliği yoktur.
+            ExprKind::ArrayLit(_) => self.packed_lits.get(&idx).map(|&(elem, len)| Sig {
+                width: elem.width * len,
+                signed: false,
+            }),
             // F1 parser yapıları — SV üretimi sonraki aşamalarda
             ExprKind::StringLit(_)
             | ExprKind::StructLit { .. }
-            | ExprKind::ArrayLit(_)
             | ExprKind::TupleLit(_)
             | ExprKind::Todo { .. } => None,
         }
@@ -782,6 +787,24 @@ impl<'a> Emitter<'a> {
     /// Süreç yereline (blok `let`i) başvuru mu?
     fn is_local_path(&self, idx: Idx<Expr>) -> bool {
         matches!(self.resolve(idx), Res::Local(_))
+    }
+
+    /// `value` paketlenmiş bir diziye yazılıyor (ADR-0056): `array` hedefin
+    /// eleman imzası ve uzunluğudur (`packed_arrays`, `port_array`, struct
+    /// yaprağı); paketlenmiş dizi olmayan hedefte `None`. Hedefin biçimini
+    /// yazma yeri bilir, literal bilmez (#135): değerin kendisi ya da
+    /// `if`/`match` kolu olan dizi literali burada işaretlenir. İndeksli
+    /// hedefin (`xs[0] = v`) değeri skalerdir, içinde işaretlenecek literal
+    /// yoktur.
+    pub(crate) fn note_packed(&mut self, value: Idx<Expr>, array: Option<(Sig, u32)>) {
+        let Some(array) = array else { return };
+        let kind = &self.ast.exprs[value].kind;
+        if let ExprKind::ArrayLit(_) = kind {
+            self.packed_lits.insert(value, array);
+        }
+        for arm in value_arms(kind).unwrap_or_default() {
+            self.note_packed(arm, Some(array));
+        }
     }
 
     /// Atama konumu (assign / let / `<=` / `=` / port bağlama): RHS
@@ -1371,7 +1394,8 @@ impl<'a> Emitter<'a> {
             // yalıtılır. Birleştirmenin öğesi SV'de öz-belirlenimlidir: dar
             // yazılan öğe sonraki yaprakları kaydırırdı (#686). Dizi yaprağı
             // paketlenmiş vektördür (ADR-0056): literali iç birleştirmedir,
-            // elemanları bu koldan geçer.
+            // elemanları bu koldan geçer; `if`/`match` kolundaki literal
+            // `note_packed` ile işaretlenir (#135).
             ExprKind::Concat(parts) => {
                 let parts = parts.clone();
                 let items: Vec<String> = parts
@@ -1380,6 +1404,8 @@ impl<'a> Emitter<'a> {
                         let sig = self.leaf_sig(t, span);
                         let leaf = crate::alias::resolve(self.ast, t);
                         if matches!(self.ast.types[leaf].kind, TypeRefKind::Array { .. }) {
+                            let array = self.array_reg_sig(t, span);
+                            self.note_packed(e, array);
                             self.emit_prec(e, sig, PREC_TERNARY, false)
                         } else {
                             self.emit_assigned(e, sig)
@@ -1388,23 +1414,42 @@ impl<'a> Emitter<'a> {
                     .collect();
                 (format!("{{{}}}", items.join(", ")), PREC_ATOM)
             }
-            // Dizi literalleri (ADR-0035): tekrar → '{default: v},
-            // liste → '{a, b, ...}. Reg init/reset konumunda kullanılır.
-            // Eleman, eleman tipine yazılan değerdir (bağlam eleman
-            // imzasıdır): `emit_assigned` (#687).
+            // Dizi literali, hedefin biçimiyle. Eleman her iki biçimde de
+            // eleman tipine yazılan değerdir: `emit_assigned` (#687).
+            // - Paketlenmiş dizi (port, tel, struct'ın dizi alanı; ADR-0056):
+            //   vektörün birleştirmesi, eleman 0 alt bitlerde (#135): liste
+            //   → {xN-1, ..., x0}, tekrar → {N{v}}. Eleman imzası yazma
+            //   yerinin notundadır (`packed_lits`); bağlam bütün vektördür.
+            // - Dizi register'ı (ADR-0035, unpacked): tekrar →
+            //   '{default: v}, liste → '{a, b, ...}; bağlam eleman
+            //   imzasıdır.
             ExprKind::ArrayLit(volt_ast::ArrayLitKind::Repeat { value, .. }) => {
                 let value = *value;
-                let v = self.emit_assigned(value, ctx);
-                (format!("'{{default: {v}}}"), PREC_ATOM)
+                let text = match self.packed_lits.get(&idx).copied() {
+                    Some((elem, len)) => {
+                        let v = self.emit_assigned(value, Some(elem));
+                        format!("{{{len}{{{v}}}}}")
+                    }
+                    None => {
+                        let v = self.emit_assigned(value, ctx);
+                        format!("'{{default: {v}}}")
+                    }
+                };
+                (text, PREC_ATOM)
             }
             ExprKind::ArrayLit(volt_ast::ArrayLitKind::List(items)) => {
                 let items = items.clone();
-                let parts = items
-                    .iter()
-                    .map(|&i| self.emit_assigned(i, ctx))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                (format!("'{{{parts}}}"), PREC_ATOM)
+                let packed = self.packed_lits.get(&idx).copied();
+                let elem = packed.map_or(ctx, |(elem, _)| Some(elem));
+                let mut parts: Vec<String> =
+                    items.iter().map(|&i| self.emit_assigned(i, elem)).collect();
+                let text = if packed.is_some() {
+                    parts.reverse();
+                    format!("{{{}}}", parts.join(", "))
+                } else {
+                    format!("'{{{}}}", parts.join(", "))
+                };
+                (text, PREC_ATOM)
             }
             // SV eşlemesi henüz olmayan ifade türleri (ADR-0070: türün adı).
             ExprKind::StringLit(_)

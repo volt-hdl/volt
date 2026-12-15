@@ -186,12 +186,6 @@ plain ports. Tracked in
 (`p = a`). Tracked in
 [issue #218](https://github.com/volt-hdl/volt/issues/218).
 
-**An array literal assigned to an array `wire` fails in Verilator.**
-`xs = [x0, x1]` with `wire xs : [u8; 2]` is written as
-`assign xs = '{x0, x1};`. Assign the elements one by one:
-`comb { xs[0] = x0  xs[1] = x1 }`. Tracked in
-[issue #135](https://github.com/volt-hdl/volt/issues/135).
-
 **A constant index of a wider type than the address stops `volt test`.**
 With `const K : u4 = 2`, `a[K]` on a `u8` is written as `a[4'd2]`, and
 Verilator stops with `WIDTHTRUNC`. Give the constant the width of the
