@@ -50,6 +50,15 @@ fn starts_statement(src: &str, toks: &[Tok], k: usize) -> bool {
     toks[k].line_start || (k > 0 && matches!(lex::text(src, &toks[k - 1]), "{" | "}" | ";"))
 }
 
+/// Does `next`, the token after the value of an assignment, start the next
+/// statement? A line break is white space (grammar-full.ebnf §16) and ends
+/// no value. Every statement of an `on` or `comb` block starts with a name
+/// or a keyword (§11, `BlockStmt`), so an operator, a postfix or `as` at
+/// the start of a line goes on with the value.
+fn starts_next(src: &str, next: &Tok) -> bool {
+    next.line_start && next.kind == Kind::Ident && lex::text(src, next) != "as"
+}
+
 /// The end (exclusive) of an assignment target starting at `k`:
 /// `name { .field | [..] }`.
 fn lvalue_end(src: &str, toks: &[Tok], k: usize) -> Option<usize> {
@@ -256,7 +265,7 @@ pub fn expr_to_stmt(src: &str) -> Vec<Edit> {
             let close = lex::closing(src, &toks, open)?;
             // The match is the whole statement.
             if let Some(next) = toks.get(close + 1) {
-                if !(next.line_start || matches!(lex::text(src, next), ";" | "}")) {
+                if !(matches!(lex::text(src, next), ";" | "}") || starts_next(src, next)) {
                     return None;
                 }
             }
@@ -312,6 +321,21 @@ mod tests {
             r.text,
             "module M {\n    on clk {\n        match mode {\n            Mode::Idle => { q <= q }\n            Mode::Load => { q <= d }\n            _ => { q <= q << 1 }\n        }\n    }\n}\n"
         );
+        // Every statement of a block starts with a name or a keyword.
+        for next in [
+            "z = d",
+            "if c { z = d }",
+            "match t { _ => { z = d } }",
+            "let v = d",
+            "for i in 0..2 { z[i] = d }",
+        ] {
+            let src = format!("comb {{\n    y = match s {{ 0 => a, _ => b }}\n    {next}\n}}\n");
+            let r = apply(&src, expr_to_stmt(&src));
+            assert_eq!(
+                r.text,
+                format!("comb {{\n    match s {{\n        0 => {{ y = a }}\n        _ => {{ y = b }}\n    }}\n    {next}\n}}\n")
+            );
+        }
     }
 
     #[test]
@@ -341,6 +365,11 @@ mod tests {
             "comb {\n    let t = match s { 0 => 1, _ => 2 }\n}\n",
             // Inner position: an operand.
             "comb {\n    y = 1 + match s { 0 => 1, _ => 2 }\n}\n",
+            // The same, with the rest of the value on the next line.
+            "on clk {\n    r <= match s { 0 => a, _ => b }\n        + c\n}\n",
+            "comb {\n    y = match s { 0 => a, _ => b }\n        // why\n        && c\n    z = d\n}\n",
+            "comb {\n    y = match s { 0 => a, _ => b }\n        [3:0]\n}\n",
+            "comb {\n    y = match s { 0 => a, _ => b }\n        as u8\n}\n",
             // Arms that assign different targets, or more than one statement.
             "comb {\n    match s {\n        0 => { y = 1 }\n        _ => { z = 1 }\n    }\n}\n",
             "on clk {\n    match s {\n        0 => { a <= 1; b <= 2 }\n        _ => { a <= 0 }\n    }\n}\n",
