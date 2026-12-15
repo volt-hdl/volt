@@ -186,6 +186,27 @@ const TYPED_LET_EXAMPLE: &str = "module M {
 }
 ";
 
+/// Values that go on at the start of a line: with `else` (#685, the shape
+/// of `examples/soc/bus.volt`), an operator and a cast.
+const MULTI_LINE_EXAMPLE: &str = "module M {
+    in  a : u8
+    in  b : u8
+    in  s : u2
+    out y : u12
+    out z : u12
+    let t : u12 = if s == 0 { a - b }
+                  else if s == 1 { a ^ b }
+                  else { 7 }
+    let u : u12 = if s == 2 { b }
+                  else { a }
+                  + a
+                  - b
+                  as u12
+    y = t
+    z = u
+}
+";
+
 /// #667's shape (an `if` arm `a - b` bound to a typed `let` wider than its
 /// natural width) and its `match` form. Measured with the 0.1.17 release
 /// (#678): there `t` was 511 for a = 0, b = 1, sel = true, and 4095 once
@@ -333,7 +354,7 @@ pub const ALL: &[Rewrite] = &[
         issue: 667,
         extra_codes: &[],
         sites: typed_let::let_to_intermediate,
-        examples: &[TYPED_LET_EXAMPLE],
+        examples: &[TYPED_LET_EXAMPLE, MULTI_LINE_EXAMPLE],
     },
     Rewrite {
         id: "arm-to-typed-let",
@@ -346,7 +367,7 @@ pub const ALL: &[Rewrite] = &[
         issue: 667,
         extra_codes: &[],
         sites: typed_let::arm_to_let,
-        examples: &[ARM_EXAMPLE],
+        examples: &[ARM_EXAMPLE, MULTI_LINE_EXAMPLE],
     },
 ];
 
