@@ -676,7 +676,7 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #245: 2451-2453 aşama sınırını geçen `bits<8>`, `bits<W>`, `bits<1>`.
     // #484: 4841 takma adla bildirilen generic Trit parametresi.
     // #697: 6971 modül düzeyi `for` gövdesindeki generic Trit parametresi.
-    assert_eq!(checked, 194);
+    assert_eq!(checked, 195);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

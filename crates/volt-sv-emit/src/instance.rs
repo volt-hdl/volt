@@ -426,7 +426,11 @@ impl<'a> Emitter<'a> {
         span: Span,
     ) -> String {
         match bindings.get(port.name.text.as_str()) {
-            Some(e) => self.emit_assigned(*e, Some(sig)),
+            Some(e) => {
+                let array = self.port_array(port);
+                self.note_packed(*e, array);
+                self.emit_assigned(*e, Some(sig))
+            }
             None => {
                 let label = self.port_label(port);
                 self.error(
