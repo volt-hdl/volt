@@ -370,17 +370,12 @@ impl Scopes {
     }
 
     /// En içteki kapsamın dışında görünür bildirim.
-    ///
-    /// Adı iç ada çevrilmiş yerel (`volt_ast::local_names`) yazılan adın
-    /// dış bildirimini gölgeler.
     fn lookup_outer(&self, name: &str) -> Option<&Entry> {
         let n = self.frames.len();
-        let outer = &self.frames[..n.saturating_sub(1)];
-        let find = |name: &str| outer.iter().rev().find_map(|f| f.names.get(name));
-        find(name).or_else(|| match written_name(name) {
-            written if written == name => None,
-            written => find(written),
-        })
+        self.frames[..n.saturating_sub(1)]
+            .iter()
+            .rev()
+            .find_map(|f| f.names.get(name))
     }
 }
 

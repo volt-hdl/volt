@@ -648,6 +648,94 @@ fn the_shadowing_warning_names_the_written_name() {
     }
 }
 
+/// `M.sv`, kaynak satırı dışında.
+fn module_sv(tag: &str, src: &str) -> String {
+    let dir = temp_dir(&format!("sv-{tag}"));
+    std::fs::write(dir.join("case.volt"), src).expect("yaz");
+    let out = volt(&dir, &["build", "--target-dir", "out", "case.volt"]);
+    let sv = std::fs::read_to_string(dir.join("out/rtl/M.sv"));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(out.status.success(), "{tag}: {}", text(&out));
+    sv.expect("M.sv")
+        .lines()
+        .filter(|l| !l.starts_with("// Source:"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Kök const'un adı bir struct alanının düz adıyla aynı (`g_x`, `g.x`):
+/// tipteki ad her konumda const'tur (name-resolution.md §2). Const'a
+/// başka bir ad verilince donanım değişmez.
+#[test]
+fn a_root_constant_in_a_type_is_not_the_field() {
+    let cases = [
+        (
+            "generic",
+            "let f = SyncFifo<uint<NAME>, 4> { clk, wr_en: c, wr_data: a as uint<NAME>, rd_en: c }\n\
+             z = f.rd_data as u8",
+        ),
+        (
+            "then",
+            "comb { z = 0\n if c { let t : uint<NAME> = 5\n z = t as u8 } }",
+        ),
+        (
+            "else",
+            "comb { if c { z = 0 } else { let t : uint<NAME> = 5\n z = t as u8 } }",
+        ),
+        (
+            "else-if",
+            "comb { z = 0\n if c { z = 1 } else if a == 3 { let t : uint<NAME> = 5\n z = t as u8 } }",
+        ),
+        (
+            "arm",
+            "comb { match a { 0 => { let t : uint<NAME> = 5\n z = t as u8 }, _ => { z = 0 }, } }",
+        ),
+        (
+            "for",
+            "comb { z = 0\n for i in 0..2 { let t : uint<NAME> = 5\n z = t as u8 } }",
+        ),
+    ];
+    for (tag, body) in cases {
+        let src = format!(
+            "struct S {{ x : u8 }}\nconst NAME : u32 = 4\nmodule M {{\n in clk : clock\n \
+             in a : u8\n in c : bool\n out y : u8\n out z : u8\n wire g : S\n \
+             g = S {{ x: a }}\n y = g.x\n {body}\n}}\n"
+        );
+        let flat = module_sv(tag, &src.replace("NAME", "g_x"));
+        let fresh = module_sv(tag, &src.replace("NAME", "zq"));
+        assert_eq!(flat, fresh, "{tag}");
+    }
+}
+
+/// Desteklenmeyen konumdaki bütün struct E0003 alır; SV'ye bildirilmemiş
+/// bir ad yazılmaz. Aynı adlı yerelin kendi alanları etkilenmez.
+#[test]
+fn a_whole_struct_in_an_unsupported_position_is_reported() {
+    let src = "struct S { x : u8 }\nmodule M {\n in p : S\n in q : S\n in i : uint<1>\n \
+               out y : u8\n out z : u8\n y = [p, q][i].x\n \
+               comb { let q : S = S { x: 3 }\n z = q.x }\n}\n";
+    let dir = temp_dir("whole");
+    std::fs::write(dir.join("case.volt"), src).expect("yaz");
+    let out = volt(
+        &dir,
+        &["--lang", "en", "check", "--format", "json", "case.volt"],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let env: Value = serde_json::from_slice(&out.stdout).expect("json");
+    let hits = env["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|d| {
+            d["code"] == "E0003"
+                && d["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("a whole struct 'S' value"))
+        })
+        .count();
+    assert_eq!(hits, 2, "{env}");
+}
+
 // ═══ İkinci bildirim (E1003, #155) ══════════════════════════════════════
 
 /// (birincil satır, önceki bildirimin satırı, ileti); yalnız E1003.

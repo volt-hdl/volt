@@ -23,6 +23,7 @@ module FlatPorts {
     out   looped  : u8
     out   acked   : bool
     out   fired   : bool
+    out   data    : u8
     out   driving : bool
     out   held    : bool
 
@@ -52,6 +53,7 @@ module FlatPorts {
         let rx_valid : bool = no
         fired = rx.fired && !rx_valid
     }
+    data = rx.data
 
     reg driving_r : bool = false
     reg held_r : bool = true
@@ -69,7 +71,6 @@ module FlatPorts {
 module FlatRegs {
     in  clk    : clock
     in  s      : u8
-    in  yes    : bool
     out enable : bool
     out count  : u8
     out named  : u8
@@ -85,7 +86,7 @@ module FlatRegs {
     }
     comb {
         let mmio_control : bits<32> = 0xFFFF_FFFF as bits<32>
-        enable = regs.control.enable || !mmio_control[0]
+        enable = regs.control.enable || mmio_control == (0 as bits<32>)
     }
     reg local_r : u8 = 0
     on clk {
@@ -134,6 +135,7 @@ test "a member reads its port" {
     assert_eq(dut.acked, false);
     assert_eq(dut.aw_ack, true);
     assert_eq(dut.fired, true);
+    assert_eq(dut.data, 1);
     assert_eq(dut.driving, true);
     assert_eq(dut.held, false);
 }

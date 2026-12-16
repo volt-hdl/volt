@@ -219,8 +219,9 @@ impl Lowerer {
         let module = m.clone();
         self.module = module.name.text.clone();
         self.read_signals(&module);
-        let uses_structs = prim::has_struct_prims(&self.ast, &module)
-            || !self.env.sigs.is_empty()
+        // Struct öğeli primitif ayrıca aranmaz: veri girişi bağlanmak
+        // zorundadır (E4011) ve struct değeri aşağıdakilerden biridir.
+        let uses_structs = !self.env.sigs.is_empty()
             || self.touches_struct_ports(&module)
             || self.mentions_struct_values(&module);
         if !uses_structs {

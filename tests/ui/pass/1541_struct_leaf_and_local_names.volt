@@ -145,13 +145,16 @@ module LetTypes {
 
     out one_byte    : u8
     out one_flagged : u8
+    out one_set     : bool
     out branch      : u8
+    out branch_set  : bool
     out negative    : bool
     out unsigned_x  : u8
     out plain       : u8
     out outer       : u8
     out const_field : u8
     out local_field : u8
+    out local_set   : bool
 
     // Two blocks, one name, two struct types.
     comb {
@@ -161,6 +164,7 @@ module LetTypes {
     comb {
         let t : Flagged = Flagged { w: true, x: a }
         one_flagged = t.x
+        one_set = t.w
     }
 
     // The two branches of one `if`.
@@ -168,9 +172,11 @@ module LetTypes {
         if a > 3 {
             let t : Byte = Byte { x: s }
             branch = t.x
+            branch_set = false
         } else {
             let t : Flagged = Flagged { w: true, x: a }
             branch = t.x
+            branch_set = t.w
         }
     }
 
@@ -198,6 +204,7 @@ module LetTypes {
     comb {
         let K : Flagged = Flagged { w: true, x: s }
         local_field = K.x
+        local_set = K.w
     }
 }
 
@@ -236,15 +243,19 @@ test "each let keeps its own type" {
     step(1);
     assert_eq(dut.one_byte, 201);
     assert_eq(dut.one_flagged, 5);
+    assert_eq(dut.one_set, true);
     assert_eq(dut.branch, 201);
+    assert_eq(dut.branch_set, false);
     assert_eq(dut.negative, true);
     assert_eq(dut.unsigned_x, 12);
     assert_eq(dut.plain, 5);
     assert_eq(dut.outer, 201);
     assert_eq(dut.const_field, 7);
     assert_eq(dut.local_field, 201);
+    assert_eq(dut.local_set, true);
     dut.a = 2;
     step(1);
     assert_eq(dut.branch, 2);
+    assert_eq(dut.branch_set, true);
     assert_eq(dut.one_flagged, 2);
 }
