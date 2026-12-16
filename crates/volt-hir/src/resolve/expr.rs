@@ -143,7 +143,7 @@ impl Resolver<'_> {
         self.resolve_expr(base, scope);
         if let Some(&base_def) = self.resolutions.get(&base) {
             if let Some(&target) = self.instance_module.get(&base_def) {
-                self.check_port_exists(target, field);
+                self.check_module_field(target, field);
             } else if let Some(&prim) = self.instance_builtin.get(&base_def) {
                 self.check_builtin_field(prim, field);
             }

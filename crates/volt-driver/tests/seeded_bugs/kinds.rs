@@ -218,6 +218,21 @@ pub fn kinds() -> Vec<Kind> {
             near_miss: false,
             sites: write_builtin_output,
         },
+        // ── Names ────────────────────────────────────────────────────
+        Kind {
+            name: "names.read-instance-input",
+            spec: "name-resolution.md (port errors of an instance: E1009) + the decision on #218: reading an input port of a user module instance is E1009, as for a built-in primitive",
+            expect: Some(&["E1009"]),
+            near_miss: false,
+            sites: read_instance_input,
+        },
+        Kind {
+            name: "names.duplicate-generic-module",
+            spec: "name-resolution.md (two definitions of one name in one scope: E1003), #251: two generic modules of one name are E1003 at the second, as for modules without parameters",
+            expect: Some(&["E1003"]),
+            near_miss: false,
+            sites: duplicate_generic_module,
+        },
         // ── Near misses ──────────────────────────────────────────────
         Kind {
             name: "near.sync3-for-sync",
@@ -1295,6 +1310,69 @@ fn write_builtin_output(src: &Source) -> Sites {
                 src.with_inserted(m.end - 1, &write),
             ));
         }
+    }
+    number(out)
+}
+
+/// `let <inst> = <Module> {` at the top level of a module body, where the
+/// target is a module of the same file: the instance's earliest data input
+/// is read into a new `let`.
+fn read_instance_input(src: &Source) -> Sites {
+    let modules = src.modules();
+    let mut out = Vec::new();
+    for m in modules.iter().filter(|m| !m.is_extern) {
+        let body = depth_before(src, m.start) + 1;
+        for i in m.start + 1..m.end {
+            let code = src.code(i).trim_start();
+            let Some((inst, rhs)) = code.strip_prefix("let ").and_then(|r| r.split_once('='))
+            else {
+                continue;
+            };
+            let inst = inst.trim();
+            let target: String = rhs
+                .trim_start()
+                .chars()
+                .take_while(|c| is_ident_char(*c))
+                .collect();
+            let opens = rhs.trim_start()[target.len()..].trim_start();
+            if !is_ident(inst) || !opens.starts_with(['{', '<']) || depth_before(src, i) != body {
+                continue;
+            }
+            let Some(port) = modules.iter().find(|t| t.name == target).and_then(|t| {
+                t.ports
+                    .iter()
+                    .find(|p| p.dir == "in" && !p.is_clock() && !p.is_reset())
+            }) else {
+                continue;
+            };
+            let read = format!("    let {inst}_in = {inst}.{}", port.name);
+            out.push((
+                format!("{}: {inst}.{} read", m.name, port.name),
+                src.with_inserted(m.end - 1, &read),
+            ));
+        }
+    }
+    number(out)
+}
+
+/// A generic module defined a second time at the end of the file.
+fn duplicate_generic_module(src: &Source) -> Sites {
+    let mut out = Vec::new();
+    for m in src.modules().iter().filter(|m| !m.is_extern) {
+        let header = src.code(m.start);
+        let generic = header.split_once("module").is_some_and(|(_, rest)| {
+            rest.trim_start()[m.name.len()..]
+                .trim_start()
+                .starts_with('<')
+        });
+        if !generic {
+            continue;
+        }
+        let copy = src.lines[m.start..=m.end].join("\n");
+        out.push((
+            format!("{} defined twice", m.name),
+            src.with_inserted(src.lines.len() - 1, &copy),
+        ));
     }
     number(out)
 }

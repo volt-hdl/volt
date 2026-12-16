@@ -1226,8 +1226,18 @@ impl<'a> Emitter<'a> {
                     };
                 // `~` işleneninin genişliğindedir; işlenen daha geniş bir
                 // işleneni daraltan boyut dönüşümü taşıyorsa Yosys onu o
-                // genişlikte hesaplardı (#604).
-                match self.cut_if_narrowed(idx, &text, own) {
+                // genişlikte hesaplardı (#604). İşlenen kendisinden dar bir
+                // bağlamda yazıldıysa (`x & ~(a * b)`) kesilmez: çağıran onu
+                // o dar genişliğe keser, buradaki geniş dönüşüm ise dar
+                // işlenenleri geniş bağlama sokardı (#627).
+                let written_narrower =
+                    matches!((own, ctx), (Some(o), Some(c)) if c.width < o.width);
+                let cut = if written_narrower {
+                    None
+                } else {
+                    self.cut_if_narrowed(idx, &text, own)
+                };
+                match cut {
                     Some(cut) => (cut, PREC_ATOM),
                     None => (text, PREC_UNARY),
                 }

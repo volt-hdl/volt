@@ -676,9 +676,10 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #245: 2451-2453 aşama sınırını geçen `bits<8>`, `bits<W>`, `bits<1>`.
     // #484: 4841 takma adla bildirilen generic Trit parametresi.
     // #697: 6971 modül düzeyi `for` gövdesindeki generic Trit parametresi.
+    // #627: 6271 daraltan dönüşümün yanındaki `~`, dar bağlamda.
     // #154, #714: 1541 struct yaprağı, 1542 düz port ve aynı adlı yerel;
     // #155: 1551 `@mmio` portlarının boş kalan adları.
-    assert_eq!(checked, 198);
+    assert_eq!(checked, 199);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
@@ -1090,6 +1091,23 @@ fn ui_multifile_genericnoargs_is_e2003_in_either_file_order() {
     }
 }
 
+/// #251: iki pakette aynı adlı iki generic modül. Birimin ilk tanısı E1003
+/// (ikinci tanımda), dosya sırası ne olursa olsun; `M_8` adına E1001 yok.
+#[test]
+fn ui_multifile_genericdup_is_e1003_in_either_file_order() {
+    for order in [
+        ["liba.volt", "libb.volt", "main.volt"],
+        ["libb.volt", "liba.volt", "main.volt"],
+        ["main.volt", "libb.volt", "liba.volt"],
+    ] {
+        let names: Vec<String> = order.iter().map(|n| n.to_string()).collect();
+        let codes = analyze_multifile_files("genericdup", &names);
+        assert_eq!(codes.first(), Some(&"E1003"), "{order:?}: {codes:?}");
+        let twice = codes.iter().filter(|c| **c == "E1003").count();
+        assert_eq!(twice, 1, "{order:?}: {codes:?}");
+    }
+}
+
 /// #250: `Foo` (lib.volt) ve `foo` (main.volt) yalnız harf büyüklüğüyle
 /// ayrılır: E1003, dosya sırası ne olursa olsun.
 #[test]
@@ -1113,6 +1131,7 @@ fn ui_multifile_entry_files_declare_expected_outcome() {
         ("aliasconst", "main.volt"),
         ("genericmangle", "main.volt"),
         ("genericnoargs", "main.volt"),
+        ("genericdup", "main.volt"),
         ("modulecase", "main.volt"),
     ] {
         let first = std::fs::read_to_string(format!("{base}/{dir}/{entry}"))
@@ -1239,6 +1258,24 @@ fn ui_pass_2121_declassify_in_for_and_generic_warns_w3008_only() {
     let codes = result.error_codes();
     assert!(!codes.is_empty(), "W3008 iz kaydı bekleniyor");
     assert!(codes.iter().all(|c| *c == "W3008"), "{codes:?}");
+}
+
+#[test]
+fn ui_fail_2181_instance_input_port_read_e1009() {
+    assert_ui_fail("fail/2181_instance_input_port_read.volt");
+    // Yedi okumanın her biri bir tanı; çıkış okumaları (`s.y`) tanısız.
+    let result = analyze_file("fail/2181_instance_input_port_read.volt");
+    assert_eq!(result.error_codes(), vec!["E1009"; 7]);
+}
+
+#[test]
+fn ui_fail_2511_duplicate_generic_module_e1003() {
+    assert_ui_fail_only("fail/2511_duplicate_generic_module.volt", "E1003");
+}
+
+#[test]
+fn ui_fail_2512_duplicate_module_one_generic_e1003() {
+    assert_ui_fail_only("fail/2512_duplicate_module_one_generic.volt", "E1003");
 }
 
 // ═══ RDC — reset alanı denetimi (ADR-0065) ════════════════════════

@@ -156,9 +156,10 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // `bits<W>`, 2453 `bits<1>`. #484 (ADR-0176): 4841 takma adla
     // bildirilen generic Trit parametresi. #697: 6971 modül düzeyi `for`
     // gövdesindeki generic Trit parametresi.
+    // #627: 6271 daraltan dönüşümün yanındaki `~`, dar bağlamda.
     // #154, #714: 1541 struct yaprağı, 1542 düz port ve aynı adlı yerel;
     // #155: 1551 `@mmio` portlarının boş kalan adları.
-    assert_eq!((built, check_only), (198, 0));
+    assert_eq!((built, check_only), (199, 0));
 }
 
 #[test]
