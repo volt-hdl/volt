@@ -100,8 +100,8 @@ impl Resolver<'_> {
     }
 
     pub(super) fn resolve_simple(&mut self, name: &Name, scope: ScopeId, is_read: bool) -> DefId {
-        let Some(def) = self.lookup_visible(&name.text, scope) else {
-            self.error_unresolved(name, scope);
+        let Some(def) = self.lookup_name(name, scope) else {
+            self.error_unresolved(&self.as_written(name), scope);
             return self.error_def;
         };
         if is_read {

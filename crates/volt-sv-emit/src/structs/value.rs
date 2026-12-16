@@ -234,7 +234,7 @@ impl Lowerer {
         match self.ast.exprs[e].kind.clone() {
             ExprKind::Path(p) if p.segments.len() == 1 => {
                 let n = p.segments[0].text.clone();
-                if self.env.sigs.contains_key(&n) {
+                if self.env.sigs.contains_key(&n) && !self.ast.is_alias_use(&p.segments[0]) {
                     return Some(self.path_expr(Self::leaf_name(&n, sub), span));
                 }
                 let (_, value) = self.types.const_struct(&n)?.clone();

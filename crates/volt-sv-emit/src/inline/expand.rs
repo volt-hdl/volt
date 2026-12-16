@@ -166,10 +166,9 @@ impl<'a> Expander<'a> {
             return None;
         };
         let name = &seg.text;
-        (self.fns.contains_key(name)
-            && !self.module_names.contains(name)
-            && !ctx.locals.contains(name))
-        .then(|| name.clone())
+        let shadowed = !self.out.is_alias_use(seg)
+            && (self.module_names.contains(name) || ctx.locals.contains(name));
+        (self.fns.contains_key(name) && !shadowed).then(|| name.clone())
     }
 
     fn mentions_local(&self, args: &[Idx<Expr>], ctx: &Ctx) -> bool {
@@ -181,7 +180,7 @@ impl<'a> Expander<'a> {
             if let ExprKind::Path(p) = &self.out.exprs[e].kind {
                 if p.segments
                     .first()
-                    .is_some_and(|s| ctx.locals.contains(&s.text))
+                    .is_some_and(|s| ctx.locals.contains(&s.text) && !self.out.is_alias_use(s))
                 {
                     return true;
                 }

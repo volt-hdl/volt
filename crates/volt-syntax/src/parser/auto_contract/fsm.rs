@@ -79,7 +79,7 @@ pub(super) fn specs(ast: &SourceFile, consts: &Consts, scan: &Scan, reg: &RegInf
                 kind: ContractKind::Invariant,
                 rule: AutoRule::FsmValid,
                 expr,
-                subject: format!("enum {}", e.name),
+                subject: format!("enum {}", e.name.text),
                 from: first.span,
                 reach: AutoReach::Unknown,
             });
@@ -209,7 +209,7 @@ fn recognize(ast: &SourceFile, consts: &Consts, scan: &Scan, reg: &RegInfo) -> O
     // kontrat ikinci bir tanı üretmemeli.
     let fits = |lit: &Lit| match (lit, &reg.enum_info) {
         (Lit::Expr(_), None) => true,
-        (Lit::Path(p), Some(e)) => p.first() == Some(&e.name),
+        (Lit::Path(p), Some(e)) => p.first().is_some_and(|n| n.text == e.name.text),
         _ => false,
     };
     let consistent = scan
@@ -287,8 +287,9 @@ fn show(reg: &RegInfo, v: i128) -> String {
             || v.to_string(),
             |(n, _)| {
                 format!(
-                    "{}::{n}",
-                    reg.enum_info.as_ref().map_or("", |e| e.name.as_str())
+                    "{}::{}",
+                    reg.enum_info.as_ref().map_or("", |e| e.name.text.as_str()),
+                    n.text
                 )
             },
         )

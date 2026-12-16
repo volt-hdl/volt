@@ -17,7 +17,9 @@
 //! - fn bildiriminin tip ifadeleri (`uint<W>`) ve desenleri (`K =>`):
 //!   açılım onları kopyalamaz, kaynak düğümleri doğrudan kullanılır;
 //! - const öğelerinin değer ve tip ifadeleri (`const J = I + 1`): const
-//!   kök kapsamda tanımlıdır, değeri kullanıldığı döngüde değişmez.
+//!   kök kapsamda tanımlıdır, değeri kullanıldığı döngüde değişmez;
+//! - takma adla yazılıp gerçek öğeye bağlanmış yollar (`use a::X as J`,
+//!   ADR-0181): metin gerçek addır, aynı adlı yerel onu yakalamaz.
 
 use std::collections::HashSet;
 
@@ -53,7 +55,7 @@ impl<'a> Emitter<'a> {
         let Some(name) = crate::path_single(self.ast, idx) else {
             return Res::Unbound;
         };
-        if !self.root_paths.contains(&idx) {
+        if !self.root_paths.contains(&idx) && !crate::is_alias_path(self.ast, idx) {
             if let Some(res) = self.resolve_block(name) {
                 return res;
             }

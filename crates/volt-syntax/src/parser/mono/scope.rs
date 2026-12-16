@@ -37,7 +37,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use volt_ast::visibility::{item_name, RootFilter};
+use volt_ast::visibility::item_name;
 use volt_ast::{Idx, Item, ItemKind, Name, SourceFile};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::{FileId, Span};
@@ -220,7 +220,7 @@ fn root_frame(ast: &SourceFile, file: FileId) -> Frame {
             resolver_sees: true,
         });
     };
-    let filter = RootFilter::new(ast.file_scopes.as_ref());
+    let filter = ast.root_filter();
     for &i in &ast.items {
         #[cfg(test)]
         ROOT_ITEMS_SCANNED.with(|c| c.set(c.get() + 1));

@@ -83,6 +83,9 @@ impl<'a> FnInfo<'a> {
         let mut stack = vec![root];
         while let Some(e) = stack.pop() {
             match &ast.exprs[e].kind {
+                ExprKind::Path(_) if crate::is_alias_path(ast, e) => {
+                    self.bindings.insert(e, Binding::Global);
+                }
                 ExprKind::Path(p) if p.segments.len() == 1 => {
                     let b = scope
                         .get(&p.segments[0].text)
@@ -96,7 +99,12 @@ impl<'a> FnInfo<'a> {
                 | ExprKind::Field { base, .. } => {
                     let is_field = matches!(ast.exprs[e].kind, ExprKind::Field { .. });
                     if let ExprKind::Path(p) = &ast.exprs[*base].kind {
-                        let bound = p.segments.first().and_then(|s| scope.get(&s.text)).copied();
+                        let bound = p
+                            .segments
+                            .first()
+                            .filter(|s| !ast.is_alias_use(s))
+                            .and_then(|s| scope.get(&s.text))
+                            .copied();
                         match bound {
                             Some(Binding::Param(i)) if p.segments.len() == 1 => {
                                 self.param_select_base[i] = true;

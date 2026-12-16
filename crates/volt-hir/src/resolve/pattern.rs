@@ -74,7 +74,9 @@ impl Resolver<'_> {
         let Some(name) = single else {
             return self.resolve_expr(e, scope);
         };
-        let Some(def) = self.lookup_visible(&name.text, scope) else {
+        let def = self.lookup_name(&name, scope);
+        let name = self.as_written(&name);
+        let Some(def) = def else {
             self.error_unresolved_pattern(&name, scope);
             // Kol gövdesindeki aynı ad ikinci E1001 üretmesin (kaskad yok):
             // ad kol kapsamında hata tanımına bağlanır.

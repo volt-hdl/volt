@@ -251,8 +251,11 @@ impl StructTypes {
         match &ast.exprs[e].kind {
             ExprKind::Path(p) if p.segments.len() == 1 => {
                 let n = &p.segments[0].text;
+                // Takma adla bağlanmış ad const'tur; aynı adlı sinyal onu
+                // yakalamaz (ADR-0181).
                 env.sigs
                     .get(n)
+                    .filter(|_| !ast.is_alias_use(&p.segments[0]))
                     .cloned()
                     .or_else(|| self.consts.get(n).map(|(s, _)| s.clone()))
             }

@@ -5,6 +5,29 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+- **Davranış değişikliği.** Takma adla içe aktarılan öğe (`use other::X as
+  J`) derleyicinin her geçidinde gerçek öğedir (#161; sessiz yanlış
+  düzeltmesi, ADR-0100; ADR-0181). 0.1.20 öğeyi ad çözümlemeden sonra
+  yazılan adla arıyordu:
+  - değer konumundaki sabit (`y = J`) SystemVerilog'a `assign y = J;`
+    diye, orada olmayan bir adla yazılıyordu; `volt build` çıkış 0
+    veriyor, hata Verilator'da görülüyordu;
+  - genişlikte ya da dizi uzunluğunda kullanılan sabit E2005, fn, struct,
+    enum, tip, modül ve `extern` E0003, generic modül E2021, saat alanı
+    E3002 alıyordu; test bloğu takma adlı modülü ve sabiti bulamıyordu
+    (E8501, E8506).
+
+  Şimdi takma adla yazılan tasarım, gerçek adla yazılanın tanılarını ve
+  SystemVerilog'unu verir; gerçek adı taşıyan bir port, `let` ya da
+  parametre takma adı yakalamaz. Kimi etkiler: `as` ile içe aktaran
+  dosyalar. Ne yapmalı: hiçbir şey; takma addan kaçınmak için yazılmış
+  `as`'sız içe aktarmalar da geçerli kalır. Gerçek adla reddedilen bir
+  kullanım artık takma adla da reddedilir.
+
 ## [0.1.20] - 2026-12-15
 
 ### Behavior changes

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use volt_ast::alias::{signal_class, SignalClass};
 use volt_ast::{
     Block, BlockStmt, ElseBranch, Expr, ExprKind, Idx, IfStmt, Item, MatchArmBody, ModuleDecl,
-    OnTrigger, PatternKind, SourceFile, StmtKind, TypeRefKind,
+    Name, OnTrigger, PatternKind, SourceFile, StmtKind, TypeRefKind,
 };
 use volt_span::Span;
 
@@ -22,9 +22,11 @@ const DEPTH0: u32 = 0;
 
 /// Enum tipli register'ın kodlaması (ADR-0074).
 pub(super) struct EnumInfo {
-    pub name: String,
+    /// Enum'un adı; register'ın tipi onu adıyla yazıyorsa o kullanım
+    /// (takma ad bağlaması üretilen kontrata geçer, ADR-0181).
+    pub name: Name,
     /// Varyantlar bildirim sırasıyla: (ad, kod).
-    pub variants: Vec<(String, i128)>,
+    pub variants: Vec<(Name, i128)>,
     /// Bütün `2^W` kodlar bir varyant (F1 totoloji).
     pub dense: bool,
 }
@@ -83,7 +85,7 @@ pub(super) enum Lit {
     /// Literal ifade (`2`).
     Expr(Idx<Expr>),
     /// Enum varyant deseni (`State::Run`).
-    Path(Vec<String>),
+    Path(Vec<Name>),
 }
 
 impl Lit {
@@ -249,12 +251,19 @@ fn enum_width(
         .variants
         .iter()
         .zip(&layout.values)
-        .map(|(v, &c)| (v.name.text.clone(), c as i128))
+        .map(|(v, &c)| (v.name.clone(), c as i128))
         .collect();
+    let written = match &ast.types[ty].kind {
+        TypeRefKind::Path { path, .. } => path.segments.last(),
+        _ => None,
+    };
+    let name = written
+        .filter(|n| n.text == decl.name.text)
+        .unwrap_or(&decl.name);
     Some((
         layout.width,
         Some(EnumInfo {
-            name: decl.name.text.clone(),
+            name: name.clone(),
             variants,
             dense: layout.is_dense(),
         }),
@@ -433,7 +442,8 @@ fn arm_pattern(ast: &SourceFile, consts: &Consts, p: Idx<volt_ast::Pattern>) -> 
                 eval_const(ast, consts, e, DEPTH0)
             })?;
             let code = i128::try_from(layout.values[idx]).ok()?;
-            let segs = vec![decl.name.text.clone(), decl.variants[idx].name.text.clone()];
+            // Son iki parça: enum ve varyant (`enum_variant`).
+            let segs = path.segments[path.segments.len() - 2..].to_vec();
             Some(ArmPat::Values(vec![(code, Lit::Path(segs))]))
         }
         PatternKind::Or(alts) => {

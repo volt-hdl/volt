@@ -13,6 +13,7 @@ mod depth;
 mod desugar;
 mod expr;
 mod handshake;
+mod import_alias;
 pub(crate) mod item;
 mod mmio;
 mod module_expr_stmt;
@@ -33,6 +34,7 @@ mod work;
 use std::collections::HashSet;
 
 use volt_ast::mmio::RegMap;
+use volt_ast::visibility::AliasTable;
 use volt_ast::{
     Expr, ExprKind, Idx, Name, Path, Pattern, PatternKind, SourceFile, TypeRef, TypeRefKind,
 };
@@ -149,7 +151,10 @@ fn parse_unit_on_stack(files: &[(FileId, &str)], info: &crate::unit::UnitInfo) -
             // bir kez (generic tanım ile örneklemesi farklı dosyada olabilir).
             parser.next_synthetic = next_synthetic;
             let scopes = crate::unit::check_imports(&parser.ast, info).scopes;
+            // Takma ad tablosu birimde bir kez, burada kurulur (ADR-0181).
+            parser.ast.import_aliases = AliasTable::new(&scopes);
             parser.ast.file_scopes = Some(scopes);
+            import_alias::bind_item_names(&mut parser.ast);
             parser.desugar_mmio();
             parser.finish_unit_desugar();
         }

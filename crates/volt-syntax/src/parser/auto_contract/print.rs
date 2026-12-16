@@ -48,7 +48,7 @@ fn printed(ast: &SourceFile, e: Idx<Expr>, selects: bool) -> Option<(String, u8)
         ExprKind::Path(p) => (
             p.segments
                 .iter()
-                .map(|s| s.text.as_str())
+                .map(|s| ast.written_name(s))
                 .collect::<Vec<_>>()
                 .join("::"),
             PREC_ATOM,

@@ -67,6 +67,9 @@ fn every_side_table_is_listed() {
             },
         // Dosya görünürlüğü: düğüm anahtarı yok.
         file_scopes: _,
+        // Takma adlı kullanımlar: aralık `ctx`'siz aranır (klonun aralığı
+        // kaynağınkidir), kopya gerekmez.
+        import_aliases: _,
         // Kısayol adları: aralık `ctx`'siz karşılaştırılır (klonun aralığı
         // kaynağınkidir, `volt_hir` shorthand), kopya gerekmez.
         shorthands: _,

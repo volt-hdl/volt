@@ -39,7 +39,6 @@ workaround; the paragraphs below give more detail.
 
 - [#154](https://github.com/volt-hdl/volt/issues/154): a struct `let`'s flattened field shadows a port or signal of the same name in the generated SystemVerilog, so a read of that port in the block reads the field (measured with `volt test`); do not name a port or signal `<let>_<field>`, rename the `let`.
 - [#155](https://github.com/volt-hdl/volt/issues/155): a module-level `let` named like a bundle port or `regs` is accepted, and the name means two things; give the `let` a name of its own.
-- [#161](https://github.com/volt-hdl/volt/issues/161): a constant imported with `use … as` is written into the SystemVerilog under its alias, a name that does not exist there, and Verilator then rejects the file; import the constant without `as`.
 - [#220](https://github.com/volt-hdl/volt/issues/220): an `@mmio` module accepts an unaligned base address and a repeated argument, and a `*/` in a `///` comment ends the C comment of the generated header; use a base address that is a multiple of 4, each argument once, and no `*/` in the comments of an `@mmio` module.
 - [#229](https://github.com/volt-hdl/volt/issues/229): a port bound twice in one instance takes the last binding, and `@false_path` or `@multicycle` on a struct port constrains nothing; bind each port once, and declare such inputs as plain ports.
 - [#231](https://github.com/volt-hdl/volt/issues/231): `@false_path` and `@multicycle` are written to the SDC file without a check, and the timing tool then leaves the path untimed; `volt explain E6003` and `E6004` say that Volt proves them ([#345](https://github.com/volt-hdl/volt/issues/345)). Treat both attributes as your own claim and check every path you mark.
@@ -102,13 +101,6 @@ accepted without error `E1003`, and the name then means two different
 things: the port in one place, the `let` in another. Give the `let` a
 name of its own. Tracked in
 [issue #155](https://github.com/volt-hdl/volt/issues/155).
-
-**An import alias reaches the generated SystemVerilog.** With
-`use other::X as J`, a constant used as a value (`y = J`) is written
-into the SystemVerilog as `assign y = J;`, a name that does not exist
-there, without a diagnostic; an aliased type, function, domain or module
-is rejected. Import such items without `as`. Tracked in
-[issue #161](https://github.com/volt-hdl/volt/issues/161).
 
 **A test block can read a private constant of a file that is not its
 sibling**, without error `E1001`: `top_test.volt` with

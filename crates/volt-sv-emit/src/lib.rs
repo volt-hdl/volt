@@ -255,6 +255,14 @@ fn path_single(ast: &SourceFile, idx: Idx<Expr>) -> Option<&str> {
     (p.segments.len() == 1).then(|| p.segments[0].text.as_str())
 }
 
+/// Takma adla yazılıp içe aktarılan öğeye bağlanmış tek parçalı yol
+/// (ADR-0181): metni gerçek addır ve kök öğeyi adlandırır; aynı adlı bir
+/// yerel bildirim onu yakalamaz.
+fn is_alias_path(ast: &SourceFile, idx: Idx<Expr>) -> bool {
+    matches!(&ast.exprs[idx].kind, ExprKind::Path(p)
+        if matches!(p.segments.as_slice(), [seg] if ast.is_alias_use(seg)))
+}
+
 /// `text` içinde `name` tanımlayıcısının tam sözcük geçiş sayısı.
 fn count_ident(text: &str, name: &str) -> usize {
     let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_';

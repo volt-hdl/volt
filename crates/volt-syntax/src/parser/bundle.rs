@@ -22,7 +22,7 @@
 
 use std::collections::HashMap;
 
-use volt_ast::visibility::{FileScopes, RootFilter};
+use volt_ast::visibility::RootFilter;
 use volt_ast::{
     BinOp, Block, BlockStmt, BundleOrigin, ElseBranch, Expr, ExprKind, Idx, IfStmt, Item, ItemKind,
     LValue, LValueSuffix, Name, Path, Port, PortDir, Stmt, StmtKind, TypeRef, TypeRefKind, UnOp,
@@ -108,22 +108,18 @@ type BundleDefs = HashMap<String, (FileId, Vec<FieldInfo>)>;
 /// kural çözücününkidir (`RootFilter`, name-resolution.md §3.3).
 pub(super) fn visible_type<'a>(
     types: &'a volt_ast::Arena<TypeRef>,
-    scopes: Option<&'a FileScopes>,
+    filter: RootFilter<'a>,
     ty: Idx<TypeRef>,
     def_file: impl Fn(&str) -> Option<FileId>,
 ) -> Option<&'a str> {
-    let local = simple_type_name(types, ty)?;
-    let file = types[ty].span.file;
-    let filter = RootFilter::new(scopes);
-    let root = filter.root_name(file, local);
-    filter.sees(file, local, def_file(root)?).then_some(root)
+    filter.visible_root(simple_type_name(types, ty)?, def_file)
 }
 
 /// Bir portun / alanın tipi tek segmentli, argümansız bir yol ise adı.
-fn simple_type_name(types: &volt_ast::Arena<TypeRef>, ty: Idx<TypeRef>) -> Option<&str> {
+fn simple_type_name(types: &volt_ast::Arena<TypeRef>, ty: Idx<TypeRef>) -> Option<&Name> {
     match &types[ty].kind {
         TypeRefKind::Path { path, args } if args.is_empty() && path.segments.len() == 1 => {
-            Some(path.segments[0].text.as_str())
+            Some(&path.segments[0])
         }
         _ => None,
     }
@@ -444,7 +440,7 @@ impl Parser<'_> {
 
     /// `ty` görünen bir bundle tipini adlandırıyorsa kök adı ([`visible_type`]).
     fn bundle_name(&self, ty: Idx<TypeRef>, defs: &BundleDefs) -> Option<String> {
-        visible_type(&self.ast.types, self.ast.file_scopes.as_ref(), ty, |n| {
+        visible_type(&self.ast.types, self.ast.root_filter(), ty, |n| {
             defs.get(n).map(|d| d.0)
         })
         .map(str::to_string)
@@ -587,7 +583,7 @@ impl Parser<'_> {
             .iter()
             .map(|(f, s)| (s.name.text.as_str(), *f))
             .collect();
-        let scopes = self.ast.file_scopes.as_ref();
+        let filter = self.ast.root_filter();
         let mut defs = BundleDefs::new();
         for (file, s) in &port_structs {
             let fields: Vec<FieldInfo> = s
@@ -600,7 +596,7 @@ impl Parser<'_> {
                     ty: f.ty,
                     domain: f.domain.clone(),
                     // Alan tipi struct'ın dosyasında çözülür (#139).
-                    nested: visible_type(&self.ast.types, scopes, f.ty, |n| files.get(n).copied())
+                    nested: visible_type(&self.ast.types, filter, f.ty, |n| files.get(n).copied())
                         .map(str::to_string),
                 })
                 .collect();

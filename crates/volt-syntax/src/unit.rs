@@ -7,9 +7,10 @@
 //!   - öğe `pub` değilse                    → E1004
 //!   - aynı yerel ad iki kez getiriliyorsa  → E1010
 //!
-//! Sonuç, dosya başına görünür ad tablosu + takma ad tablosudur
-//! ([`FileScope`]); görünürlük kuralı `volt_ast::visibility`'dedir. Kuran
-//! tek fonksiyon [`check_imports`]: `parse_unit` öğeler okununca birim
+//! Sonuç, dosya başına görünür ad tablosudur ([`FileScope`]); görünürlük
+//! kuralı ve takma ad tablosu (`AliasTable`, ADR-0181)
+//! `volt_ast::visibility`'dedir. Kuran tek fonksiyon [`check_imports`]:
+//! `parse_unit` öğeler okununca birim
 //! sonu adımları için (#139), sürücü çözücü (`resolve_unit`) için çağırır.
 //! Ayrıştırıcının bu fonksiyonu çağırabilmesi için `volt-hir`'den buraya
 //! taşındı; `volt-hir` aynı adları yeniden dışa açar.
@@ -197,11 +198,6 @@ fn check_entry(
         }
     }
     scope.visible.insert(local.text.clone(), target);
-    if local.text != entry.item.text {
-        scope
-            .aliases
-            .insert(local.text.clone(), entry.item.text.clone());
-    }
     scope.origin.insert(
         local.text.clone(),
         (
@@ -313,7 +309,7 @@ mod tests {
         let r = check_imports(&ast, &info);
         assert!(r.diagnostics.is_empty(), "{:?}", codes(&r));
         assert!(r.scopes[&FileId(1)].visible.contains_key("Open"));
-        assert!(r.scopes[&FileId(1)].aliases.is_empty());
+        assert!(ast.import_aliases.is_empty());
     }
 
     #[test]
@@ -348,7 +344,7 @@ mod tests {
         assert!(r.diagnostics.is_empty(), "{:?}", codes(&r));
         let scope = &r.scopes[&FileId(1)];
         assert!(scope.visible.contains_key("Door"));
-        assert_eq!(scope.aliases["Door"], "Open");
+        assert_eq!(ast.import_aliases.real(FileId(1), "Door"), Some("Open"));
     }
 
     #[test]

@@ -143,6 +143,9 @@ impl DeclTypes {
         match &ast.exprs[e].kind {
             ExprKind::Path(p) if p.segments.len() == 1 => {
                 let name = &p.segments[0].text;
+                if crate::is_alias_path(ast, e) {
+                    return const_type(ast, name);
+                }
                 if locals.contains(name) {
                     return None;
                 }
@@ -150,7 +153,10 @@ impl DeclTypes {
             }
             ExprKind::Field { base, field } => {
                 if let ExprKind::Path(p) = &ast.exprs[*base].kind {
-                    if p.segments.len() == 1 && !locals.contains(&p.segments[0].text) {
+                    if p.segments.len() == 1
+                        && !locals.contains(&p.segments[0].text)
+                        && !crate::is_alias_path(ast, *base)
+                    {
                         if let Some(module) = self.instances.get(&p.segments[0].text) {
                             return module_port(ast, module, &field.text);
                         }
@@ -188,6 +194,16 @@ impl DeclTypes {
             | ExprKind::Error => None,
         }
     }
+}
+
+/// Üst düzey const'un bildirilen tipi.
+fn const_type(ast: &SourceFile, name: &str) -> Option<Idx<TypeRef>> {
+    ast.items.iter().find_map(|&item| {
+        let ItemKind::Const(c) = &ast.items_arena[item].kind else {
+            return None;
+        };
+        (c.name.text == name).then_some(c.ty)
+    })
 }
 
 fn module_port(ast: &SourceFile, module: &str, port: &str) -> Option<Idx<TypeRef>> {

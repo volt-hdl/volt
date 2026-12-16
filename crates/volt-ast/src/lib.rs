@@ -79,6 +79,9 @@ pub struct SourceFile {
     /// adımları kök öğe aramalarını bununla süzer
     /// ([`visibility::RootFilter`], #139). `None`: tek dosya, süzgeç yok.
     pub file_scopes: Option<visibility::FileScopes>,
+    /// Birimin takma adları ve gerçek öğeye bağlanmış kullanımları (#161,
+    /// ADR-0181). `parse_unit` bir kez kurar; tek dosyada boştur.
+    pub import_aliases: visibility::AliasTable,
     /// Kısaltılmış alan ve port yazımının adları (`S { x }`, `Inst { x }`;
     /// #204). Ayrıştırıcı kısayolu `x: x`'e açar; değerin aralığı adın
     /// aralığıdır. Öneri düzenlemeleri bu aralığa düşerse tanı kapısı
