@@ -1031,6 +1031,56 @@ pub fn all() -> Vec<Regression> {
         .pin(&[0, 3], 4)
         .pin(&[-1, 3], 5)
         .pin(&[1, 0], 2),
+        // ── Daraltan dönüşümün yanındaki `~` dar bağlamda (#627) ──
+        // Üretici `~`'yi işleneninin doğal genişliğinde kesiyordu
+        // (`11'(22'(~(...)))`): geniş dönüşüm `>>` ve `%`'nin dar işlenenini
+        // geniş bağlama sokuyor, Verilator WIDTHEXPAND ile duruyordu. Değer
+        // doğruydu. Gece fark testinin iki en küçük biçimi.
+        r(
+            "#627",
+            "bit not over a product with a part-select of an expression, under &",
+            vec![UInt(11), Bits(23), Bits(23), UInt(11), UInt(7)],
+            bin(
+                BinOp::And,
+                p(0),
+                Expr::un(
+                    UnOp::BitNot,
+                    bin(
+                        BinOp::Mul,
+                        cast(range(bin(BinOp::Or, p(1), p(2)), 16, 6), UInt(11)),
+                        bin(BinOp::Shr, p(3), p(4)),
+                    ),
+                ),
+            ),
+        )
+        // `p0 & ~((p1 | p2)[16:6] as u11 * (p3 >> p4))`, u11. §3.3: u11 * u11
+        // u22, `>>` sol işlenenin tipinde; §3.4: `~` işleneninin tipinde; `&`
+        // ortak genişlikte, u11. (192 | 0)[16:6] = 3, 2047 >> 1 = 1023; 3069
+        // = 0xBFD, alt 11 biti 1021, tersi 1026. p4 = 11: 0, tersi 2047.
+        .pin(&[2047, 192, 0, 2047, 1], 1026)
+        .pin(&[2047, 192, 0, 2047, 11], 2047),
+        r(
+            "#627",
+            "bit not over a remainder plus a chain of casts, under &",
+            vec![UInt(12), SInt(3), UInt(12)],
+            bin(
+                BinOp::And,
+                Expr::un(
+                    UnOp::BitNot,
+                    bin(
+                        BinOp::Add,
+                        bin(BinOp::Rem, p(0), lit(3)),
+                        cast(cast(p(1), SInt(22)), UInt(12)),
+                    ),
+                ),
+                p(2),
+            ),
+        )
+        // `~(p0 % 3 + p1 as i22 as u12) & p2`, u12. 101 % 3 = 2; -1 i22'de
+        // -1, u12'de 4095; toplam 4097, alt 12 biti 1, tersi 4094. 7 % 3 = 1,
+        // 1 + 3 = 4, tersi 4091, & 255 = 251.
+        .pin(&[101, -1, 4095], 4094)
+        .pin(&[7, 3, 255], 251),
     ]
 }
 
