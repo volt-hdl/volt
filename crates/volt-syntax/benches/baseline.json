@@ -1,22 +1,22 @@
 {
-  "tarih": "2026-12-14",
+  "tarih": "2026-12-16",
   "girdi": "10625 satırlık sentetik Volt dosyası (generate_large_module, 144155 bayt)",
   "makine": "AMD Ryzen 9 8945H w/ Radeon 780M Graphics",
   "isletim_sistemi": "Microsoft Windows 11 Home Single Language 10.0.26300",
   "rust": "rustc 1.95.0 (59807616e 2026-04-14)",
-  "not": "Referans makine ölçümü — CI'da koşulmaz. Birimler nanosaniye. `parse` birim sonu desugar zincirini içerir. Ölçüm sırasında makinede başka derlemeler koşuyordu (işlemci yükü %13-17): lexer aynı koşuda boş makinedeki değerinin (2026-09-03: 498 µs) 1,3 katıdır; sayılar bu oranla okunmalıdır. Aynı makinede, aynı yük altında #691 düzeltmesinden önce: parser/parse_10625_satir mean 109493898 ns.",
+  "not": "Referans makine ölçümü — CI'da koşulmaz. Birimler nanosaniye. `parse` birim sonu desugar zincirini içerir. Ölçüm sakin makinede alındı; ölçüt: her koşudan hemen önce başka cargo, rustc, rust-analyzer, verilator ya da docker süreci yok, 30 saniyelik işlemci ortalaması %10'un altında (ölçülen: %2,2-2,5) ve koşunun lexer ortancası 573 µs'nin altında (2026-09-03'te boş makinede ölçülen 498 µs'nin 1,15 katı). Üç koşu yapıldı, üçü de geçerli; sayılar, ortancası üç koşunun ortancalarının ortancası olan koşunundur (iki benchmark'ta da 3. koşu). Önceki taban (2026-12-14, makine yük altındayken): parser/parse_10625_satir mean 6078169.8 ns.",
   "sonuclar": {
     "lexer/tokenize_10625_satir": {
-      "mean_ns": 638144.6,
-      "median_ns": 645767.3,
-      "std_dev_ns": 69654.4,
-      "throughput_mib_s": 214.1
+      "mean_ns": 507446.4,
+      "median_ns": 490261.3,
+      "std_dev_ns": 40969.3,
+      "throughput_mib_s": 272.0
     },
     "parser/parse_10625_satir": {
-      "mean_ns": 6078169.8,
-      "median_ns": 6096193.8,
-      "std_dev_ns": 547836.7,
-      "throughput_mib_s": 22.6
+      "mean_ns": 4232056.2,
+      "median_ns": 4121270.8,
+      "std_dev_ns": 368752.2,
+      "throughput_mib_s": 32.5
     }
   }
 }
