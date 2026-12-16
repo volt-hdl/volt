@@ -15,6 +15,7 @@ pub mod const_eval;
 pub mod domain_fields;
 pub mod enum_layout;
 pub mod graph;
+pub mod local_names;
 pub mod match_cover;
 pub mod mmio;
 pub mod mmio_names;
@@ -37,7 +38,7 @@ pub const MAX_DEPTH: u32 = 256;
 /// generic açılımı ile fonksiyon çağrılarının açılımı (ADR-0081) aynı
 /// sınırı kullanır. 4096 yineleme × 64 düğümlük gövde sığar.
 pub const MAX_EXPANSION_NODES: usize = 1 << 18;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use volt_span::Span;
 
 /// Kaynak isim. Spec interning öngörür (Name(SymbolId)); F0/F1'de
@@ -150,6 +151,11 @@ pub struct GenerateInfo {
     /// değil değişkeni adlandırır ki kopyalar katlansın (#635: bağlamı
     /// genişlik vermeyen literalin E2005'i).
     pub loop_literals: HashMap<Idx<Expr>, LoopLiteral>,
+    /// Adını derleyicinin yazdığı atama hedeflerinin span'leri (ctx 0):
+    /// `dq.drive(v)`'nin `dq_oe <= true`'su (ADR-0051). Hedef üretilen
+    /// register'dır; aynı adlı blok yereli onu yakalamaz
+    /// ([`local_names::LocalRenamer`], #154).
+    pub synthetic_targets: HashSet<Span>,
 }
 
 /// Döngü değişkeninin açılımda yerine geçtiği literal ([`GenerateInfo::loop_literals`]).
@@ -180,9 +186,10 @@ pub struct GenerateIter {
 
 impl GenerateInfo {
     /// Bildirim adının kullanıcıya gösterilecek biçimi: açılımda
-    /// üretilmişse kaynaktaki ad, değilse kendisi.
+    /// üretilmişse kaynaktaki ad, değilse kendisi (blok yerelinin iç adı
+    /// hiçbir zaman gösterilmez, [`local_names`]).
     pub fn source_name<'a>(&'a self, span: Span, name: &'a str) -> &'a str {
-        self.source_names.get(&span).map_or(name, String::as_str)
+        local_names::written_name(self.source_names.get(&span).map_or(name, String::as_str))
     }
 
     /// `ctx` bir açılım yinelemesiyse dıştan içe (değişken, değer)

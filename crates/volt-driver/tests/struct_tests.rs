@@ -473,8 +473,8 @@ module M {
 /// Karar 5 kural 15: struct kullanmayan (Handshake payload'lı dahil)
 /// tasarımın indirgemesi yoktur — aynı kaynağın SV'si struct bildirimi
 /// eklenince değişmez. Gövde indirgemenin yeniden yazdığı biçimleri
-/// (örnek çıkışına alan erişimi, `==`, `as`, `if`, kontrat) struct'sız
-/// taşır: struct'sız modül indirgense de aynı SV'yi vermelidir
+/// (örnek çıkışına alan erişimi, `==`, `as`, `if`, kontrat, aynı adlı blok
+/// yerelleri ve döngü değişkeni, #154) struct'sız taşır: struct'sız modül indirgense de aynı SV'yi vermelidir
 /// (`.cargo/mutants.toml`, `touches_struct_ports` ve
 /// `mentions_struct_values` A2 kayıtlarının varsayımı, #373).
 #[test]
@@ -489,6 +489,8 @@ module M {
     in  a   : u8
     out y   : u8
     out z   : bool
+    out s   : u8
+    out n   : u8
     reg r : u8 = 0
     on clk { r <= a }
     let c = Child { a: r }
@@ -496,6 +498,21 @@ module M {
     y = if w == 3 { r } else { c.b }
     z = r == a
     assert: r == 0 || r != 0
+    comb {
+        let t : u8 = a
+        s = t
+        if a == 3 {
+            let t : u8 = r
+            s = t
+        }
+    }
+    comb {
+        let t = r == 1
+        n = 0
+        for i in 0..4 {
+            if t { n = i }
+        }
+    }
 }
 ";
     let with_decl = format!("struct Unused {{\n    a : u4\n}}\n{base}");

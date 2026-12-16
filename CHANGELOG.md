@@ -41,6 +41,49 @@ Depodaki derlemde (`git ls-files` içindeki 1173 `.volt` dosyası ve kitabın
 --emit=sva,sdc,xdc,rust,c,regmap`) bu iki değişiklik ve aşağıdaki düzeltme
 hiçbir tanıyı, çıktıyı ve çıkış kodunu değiştirmedi.
 
+- **Davranış değişikliği.** Bir struct'ın ya da açılan bir portun ürettiği
+  düz ad ile kaynakta yazılan aynı ad artık karışmaz (#154; sessiz yanlış
+  düzeltmesi, ADR-0100). `let p : S` (alanı `x`) SystemVerilog'da `p_x`
+  olur; 0.1.20'de aynı blokta `p_x` adlı portu, sinyali, döngü değişkenini
+  ya da kök sabiti okuyan ifade tanısız biçimde yerelin alanını
+  okuyordu. Ters yönü de vardı: blokta `let aw_addr` varken bundle
+  portunun `aw.addr`'ı, `let mmio_control` varken
+  `regs.control.enable`, `let rx_valid` varken `rx.fired`, `let dq_oe`
+  varken `dq.driving`, pipeline'da `let a_x_r` varken önceki aşamanın `x`
+  değeri yerelin değerini veriyordu; gövdesi bir struct sabitini okuyan
+  fonksiyon da çağıran modülün aynı adlı struct sinyalini okuyordu. Porta
+  yazan `aw.ack = …` ise `let aw_ack` varken yanlış bir E4001 ve E4002
+  alıyordu. Şimdi her ad kendi bildirimine bağlanır; SystemVerilog'da çakışan yerelin
+  adı `p_x_2` olur (sv-mapping.md §19), portların adı değişmez.
+  Gölgeleme uyarısı W1002 eskisi gibi verilir. Kimi etkiler: blok
+  yerelinin adı (ya da `<yerel>_<alan>`) böyle bir düz adla aynı olan
+  tasarımlar; ürettikleri donanım değişir. Ne yapmalı: hiçbir şey;
+  yanlış değere göre ayarlanmış bir test varsa beklenen değerini
+  düzeltin. Böyle bir pipeline'da yerel ile aşama değerini birleştiren
+  ifade, iki değerin yaşı gerçekten farklıysa artık E5010 alır; eskiden
+  ikisi de aynı register'ı okuduğu için derleniyordu.
+- **Davranış değişikliği.** Bir modülde aynı adlı iki blok `let`'inin struct
+  tipleri farklıysa her biri kendi tipini kullanır (#714; sessiz yanlış
+  düzeltmesi, ADR-0100). 0.1.20 struct tipini modül boyunca ada göre
+  tutuyordu: iki `comb` bloğunda ya da bir `if`'in iki kolunda `let p :
+  S` ve `let p : T` varsa ikisi de son tipi alıyordu. Alan sırası ters iki
+  struct'ta `p as u8` 0x95 yerine 0x59, işareti farklı iki struct'ta
+  karşılaştırma ters sonuç, genişliği farklı iki struct'ta kesilmiş değer
+  veriyordu, tanısız. Aynı nedenle doğru tasarımlar reddediliyordu: bir
+  struct sinyalini gölgeleyen düz `let` ya da döngü değişkeni E0003
+  alıyordu, şimdi derlenir. Kimi etkiler: bir adı iki struct tipiyle
+  kullanan modüller. Ne yapmalı: hiçbir şey.
+- **Davranış değişikliği.** Bundle portunun (`struct port`, `Handshake<T>`,
+  bundle dizisi) adını ya da `@mmio` modülünde `regs` adını modül
+  kapsamında ikinci kez bildiren `let`, `reg`, `wire`, örnek ya da port
+  artık E1003 alır (#155, name-resolution.md §6). 0.1.20 bunu tanısız
+  derliyordu ve ad bir yerde portu, başka yerde ikinci bildirimi
+  gösteriyordu. Kimi etkiler: `in aw : Req` ile `let aw = …`'i aynı
+  modülde bildiren tasarımlar. Ne yapmalı: ikinci bildirime başka bir ad
+  verin. Blok içindeki `let aw` gölgelemedir (W1002), hata değildir;
+  `@mmio`'nun ürettiği AXI portlarının adları (`aw`, `w`, `b`, `ar`, `r`)
+  kullanıcı sinyallerine açık kalır.
+
 ### Düzeltilen — genişleyen ifadenin `~`'si dar bağlamda bir kez kesilir (#627)
 
 - `x & ~(v * w)` gibi, `~`'nin genişliği büyüyen bir toplamın ya da

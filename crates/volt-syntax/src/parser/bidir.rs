@@ -29,6 +29,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use volt_ast::local_names::LocalRenamer;
 use volt_ast::{
     BidirRegs, Block, BlockContext, BlockStmt, ElseBranch, Expr, ExprKind, Idx, IfStmt, ItemKind,
     LValue, LetDecl, Name, NumBase, Path, Port, PortDir, RegDecl, Stmt, StmtKind, TypeRef,
@@ -185,6 +186,7 @@ impl Parser<'_> {
         rhs: Idx<Expr>,
         span: Span,
     ) -> BlockStmt {
+        self.ast.generate.add_synthetic_target(name_span);
         BlockStmt::NonBlockAssign {
             lhs: LValue {
                 span,
@@ -246,6 +248,14 @@ impl Parser<'_> {
                 .map(|(n, s)| (n.clone(), (self.port_dir(&ports, n), s.regs.clone())))
                 .collect();
             let mut referenced: HashSet<String> = HashSet::new();
+            // `dq.drive(v)` ve `dq.driving` sürücü register'ını anar; aynı
+            // adlı blok yereli onu yakalamaz (#154).
+            let generated: HashSet<String> = synth
+                .iter()
+                .flat_map(|(_, s)| std::iter::once(&s.regs.enable).chain(&s.regs.data))
+                .cloned()
+                .collect();
+            LocalRenamer::clashing(&mut self.ast, &generated).stmts(&body);
             // Taban kapsam zincirinde çözülür (#137): blok `let`'i ya da
             // döngü değişkeni portu gölgeler.
             self.scopes = Scopes::module(&self.ast, item, &roots);

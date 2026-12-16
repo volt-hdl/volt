@@ -234,7 +234,7 @@ impl Lowerer {
         match self.ast.exprs[e].kind.clone() {
             ExprKind::Path(p) if p.segments.len() == 1 => {
                 let n = p.segments[0].text.clone();
-                if self.env.sigs.contains_key(&n) {
+                if !self.env.root_paths.contains(&e) && self.env.sigs.contains_key(&n) {
                     return Some(self.path_expr(Self::leaf_name(&n, sub), span));
                 }
                 let (_, value) = self.types.const_struct(&n)?.clone();
@@ -476,6 +476,10 @@ impl Lowerer {
                     self.rewrite_expr(p);
                     let kind = self.ast.exprs[p].kind.clone();
                     self.ast.exprs[e].kind = kind;
+                    // Kök kapsamın adı kopyada da kök kapsamda çözülür (#154).
+                    if self.env.root_paths.contains(&p) {
+                        self.env.root_paths.insert(e);
+                    }
                     // `prev(p).lo` yerinde `prev(p_lo)` olur: kökeni de (#413).
                     if let Some(origin) = self.notes.prev_leaves.get(&p).cloned() {
                         self.notes.prev_leaves.insert(e, origin);

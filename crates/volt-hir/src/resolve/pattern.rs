@@ -13,6 +13,7 @@
 //! Böylece yazım hatası (`LIMT`) ya da gölgeleyen ad sessizce "her şeyi
 //! yakalayan" kola dönüşemez.
 
+use volt_ast::local_names::written_name;
 use volt_ast::{ExprKind, Idx, Name, Pattern, PatternArgs, PatternKind};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 
@@ -96,7 +97,7 @@ impl Resolver<'_> {
     fn error_pattern_not_constant(&mut self, name: &Name, def: DefId, kind: DefKind) {
         let what = describe_kind(kind);
         let decl = self.def(def).span;
-        let text = &name.text;
+        let text = written_name(&name.text);
         let mut diag = Diagnostic::error(
             ErrorCode::E1015,
             lstr!(en: "'{text}' in a pattern must be a constant, but it is {what}";

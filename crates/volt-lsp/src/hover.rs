@@ -211,7 +211,7 @@ fn field_hover(analysis: &Analysis, name_span: Span) -> Option<String> {
                 cur = *base;
             }
             volt_ast::ExprKind::Path(p) if p.segments.len() == 1 => {
-                break p.segments[0].text.clone()
+                break volt_ast::local_names::written_name(&p.segments[0].text).to_string()
             }
             _ => return None,
         }

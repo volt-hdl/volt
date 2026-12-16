@@ -1,6 +1,7 @@
 //! Örnekleme: hedef çözümü (kullanıcı modülü ya da yerleşik CDC
 //! primitifi, ADR-0027) ve port adı denetimleri (E1009).
 
+use volt_ast::local_names::written_name;
 use volt_ast::{ItemKind, Name, Path, Port, PortDir};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan};
 
@@ -59,10 +60,11 @@ impl Resolver<'_> {
             | DefKind::GenericParam
             | DefKind::DomainParam
             | DefKind::Builtin(_) => {
+                let shown = written_name(&first.text);
                 self.diagnostics.push(Diagnostic::error(
                     ErrorCode::E1001,
-                    lstr!(en: "'{}' is not a module", first.text;
-                          tr: "'{}' bir modül değil", first.text),
+                    lstr!(en: "'{}' is not a module", shown;
+                          tr: "'{}' bir modül değil", shown),
                     LabeledSpan::primary(
                         first.span,
                         lstr!(en: "expected a module"; tr: "modül bekleniyor"),

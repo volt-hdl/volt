@@ -26,6 +26,7 @@ use std::fmt::Write as _;
 
 use volt_ast::alias::{signal_class, SignalClass};
 use volt_ast::bit_width::Scalar;
+use volt_ast::local_names::LocalRenamer;
 use volt_ast::mmio::{FieldDesc, FieldKind, RegAccess, RegDesc, RegMap};
 use volt_ast::mmio_names::Origin;
 use volt_ast::{
@@ -37,7 +38,7 @@ use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::{FileId, Span};
 
 use super::desugar::{collect_arm_idxs, expr_children, lvalue_suffix_exprs};
-use super::mono::scope::{Roots, Scopes};
+use super::mono::scope::{duplicate_definition, Roots, Scopes};
 use super::mono::unroll::decl_name;
 use super::{GeneratedSource, Parser};
 
@@ -1016,6 +1017,17 @@ impl Parser<'_> {
                 map.insert(format!("{REGS_HANDLE}.{}.{field}", r.name), target);
             }
         }
+        self.report_handle_duplicates(item, handle);
+        // `regs.control.enable`'ın yazılacağı ad register'ındır; aynı adlı
+        // blok yereli onu yakalamaz (#154).
+        let generated: HashSet<String> = map
+            .values()
+            .map(|r| match r {
+                Rewrite::Name(n) => n.clone(),
+                Rewrite::View { word, .. } => word.clone(),
+            })
+            .collect();
+        LocalRenamer::clashing(&mut self.ast, &generated).stmts(&body);
         let handle = volt_ast::Name {
             text: REGS_HANDLE.to_string(),
             span: handle,
@@ -1069,6 +1081,30 @@ impl Parser<'_> {
             self.mmio_rw_stmt(si, &map);
         }
         self.scopes = Scopes::default();
+    }
+
+    /// `regs` modül kapsamının adıdır (ADR-0044 §1): aynı adlı port ya da
+    /// gövde bildirimi ikinci bildirimdir, E1003 (name-resolution.md §6,
+    /// #155). Tutamaç açılımda kaybolur, çözücü onu görmez.
+    fn report_handle_duplicates(&mut self, item: Idx<volt_ast::Item>, handle: Span) {
+        let ItemKind::Module(m) = &self.ast.items_arena[item].kind else {
+            return;
+        };
+        let body = m
+            .body
+            .iter()
+            .filter_map(|&s| decl_name(&self.ast.stmts[s].kind));
+        // İkinciden sonrası çözücünün E1003'üdür.
+        let second = m
+            .ports
+            .iter()
+            .map(|p| &p.name)
+            .chain(body)
+            .find(|n| n.text == REGS_HANDLE);
+        if let Some(name) = second {
+            let d = duplicate_definition(REGS_HANDLE, name.span, handle);
+            self.push_diag(d);
+        }
     }
 
     fn collect_lvalues_stmt(

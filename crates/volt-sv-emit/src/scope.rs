@@ -23,8 +23,8 @@ use std::collections::HashSet;
 
 use volt_ast::visit::expr_children;
 use volt_ast::{
-    Expr, ExprKind, GenericArg, Idx, ItemKind, Pattern, PatternArgs, PatternKind, SourceFile,
-    TypeRef, TypeRefKind,
+    Block, BlockStmt, ElseBranch, Expr, ExprKind, GenericArg, Idx, IfStmt, ItemKind, MatchArmBody,
+    ModuleDecl, Pattern, PatternArgs, PatternKind, SourceFile, StmtKind, TypeRef, TypeRefKind,
 };
 
 use crate::Emitter;
@@ -173,6 +173,43 @@ pub(crate) fn root_scoped_paths(ast: &SourceFile) -> HashSet<Idx<Expr>> {
     w.out
 }
 
+/// Modülün tip ve desen ifadelerindeki tek parçalı yollar. Genişlik ve
+/// desen derleme zamanı sabitidir; sinyal ya da döngü değişkeni orada
+/// E2021'dir, yani bu yollar yalnız kök kapsamın const'larıdır.
+pub(crate) fn type_paths(ast: &SourceFile, m: &ModuleDecl) -> Vec<Idx<Expr>> {
+    let mut w = RootWalker {
+        ast,
+        out: HashSet::new(),
+    };
+    for p in &m.ports {
+        w.ty(p.ty);
+    }
+    for &stmt in &m.body {
+        match &ast.stmts[stmt].kind {
+            StmtKind::Reg(r) => {
+                if let Some(t) = r.ty {
+                    w.ty(t);
+                }
+            }
+            StmtKind::Wire(x) => w.ty(x.ty),
+            StmtKind::Let(l) => {
+                if let Some(t) = l.ty {
+                    w.ty(t);
+                }
+            }
+            StmtKind::Instance(i) => w.args(&i.generic_args),
+            StmtKind::On(on) => w.block(on.body),
+            StmtKind::Comb(b) => w.block(*b),
+            StmtKind::For(f) => w.block(f.body),
+            StmtKind::Assign(_) | StmtKind::Expr(_) | StmtKind::Error => {}
+        }
+    }
+    for root in crate::structs::prim::module_roots(ast, m) {
+        w.expr(root, false);
+    }
+    w.out.into_iter().collect()
+}
+
 struct RootWalker<'s> {
     ast: &'s SourceFile,
     out: HashSet<Idx<Expr>>,
@@ -233,14 +270,7 @@ impl RootWalker<'_> {
                     self.ty(i);
                 }
             }
-            TypeRefKind::Path { args, .. } => {
-                for a in args {
-                    match a {
-                        GenericArg::Type(t) => self.ty(*t),
-                        GenericArg::Const(e) => self.expr(*e, true),
-                    }
-                }
-            }
+            TypeRefKind::Path { args, .. } => self.args(args),
             TypeRefKind::Bool
             | TypeRefKind::Clock
             | TypeRefKind::Reset(_)
@@ -248,6 +278,50 @@ impl RootWalker<'_> {
             | TypeRefKind::SInt(_)
             | TypeRefKind::Trit
             | TypeRefKind::Error => {}
+        }
+    }
+
+    fn args(&mut self, args: &[GenericArg]) {
+        for a in args {
+            match a {
+                GenericArg::Type(t) => self.ty(*t),
+                GenericArg::Const(e) => self.expr(*e, true),
+            }
+        }
+    }
+
+    /// Bloğun `let` tipleri ve deyim `match`'lerinin desenleri.
+    fn block(&mut self, b: Idx<Block>) {
+        for s in &self.ast.blocks[b].stmts {
+            match s {
+                BlockStmt::Let(l) => {
+                    if let Some(t) = l.ty {
+                        self.ty(t);
+                    }
+                }
+                BlockStmt::If(i) => self.if_stmt(i),
+                BlockStmt::Match(m) => {
+                    for arm in &m.arms {
+                        self.pattern(arm.pattern);
+                        if let MatchArmBody::Block(b) = arm.body {
+                            self.block(b);
+                        }
+                    }
+                }
+                BlockStmt::For(f) => self.block(f.body),
+                BlockStmt::NonBlockAssign { .. }
+                | BlockStmt::BlockAssign { .. }
+                | BlockStmt::Error => {}
+            }
+        }
+    }
+
+    fn if_stmt(&mut self, i: &IfStmt) {
+        self.block(i.then_block);
+        match &i.else_branch {
+            Some(ElseBranch::Block(b)) => self.block(*b),
+            Some(ElseBranch::If(n)) => self.if_stmt(n),
+            None => {}
         }
     }
 

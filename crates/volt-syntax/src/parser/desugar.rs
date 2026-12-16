@@ -10,6 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use volt_ast::alias::{signal_class, SignalClass};
+use volt_ast::local_names::LocalRenamer;
 use volt_ast::{
     Block, BlockContext, BlockStmt, ElseBranch, Expr, ExprKind, Idx, IfStmt, ItemKind, LValue,
     LetDecl, ModuleDecl, Name, NumBase, OnBlock, OnTrigger, Path, PipelineDecl, RegDecl, Stmt,
@@ -116,6 +117,18 @@ impl Parser<'_> {
         }
 
         let mut ctx = self.build_ctx(&p, refs, full_span);
+        // Sonraki aşamada okunan değer sınır register'ının adına yazılır;
+        // aynı adlı blok yereli onu yakalamaz (#154).
+        let generated: HashSet<String> = ctx
+            .values
+            .iter()
+            .flat_map(|(name, v)| (v.stage..ctx.nstages).map(|b| ctx.reg_name(b, name)))
+            .collect();
+        let mut locals = LocalRenamer::clashing(&mut self.ast, &generated);
+        for st in &p.stages {
+            locals.stage_body(st.body);
+        }
+        locals.stmts(&p.body);
         // Aşama değerinin adı kullanıldığı yerin kapsam zincirinde çözülür
         // (#137): iç bloğun `let`'i ya da döngü değişkeni onu gölgeler.
         // Aşama gövdesinin üst düzey `let`'leri aşama değerinin kendisidir.

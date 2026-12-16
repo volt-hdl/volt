@@ -939,6 +939,30 @@ fn hover_on_nested_field_shows_its_bits() {
     assert!(md.contains("bits [4:2] of `p`"), "alanın bitleri: {md}");
 }
 
+/// Yerel `aw_addr`, bundle portunun düz adıyla çakıştığı için iç ad alır
+/// (#154); hover yazılan adı gösterir.
+#[test]
+fn hover_on_a_field_shows_the_written_name_of_the_local() {
+    let src = "struct port Req { out addr : u8 }\nstruct S { x : u8 }\nmodule M {\n    in  aw : Req\n    in  s  : u8\n    out y  : u8\n    out z  : u8\n    y = aw.addr\n    comb {\n        let aw_addr : S = S { x: s }\n        z = aw_addr.x\n    }\n}\n";
+    let a = analyze(src);
+    let off = offset_of(src, "aw_addr.x", 0) + 8;
+    let (md, _) = hover::hover(&a, off).expect("hover içeriği");
+    assert!(md.contains("aw_addr.x : u8"), "{md}");
+    assert!(md.contains("of `aw_addr`"), "{md}");
+}
+
+/// Çok parçalı yol bir enum varyantıdır (name-resolution.md §3), düzeni
+/// yoktur: alan hover'ı vermez. `.cargo/mutants.toml`'daki `field_hover`
+/// A2 kaydının varsayımı.
+#[test]
+fn hover_on_a_field_of_a_variant_shows_no_layout() {
+    let src = "enum St { Idle, Run }\nstruct S { x : u8 }\nconst K : S = S { x: 1 }\nmodule M {\n    out y : u8\n    y = St::Idle.x\n}\n";
+    let a = analyze(src);
+    let off = offset_of(src, "Idle.x", 0) + 5;
+    let md = hover::hover(&a, off).map(|(md, _)| md).unwrap_or_default();
+    assert!(!md.contains("field of struct"), "{md}");
+}
+
 #[test]
 fn member_completion_follows_nested_struct_fields() {
     let a = analyze(STRUCT_REG);

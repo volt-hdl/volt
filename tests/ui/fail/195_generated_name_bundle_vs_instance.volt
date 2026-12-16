@@ -1,11 +1,13 @@
 //~ E1003
-// ADR-0090: the bundle port 'hs' flattens to 'hs_data' (ADR-0039) and the
-// instance 'hs' has an output 'data' — the same SystemVerilog name.
+// ADR-0090: the field 'rx_data' of the bundle port 'hs' flattens to
+// 'hs_rx_data' (ADR-0039) and the instance 'hs_rx' has an output 'data',
+// the same SystemVerilog name. (An instance with the name of the port
+// itself is a second declaration of 'hs': 1552, #155.)
 
 struct port Handshake {
-    out data  : u8
-    out valid : bool
-    in  ready : bool
+    out rx_data : u8
+    out valid   : bool
+    in  ready   : bool
 }
 
 module Src {
@@ -17,8 +19,8 @@ module Sink {
     in  hs : Handshake
     out o  : u8
 
-    let hs = Src { }
-//~^ ERROR 'hs_data' is both field 'data' of bundle port 'hs' and output 'data' of instance 'hs'
+    let hs_rx = Src { }
+//~^ ERROR 'hs_rx_data' is both field 'rx_data' of bundle port 'hs' and output 'data' of instance 'hs_rx'
     hs.ready = true
-    o = hs.data
+    o = hs_rx.data
 }
