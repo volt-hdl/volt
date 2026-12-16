@@ -856,14 +856,13 @@ fn line_of(source: &str, byte: u32) -> usize {
 /// struct literali içinde okunan sinyal de checker portu olur (ADR-0098
 /// eki; önceden bu düğümlere inilmiyor, ayrı `.sva` bildirilmemiş adı
 /// okuyordu). Sinyal olmayan adlar (`prev`, sabitler) çağıranın
-/// `symbols` süzgecinde düşer.
+/// `symbols` süzgecinde düşer; takma adlı sabit, gerçek adını taşıyan bir
+/// sinyal varken de sinyal değildir (ADR-0181).
 fn collect_signal_names(ast: &volt_ast::SourceFile, expr: Idx<Expr>, out: &mut Vec<String>) {
     volt_ast::visit::walk_expr(ast, expr, |e| {
-        if let ExprKind::Path(p) = &ast.exprs[e].kind {
-            if let [segment] = p.segments.as_slice() {
-                if !out.contains(&segment.text) {
-                    out.push(segment.text.clone());
-                }
+        if let Some(name) = ast.local_name(e) {
+            if !out.iter().any(|n| n == name) {
+                out.push(name.to_owned());
             }
         }
     });

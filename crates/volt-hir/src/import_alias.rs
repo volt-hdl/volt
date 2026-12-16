@@ -13,7 +13,7 @@
 //! üretici, test kardeşi, LSP) bağlanmış AST'yi görür.
 
 use volt_ast::visibility::AliasTable;
-use volt_ast::{BlockStmt, ExprKind, ItemKind, Name, SourceFile, StmtKind, TypeRefKind};
+use volt_ast::{ExprKind, ItemKind, Name, SourceFile, TypeRefKind};
 
 use crate::resolve::{resolve_unit, ResolveResult};
 
@@ -34,7 +34,6 @@ pub(crate) fn bind_resolved_names(ast: &mut SourceFile) {
     b.values(ast);
     b.types(ast);
     b.item_domains(ast);
-    b.body_domains(ast);
     ast.import_aliases = b.table;
 }
 
@@ -87,6 +86,9 @@ impl Binder<'_> {
         }
     }
 
+    /// Öğelerin `@Alan` notları. Gövde bildirimlerininki (`reg r : T @F`)
+    /// yazıldığı gibi kalır: alanını geçitler metninden değil, çözücünün
+    /// sonucundan (`use_spans`) okur.
     fn item_domains(&mut self, ast: &mut SourceFile) {
         for &i in &ast.items {
             match &mut ast.items_arena[i].kind {
@@ -112,32 +114,6 @@ impl Binder<'_> {
                 | ItemKind::TypeAlias(_)
                 | ItemKind::Test(_)
                 | ItemKind::Error => {}
-            }
-        }
-    }
-
-    fn body_domains(&mut self, ast: &mut SourceFile) {
-        let all: Vec<_> = ast.stmts.iter_idx().map(|(i, _)| i).collect();
-        for i in all {
-            match &mut ast.stmts[i].kind {
-                StmtKind::Reg(r) => self.domain(&mut r.domain),
-                StmtKind::Let(l) => self.domain(&mut l.domain),
-                StmtKind::Wire(w) => self.domain(&mut w.domain),
-                StmtKind::Instance(_)
-                | StmtKind::On(_)
-                | StmtKind::Comb(_)
-                | StmtKind::Assign(_)
-                | StmtKind::For(_)
-                | StmtKind::Expr(_)
-                | StmtKind::Error => {}
-            }
-        }
-        let all: Vec<_> = ast.blocks.iter_idx().map(|(i, _)| i).collect();
-        for i in all {
-            for s in &mut ast.blocks[i].stmts {
-                if let BlockStmt::Let(l) = s {
-                    self.domain(&mut l.domain);
-                }
             }
         }
     }

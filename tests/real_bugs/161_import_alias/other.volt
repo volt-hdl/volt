@@ -1,5 +1,6 @@
 pub const X : u8 = 7
 pub const N : u32 = 4
+pub const Flag : bool = true
 
 pub fn inc(a: u8) -> u8 { a ^ 1 }
 

@@ -124,13 +124,7 @@ fn data_read(
     let ExprKind::Field { base, field } = &ast.exprs[e].kind else {
         return None;
     };
-    let ExprKind::Path(p) = &ast.exprs[*base].kind else {
-        return None;
-    };
-    let [inst] = p.segments.as_slice() else {
-        return None;
-    };
-    let (t, outs) = outputs.get(&inst.text)?;
+    let (t, outs) = outputs.get(ast.local_name(*base)?)?;
     outs.contains(&field.text.as_str()).then_some(*t)
 }
 

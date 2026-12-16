@@ -22,6 +22,9 @@ pub const ARR : [u8; 2] = [3, 9]
 pub fn inc(a: u8) -> u8 { (a + 1) as u8 }
 pub struct Pt { a : u8, b : u8 }
 pub const PT : Pt = Pt { a: 3, b: 5 }
+pub struct Nar { b : u4 }
+pub const NAR : Nar = Nar { b: 5 }
+pub const p_a : u8 = 9
 pub enum St : bits<2> { A = 0, B = 1, C = 2 }
 pub type Word = u8
 pub type Clk = clock
@@ -135,6 +138,29 @@ const FORMS: &[(&str, &str, &str, &str, &str)] = &[
     ),
     ("const_array", "other", "ARR", "Z", "module M { in i : u1 out y : u8 out z : u8 y = @[1] z = @[i] }"),
     ("const_in_let", "other", "X", "J", "module M { in a : u8 out y : u8 let k = a ^ @ y = k }"),
+    ("sync3_let", "other", "X", "J", "module M { in clk : clock in rst : reset out y : u8 let s = sync3(@, clk) y = s }"),
+    ("struct_value_cast", "other", "Pt", "Q", "module M { in a : u8 out y : u32 y = (@ { a: a, b: 1 } as u16) as u32 }"),
+    ("struct_value_eq", "other", "Pt", "Q", "module M { in a : u8 out y : bool y = @ { a: a, b: 1 } == @ { a: 1, b: a } }"),
+    ("struct_block_let", "other", "Pt", "Q", "module M { in a : u8 out y : u8 comb { let p = @ { a: a, b: 2 }\n y = p.b } }"),
+    // Derleyicinin iç adları (#154, #714): blok yereli, bir alanın ya da
+    // portun düz adıyla aynı adı taşır. Değerleri Verilator'da
+    // `tests/real_bugs/`deki 154 ve 714 sınar; takma ad aynı SV'yi verir.
+    (
+        "flat_name_of_a_field", "other", "Pt", "Q",
+        "module M { in a : u8 in p_a : u8 out y : u8 comb { let p : @ = @ { a: a, b: 1 }\n y = p.a ^ p_a } }",
+    ),
+    (
+        "flat_name_of_a_bundle", "other", "X", "J",
+        "struct port Req { out addr : u8 }\nmodule M { in aw : Req in s : u8 out y : u8 comb { let aw_addr : u8 = s ^ @\n y = aw.addr ^ aw_addr } }",
+    ),
+    (
+        "flat_name_of_a_handshake", "other", "Word", "W",
+        "module M { in clk : clock in rx : Handshake<@> in no : bool out y : bool rx.ready = true comb { let rx_valid = no\n y = rx.fired ^ rx_valid } }",
+    ),
+    (
+        "block_lets_of_two_types", "other", "Pt", "Q",
+        "struct Rev { b : u8, a : u8 }\nmodule M { in a : u8 out y : u16 out z : u16 comb { let p : @ = @ { a: a, b: 1 }\n y = p as u16 } comb { let p : Rev = Rev { a: a, b: 1 }\n z = p as u16 } }",
+    ),
 ];
 
 /// Gerçek adı taşıyan bir yerel takma adı yakalamaz: (biçim, gerçek ad,
@@ -164,7 +190,12 @@ const CAPTURES: &[(&str, &str, &str, &str)] = &[
     ("struct_type", "Pt", "Q", "module M { in % : @ out y : u8 y = %.a ^ %.b }"),
     ("enum_type", "St", "T", "module M { in % : @ out y : bool y = % == @::B }"),
     ("struct_const", "PT", "Q", "use other::Pt;\nmodule M { in % : Pt out y : u8 out z : Pt y = @.a ^ %.a z = @ }"),
+    // Örneğin çıkışı `b : u8`, sabitin alanı `b : u4`: argümanın tipi sabitten gelir.
+    ("struct_const_vs_instance", "NAR", "K", "use other::Sub;\nfn f(x: u8) -> u8 { x ^ (x >> 1) }\nmodule M { in a : u8 out y : u8 out z : u8 let % = Sub { a: a } y = f(@.b) z = %.b }"),
     ("module", "Sub", "T", "module M { in % : u8 out y : u8 let s = @ { a: % } y = s.b }"),
+    ("sync_source", "X", "J", "module M { in clk : clock in rst : reset in % : u16 out y : u8 out z : u16 y = sync(@, clk) z = % }"),
+    ("block_let_flat_name", "X", "J", "use other::Pt;\nmodule M { in a : u8 in p_a : u8 out y : u8 comb { let p : Pt = Pt { a: a, b: 1 }\n let % = p.a\n y = % ^ @ ^ p_a } }"),
+    ("block_lets_of_two_types", "PT", "Q", "use other::Pt;\nuse other::Nar;\nmodule M { in a : u8 out y : u8 out z : u8 comb { let % : Pt = Pt { a: a, b: 1 }\n y = %.b ^ @.b } comb { let % : Nar = Nar { b: 2 }\n z = (%.b as u8) ^ @.b } }"),
     ("domain", "Fast", "F", "module M { in clk : clock #@ in rst : reset #@ in % : u8 #@ out y : u8 #@ reg r : u8 #@ = 0 on clk { r <= % } y = r }"),
 ];
 
@@ -180,6 +211,102 @@ const SHADOWS: &[(&str, &str)] = &[
     ("generic", "module G<const %: u32> { out y : u8 y = % }\nmodule M { out y : u8 let g = G<1> { } y = g.y }"),
     ("fn_param", "fn f(%: u8) -> u8 { % }\nmodule M { in a : u8 out y : u8 y = f(a) }"),
     ("fn_let", "fn f(b: u8) -> u8 { let % : u8 = b\n % }\nmodule M { in a : u8 out y : u8 y = f(a) }"),
+    ("sync_source", "module M { in clk : clock in rst : reset in % : u8 out y : u8 y = sync(%, clk) }"),
+];
+
+/// Yerel, takma adı yalnız bir öğenin yazılabildiği konumda da gölgeler
+/// (name-resolution.md §6): kullanım yerelin adıdır ve reddedilir, takma
+/// adın öğesine bağlanmaz. (biçim, içe aktarma, gövde, iletinin bir parçası.)
+const SHADOWED_ITEMS: &[(&str, &str, &str, &str)] = &[
+    (
+        "module_by_port", "Sub as T",
+        "module M { in T : u8 out y : u8 let s = T { a: T } y = s.b }",
+        "error[E1001]: 'T' is not a module",
+    ),
+    (
+        "struct_by_generic", "Pt as T",
+        "module G<const T: u32> { in a : u8 out y : u8 let q = T { a: a, b: 1 } y = q.a }\nmodule M { in a : u8 out y : u8 let g = G<3> { a: a } y = g.y }",
+        "error[E1001]: 'T' is not a module",
+    ),
+    (
+        "type_by_generic", "Word as T",
+        "module G<const T: u32> { in a : T out y : u8 y = a }\nmodule M { in a : u8 out y : u8 let g = G<3> { a: a } y = g.y }",
+        "user-defined type 'T' as a signal type",
+    ),
+    // Çıplak generic argüman bir tipi de bir değeri de adlandırabilir.
+    (
+        "instance_argument_by_port", "Word as J",
+        "module M { in clk : clock in J : u8 out y : bool let f = SyncFifo<J, 4> { clk, wr_en: true, wr_data: J, rd_en: true } y = f.empty }",
+        "user-defined type 'J' as a signal type",
+    ),
+    (
+        "type_argument_by_port", "Word as J",
+        "module M { in clk : clock in J : u8 in rx : Handshake<J> out y : u8 rx.ready = true y = rx.data }",
+        "user-defined type 'J' as a signal type",
+    ),
+];
+
+/// Bundle'ı bütün tip yolu adlandırır: argümanlı ya da iki parçalı yol
+/// aynı adı taşısa da bundle değildir ve port olarak açılmaz.
+const NOT_A_BUNDLE: &[(&str, &str, &str)] = &[
+    (
+        "arguments",
+        "struct port B { out a : u8 }\nmodule M { in p : B<u8> out y : u8 y = p.a }",
+        "error[E0003]",
+    ),
+    (
+        "two_segments",
+        "struct port B { out a : u8 }\nmodule M { in p : B::x out y : u8 y = p.a }",
+        "error[E1005]",
+    ),
+];
+
+/// Takma adlı sabitin köprüsü, gerçek adını taşıyan sinyalinkiyle aynı adı
+/// almaz; sinyalin köprüsü adını korur (ADR-0181 Karar 9). (biçim, içe
+/// aktarma, gövde, (ilk aşama, aldığı değer).)
+type Bridge = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+const BRIDGES: &[Bridge] = &[
+    (
+        "port", "X as J",
+        "module M { in clk : clock in rst : reset in X : u8 out y : u8 out z : u8 y = sync(J, clk) z = sync(X, clk) }",
+        &[("sync_X_stage0", "X"), ("sync_X_2_stage0", "8'd7")],
+    ),
+    (
+        "port_then_let", "X as J",
+        "module M { in clk : clock in rst : reset in X : u8 out y : u8 out z : u8 z = sync(X, clk) let s = sync3(J, clk) y = s }",
+        &[("sync_X_stage0", "X"), ("sync_X_2_stage0", "8'd7")],
+    ),
+    (
+        "taken_suffix", "X as J",
+        "module M { in clk : clock in rst : reset in X : u8 in X_2 : u8 out y : u8 out z : u8 out w : u8 y = sync(J, clk) z = sync(X, clk) w = sync(X_2, clk) }",
+        &[("sync_X_stage0", "X"), ("sync_X_2_stage0", "X_2"), ("sync_X_3_stage0", "8'd7")],
+    ),
+    (
+        "two_aliases", "X as J;\nuse other::X as K",
+        "module M { in clk : clock in rst : reset out y : u8 out z : u8 y = sync(J, clk) z = sync(K, clk) }",
+        &[("sync_X_stage0", "8'd7"), ("sync_X_2_stage0", "8'd7")],
+    ),
+    (
+        "struct_leaf", "p_a as J;\nuse other::Pt",
+        "module M { in clk : clock in rst : reset in p : Pt out y : u8 out z : Pt y = sync(J, clk) z = sync(p, clk) }",
+        &[("sync_p_a_stage0", "p_a"), ("sync_p_b_stage0", "p_b"), ("sync_p_a_2_stage0", "8'd9")],
+    ),
+    (
+        "port_without_sync", "X as J",
+        "module M { in clk : clock in rst : reset in X : u8 out y : u8 out z : u8 y = sync(J, clk) z = X }",
+        &[("sync_X_stage0", "8'd7")],
+    ),
+    // Başka bir çağrının argümanı köprü adı almaz.
+    (
+        "port_in_another_call", "X as J;\nuse other::inc",
+        "module M { in clk : clock in rst : reset in X : u8 out y : u8 out z : u8 y = sync(J, clk) z = inc(X) }",
+        &[("sync_X_stage0", "8'd7")],
+    ),
 ];
 
 fn unit(tag: &str, files: &[(&str, &str)]) -> PathBuf {
@@ -192,8 +319,13 @@ fn unit(tag: &str, files: &[(&str, &str)]) -> PathBuf {
     dir
 }
 
-/// Derler: (başarılı mı, tanı metni, dosya adı sırasıyla bütün SV).
+/// Derler: (başarılı mı, tanı metni, dosya adı sırasıyla bütün SV, SVA ve
+/// kısıt dosyaları).
 fn build(dir: &Path) -> (bool, String, String) {
+    build_emitting(dir, "--emit=sva,sdc,xdc")
+}
+
+fn build_emitting(dir: &Path, emit: &str) -> (bool, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_volt"))
         .env("VOLT_LANG", "en")
         .env("NO_COLOR", "1")
@@ -202,7 +334,7 @@ fn build(dir: &Path) -> (bool, String, String) {
             "build",
             "main.volt",
             "--single-file",
-            "--emit=sva",
+            emit,
             "--target-dir",
             "build",
         ])
@@ -215,7 +347,10 @@ fn build(dir: &Path) -> (bool, String, String) {
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
-            } else if p.extension().is_some_and(|x| x == "sv" || x == "sva") {
+            } else if p
+                .extension()
+                .is_some_and(|x| ["sv", "sva", "sdc", "xdc"].iter().any(|e| x == *e))
+            {
                 sv.push((p.clone(), std::fs::read_to_string(&p).expect("sv")));
             }
         }
@@ -233,10 +368,11 @@ fn build(dir: &Path) -> (bool, String, String) {
     )
 }
 
-/// SV'nin kaynak konumu yorumları dışındaki satırları: takma adın uzunluğu
-/// sütunları değiştirir, tasarımı değil.
+/// Üretilen dosyaların yorum dışındaki satırları (kısıt dosyasında `#`):
+/// takma adın uzunluğu sütunları değiştirir, tasarımı değil.
 fn design(sv: &str) -> String {
     sv.lines()
+        .filter(|l| !l.starts_with("# "))
         .map(|l| l.split("//").next().unwrap_or("").trim_end())
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
@@ -260,7 +396,18 @@ fn form(tag: &str, file: &str, import: &str, body: &str, name: &str) -> (bool, S
     );
     let out = build(&dir);
     let _ = std::fs::remove_dir_all(&dir);
+    for text in [&out.1, &out.2] {
+        assert!(!has_internal_name(text), "{tag}: iç ad sızdı\n{text}");
+    }
     out
+}
+
+/// Derleyicinin blok yerellerine verdiği iç ad (`p#1`, #154).
+fn has_internal_name(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    chars
+        .windows(3)
+        .any(|w| w[0].is_ascii_alphanumeric() && w[1] == '#' && w[2].is_ascii_digit())
 }
 
 /// `text`teki `from` adlarını (türemiş sinyal adlarının `_` ile ayrılan
@@ -281,6 +428,65 @@ fn rename(text: &str, from: &str, to: &str) -> String {
     out
 }
 
+/// Generic parametre takma adı yalnız kendi öğesinde gölgeler
+/// (name-resolution.md §2, §6). `Pad`in `W`si başka dosyadadır ve `main`deki
+/// `W { … }` ile aynı bayt aralığına düşer: konum dosyasıyla birlikte
+/// okunmazsa `W` burada gölgeli sayılır ve `Sub`a bağlanmaz.
+fn a_generic_parameter_of_another_file_does_not_shadow_the_alias() {
+    let pad = format!(
+        "pub module Pad<const W: u32> {{ in a : uint<W> out b : uint<W>\n// {}\nb = a }}\n",
+        "-".repeat(400)
+    );
+    let main = "use other::Sub as W;\nuse pad::Pad;\n\
+        module M { in a : u8 out y : u8 let p = Pad<8> { a: a } let s = W { a: p.b } y = s.b }\n";
+    let dir = unit(
+        "other-generic",
+        &[
+            ("other.volt", OTHER),
+            ("pad.volt", &pad),
+            ("main.volt", main),
+        ],
+    );
+    let (ok, text, sv) = build(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(ok, "{text}");
+    assert!(sv.contains("Sub s ("), "{sv}");
+}
+
+/// Aynı adlı bir port ya da blok `let`i fn'i gölgeler (name-resolution.md
+/// §6): çağrı o yerelin adıdır, fn'in değil; açılmaz, reddedilir.
+fn a_call_of_a_shadowed_function_is_not_expanded() {
+    for (tag, body) in [
+        (
+            "port",
+            "module M { in f : u8 in a : u8 out y : u8 y = f(a) ^ f }",
+        ),
+        (
+            "let",
+            "module M { in a : u8 out y : u8 comb { let f = a\n y = f(a) } }",
+        ),
+    ] {
+        let body = format!("fn f(x: u8) -> u8 {{ x ^ 1 }}\n{body}");
+        let (ok, text, _) = form(&format!("shadowed-fn-{tag}"), "other", "X", &body, "X");
+        assert!(!ok && text.contains("error[E0003]"), "{tag}\n{text}");
+    }
+}
+
+/// Blok yerelini okuyan argüman modül düzeyinde bir tele yazılamaz: yerel
+/// orada yoktur (ADR-0081 Karar 13, ikame kipi). Yerelin adı (`zz`) yalnız
+/// `always_ff` bloğunun içinde geçer.
+fn a_block_local_argument_does_not_leave_its_block() {
+    let body = "fn f(x: u8) -> u8 { x ^ (x >> 1) }\n\
+        module M { in clk : clock in rst : reset in a : u8 out y : u8 reg r : u8 = 0\n\
+        on clk { let zz = a ^ 5\n r <= f(zz) } y = r }";
+    let (ok, text, sv) = form("block-local-arg", "other", "X", body, "X");
+    assert!(ok, "{text}");
+    let sv = design(&sv);
+    let block = sv.find("begin : on_0").expect("on bloğu");
+    assert!(!sv[..block].contains("zz"), "{sv}");
+    assert!(sv[block..].contains("zz = a ^ 8'd5;"), "{sv}");
+}
+
 /// `tests/ui/multifile/aliasitems`: her öğe türü takma adla, tek tasarımda;
 /// derleme tanısızdır ve takma adların hiçbiri SV'ye inmez.
 #[test]
@@ -294,7 +500,8 @@ fn the_aliasitems_fixture_compiles_clean() {
             ("main.volt", &read("main.volt")),
         ],
     );
-    let (ok, text, sv) = build(&dir);
+    // Kısıt dosyası istenmez: frekansı yazılmamış alan W0022 verir.
+    let (ok, text, sv) = build_emitting(&dir, "--emit=sva");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(ok, "{text}");
     assert!(
@@ -430,7 +637,81 @@ fn a_local_that_has_the_real_name_does_not_capture_the_alias() {
 }
 
 #[test]
+fn a_local_shadows_the_import_where_an_item_is_expected() {
+    for &(tag, import, body, want) in SHADOWED_ITEMS {
+        let (ok, text, _) = form(&format!("item-{tag}"), "other", import, body, "");
+        assert!(!ok && text.contains(want), "{tag}: '{want}' yok\n{text}");
+    }
+    for &(tag, body, want) in NOT_A_BUNDLE {
+        let (ok, text, _) = form(&format!("bundle-{tag}"), "other", "X", body, "");
+        assert!(!ok && text.contains(want), "{tag}: '{want}' yok\n{text}");
+    }
+}
+
+/// Kısıt dosyaları üreticinin yazdığı register'ları adlandırır: var olmayan
+/// hücreye yazılan `set_false_path` geçersizdir.
+#[test]
+fn the_synchronizers_of_a_constant_and_a_signal_do_not_share_a_name() {
+    for &(tag, import, body, want) in BRIDGES {
+        let (ok, text, out) = form(&format!("bridge-{tag}"), "other", import, body, "");
+        assert!(ok, "{tag}\n{text}");
+        let mut paths: Vec<&str> = out
+            .lines()
+            .filter(|l| l.starts_with("set_false_path") && l.contains("{sync_"))
+            .collect();
+        // İki kısıt dosyası da (SDC, XDC) her köprüyü bir kez yazar.
+        assert_eq!(paths.len(), 2 * want.len(), "{tag}\n{out}");
+        for (cell, value) in want {
+            let line = format!("{cell} <= {value};");
+            assert_eq!(out.matches(&line).count(), 1, "{tag}: '{line}'\n{out}");
+            let target = format!("{{{cell}_reg");
+            let before = paths.len();
+            paths.retain(|l| !l.contains(&target));
+            assert_eq!(before - paths.len(), 2, "{tag}: '{target}'\n{out}");
+        }
+    }
+}
+
+/// Aynı kaynak bir modülde iki kez köprülenemez (E1003); takma adla da.
+#[test]
+fn a_second_synchronizer_of_the_same_source_is_refused() {
+    let body = "module M { in clk : clock in rst : reset out y : u8 out z : u8 y = sync(@, clk) z = sync(@, clk) }";
+    for (import, name) in [("X", "X"), ("X as J", "J")] {
+        let (ok, text, _) = form(&format!("twice-{name}"), "other", import, body, name);
+        assert!(!ok && text.contains("error[E1003]"), "{name}\n{text}");
+    }
+}
+
+/// Örnekle aynı adı taşıyan blok yereli struct'tır: `s.b` örneğin çıkışı
+/// (u8) değil yerelin alanıdır (u4) ve gövdenin okuduğu yerde parametrenin
+/// tipine genişletilir (`8'(…)`, ADR-0081 Karar 12 ve 13). Örneğin çıkışı
+/// parametrenin tipindedir: olduğu gibi yazılır.
+#[test]
+fn the_type_of_an_argument_is_the_type_of_the_block_local() {
+    let body = "use other::Sub;\nfn inv(x: u8) -> u8 { ~x }\n\
+        module M { in a : u8 in n : u4 out y : u8 out z : u8 out w : u8 let s = Sub { a: a } z = s.b w = inv(s.b)\n\
+        comb { let s = Nar { b: n }\n y = inv(s.b) } }";
+    let (ok, text, sv) = form("local-type", "other", "Nar", body, "");
+    assert!(ok, "{text}");
+    assert!(sv.contains("assign w = ~s_b;"), "{sv}");
+    assert!(sv.contains("s_b_2 = n;"), "{sv}");
+    assert!(sv.contains("~(8'(s_b_2))"), "{sv}");
+    // Aynısı yalın adla: blok yereli `a` u4, port `a` u8.
+    let body = "fn inv(x: u8) -> u8 { ~x }\n\
+        module M { in a : u8 in n : u4 out y : u8 out w : u8 w = inv(a)\n\
+        comb { let a = n ^ 1\n y = inv(a) } }";
+    let (ok, text, sv) = form("local-type-scalar", "other", "Nar", body, "");
+    assert!(ok, "{text}");
+    assert!(sv.contains("assign w = ~a;"), "{sv}");
+    let y = sv.lines().find(|l| l.trim_start().starts_with("y = "));
+    assert!(y.is_some_and(|l| l.contains("~(8'(a")), "{sv}");
+}
+
+#[test]
 fn a_local_that_has_the_alias_shadows_the_import() {
+    a_generic_parameter_of_another_file_does_not_shadow_the_alias();
+    a_call_of_a_shadowed_function_is_not_expanded();
+    a_block_local_argument_does_not_leave_its_block();
     let mut wrong = Vec::new();
     for &(tag, body) in SHADOWS {
         let tag = format!("sh-{tag}");

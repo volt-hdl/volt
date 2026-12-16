@@ -20,12 +20,12 @@
 //! `volt_hir::import_alias`) ve kök kapsam aramaları aynı tabloyu okur.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use volt_span::{FileId, Span};
 
 use crate::local_names::written_name;
-use crate::{ItemKind, Name, SourceFile};
+use crate::{Expr, ExprKind, Idx, ItemKind, Name, SourceFile};
 
 /// Paket yolu — `soc::gpio` → `["soc", "gpio"]`.
 pub type PackagePath = Vec<String>;
@@ -175,6 +175,40 @@ impl SourceFile {
         self.import_aliases
             .written(name)
             .unwrap_or_else(|| Cow::Borrowed(written_name(&name.text)))
+    }
+
+    /// Tek parçalı yolun adı, neye bağlandığına bakmadan.
+    pub fn path_name(&self, e: Idx<Expr>) -> Option<&str> {
+        self.single_segment(e).map(|name| name.text.as_str())
+    }
+
+    /// Bir yereli (port, register, `let`, örnek, parametre) adlandırabilen
+    /// tek parçalı yolun adı. Takma adla bağlanmış yol kök öğeyi
+    /// adlandırır: metni bir yerelin adıyla aynı olsa da yerel ad değildir
+    /// (ADR-0181). Yerelleri adıyla arayan geçitler buradan sorar.
+    pub fn local_name(&self, e: Idx<Expr>) -> Option<&str> {
+        self.single_segment(e)
+            .filter(|name| !self.is_alias_use(name))
+            .map(|name| name.text.as_str())
+    }
+
+    /// [`Self::local_name`], açılmış ağaçta: `root_paths` fn açılımının ve
+    /// struct indirgemesinin kullanım yerine taşıdığı kök kapsam yollarıdır
+    /// (#154). Takma ad yolun kendisinden okunur ve kopyalarında da
+    /// geçerlidir; taşınmış yol yalnız düğümünden tanınır. Yolun bir yereli
+    /// adlandırıp adlandırmadığı açılımdan sonra buradan sorulur.
+    pub fn local_name_in(&self, root_paths: &HashSet<Idx<Expr>>, e: Idx<Expr>) -> Option<&str> {
+        self.local_name(e).filter(|_| !root_paths.contains(&e))
+    }
+
+    fn single_segment(&self, e: Idx<Expr>) -> Option<&Name> {
+        match &self.exprs[e].kind {
+            ExprKind::Path(path) => match path.segments.as_slice() {
+                [name] => Some(name),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 }
 

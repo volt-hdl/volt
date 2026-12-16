@@ -53,6 +53,7 @@ use std::collections::{HashMap, HashSet};
 
 use volt_ast::builtin::BuiltinPrim;
 pub use volt_ast::checked::CheckedTypes;
+use volt_ast::sync_names::SyncNames;
 use volt_ast::{
     ArrayLitKind, Block, BlockStmt, ClockEdge, ElseBranch, Expr, ExprKind, Idx, IfStmt, ItemKind,
     LValue, LValueSuffix, MatchArmBody, MatchStmt, ModuleDecl, OnBlock, OnTrigger, Pattern,
@@ -241,26 +242,17 @@ fn domain_of_trigger(clocks: &[ClockPort], on: &OnBlock) -> DomainInfo {
     }
 }
 
-/// Tek segmentli Path ifadesinin metni.
 /// `sync(..)` / `sync3(..)` çağrısı mı (köprü üreten ifade)?
 fn is_sync_call(ast: &SourceFile, e: Idx<Expr>) -> bool {
     matches!(&ast.exprs[e].kind,
         ExprKind::Call { callee, .. } if matches!(path_single(ast, *callee), Some("sync" | "sync3")))
 }
 
+/// Modülün bir adını (port, sinyal, örnek, saat) ya da bir yerleşiği
+/// adlandırabilen tek parçalı yolun adı; takma adla bağlanmış yol kök
+/// öğedir ve yerel ad sayılmaz (`SourceFile::local_name`, ADR-0181).
 fn path_single(ast: &SourceFile, idx: Idx<Expr>) -> Option<&str> {
-    let ExprKind::Path(p) = &ast.exprs[idx].kind else {
-        return None;
-    };
-    (p.segments.len() == 1).then(|| p.segments[0].text.as_str())
-}
-
-/// Takma adla yazılıp içe aktarılan öğeye bağlanmış tek parçalı yol
-/// (ADR-0181): metni gerçek addır ve kök öğeyi adlandırır; aynı adlı bir
-/// yerel bildirim onu yakalamaz.
-fn is_alias_path(ast: &SourceFile, idx: Idx<Expr>) -> bool {
-    matches!(&ast.exprs[idx].kind, ExprKind::Path(p)
-        if matches!(p.segments.as_slice(), [seg] if ast.is_alias_use(seg)))
+    ast.local_name(idx)
 }
 
 /// `text` içinde `name` tanımlayıcısının tam sözcük geçiş sayısı.
@@ -692,6 +684,7 @@ fn new_emitter<'a>(
         module_name: String::new(),
         sv_name_reported: HashSet::new(),
         sync_bridges: Vec::new(),
+        sync_names: SyncNames::default(),
         child_resets: Vec::new(),
         helper_taken: HashSet::new(),
         mid_trace: Vec::new(),
@@ -1045,6 +1038,8 @@ pub(crate) struct Emitter<'a> {
     /// Modülün `sync()` köprülerinin ürettiği adlar (ADR-0090 çakışma
     /// iletisinde köken).
     pub(crate) sync_bridges: Vec<sv_collisions::SyncBridgeNames>,
+    /// `sync()` köprülerinin adları (kısıt modeliyle ortak).
+    sync_names: SyncNames,
     /// Birimdeki her kullanıcı modülü örneğinin reset ve saat bağlantıları;
     /// bütün modüller üretildikten sonra `child_reset::check` okur
     /// (ADR-0152 C2).
@@ -1182,6 +1177,8 @@ impl<'a> Emitter<'a> {
         self.pre_decls.clear();
         self.bus_wires.clear();
         self.sync_bridges.clear();
+        // Struct kaynaklar indirgenmiştir: her ad tek hücredir.
+        self.sync_names = SyncNames::of_module(ast, module, |name| vec![name.to_string()]);
         self.sim_dpi = sim_contract::SimDpiUse::default();
         self.enum_used.clear();
         self.enum_sigs.clear();
@@ -1874,7 +1871,9 @@ impl<'a> Emitter<'a> {
         }
         let sig = match decl.ty {
             Some(t) => self.sig_of_typeref(t, span),
-            None => self.sync_source_sig(decl.value),
+            None => volt_ast::visit::expr_children(&self.ast.exprs[decl.value].kind)
+                .get(1)
+                .and_then(|&src| self.sync_source_sig(src)),
         };
         if let Some(sig) = sig {
             self.symbols.insert(name.clone(), sig);
@@ -1893,22 +1892,24 @@ impl<'a> Emitter<'a> {
         Some((line, bridge))
     }
 
-    /// `sync(src, ..)` kaynağının imzası (yalın ad ise).
-    fn sync_source_sig(&self, call: Idx<Expr>) -> Option<Sig> {
-        let ExprKind::Call { args, .. } = &self.ast.exprs[call].kind else {
-            return None;
-        };
-        let src = path_single(self.ast, *args.first()?)?;
-        self.symbols.get(src).copied()
+    /// `sync(src, ..)` kaynağının imzası (yalın ad ise): sinyalin ya da
+    /// sabitin bildirilen tipi.
+    fn sync_source_sig(&mut self, src: Idx<Expr>) -> Option<Sig> {
+        if let Some((_, ty, _)) = self.const_path(src) {
+            return self.sig_of_typeref(ty, self.ast.exprs[src].span);
+        }
+        self.symbols.get(path_single(self.ast, src)?).copied()
     }
 
     /// sv-mapping.md §8 — `dest = sync(src, dst_clk)` / `sync3(...)` köprüsü.
     ///
     /// Kaynak alanda bir yakalama register'ı, hedef alanda N aşama üretir;
     /// yakalama, senkronizatöre kombinasyonel yol girmesini engeller ve
-    /// kaynak saat portunu üretilen SV'de kullanılır kılar. RHS sync
-    /// çağrısı değilse None döner (normal assign yolu); çağrı desteklenen
-    /// biçimde değilse tanı üretilir ve boş chunk döner.
+    /// kaynak saat portunu üretilen SV'de kullanılır kılar. Sabit kaynak
+    /// SV'de bildirilmez: ilk aşamaya değeri yazılır (sv-mapping.md §10,
+    /// #718) ve saati olmadığından yakalanmaz. RHS sync çağrısı değilse
+    /// None döner (normal assign yolu); çağrı desteklenen biçimde değilse
+    /// tanı üretilir ve boş chunk döner.
     fn try_emit_sync_bridge(
         &mut self,
         module: &'a ModuleDecl,
@@ -1954,7 +1955,7 @@ impl<'a> Emitter<'a> {
             return Some(String::new());
         }
         let (src_arg, clk_arg) = (args[0], args[1]);
-        let Some(src) = path_single(ast, src_arg).map(str::to_owned) else {
+        let Some(src) = self.sync_names.source(ast, src_arg).map(str::to_owned) else {
             self.future(
                 span,
                 &lstr!(
@@ -1986,9 +1987,7 @@ impl<'a> Emitter<'a> {
         };
 
         let sig = self
-            .symbols
-            .get(&src)
-            .copied()
+            .sync_source_sig(src_arg)
             .or_else(|| self.symbols.get(&dest).copied());
         let Some(sig) = sig else {
             self.error(
@@ -2008,9 +2007,15 @@ impl<'a> Emitter<'a> {
 
         // Kaynağın alanı → o alanın saat portu (yakalama aşaması için;
         // `@saat_portu` zinciri dahil, ADR-0153)
-        let src_clock =
-            sync_capture::sync_capture_clock(ast, &self.domains, module, clocks, &src, &dst.name)
-                .cloned();
+        let src_clock = path_single(ast, src_arg)
+            .and_then(|s| {
+                sync_capture::sync_capture_clock(ast, &self.domains, module, clocks, s, &dst.name)
+            })
+            .cloned();
+        let input = match self.const_path(src_arg) {
+            Some(_) => self.emit_in_own_type(src_arg, Some(sig)),
+            None => src.clone(),
+        };
 
         let base = format!("sync_{src}");
         self.sync_bridges.push(sv_collisions::SyncBridgeNames {
@@ -2036,7 +2041,7 @@ impl<'a> Emitter<'a> {
             out.push_str(&sync_always_ff(
                 &cap.name,
                 &cap.info,
-                &[(format!("{base}_src"), src.clone())],
+                &[(format!("{base}_src"), input.clone())],
                 &zero,
             ));
             out.push_str("\n\n");
@@ -2044,7 +2049,7 @@ impl<'a> Emitter<'a> {
 
         let mut prev = match src_clock {
             Some(_) => format!("{base}_src"),
-            None => src,
+            None => input,
         };
         let mut chain = Vec::with_capacity(stages);
         for i in 0..stages {

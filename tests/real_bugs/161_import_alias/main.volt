@@ -1,4 +1,4 @@
-//~ PASS
+//~ W3002
 // #161: an item imported under an alias (`use other::X as J`) was the real
 // item for the resolver alone; the later stages looked the item up by the
 // written name. `y = J` went into the SystemVerilog as the undeclared name
@@ -16,6 +16,7 @@ use other::State as T;
 use other::Word as W;
 use other::Fast as F;
 use other::Invert as Inv;
+use other::Flag as On;
 
 // Every position of the issue's table.
 module M {
@@ -62,6 +63,19 @@ module C {
     y = X ^ J
 }
 
+// The alias as the source of `sync()` is the constant, and its
+// synchronizer is not the one of the port that has the same real name
+// (the port is in the domain of `clk`: W3002).
+module B {
+    in  clk    : clock
+    in  rst    : reset
+    in  Flag   : bool
+    out fixed  : bool
+    out synced : bool
+    fixed = sync(On, clk)
+    synced = sync(Flag, clk)
+}
+
 test "the alias has the value of the imported item" {
     let dut = M { };
     dut.a = 90;
@@ -101,6 +115,16 @@ test "a port named X does not capture the alias of X" {
     dut.X = 80;
     step(1);
     assert_eq(dut.y, 87);
+}
+
+test "the source of sync is the constant, not the port" {
+    let dut = B { };
+    dut.Flag = false;
+    step(8);
+    // Both values have passed two stages: the constant Flag is true, the
+    // port Flag is false.
+    assert_eq(dut.fixed, 1);
+    assert_eq(dut.synced, 0);
 }
 
 test "an alias in a test block" {
