@@ -24,9 +24,8 @@ use volt_ast::{
     SourceFile, StmtKind, TypeRef, TypeRefKind,
 };
 
-/// Modülün struct öğeli primitif örneklerini paketler/açar. Dönüş: en
-/// az bir örnek yeniden yazıldı mı?
-pub(super) fn pack_struct_prims(ast: &mut SourceFile, m: &ModuleDecl) -> bool {
+/// Modülün struct öğeli primitif örneklerini paketler/açar.
+pub(super) fn pack_struct_prims(ast: &mut SourceFile, m: &ModuleDecl) {
     // örnek adı → (struct tip referansı, veri çıkış portları)
     let mut outputs: HashMap<String, (Idx<TypeRef>, Vec<&'static str>)> = HashMap::new();
     for &stmt in &m.body {
@@ -61,7 +60,7 @@ pub(super) fn pack_struct_prims(ast: &mut SourceFile, m: &ModuleDecl) -> bool {
         outputs.insert(name, (t, data_outs));
     }
     if outputs.is_empty() {
-        return false;
+        return;
     }
     let mut reads = Vec::new();
     for root in module_roots(ast, m) {
@@ -76,7 +75,6 @@ pub(super) fn pack_struct_prims(ast: &mut SourceFile, m: &ModuleDecl) -> bool {
         let raw = ast.exprs.alloc(copy);
         ast.exprs[e].kind = ExprKind::Cast { expr: raw, ty: t };
     }
-    true
 }
 
 /// `wr_data: e` → `wr_data: e as uint<W>` (`wr_data` kısayolu
@@ -137,7 +135,7 @@ fn data_read(
 }
 
 /// Modülün bütün kök ifadeleri (deyim, blok, bağlama, kontrat).
-fn module_roots(ast: &SourceFile, m: &ModuleDecl) -> Vec<Idx<Expr>> {
+pub(crate) fn module_roots(ast: &SourceFile, m: &ModuleDecl) -> Vec<Idx<Expr>> {
     let mut out = Vec::new();
     for &stmt in &m.body {
         match &ast.stmts[stmt].kind {

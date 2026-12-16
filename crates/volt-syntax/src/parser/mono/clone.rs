@@ -21,6 +21,7 @@ use volt_span::Span;
 
 use super::budget::{AstWriter, ExpansionBudget};
 use super::scope::{loop_var_pattern_error, shadowing_warning, ArgValue, Binding, Entry, Scopes};
+use volt_ast::local_names::written_name;
 use volt_ast::{
     ArrayLitKind, AttrArg, Attribute, Block, BlockStmt, BundleOrigin, Contract, DeclassifySite,
     ElseBranch, Expr, ExprKind, FieldInit, ForStmt, GenericArg, Idx, IfStmt, InstanceDecl, LValue,
@@ -744,7 +745,7 @@ impl<'a> Cloner<'a> {
                     match self.use_of(&p.segments[0].text) {
                         Use::Literal(neg, mag) => {
                             self.pending_loop = Some(LoopLiteral {
-                                vars: vec![p.segments[0].text.as_str().into()],
+                                vars: vec![written_name(&p.segments[0].text).into()],
                                 bare: true,
                             });
                             return self.subst_expr_kind(neg, mag, p.span);

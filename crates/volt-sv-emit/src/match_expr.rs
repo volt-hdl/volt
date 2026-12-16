@@ -16,6 +16,7 @@
 //! da aynı süreçteki başka bir yerelle çakışan ad `<ad>_2`, `<ad>_3`…
 //! olur (SV adla, Volt `DefId` ile çözer — §5.6 ad yakalaması).
 
+use volt_ast::local_names::written_name;
 use volt_ast::{
     EnumDecl, Expr, ExprKind, Idx, LetDecl, MatchArm, MatchArmBody, Pattern, PatternKind,
 };
@@ -533,14 +534,16 @@ impl<'a> Emitter<'a> {
     pub(crate) fn emit_block_let(&mut self, decl: &'a LetDecl, indent: usize) -> Vec<String> {
         let ind = " ".repeat(indent);
         let span = decl.name.span;
+        // SV adı ve iletiler yazılan addan; kapsam iç adla aranır.
+        let written = written_name(&decl.name.text);
         if self.proc.scopes.is_empty() {
             // Süreç dışı blok (ör. modül `for` gövdesi parser'da açıldı);
             // savunma: yerel kurulamaz.
             self.future(
                 span,
                 &lstr!(
-                    en: "'let {}' outside an 'on' or 'comb' block", decl.name.text;
-                    tr: "'on' ya da 'comb' bloğu dışında 'let {}'", decl.name.text
+                    en: "'let {}' outside an 'on' or 'comb' block", written;
+                    tr: "'on' ya da 'comb' bloğu dışında 'let {}'", written
                 ),
             );
             return Vec::new();
@@ -555,8 +558,8 @@ impl<'a> Emitter<'a> {
                 self.error(
                     ErrorCode::E2005,
                     lstr!(
-                        en: "cannot determine the width of '{}'", decl.name.text;
-                        tr: "'{}' genişliği belirlenemiyor", decl.name.text
+                        en: "cannot determine the width of '{}'", written;
+                        tr: "'{}' genişliği belirlenemiyor", written
                     ),
                     span,
                     &lstr!(
@@ -579,7 +582,7 @@ impl<'a> Emitter<'a> {
         let index = match self.proc.locals.iter().position(|l| l.key == key) {
             Some(i) => i,
             None => {
-                let sv = self.fresh_local_name(&decl.name.text);
+                let sv = self.fresh_local_name(written);
                 self.proc.locals.push(ProcLocal {
                     key,
                     sv,

@@ -496,18 +496,31 @@ exclude_re = [
     # Karar 5 rule 15) leaves its AST as it was: every rewrite of
     # lower_ports, lower_stmt, rewrite_expr, check_collisions, safety_net
     # and note_unused is keyed on env.sigs or a struct-valued expression,
-    # and the emitter writes the lowered copy with empty notes. The two
+    # and the emitter writes the lowered copy with empty notes. The names
+    # LocalRenamer::each gives to the block locals (#154) do not reach the SV:
+    # a local's SV name comes from the written name. The two
     # guards do nothing but keep such a module off the lowering path; `true` (and a
     # guard that also lets multi-segment paths in) lowers it to the same SV. struct_tests::designs_without_struct_signals_emit_the_same_sv
     # (a struct-free module with an instance field read, ==, `as`, `if` and
     # a contract, in a unit with a struct declaration) stayed green with
-    # each mutant applied by hand (#373, gate run 44990131975).
+    # each mutant applied by hand (#373, gate run 44990131975). Since #154
+    # it also has block locals of one name and a loop variable. Gate run
+    # 49850711365 lowered every module of such a unit too
+    # (`has_struct_prims -> true`, a guard that is gone now): 5384 tests
+    # passed, and none failed but a lint test that failed without a mutant.
     # expect: crates/volt-sv-emit/src/structs/mod.rs:242:9: replace Lowerer::touches_struct_ports -> bool with true
     "volt-sv-emit/src/structs/mod\\.rs:\\d+:\\d+: replace Lowerer::touches_struct_ports -> bool with true$",
     # expect: crates/volt-sv-emit/src/structs/mod.rs:252:9: replace Lowerer::mentions_struct_values -> bool with true
     "volt-sv-emit/src/structs/mod\\.rs:\\d+:\\d+: replace Lowerer::mentions_struct_values -> bool with true$",
     # expect: crates/volt-sv-emit/src/structs/mod.rs:254:34: replace match guard p.segments.len() == 1 with true in Lowerer::mentions_struct_values
     "volt-sv-emit/src/structs/mod\\.rs:\\d+:\\d+: replace match guard p\\.segments\\.len\\(\\) == 1 with true in Lowerer::mentions_struct_values$",
+    # A2, assumes the resolver binds a path of several segments to nothing but
+    # an enum variant, which has no struct layout: struct_layout_of_def then
+    # returns None, as the `_ => return None` arm does, so the guard decides
+    # nothing (lsp.rs::hover_on_a_field_of_a_variant_shows_no_layout is the
+    # assumption's test; #154, gate run 49850711365).
+    # expect: crates/volt-lsp/src/hover.rs:213:44: replace match guard p.segments.len() == 1 with true in field_hover
+    "volt-lsp/src/hover\\.rs:\\d+:\\d+: replace match guard p\\.segments\\.len\\(\\) == 1 with true in field_hover$",
     # A2, assumes the gate runs on Linux, where Docker mounts every host
     # directory at the same path (docker_paths::container_path_str is the
     # identity off Windows), so Mounts::host_text returns the log unchanged

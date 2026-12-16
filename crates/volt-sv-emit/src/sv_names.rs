@@ -18,6 +18,7 @@
 
 use std::collections::HashSet;
 
+use volt_ast::local_names::written_name;
 use volt_ast::reserved::is_sv_keyword;
 use volt_ast::{ItemKind, ModuleDecl, StmtKind};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan};
@@ -252,7 +253,7 @@ impl Emitter<'_> {
             let mut lets = Vec::new();
             block_lets(ast, block, &mut lets);
             for name in lets {
-                self.check_sv_name(&name.text, name.span, NameKind::Let);
+                self.check_sv_name(written_name(&name.text), name.span, NameKind::Let);
             }
         }
     }

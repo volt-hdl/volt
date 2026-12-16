@@ -20,8 +20,9 @@
 //! değişkeni açılımda literale iner) düz isme yeniden yazılır. Sabit
 //! olmayan ya da aralık dışı indeks E2008.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use volt_ast::local_names::LocalRenamer;
 use volt_ast::visibility::RootFilter;
 use volt_ast::{
     BinOp, Block, BlockStmt, BundleOrigin, ElseBranch, Expr, ExprKind, Idx, IfStmt, Item, ItemKind,
@@ -32,7 +33,9 @@ use volt_span::{FileId, Span};
 
 use super::desugar::{collect_arm_idxs, expr_children, lvalue_suffix_exprs};
 use super::handshake::{has_attr, HandshakeInfo, HANDSHAKE, NO_PROTOCOL_CHECK};
-use super::mono::scope::{invisible_name, invisible_name_error, Roots, Scopes};
+use super::mono::scope::{
+    duplicate_definition, invisible_name, invisible_name_error, Roots, Scopes,
+};
 use super::mono::unroll::{collect_consts, decl_name, eval_const_scoped, Consts};
 use super::Parser;
 
@@ -94,6 +97,12 @@ impl Flat {
 
     fn is_empty(&self) -> bool {
         self.names.is_empty() && self.virtuals.is_empty()
+    }
+
+    /// Yeniden yazmanın gövdeye koyacağı düz port adları.
+    fn generated_names(&self) -> HashSet<String> {
+        let handshakes = self.virtuals.values().flat_map(|v| [&v.valid, &v.ready]);
+        self.names.values().chain(handshakes).cloned().collect()
     }
 }
 
@@ -195,6 +204,7 @@ impl Parser<'_> {
                 ItemKind::Extern(x) => std::mem::take(&mut x.ports),
                 _ => continue,
             };
+            self.report_bundle_duplicates(item, &ports, &defs, builtin_handshake);
             let originals: Vec<Name> = ports.iter().map(|p| p.name.clone()).collect();
             let mut flat = Flat::default();
             let mut counter = 0u32;
@@ -302,6 +312,10 @@ impl Parser<'_> {
                 self.scopes = Scopes::default();
                 continue;
             }
+            // `aw.addr`'ın yazılacağı ad (`aw_addr`) portundur; aynı adlı
+            // blok yereli onu yakalamaz (#154).
+            let generated = flat.generated_names();
+            LocalRenamer::clashing(&mut self.ast, &generated).stmts(&body);
             self.consts = consts.clone();
             // Yeniden yazma kapsam zincirinden geçer (#136, #137): kök,
             // modül kapsamı (düz portlar; açılan bundle portları çözücünün
@@ -339,6 +353,61 @@ impl Parser<'_> {
             if let ItemKind::Module(m) = &mut self.ast.items_arena[item].kind {
                 m.contracts.extend(auto);
             }
+        }
+    }
+
+    /// Modül kapsamında bundle portuyla aynı adı taşıyan ikinci bildirim
+    /// E1003'tür (name-resolution.md §6, #155). Bundle portu açılımda
+    /// kaybolur; çözücü onu görmediği için denetim burada, portlar
+    /// açılmadan yapılır. İki düz bildirimi çözücü karşılaştırır. `@mmio`'nun
+    /// ürettiği AXI portlarını (`aw`, `w`, …) kullanıcı bildirmedi: onların
+    /// adı modülde boştur.
+    fn report_bundle_duplicates(
+        &mut self,
+        item: Idx<Item>,
+        ports: &[Port],
+        defs: &BundleDefs,
+        builtin_handshake: bool,
+    ) {
+        // Ad → (ilk bildirim, düz bir bildirimi var mı).
+        let mut seen: HashMap<String, (Span, bool)> = HashMap::new();
+        let mut found: Vec<(Name, Span)> = Vec::new();
+        let mut declare = |name: &Name, plain: bool| match seen.get_mut(&name.text) {
+            Some((first, has_plain)) => {
+                if !(plain && *has_plain) {
+                    found.push((name.clone(), *first));
+                }
+                *has_plain |= plain;
+            }
+            None => {
+                seen.insert(name.text.clone(), (name.span, plain));
+            }
+        };
+        if let ItemKind::Module(m) = &self.ast.items_arena[item].kind {
+            let params = self.ast.generate.mono_generics.get(&m.name.span);
+            for p in params.into_iter().flatten() {
+                declare(p, true);
+            }
+        }
+        for p in ports {
+            if self.generated.iter().any(|g| g.file == p.name.span.file) {
+                continue;
+            }
+            let ty = array_type(&self.ast.types, p.ty).map_or(p.ty, |(elem, _)| elem);
+            declare(&p.name, !self.is_bundle_type(ty, defs, builtin_handshake));
+        }
+        if let ItemKind::Module(m) = &self.ast.items_arena[item].kind {
+            for &s in &m.body {
+                let name = decl_name(&self.ast.stmts[s].kind);
+                if let Some(n) = name {
+                    declare(n, true);
+                }
+            }
+        }
+        for (name, first) in found {
+            let shown = self.ast.generate.source_name(name.span, &name.text);
+            let d = duplicate_definition(shown, name.span, first);
+            self.diagnostics.push(d);
         }
     }
 

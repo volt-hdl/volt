@@ -35,6 +35,7 @@
 
 use std::collections::HashMap;
 
+use volt_ast::local_names::written_name;
 use volt_ast::{
     AssignStmt, BlockStmt, ExprKind, ForStmt, GenerateIter, Idx, InstanceDecl, Item, ItemKind,
     LetDecl, PortBinding, SourceFile, Stmt, StmtKind,
@@ -256,7 +257,7 @@ impl Unroller<'_> {
             self.ast.generate.iterations.insert(
                 ctx,
                 GenerateIter {
-                    var: f.var.text.clone(),
+                    var: written_name(&f.var.text).to_string(),
                     value: v,
                     for_span: span,
                     parent,
@@ -265,7 +266,7 @@ impl Unroller<'_> {
             let suffix_v = format!("{suffix}_{v}");
             let rename_v: HashMap<String, String> = declared
                 .iter()
-                .map(|name| (name.clone(), format!("{name}{suffix_v}")))
+                .map(|name| (name.clone(), format!("{}{suffix_v}", written_name(name))))
                 .collect();
             let mut cloner = Cloner::new(self.ast, self.budget, ctx).for_iteration(
                 chain.clone(),
@@ -322,6 +323,7 @@ impl Unroller<'_> {
 
     /// Düğüm bütçesi aşımı: tek E2027, sonraki döngüler açılmaz.
     fn err_node_budget(&mut self, var: &str, span: Span) {
+        let var = written_name(var);
         self.diagnostics.push(Diagnostic::error(
             ErrorCode::E2027,
             lstr!(
@@ -477,7 +479,7 @@ impl Unroller<'_> {
     /// üstü E2027. Sınır `for`un bulunduğu kapsamda çözülür: kök const'u
     /// gölgeleyen port ya da modül sinyali sabit değildir (#130).
     fn bounds(&mut self, f: &ForStmt, span: Span, chain: &Scopes) -> Option<(i128, i128)> {
-        let var = f.var.text.clone();
+        let var = written_name(&f.var.text).to_string();
         // Hata kurtarmanın bıraktığı sınır (ör. E0018 ile kesilen ifade,
         // ADR-0080) zaten raporlandı: E2021 kaskadı değil.
         let recovered = |e: Idx<volt_ast::Expr>| matches!(self.ast.exprs[e].kind, ExprKind::Error);

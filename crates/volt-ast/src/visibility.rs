@@ -24,6 +24,7 @@ use std::collections::HashMap;
 
 use volt_span::{FileId, Span};
 
+use crate::local_names::written_name;
 use crate::{ItemKind, Name, SourceFile};
 
 /// Paket yolu — `soc::gpio` → `["soc", "gpio"]`.
@@ -168,11 +169,12 @@ impl SourceFile {
     }
 
     /// Kullanıcının yazdığı ad: takma adla bağlanan kullanımda takma ad,
-    /// değilse adın kendisi.
+    /// değilse adın kendisi (blok yerelinin iç adı gösterilmez,
+    /// [`written_name`]).
     pub fn written_name<'n>(&'n self, name: &'n Name) -> Cow<'n, str> {
         self.import_aliases
             .written(name)
-            .unwrap_or(Cow::Borrowed(name.text.as_str()))
+            .unwrap_or_else(|| Cow::Borrowed(written_name(&name.text)))
     }
 }
 

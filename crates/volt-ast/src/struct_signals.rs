@@ -13,7 +13,7 @@
 //! `sync()`'i SV'de alan başına senkronizördü, kısıtta var olmayan tek
 //! hücre.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::builtin::{BuiltinPrim, PortKind};
 use crate::struct_layout::{self, StructLayout};
@@ -35,8 +35,19 @@ pub struct StructTypes {
 }
 
 /// Bir modülün struct tipli sinyalleri ve örnekleri.
+///
+/// Tablo ada göredir, bu yüzden modül kapsamının adlarını tutar: blok
+/// `let`'i kendi bloğunda görünür (name-resolution.md §2, §4) ve aynı adla
+/// iki blokta iki ayrı struct olabilir (#714). Blok `let`'lerini de isteyen
+/// (sv-emit'in indirgemesi) önce her yerele kendi adını verir
+/// ([`crate::local_names::LocalRenamer::each`]), sonra
+/// [`StructTypes::add_block_signals`]'ı çağırır.
 #[derive(Debug, Clone, Default)]
 pub struct ModuleSignals {
+    /// Kullanıldıkları yerin değil kök kapsamın adına bağlanan yollar
+    /// (const değerleri, açılmış fn gövdesinin const'ları; ADR-0081 Karar
+    /// 12.1): aynı adlı modül sinyali onları yakalamaz.
+    pub root_paths: HashSet<Idx<Expr>>,
     /// Struct tipli sinyal → struct adı.
     pub sigs: HashMap<String, String>,
     /// Örnek adı → hedef modülün (ya da primitifin) adı.
@@ -121,11 +132,19 @@ impl StructTypes {
         self.consts.get(name)
     }
 
-    /// Modülün struct tipli sinyalleri: portlar, `reg`, `wire`, modül ve
-    /// blok düzeyi `let`'ler. Tipsiz `let`/`reg` değerinden çıkarılır; iki
-    /// tur bildirim sırası bağımlılığını çözer (`let a = b` `b`'den önce).
-    pub fn module_signals(&self, ast: &SourceFile, m: &ModuleDecl) -> ModuleSignals {
-        let mut env = ModuleSignals::default();
+    /// Modülün struct tipli sinyalleri: portlar, `reg`, `wire`, modül
+    /// düzeyi `let`'ler. Tipsiz `let`/`reg` değerinden çıkarılır; iki tur
+    /// bildirim sırası bağımlılığını çözer (`let a = b` `b`'den önce).
+    pub fn module_signals(
+        &self,
+        ast: &SourceFile,
+        m: &ModuleDecl,
+        root_paths: HashSet<Idx<Expr>>,
+    ) -> ModuleSignals {
+        let mut env = ModuleSignals {
+            root_paths,
+            ..ModuleSignals::default()
+        };
         for p in &m.ports {
             if let Some(s) = self.struct_of_type(ast, p.ty) {
                 env.sigs.insert(p.name.text.clone(), s);
@@ -154,16 +173,11 @@ impl StructTypes {
                         }
                         None
                     }
-                    StmtKind::On(on) => {
-                        self.scan_block_lets(ast, &mut env, on.body);
-                        None
-                    }
-                    StmtKind::Comb(b) => {
-                        self.scan_block_lets(ast, &mut env, *b);
-                        None
-                    }
-                    // Let bildirmeyen deyimler (modül düzeyi `for` parser'da açıldı, ADR-0056).
-                    StmtKind::Assign(_)
+                    // Modül kapsamına ad katmayan deyimler (modül düzeyi `for`
+                    // parser'da açıldı, ADR-0056).
+                    StmtKind::On(_)
+                    | StmtKind::Comb(_)
+                    | StmtKind::Assign(_)
                     | StmtKind::For(_)
                     | StmtKind::Expr(_)
                     | StmtKind::Error => None,
@@ -174,6 +188,26 @@ impl StructTypes {
             }
         }
         env
+    }
+
+    /// Blokların struct tipli `let`'lerini modülün tablosuna katar. Yerel
+    /// adlar modülde tekil olmalıdır ([`ModuleSignals`]).
+    pub fn add_block_signals(&self, ast: &SourceFile, m: &ModuleDecl, env: &mut ModuleSignals) {
+        for &stmt in &m.body {
+            match &ast.stmts[stmt].kind {
+                StmtKind::On(on) => self.scan_block_lets(ast, env, on.body),
+                StmtKind::Comb(b) => self.scan_block_lets(ast, env, *b),
+                // Blok taşımayan deyimler.
+                StmtKind::Reg(_)
+                | StmtKind::Wire(_)
+                | StmtKind::Let(_)
+                | StmtKind::Instance(_)
+                | StmtKind::Assign(_)
+                | StmtKind::For(_)
+                | StmtKind::Expr(_)
+                | StmtKind::Error => {}
+            }
+        }
     }
 
     /// Struct öğeli primitif örneğinin (`SyncFifo<P, 8>`) öğe struct'ı ve
@@ -205,7 +239,7 @@ impl StructTypes {
         }
     }
 
-    /// Blok içi struct `let`'leri (ad modül çapında tekil sayılır).
+    /// Blok içi struct `let`'leri.
     fn scan_block_lets(&self, ast: &SourceFile, env: &mut ModuleSignals, block: Idx<Block>) {
         for s in &ast.blocks[block].stmts {
             match s {
@@ -251,11 +285,12 @@ impl StructTypes {
         match &ast.exprs[e].kind {
             ExprKind::Path(p) if p.segments.len() == 1 => {
                 let n = &p.segments[0].text;
-                // Takma adla bağlanmış ad const'tur; aynı adlı sinyal onu
-                // yakalamaz (ADR-0181).
+                // Kök kapsamın yolu ve takma adla bağlanmış ad const'tur;
+                // aynı adlı sinyal onu yakalamaz (#154, ADR-0181).
+                let root = env.root_paths.contains(&e) || ast.is_alias_use(&p.segments[0]);
                 env.sigs
                     .get(n)
-                    .filter(|_| !ast.is_alias_use(&p.segments[0]))
+                    .filter(|_| !root)
                     .cloned()
                     .or_else(|| self.consts.get(n).map(|(s, _)| s.clone()))
             }

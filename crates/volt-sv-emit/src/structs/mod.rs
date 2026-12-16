@@ -24,7 +24,7 @@
 //! (`StructNotes`): grup başındaki düzen yorumu ve modülün hiç okumadığı
 //! yaprakların lint susturması (kural 2, 13).
 
-mod prim;
+pub(crate) mod prim;
 mod value;
 
 /// Genişlik sabiti (takma ad ve E0003 metni için). `const-shadow`
@@ -46,6 +46,7 @@ pub(crate) fn const_int(ast: &SourceFile, e: Idx<Expr>) -> Option<i128> {
 
 use std::collections::{HashMap, HashSet};
 
+use volt_ast::local_names::LocalRenamer;
 use volt_ast::struct_layout::{Leaf, StructLayout};
 use volt_ast::struct_signals::{ModuleSignals, StructTypes};
 use volt_ast::{
@@ -89,6 +90,11 @@ pub(crate) struct StructNotes {
     /// çıkışı: `raw[7:0]`) → eleman tipi (#618): dilim paketlenmiş bir
     /// dizidir (ADR-0056), üretici elemanını `raw[lsb + W*i +: W]` seçer.
     pub array_slices: HashMap<Idx<Expr>, Idx<TypeRef>>,
+    /// Kök kapsamın adına bağlanan yollar, indirgenmiş ağaçta
+    /// (`scope::root_scoped_paths`, açılım notları ve modülün yazılı
+    /// const'ları): modüle katılan aynı adlı yaprak (`k.x` → `k_x`) onları
+    /// yakalamaz (#154).
+    pub root_paths: HashSet<Idx<Expr>>,
 }
 
 impl StructNotes {
@@ -116,7 +122,12 @@ impl StructNotes {
 }
 
 /// Birimi indirger. Struct tipli sinyal yoksa `None` (özgün AST kullanılır).
-pub(crate) fn lower(ast: &SourceFile) -> (Option<Lowered>, Vec<Diagnostic>) {
+/// `global_paths`: açılmış fn gövdelerinin kök kapsamlı yolları
+/// (`InlineNotes::global_paths`).
+pub(crate) fn lower(
+    ast: &SourceFile,
+    global_paths: &HashSet<Idx<Expr>>,
+) -> (Option<Lowered>, Vec<Diagnostic>) {
     let has_plain_struct = ast
         .items
         .iter()
@@ -125,6 +136,8 @@ pub(crate) fn lower(ast: &SourceFile) -> (Option<Lowered>, Vec<Diagnostic>) {
         return (None, Vec::new());
     }
     let mut lw = Lowerer::new(ast.clone());
+    lw.env.root_paths = crate::scope::root_scoped_paths(ast);
+    lw.env.root_paths.extend(global_paths.iter().copied());
     let modules: Vec<Idx<volt_ast::Item>> = lw
         .ast
         .items
@@ -139,6 +152,7 @@ pub(crate) fn lower(ast: &SourceFile) -> (Option<Lowered>, Vec<Diagnostic>) {
     if !lw.changed {
         return (None, diags);
     }
+    lw.notes.root_paths = std::mem::take(&mut lw.env.root_paths);
     (
         Some(Lowered {
             ast: lw.ast,
@@ -190,9 +204,10 @@ impl Lowerer {
 
     /// Bir yaprağın SV sinyal adı: `taban_alan_altalan`. Kural
     /// `volt_ast::struct_layout::leaf_signal`'da; kısıt modelinin hücre
-    /// tablosu aynı fonksiyonu okur (ADR-0154).
+    /// tablosu aynı fonksiyonu okur (ADR-0154). Blok yerelinin yaprağı
+    /// yerelin iç adını taşır (`volt_ast::local_names`).
     fn leaf_name(base: &str, path: &[String]) -> String {
-        volt_ast::struct_layout::leaf_signal(base, path)
+        volt_ast::local_names::leaf_name(base, path)
     }
 
     // ═══ Modül ════════════════════════════════════════════════════
@@ -203,18 +218,24 @@ impl Lowerer {
         };
         let module = m.clone();
         self.module = module.name.text.clone();
-        // ADR-0087: struct öğeli primitif örnekleri paketlenmiş vektör;
-        // giriş `as uint<W>`, çıkış `as P` — aşağıdaki kurallar indirger.
-        let packed_prims = prim::pack_struct_prims(&mut self.ast, &module);
-        self.env = self.types.module_signals(&self.ast, &module);
-        let uses_structs = packed_prims
-            || !self.env.sigs.is_empty()
+        self.read_signals(&module);
+        // Struct öğeli primitif ayrıca aranmaz: veri girişi bağlanmak
+        // zorundadır (E4011) ve struct değeri aşağıdakilerden biridir.
+        let uses_structs = !self.env.sigs.is_empty()
             || self.touches_struct_ports(&module)
             || self.mentions_struct_values(&module);
         if !uses_structs {
             return;
         }
         self.changed = true;
+        // İndirgeme ada göre çalışır; her blok yereli önce kendi adını alır
+        // ki ad bildirime bire bir denk gelsin (#154, #714).
+        LocalRenamer::each(&mut self.ast, &self.env.root_paths).stmts(&module.body);
+        // ADR-0087: struct öğeli primitif örnekleri paketlenmiş vektör;
+        // giriş `as uint<W>`, çıkış `as P` — aşağıdaki kurallar indirger.
+        prim::pack_struct_prims(&mut self.ast, &module);
+        self.read_signals(&module);
+        self.mark_const_paths(&module);
         self.check_collisions(&module);
 
         let mut leaves_declared: Vec<(String, Vec<String>)> = Vec::new();
@@ -236,7 +257,36 @@ impl Lowerer {
         self.note_unused(item, &leaves_declared);
     }
 
-    /// Struct tipli sinyaller ve örnekler.
+    /// Modülün struct tipli sinyalleri (blok `let`'leri dahil) ve örnekleri.
+    fn read_signals(&mut self, m: &ModuleDecl) {
+        let roots = std::mem::take(&mut self.env.root_paths);
+        let mut env = self.types.module_signals(&self.ast, m, roots);
+        self.types.add_block_signals(&self.ast, m, &mut env);
+        self.env = env;
+    }
+
+    /// Modülün bir struct yaprağıyla aynı adlı yazılı yollarını kök
+    /// kapsamlı işaretler. Yaprağın adı modülde bildirilemez (E1003,
+    /// [`Self::check_collisions`]) ve blok yerelleri iç adlarını aldı; bu
+    /// adı yazan yol yalnız kök kapsamın const'u olabilir (#154).
+    fn mark_const_paths(&mut self, m: &ModuleDecl) {
+        let leaves: HashSet<String> = self
+            .env
+            .sigs
+            .iter()
+            .filter_map(|(base, s)| Some((base, self.layout(s)?)))
+            .flat_map(|(base, l)| l.leaves.iter().map(|x| Self::leaf_name(base, &x.path)))
+            .collect();
+        let mut paths = crate::scope::type_paths(&self.ast, m);
+        let mut visit = |_: &SourceFile, e: Idx<Expr>| paths.push(e);
+        value::walk_module_exprs(&self.ast, m, &mut visit);
+        for e in paths {
+            if crate::path_single(&self.ast, e).is_some_and(|n| leaves.contains(n)) {
+                self.env.root_paths.insert(e);
+            }
+        }
+    }
+
     /// Modül, struct portlu bir modülü örnekliyor mu?
     fn touches_struct_ports(&self, m: &ModuleDecl) -> bool {
         self.env.insts.values().any(|t| {
@@ -878,9 +928,13 @@ impl Lowerer {
     /// İndirgenmemiş struct adı kalırsa (desteklenmeyen konum) E0003 —
     /// emitter tanımsız bir sinyal adı yazmasın.
     fn safety_net(&mut self, body: &[Idx<Stmt>], contracts: &[volt_ast::Contract]) {
-        let sigs = self.env.sigs.clone();
+        let env = self.env.clone();
+        let sigs = &env.sigs;
         let mut hits: Vec<(Span, String)> = Vec::new();
         let mut visit = |ast: &SourceFile, e: Idx<Expr>| {
+            if env.root_paths.contains(&e) {
+                return;
+            }
             if let ExprKind::Path(p) = &ast.exprs[e].kind {
                 if let [seg] = p.segments.as_slice() {
                     if let Some(s) = sigs.get(&seg.text) {

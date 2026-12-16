@@ -11,7 +11,8 @@
 //! açar: yeni bir yan tablo eklenince bu dosya derlenmez ve tablo
 //! aşağıdaki kopyalama sınamasına eklenir (sonraki tablo da unutulmasın).
 
-use volt_ast::{GenerateInfo, SourceFile, TimingInfo, TrustInfo};
+use volt_ast::local_names::written_name;
+use volt_ast::{BlockStmt, GenerateInfo, SourceFile, TimingInfo, TrustInfo};
 use volt_syntax::{parse, FileId};
 
 fn parsed(src: &str) -> SourceFile {
@@ -64,6 +65,10 @@ fn every_side_table_is_listed() {
                 mono_params: _,
                 // Açılımın kendisi yazar; iç içe döngüde dışınki klona geçer.
                 loop_literals: _,
+                // Parser: `dq.drive(v)`'nin hedefi. Span `ctx`'siz tutulur,
+                // klon aynı kaydı bulur, kopya gerekmez:
+                // `a_drive_target_is_known_in_a_monomorph`.
+                synthetic_targets: _,
             },
         // Dosya görünürlüğü: düğüm anahtarı yok.
         file_scopes: _,
@@ -171,6 +176,36 @@ fn delayed_types_are_copied() {
         .keys()
         .map(|&t| ast.types[t].span.ctx);
     assert_eq!(copies(ctxs), 1);
+}
+
+/// Blok yereli `dq_oe`, `dq.drive(v)`'nin yazdığı register'ın adını taşır
+/// (ADR-0051). Elle yazılan modülde de iki monomorfta da atamanın hedefi
+/// register'dır; yerel onu yakalamaz (#154).
+#[test]
+fn a_drive_target_is_known_in_a_monomorph() {
+    let ast = parsed(
+        "module G<const N: u32> {\n    in  clk : clock\n    in  no : bool\n    in  v : uint<N>\n    out q : uint<N>\n    inout dq : uint<N>\n    reg r : uint<N> = 0\n    on clk {\n        let dq_oe : bool = no\n        if dq_oe { r <= v }\n        dq.drive(v)\n    }\n    q = r\n}\nmodule P {\n    in  clk : clock\n    in  no : bool\n    in  v : u8\n    inout dq : u8\n    inout da : u8\n    inout db : uint<4>\n    out q : u8\n    out q4 : uint<4>\n    reg r : u8 = 0\n    on clk {\n        let dq_oe : bool = no\n        if dq_oe { r <= v }\n        dq.drive(v)\n    }\n    let a = G<8> { clk, no, v, dq: da }\n    let b = G<4> { clk, no, v: v as uint<4>, dq: db }\n    q = a.q ^ r\n    q4 = b.q\n}\n",
+    );
+    let mut enables = 0;
+    for (_, b) in ast.blocks.iter_idx() {
+        let local = b.stmts.iter().find_map(|s| match s {
+            BlockStmt::Let(l) => Some(l.name.text.as_str()),
+            _ => None,
+        });
+        let Some(local) = local else { continue };
+        assert_eq!(written_name(local), "dq_oe");
+        if local == "dq_oe" {
+            continue; // `G`'nin şablonu: tasarımda yok, açılmaz
+        }
+        for s in &b.stmts {
+            if let BlockStmt::NonBlockAssign { lhs, .. } = s {
+                assert_ne!(lhs.base.text, local, "hedef yereli gösteriyor");
+                enables += usize::from(lhs.base.text == "dq_oe");
+            }
+        }
+    }
+    // P ve iki monomorf.
+    assert_eq!(enables, 3);
 }
 
 #[test]

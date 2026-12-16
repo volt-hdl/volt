@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use volt_ast::local_names::written_name;
 use volt_ast::Name;
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan};
 use volt_span::Span;
@@ -72,7 +73,8 @@ impl Resolver<'_> {
         let id = DefId(self.defs.len() as u32);
         self.defs.push(DefData {
             kind,
-            name: name.to_string(),
+            // Tanılar bu adı gösterir; kapsam bağı iç adla kurulur.
+            name: written_name(name).to_string(),
             span,
             scope,
             is_public,
@@ -123,23 +125,10 @@ impl Resolver<'_> {
         if let Some(&prev) = self.scope(scope).bindings.get(&name.text) {
             let prev_span = self.def(prev).span;
             let shown = self.ast.generate.source_name(name.span, &name.text);
-            self.diagnostics.push(
-                Diagnostic::error(
-                    ErrorCode::E1003,
-                    lstr!(en: "'{}' is already defined in this scope", shown;
-                          tr: "'{}' bu kapsamda zaten tanımlı", shown),
-                    LabeledSpan::primary(
-                        name.span,
-                        lstr!(en: "second definition here"; tr: "ikinci tanım burada"),
-                    ),
-                    lstr!(en: "use a different name — two signals cannot share the same name in hardware";
-                          tr: "farklı bir isim kullanın — donanımda iki sinyal aynı adı taşıyamaz"),
-                )
-                .with_secondary(
-                    prev_span,
-                    lstr!(en: "previous definition here"; tr: "önceki tanım burada"),
-                ),
-            );
+            // Metin ayrıştırıcının E1003'üyle ortak (bundle portu ve
+            // `regs` açılımda kaybolur, #155).
+            let d = volt_syntax::duplicate_definition(shown, name.span, prev_span);
+            self.diagnostics.push(d);
             return true;
         }
         false
@@ -147,7 +136,12 @@ impl Resolver<'_> {
 
     /// Dış kapsam gölgelemesi W1002 / yerleşik gölgeleme W1003.
     fn warn_shadowing(&mut self, name: &Name, scope: ScopeId) {
-        if let Some(outer) = self.lookup_in_parents(&name.text, scope) {
+        // Adı iç ada çevrilmiş yerel (`volt_ast::local_names`) yazılan adın
+        // dış bildirimini gölgeler.
+        let outer = self
+            .lookup_in_parents(&name.text, scope)
+            .or_else(|| self.lookup_in_parents(written_name(&name.text), scope));
+        if let Some(outer) = outer {
             let shown = self.ast.generate.source_name(name.span, &name.text);
             let outer_data = &self.def(outer);
             if let DefKind::Builtin(_) = outer_data.kind {
@@ -204,7 +198,11 @@ impl Resolver<'_> {
                 .map(|(name, &def)| (def, name))
                 .collect();
             bound.sort_unstable();
-            names.extend(bound.into_iter().map(|(_, name)| name.clone()));
+            names.extend(
+                bound
+                    .into_iter()
+                    .map(|(_, name)| written_name(name).to_string()),
+            );
             current = self.scope(s).parent;
         }
         names
