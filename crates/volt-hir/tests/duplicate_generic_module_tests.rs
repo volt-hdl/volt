@@ -66,7 +66,18 @@ fn an_extern_module_and_a_generic_module_are_duplicates() {
     }
 }
 
-/// Düzenin öteki üyeleri:generic olmayan çift bugünkü tanısını korur.
+/// `extern`'in kendi parametreleri de sayılır: generic `extern` ile generic
+/// olmayan modül, sırası ne olursa olsun, yalnız E1003 alır ("M generic
+/// değil" diyen bir E2003 olmadan).
+#[test]
+fn a_generic_extern_and_a_plain_module_are_duplicates() {
+    let ext = "@source(\"m.sv\")\nextern module M<const A : u32> { in x : u8 out y : u8 }\n";
+    for (first, second) in [(ext, PLAIN), (PLAIN, ext)] {
+        assert_duplicates(&format!("{first}{second}{}", top("M<8>")), &[1]);
+    }
+}
+
+/// Düzenin öteki üyeleri: generic olmayan çift bugünkü tanısını korur.
 #[test]
 fn two_modules_without_parameters_are_unchanged() {
     assert_duplicates(&format!("{PLAIN}{PLAIN}{}", top("M")), &[1]);
