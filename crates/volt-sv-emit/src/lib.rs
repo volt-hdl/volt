@@ -522,7 +522,7 @@ pub fn emit_unit(
     };
     // ADR-0077: struct tipli sinyaller yaprak sinyallere indirgenir; struct
     // kullanmayan birimde özgün AST (çıktı byte-aynı).
-    let (lowered, struct_diags) = structs::lower(ast);
+    let (lowered, struct_diags) = structs::lower(ast, &inline_notes.global_paths);
     let no_notes = structs::StructNotes::default();
     let (ast, struct_notes) = match &lowered {
         Some(l) => (&l.ast, &l.notes),
@@ -660,6 +660,7 @@ fn new_emitter<'a>(
         root_paths: scope::root_scoped_paths(ast)
             .into_iter()
             .chain(inline_notes.global_paths.iter().copied())
+            .chain(struct_notes.root_paths.iter().copied())
             .collect(),
         pre_decls: Vec::new(),
         bus_wires: HashMap::new(),
@@ -753,7 +754,7 @@ fn validate_functions(
     // Birimde çağrı kalmadı (iç çağrılar port): açılım notu yok.
     let inline_notes = inline::InlineNotes::default();
     // Struct bildirimi tanıları asıl geçişte raporlanır.
-    let (lowered, _) = structs::lower(&unit);
+    let (lowered, _) = structs::lower(&unit, &inline_notes.global_paths);
     let no_notes = structs::StructNotes::default();
     let (unit, struct_notes) = match &lowered {
         Some(l) => (&l.ast, &l.notes),

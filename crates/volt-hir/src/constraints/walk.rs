@@ -96,7 +96,7 @@ impl<'a> Scope<'a> {
             insts: HashSet::new(),
             clock_domains: Vec::new(),
             out_clocks: Vec::new(),
-            signals: c.types.module_signals(c.ast, module),
+            signals: c.types.module_signals(c.ast, module, HashSet::new()),
         };
         for p in &module.ports {
             // ADR-0159: modülün sürdüğü saat çıkışı (`co = ci`, `c0 = p.c0`)

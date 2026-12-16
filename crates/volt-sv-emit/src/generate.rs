@@ -8,6 +8,7 @@
 //! seviyesi `for` parser'da açılır (ADR-0056, volt-syntax
 //! parser/mono/unroll.rs). `comb { }` → `always_comb`.
 
+use volt_ast::local_names::written_name;
 use volt_ast::{Block, ForStmt, Idx};
 use volt_diagnostics::{lstr, Applicability, Diagnostic, ErrorCode, LabeledSpan, Suggestion};
 use volt_span::Span;
@@ -21,13 +22,14 @@ impl<'a> Emitter<'a> {
     /// Döngü sınırları `[start, end)`; modül seviyesi açılımla aynı
     /// kodlar: sabit değilse E2021, ters aralık E2028, sınır üstü E2027.
     fn for_bounds(&mut self, f: &'a ForStmt, span: Span) -> Option<(i128, i128)> {
+        let var = written_name(&f.var.text);
         let (start, end) = (self.eval_const(f.start), self.eval_const(f.end));
         let (Some(s), Some(e)) = (start, end) else {
             self.error(
                 ErrorCode::E2021,
                 lstr!(
-                    en: "the bounds of 'for {}' must be compile-time constants", f.var.text;
-                    tr: "'for {}' sınırları derleme zamanı sabiti olmalı", f.var.text
+                    en: "the bounds of 'for {var}' must be compile-time constants";
+                    tr: "'for {var}' sınırları derleme zamanı sabiti olmalı"
                 ),
                 span,
                 &lstr!(
@@ -41,13 +43,13 @@ impl<'a> Emitter<'a> {
             let diag = Diagnostic::error(
                 ErrorCode::E2028,
                 lstr!(
-                    en: "'for {}' range is reversed: {s}..{e}", f.var.text;
-                    tr: "'for {}' aralığı ters: {s}..{e}", f.var.text
+                    en: "'for {var}' range is reversed: {s}..{e}";
+                    tr: "'for {var}' aralığı ters: {s}..{e}"
                 ),
                 LabeledSpan::primary(span, ""),
                 lstr!(
-                    en: "write the smaller bound first: for {} in {e}..{s}", f.var.text;
-                    tr: "küçük sınırı önce yazın: for {} in {e}..{s}", f.var.text
+                    en: "write the smaller bound first: for {var} in {e}..{s}";
+                    tr: "küçük sınırı önce yazın: for {var} in {e}..{s}"
                 ),
             )
             // suggestion: e2028_block_for
@@ -68,8 +70,8 @@ impl<'a> Emitter<'a> {
             self.error(
                 ErrorCode::E2027,
                 lstr!(
-                    en: "'for {}' unrolls {} iterations, the limit is {MAX_UNROLL}", f.var.text, e - s;
-                    tr: "'for {}' {} iterasyona açılıyor, sınır {MAX_UNROLL}", f.var.text, e - s
+                    en: "'for {var}' unrolls {} iterations, the limit is {MAX_UNROLL}", e - s;
+                    tr: "'for {var}' {} iterasyona açılıyor, sınır {MAX_UNROLL}", e - s
                 ),
                 span,
                 &lstr!(en: "narrow the range"; tr: "aralığı daraltın"),

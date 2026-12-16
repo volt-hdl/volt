@@ -45,7 +45,7 @@ use volt_span::Span;
 use budget::ExpansionBudget;
 pub(crate) use budget::MAX_EXPANSION_NODES;
 use clone::Cloner;
-pub use scope::shadowing_warning;
+pub use scope::{duplicate_definition, shadowing_warning};
 
 /// İç içe generic örnekleme derinliği sınırı.
 const MAX_ROUNDS: usize = 64;

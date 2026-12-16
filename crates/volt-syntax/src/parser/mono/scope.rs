@@ -37,6 +37,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use volt_ast::local_names::written_name;
 use volt_ast::visibility::{item_name, RootFilter};
 use volt_ast::{Idx, Item, ItemKind, Name, SourceFile};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
@@ -369,18 +370,24 @@ impl Scopes {
     }
 
     /// En içteki kapsamın dışında görünür bildirim.
+    ///
+    /// Adı iç ada çevrilmiş yerel (`volt_ast::local_names`) yazılan adın
+    /// dış bildirimini gölgeler.
     fn lookup_outer(&self, name: &str) -> Option<&Entry> {
         let n = self.frames.len();
-        self.frames[..n.saturating_sub(1)]
-            .iter()
-            .rev()
-            .find_map(|f| f.names.get(name))
+        let outer = &self.frames[..n.saturating_sub(1)];
+        let find = |name: &str| outer.iter().rev().find_map(|f| f.names.get(name));
+        find(name).or_else(|| match written_name(name) {
+            written if written == name => None,
+            written => find(written),
+        })
     }
 }
 
 /// W1002 — iç kapsamdaki bildirim dış kapsamdaki aynı adı gölgeliyor
 /// (name-resolution.md §6). Çözücü (HIR) ile açılım aynı metni kullanır.
-pub fn shadowing_warning(shown: &str, span: Span, outer: Span) -> Diagnostic {
+pub fn shadowing_warning(name: &str, span: Span, outer: Span) -> Diagnostic {
+    let shown = written_name(name);
     let mut d = Diagnostic::warning(
         ErrorCode::W1002,
         lstr!(en: "'{}' shadows a definition in an outer scope", shown;
@@ -401,10 +408,33 @@ pub fn shadowing_warning(shown: &str, span: Span, outer: Span) -> Diagnostic {
     d
 }
 
+/// E1003 — aynı kapsamda ikinci bildirim (name-resolution.md §6). Çözücü
+/// (HIR) ile açılım aynı metni kullanır: bundle portu ve `@mmio` tutamacı
+/// açılımda kaybolur, çözücü ikinci bildirimi onlarla karşılaştıramaz
+/// (#155).
+pub fn duplicate_definition(shown: &str, second: Span, previous: Span) -> Diagnostic {
+    Diagnostic::error(
+        ErrorCode::E1003,
+        lstr!(en: "'{}' is already defined in this scope", shown;
+              tr: "'{}' bu kapsamda zaten tanımlı", shown),
+        LabeledSpan::primary(
+            second,
+            lstr!(en: "second definition here"; tr: "ikinci tanım burada"),
+        ),
+        lstr!(en: "use a different name — two signals cannot share the same name in hardware";
+              tr: "farklı bir isim kullanın — donanımda iki sinyal aynı adı taşıyamaz"),
+    )
+    .with_secondary(
+        previous,
+        lstr!(en: "previous definition here"; tr: "önceki tanım burada"),
+    )
+}
+
 /// E1015 — desendeki ad modül düzeyi `for`'un döngü değişkeni (§5.1).
 /// Çözücü döngü değişkenini görmez (açılım onu literale çevirir), bu
 /// yüzden tanıyı açılım verir; metin çözücünün E1015'iyle aynıdır.
-pub(crate) fn loop_var_pattern_error(text: &str, span: Span, decl: Span) -> Diagnostic {
+pub(crate) fn loop_var_pattern_error(name: &str, span: Span, decl: Span) -> Diagnostic {
+    let text = written_name(name);
     Diagnostic::error(
         ErrorCode::E1015,
         lstr!(en: "'{text}' in a pattern must be a constant, but it is a loop variable";

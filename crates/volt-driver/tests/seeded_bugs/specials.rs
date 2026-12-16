@@ -61,6 +61,8 @@ const UI57: &str = "tests/ui/pass/57_mmio_basic.volt";
 const UI58: &str = "tests/ui/pass/58_mmio_access_control.volt";
 const UI66: &str = "tests/ui/pass/66_handshake_basic.volt";
 const UI68: &str = "tests/ui/pass/68_inout_bidirectional.volt";
+const NAME_TWICE: &str =
+    "name-resolution.md sec. 6 (two declarations of one name in one scope: E1003)";
 const TXV: &str = "    tx.valid = valid_r";
 const E4007: &str = "ADR-0050 §4 (valid reaches ready through continuous assignments, lets, comb blocks or conditions: E4007)";
 
@@ -1061,6 +1063,37 @@ pub const SPECIALS: &[Special] = &[
         codes: &["E1003"],
         near_miss: false,
         spec: "ADR-0140 (a field key written twice in one domain declaration: E1003, both fields shown)",
+    },
+    // #155: the parser expands a bundle port and the register handle of an
+    // @mmio module before name resolution; a second declaration of their
+    // name compiled. The twin declares the flat name in a block: another
+    // scope (W1002), and `rx.data` still reads the port (#154).
+    Special {
+        kind: "names.bundle-port-twice",
+        design: UI66,
+        site: "Consumer: wire rx : u8 next to in rx : Handshake<u8>",
+        edits: &[("    reg acc  : u8   = 0\n", "    reg acc  : u8   = 0\n    wire rx : u8\n    rx = 0\n")],
+        codes: &["E1003"],
+        near_miss: false,
+        spec: NAME_TWICE,
+    },
+    Special {
+        kind: "names.register-handle-twice",
+        design: UI57,
+        site: "let regs : u8 = 0 in the @mmio module",
+        edits: &[("    let dir = regs.direction.pins\n", "    let regs : u8 = 0\n    let dir = regs.direction.pins\n")],
+        codes: &["E1003"],
+        near_miss: false,
+        spec: NAME_TWICE,
+    },
+    Special {
+        kind: "near.flat-name-in-a-block",
+        design: UI66,
+        site: "Consumer: let rx_data : u8 = acc in the on block",
+        edits: &[("        if rx.fired {\n            acc  <= acc + rx.data\n", "        let rx_data : u8 = acc\n        if rx.fired {\n            acc  <= rx_data + rx.data\n")],
+        codes: &["W1002"],
+        near_miss: true,
+        spec: "name-resolution.md sec. 2 and 6 (a block is an inner scope: its name shadows the flat port name, W1002)",
     },
     // ── trust levels: leak forms on 71_declassify, each with a twin ─
     Special {

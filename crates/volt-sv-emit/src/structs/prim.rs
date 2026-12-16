@@ -24,32 +24,44 @@ use volt_ast::{
     SourceFile, StmtKind, TypeRef, TypeRefKind,
 };
 
-/// Modülün struct öğeli primitif örneklerini paketler/açar. Dönüş: en
-/// az bir örnek yeniden yazıldı mı?
-pub(super) fn pack_struct_prims(ast: &mut SourceFile, m: &ModuleDecl) -> bool {
+/// Deyim struct öğeli bir primitif örneğiyse: primitif, öğe tipi, öğenin
+/// paketlenmiş genişliği.
+fn struct_prim(
+    ast: &SourceFile,
+    stmt: Idx<volt_ast::Stmt>,
+) -> Option<(BuiltinPrim, Idx<TypeRef>, u32)> {
+    let StmtKind::Instance(inst) = &ast.stmts[stmt].kind else {
+        return None;
+    };
+    let [seg] = inst.module_path.segments.as_slice() else {
+        return None;
+    };
+    let prim = BuiltinPrim::from_name(&seg.text)?;
+    let Some(GenericArg::Type(t)) = inst.generic_args.first() else {
+        return None;
+    };
+    let decl = struct_layout::struct_of_type(ast, *t)?;
+    // Düzen hatası HIR'da.
+    let layout = struct_layout::layout(ast, decl, &mut |e| super::const_int(ast, e)).ok()?;
+    Some((prim, *t, layout.width))
+}
+
+/// Modül struct öğeli bir primitif örnekliyor mu?
+pub(super) fn has_struct_prims(ast: &SourceFile, m: &ModuleDecl) -> bool {
+    m.body.iter().any(|&s| struct_prim(ast, s).is_some())
+}
+
+/// Modülün struct öğeli primitif örneklerini paketler/açar.
+pub(super) fn pack_struct_prims(ast: &mut SourceFile, m: &ModuleDecl) {
     // örnek adı → (struct tip referansı, veri çıkış portları)
     let mut outputs: HashMap<String, (Idx<TypeRef>, Vec<&'static str>)> = HashMap::new();
     for &stmt in &m.body {
+        let Some((prim, t, width)) = struct_prim(ast, stmt) else {
+            continue;
+        };
         let StmtKind::Instance(inst) = &ast.stmts[stmt].kind else {
             continue;
         };
-        let [seg] = inst.module_path.segments.as_slice() else {
-            continue;
-        };
-        let Some(prim) = BuiltinPrim::from_name(&seg.text) else {
-            continue;
-        };
-        let Some(GenericArg::Type(t)) = inst.generic_args.first() else {
-            continue;
-        };
-        let t = *t;
-        let Some(decl) = struct_layout::struct_of_type(ast, t) else {
-            continue;
-        };
-        let Ok(layout) = struct_layout::layout(ast, decl, &mut |e| super::const_int(ast, e)) else {
-            continue; // düzen hatası HIR'da
-        };
-        let width = layout.width;
         let name = inst.name.text.clone();
         let data_outs: Vec<&'static str> = prim
             .ports()
@@ -61,7 +73,7 @@ pub(super) fn pack_struct_prims(ast: &mut SourceFile, m: &ModuleDecl) -> bool {
         outputs.insert(name, (t, data_outs));
     }
     if outputs.is_empty() {
-        return false;
+        return;
     }
     let mut reads = Vec::new();
     for root in module_roots(ast, m) {
@@ -76,7 +88,6 @@ pub(super) fn pack_struct_prims(ast: &mut SourceFile, m: &ModuleDecl) -> bool {
         let raw = ast.exprs.alloc(copy);
         ast.exprs[e].kind = ExprKind::Cast { expr: raw, ty: t };
     }
-    true
 }
 
 /// `wr_data: e` → `wr_data: e as uint<W>` (`wr_data` kısayolu
@@ -137,7 +148,7 @@ fn data_read(
 }
 
 /// Modülün bütün kök ifadeleri (deyim, blok, bağlama, kontrat).
-fn module_roots(ast: &SourceFile, m: &ModuleDecl) -> Vec<Idx<Expr>> {
+pub(crate) fn module_roots(ast: &SourceFile, m: &ModuleDecl) -> Vec<Idx<Expr>> {
     let mut out = Vec::new();
     for &stmt in &m.body {
         match &ast.stmts[stmt].kind {

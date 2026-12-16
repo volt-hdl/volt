@@ -37,8 +37,6 @@ says. "Suspected" marks a bug that was found by reading the code and has
 not been reproduced by running it yet. Each entry ends with its
 workaround; the paragraphs below give more detail.
 
-- [#154](https://github.com/volt-hdl/volt/issues/154): a struct `let`'s flattened field shadows a port or signal of the same name in the generated SystemVerilog, so a read of that port in the block reads the field (measured with `volt test`); do not name a port or signal `<let>_<field>`, rename the `let`.
-- [#155](https://github.com/volt-hdl/volt/issues/155): a module-level `let` named like a bundle port or `regs` is accepted, and the name means two things; give the `let` a name of its own.
 - [#161](https://github.com/volt-hdl/volt/issues/161): a constant imported with `use … as` is written into the SystemVerilog under its alias, a name that does not exist there, and Verilator then rejects the file; import the constant without `as`.
 - [#220](https://github.com/volt-hdl/volt/issues/220): an `@mmio` module accepts an unaligned base address and a repeated argument, and a `*/` in a `///` comment ends the C comment of the generated header; use a base address that is a multiple of 4, each argument once, and no `*/` in the comments of an `@mmio` module.
 - [#229](https://github.com/volt-hdl/volt/issues/229): a port bound twice in one instance takes the last binding, and `@false_path` or `@multicycle` on a struct port constrains nothing; bind each port once, and declare such inputs as plain ports.
@@ -88,20 +86,6 @@ bugs of this kind, each with its workaround.
 - [#690](https://github.com/volt-hdl/volt/issues/690): a child module whose registers on one clock are the stages of a `sync3()` and nothing else (`q = sync3(d, b_clk)` next to an `extern` clocked by `a_clk`, both domains with an asynchronous reset) gets a false `E3003` at its instance in the parent ("reset 'rst_n' of instance 'u' is released on clock 'a_clk', but the registers it resets run on 'b_clk'"), while the same child with `sync()` compiles; do what the help says: give the child a raw reset port, `in rst_n : reset(async, active_low)`, and bind the raw reset of the parent to it (`rst_n: ext_rst_n`): the child then adds the reset synchronizer on `b_clk` itself, and the design compiles.
 - [#704](https://github.com/volt-hdl/volt/issues/704): the range check of a generic argument has three gaps. A parameter whose type is an alias of an integer type (`type B = i8`, `const K : B`) accepts `M<300>`, and `const K : i128` accepts 2¹²⁷, both without `E2010`; the module then works with the number you wrote. An argument written as arithmetic whose value is below the range of a 128-bit integer gets `E2008` ("must be a compile-time constant") instead of `E2010`. Declare the parameter with the type itself, `const K : i8`, or with `sint<128>` in place of `i128`, and write a large negative argument as one literal: each of these gets `E2010` for a value that does not fit.
 - [#710](https://github.com/volt-hdl/volt/issues/710): an array literal that is indexed in place (`y = [a, b][i]`, also `[a; 2][i]` and the constant index `[a, b][0]`) passes `volt check` and `volt build`, and Verilator stops `volt test` ("Assignment pattern member not underneath a supported construct"); write the literal to an array `wire` and index that: `wire xs : [u8; 2]`, `xs = [a, b]`, `y = xs[i]`. A `let` does not help: `let xs : [u8; 2]` gets `E0003`, and without the type `E2005`.
-
-**A struct `let` whose flattened field name equals another name.** A
-struct `let` in a block becomes one signal per field in the generated
-SystemVerilog: `let p : S` with a field `x` becomes `p_x`. If a port or
-signal is also called `p_x`, a read of it in that block reads the field
-of the local, without a warning. Do not name a port or signal
-`<let>_<field>`; rename the `let`. Tracked in
-[issue #154](https://github.com/volt-hdl/volt/issues/154).
-
-**A module-level `let` with the name of a bundle port or of `regs`** is
-accepted without error `E1003`, and the name then means two different
-things: the port in one place, the `let` in another. Give the `let` a
-name of its own. Tracked in
-[issue #155](https://github.com/volt-hdl/volt/issues/155).
 
 **An import alias reaches the generated SystemVerilog.** With
 `use other::X as J`, a constant used as a value (`y = J`) is written

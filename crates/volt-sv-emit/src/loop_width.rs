@@ -12,6 +12,7 @@
 
 use std::collections::HashSet;
 
+use volt_ast::local_names::written_name;
 use volt_ast::{Expr, ExprKind, ForStmt, Idx, UnOp};
 use volt_diagnostics::{
     iteration_note, lstr, unrolled_here_label, Diagnostic, ErrorCode, IterationChain, LabeledSpan,
@@ -91,7 +92,7 @@ impl Emitter<'_> {
             if let (Res::Loop(_), Some(name)) =
                 (self.resolve(idx), crate::path_single(self.ast, idx))
             {
-                push(name);
+                push(written_name(name));
             }
         } else if let ExprKind::Unary {
             op: UnOp::Neg,
@@ -176,7 +177,7 @@ impl Emitter<'_> {
         let chain: IterationChain = self
             .loop_vars
             .iter()
-            .map(|l| (l.name.clone(), l.value))
+            .map(|l| (written_name(&l.name).to_string(), l.value))
             .collect();
         let at = self.diagnostics.len();
         self.loop_width.push((d, chain, at));
