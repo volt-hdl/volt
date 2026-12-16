@@ -1,7 +1,7 @@
 //! Örnekleme: hedef çözümü (kullanıcı modülü ya da yerleşik CDC
 //! primitifi, ADR-0027) ve port adı denetimleri (E1009).
 
-use volt_ast::{ItemKind, Name, Path, PortDir};
+use volt_ast::{ItemKind, Name, Path, Port, PortDir};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan};
 
 use super::def::{DefId, DefKind};
@@ -107,23 +107,42 @@ impl Resolver<'_> {
     pub(super) fn check_builtin_field(&mut self, prim: BuiltinPrim, field: &Name) {
         match prim.port(&field.text) {
             None => self.err_builtin_unknown_port(prim, field),
-            Some(port) if port.dir == PortDir::In => {
-                self.diagnostics.push(Diagnostic::error(
-                    ErrorCode::E1009,
-                    lstr!(en: "input port '{}' of '{}' cannot be read via field access",
-                              field.text, prim.name();
-                          tr: "'{}' giriş portu alan erişimiyle okunamaz ('{}')",
-                              field.text, prim.name()),
-                    LabeledSpan::primary(
-                        field.span,
-                        lstr!(en: "this is an input port"; tr: "bu bir giriş portu"),
-                    ),
-                    lstr!(en: "only output ports are readable; inputs are bound inside the instance";
-                          tr: "yalnız çıkış portları okunabilir; girişler örnekleme içinde bağlanır"),
-                ));
-            }
+            Some(port) if port.dir == PortDir::In => self.err_input_read(prim.name(), field),
             Some(_) => {}
         }
+    }
+
+    /// Kullanıcı modülü (ya da `extern`) örneğinin alan OKUMASI denetimi:
+    /// bilinmeyen port ve giriş portu okuma E1009, yerleşik primitifteki
+    /// gibi (#218). Yazma hedefi ve bağlama `check_port_exists`'tedir.
+    pub(super) fn check_module_field(&mut self, module_def: DefId, field: &Name) {
+        self.check_port_exists(module_def, field);
+        let is_input = self
+            .module_ports(module_def)
+            .and_then(|ports| ports.iter().find(|p| p.name.text == field.text))
+            .is_some_and(|p| p.direction == PortDir::In);
+        if is_input {
+            let module_name = self.def(module_def).name.clone();
+            self.err_input_read(&module_name, field);
+        }
+    }
+
+    /// E1009 — `inst.port` ile giriş portu okuma; `target` modülün ya da
+    /// yerleşik primitifin adı.
+    fn err_input_read(&mut self, target: &str, field: &Name) {
+        self.diagnostics.push(Diagnostic::error(
+            ErrorCode::E1009,
+            lstr!(en: "input port '{}' of '{}' cannot be read via field access",
+                      field.text, target;
+                  tr: "'{}' giriş portu alan erişimiyle okunamaz ('{}')",
+                      field.text, target),
+            LabeledSpan::primary(
+                field.span,
+                lstr!(en: "this is an input port"; tr: "bu bir giriş portu"),
+            ),
+            lstr!(en: "only output ports are readable; inputs are bound inside the instance";
+                  tr: "yalnız çıkış portları okunabilir; girişler örnekleme içinde bağlanır"),
+        ));
     }
 
     /// Yerleşik primitifte port var mı (yazım hedefi `inst.port`);
@@ -165,13 +184,12 @@ impl Resolver<'_> {
             .push(with_rename_fix(diag, port_name.span, suggestion));
     }
 
-    pub(super) fn check_port_exists(&mut self, module_def: DefId, port_name: &Name) {
-        let Some(&item_idx) = self.item_of_def.get(&module_def) else {
-            return;
-        };
-        let ports = match &self.ast.items_arena[item_idx].kind {
-            ItemKind::Module(m) => &m.ports,
-            ItemKind::Extern(x) => &x.ports,
+    /// Örneklenen modülün portları.
+    fn module_ports(&self, module_def: DefId) -> Option<&[Port]> {
+        let &item_idx = self.item_of_def.get(&module_def)?;
+        match &self.ast.items_arena[item_idx].kind {
+            ItemKind::Module(m) => Some(&m.ports),
+            ItemKind::Extern(x) => Some(&x.ports),
             // Portu olmayan öğeler: hedef hatası `instance_target`ta raporlandı.
             ItemKind::Domain(_)
             | ItemKind::Fn(_)
@@ -180,7 +198,13 @@ impl Resolver<'_> {
             | ItemKind::Const(_)
             | ItemKind::TypeAlias(_)
             | ItemKind::Test(_)
-            | ItemKind::Error => return,
+            | ItemKind::Error => None,
+        }
+    }
+
+    pub(super) fn check_port_exists(&mut self, module_def: DefId, port_name: &Name) {
+        let Some(ports) = self.module_ports(module_def) else {
+            return;
         };
         if ports.iter().any(|p| p.name.text == port_name.text) {
             return;

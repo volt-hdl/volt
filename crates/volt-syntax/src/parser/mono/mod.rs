@@ -30,7 +30,7 @@ mod pattern;
 pub(crate) mod scope;
 pub(crate) mod unroll;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use scope::{ArgValue, Roots, Scopes};
 use unroll::{collect_consts, decl_name, eval_const, eval_const_scoped, visible_const_in, Consts};
@@ -54,6 +54,7 @@ const MAX_ROUNDS: usize = 64;
 pub fn monomorphize(ast: &mut SourceFile) -> Vec<Diagnostic> {
     let mut mono = Mono {
         modules: collect_modules(ast),
+        duplicated: collect_duplicated(ast),
         consts: collect_consts(ast),
         produced: HashMap::new(),
         names: HashMap::new(),
@@ -220,6 +221,32 @@ fn collect_modules(ast: &SourceFile) -> HashMap<String, ModuleInfo> {
     map
 }
 
+/// Biri generic olan, birden çok tanımlı modül adları (#251). Hangi
+/// tanımın açılacağı belli değildir ve açılan şablon öğe listesinden
+/// düşer: açılsaydı ikinci tanım çözümleyiciye hiç ulaşmazdı. Bu adlar
+/// açılmaz, tanımların hepsi listede kalır ve çözümleyici ikincisine E1003
+/// verir (generic olmayan çiftteki gibi).
+fn collect_duplicated(ast: &SourceFile) -> HashSet<String> {
+    let mut defined: HashMap<&str, bool> = HashMap::new();
+    let mut duplicated = HashSet::new();
+    for &item in &ast.items {
+        let (name, generic) = match &ast.items_arena[item].kind {
+            ItemKind::Module(m) => (m.name.text.as_str(), !m.generics.is_empty()),
+            ItemKind::Extern(x) => (x.name.text.as_str(), !x.generics.is_empty()),
+            _ => continue,
+        };
+        if let Some(earlier) = defined.get_mut(name) {
+            *earlier |= generic;
+            if *earlier {
+                duplicated.insert(name.to_string());
+            }
+        } else {
+            defined.insert(name, generic);
+        }
+    }
+    duplicated
+}
+
 /// Bir örnekleme deyiminden okunan istek (arena ödünç alması bitmiş).
 struct Request {
     stmt: Idx<Stmt>,
@@ -263,6 +290,8 @@ struct ModuleEntry {
 struct Mono<'a> {
     ast: &'a mut SourceFile,
     modules: HashMap<String, ModuleInfo>,
+    /// Yinelenen adlar: örneklemeleri açılmaz (#251).
+    duplicated: HashSet<String>,
     /// Birimin kök const'ları: adıyla verilen argümanın değeri (#471).
     consts: Consts,
     /// (şablon, argüman değerleri) → monomorf öğesi.
@@ -464,6 +493,10 @@ impl Mono<'_> {
 
     /// İsteği doğrular, gerekirse klonlar, deyimi yeniden yazar.
     fn instantiate(&mut self, req: &Request) -> Option<Idx<Item>> {
+        if self.duplicated.contains(&req.target) {
+            self.clear_generic_args(req.stmt); // E1003 çözümleyicide (#251)
+            return None;
+        }
         let Some(info) = self.modules.get(&req.target) else {
             return None; // bilinmeyen modül — E1001 çözümleyicide
         };

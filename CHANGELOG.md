@@ -9,6 +9,38 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
+- **Davranış değişikliği.** Bir modül örneğinin giriş portunu alan
+  erişimiyle okumak E1009'dur (#218; yanlış tanı düzeltmesi, ADR-0100).
+  0.1.20 `let s = Sub { x: a }` sonrası `p = s.x` yazımını kabul ediyor,
+  SystemVerilog'a `assign p = s_x;` yazıyordu: `s_x` hiçbir yerde
+  bildirilmediği için `volt check` ve `volt build` temiz bitiyor,
+  Verilator dosyayı reddediyordu. Aynısı `s.x[i]`, `s.x[3:0]`, struct
+  portun alanı (`s.p.hi`), `if` ve `match` kolu, fn argümanı, `on` bloğu,
+  başka bir örneğin bağlaması, generic modülün ve `extern module`'ün
+  örneği için de geçerliydi; `if s.x == 3` ve `let t = s.x` ise yanıltıcı
+  bir E2005 alıyordu. Şimdi hepsi, yerleşik primitifin giriş portundaki
+  iletiyle, E1009 alır ("input port 'x' of 'Sub' cannot be read via field
+  access"). Çıkış portunu okumak (`s.y`) ve girişi bağlamak değişmedi.
+  Kimi etkiler: örneğin girişini okuyan tasarımlar; bunların ürettiği
+  SystemVerilog zaten derlenmiyordu. Yapılacak: bağladığınız değeri okuyun
+  (`p = a`).
+- **Davranış değişikliği.** Aynı adlı iki modülden biri ya da ikisi
+  generic iken de ikinci tanım E1003 alır (#251; yanlış tanı düzeltmesi,
+  ADR-0100; ADR-0042: birimin tek modül ad alanı vardır). 0.1.20 iki
+  paketteki iki `M<const A : u32>` için örnekte "undefined name: 'M_8'"
+  (E1001), generic ve generic olmayan çift için E2003 veriyordu; iki tanım
+  aynı dosyadaysa `M<8>`'i tanısız derliyor, tanımlardan birini
+  kullanıyordu. Şimdi bu ad açılmaz ve E1003 ikinci tanımı, öncekinin
+  yeriyle birlikte gösterir; `extern module` da bir tanımdır. Kimi
+  etkiler: aynı adlı iki modülü olan, en az biri generic birimler; aynı
+  dosyadaki çift bugüne kadar derleniyordu. Yapılacak: modüllerden birine
+  başka bir ad verin.
+
+Depodaki derlemde (`git ls-files` içindeki 1173 `.volt` dosyası ve kitabın
+33 `volt` bloğu; `volt check --format json`, `volt build --single-file
+--emit=sva,sdc,xdc,rust,c,regmap`) bu iki değişiklik ve aşağıdaki düzeltme
+hiçbir tanıyı, çıktıyı ve çıkış kodunu değiştirmedi.
+
 - **Davranış değişikliği.** Takma adla içe aktarılan öğe (`use other::X as
   J`) derleyicinin her geçidinde gerçek öğedir (#161; sessiz yanlış
   düzeltmesi, ADR-0100; ADR-0181). 0.1.20 öğeyi ad çözümlemeden sonra
@@ -27,6 +59,28 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   dosyalar. Ne yapmalı: hiçbir şey; takma addan kaçınmak için yazılmış
   `as`'sız içe aktarmalar da geçerli kalır. Gerçek adla reddedilen bir
   kullanım artık takma adla da reddedilir.
+
+### Düzeltilen — genişleyen ifadenin `~`'si dar bağlamda bir kez kesilir (#627)
+
+- `x & ~(v * w)` gibi, `~`'nin genişliği büyüyen bir toplamın ya da
+  çarpımın üzerinde ve kendisinden dar bir bağlamda olduğu ifadelerde,
+  işlenenlerden biri daraltan bir dönüşümse (parantezli ifadenin parça
+  seçimi, `as` zinciri, blok içinde açılan fn'in `let`'i) üretici iki
+  dönüşüm yazıyordu: `x & 11'(22'(~(11'((b | d) >> 6) * (y >> n))))`.
+  İçteki geniş dönüşüm 11 bitlik işleneni 22 bitlik bağlama sokuyor,
+  Verilator `WIDTHEXPAND` uyarısı verip `volt test`'i durduruyordu
+  (0.1.14–0.1.20; gece fark testinin bulgusu). Şimdi yalnız bağlamın
+  genişliğindeki dönüşüm yazılır: `x & 11'(~(...))`. Değer aynıdır:
+  Verilator 5.054'te 37 çıkış, 200.000'er girdi vektöründe 0.1.20'nin
+  çıktısıyla karşılaştırıldı. Üretilen SystemVerilog'un metni bu
+  biçimlerde değişir; yapılacak bir şey yoktur, parça seçimini ya da `as`
+  zincirini ayrı bir `let`'e alma geçici çözümü artık gerekmez.
+
+### Geliştirici notu — ad hataları için seeded-bug türleri (#218, #251)
+
+- `names.read-instance-input` (E1009) örneğin bir giriş portunu okuyan,
+  `names.duplicate-generic-module` (E1003) generic modülü ikinci kez
+  tanımlayan mutantlar üretir: 107 ve 27 mutant, hepsi yakalanır.
 
 ## [0.1.20] - 2026-12-15
 
