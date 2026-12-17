@@ -957,3 +957,17 @@ fn a_test_local_with_the_real_name_does_not_capture_the_alias() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #725: gerçek ad da içe aktarılmışsa (`use other::St;` ve
+/// `use other::St as T;`) dosya onu görür; help gerçek adı yazar
+/// (`SourceFile::visible_name`).
+#[test]
+fn a_help_writes_the_real_name_when_the_file_also_imports_it() {
+    let body = "module M { in s : @ out y : u8 y = match s { @::A => 1, St::C => 2 } }";
+    let (ok, text, _) = form("help-both", "other", "St;\nuse other::St as T", body, "T");
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("help: add an arm for each missing variant (St::B => <value>)"),
+        "{text}"
+    );
+}

@@ -92,8 +92,11 @@ impl TestConsts {
 
     /// Ad takma adla yazılıp kök öğeye bağlandı mı? Öyleyse yereller onu
     /// gölgelemez: öğe kök kapsamdadır (#726).
+    ///
+    /// Anahtar `AliasTable`ınki gibi konumun bağlamsız hâlidir: test
+    /// dilindeki ad kullanıcının yazdığı addır, konumu boş değildir.
     pub fn names_item(&self, name: &Name) -> bool {
-        self.bound.contains(&name.span) || self.bound.contains(&name.span.with_ctx(0))
+        self.bound.contains(&name.span.with_ctx(0))
     }
 
     /// Değişken adının değeri: takma adla bağlanmış ad kök `const`tur,
