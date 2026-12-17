@@ -1,7 +1,7 @@
 # ADR-0042: Çoklu Dosya Derleme ve Import Sistemi
 
 > Statü: Kısmen yerini aldı: ADR-0161 — `Volt.toml`'un satır tarayıcıyla okunması ve "TOML bağımlılığı alınmaz" cümlesi: dosya tek okuyucuyla, gerçek bir TOML ayrıştırıcısıyla okunur; kalanı yürürlükte
-> İlgili: ADR-0061 (Volt.toml arama tavanı), ADR-0081 (çıktı kümesi eki), ADR-0089 (proje kökünden test keşfi), ADR-0111 (kütüphane dosyasının örneklenmemiş şablonu W1006 almaz).
+> İlgili: ADR-0061 (Volt.toml arama tavanı), ADR-0081 (çıktı kümesi eki), ADR-0089 (proje kökünden test keşfi), ADR-0111 (kütüphane dosyasının örneklenmemiş şablonu W1006 almaz), ADR-0181 (takma ad gerçek öğeye tek tablodan bağlanır; §3'ün "öğe aynıdır" kuralı bütün geçitlerde).
 > Tarih: 2026-09-13
 > Etkilenen: name-resolution.md §3.2/§10, cli-contract.md §5, ADR-0024,
 > volt-syntax, volt-ast, volt-hir, volt-sv-emit, volt-driver

@@ -17,7 +17,9 @@
 //! - fn bildiriminin tip ifadeleri (`uint<W>`) ve desenleri (`K =>`):
 //!   açılım onları kopyalamaz, kaynak düğümleri doğrudan kullanılır;
 //! - const öğelerinin değer ve tip ifadeleri (`const J = I + 1`): const
-//!   kök kapsamda tanımlıdır, değeri kullanıldığı döngüde değişmez.
+//!   kök kapsamda tanımlıdır, değeri kullanıldığı döngüde değişmez;
+//! - takma adla yazılıp gerçek öğeye bağlanmış yollar (`use a::X as J`,
+//!   ADR-0181): metin gerçek addır, aynı adlı yerel onu yakalamaz.
 
 use std::collections::HashSet;
 
@@ -50,10 +52,10 @@ impl<'a> Emitter<'a> {
     /// zinciri içten dışa). Kök kapsamlı yolda ([`root_scoped_paths`])
     /// blok ve modül kapsamları atlanır.
     pub(crate) fn resolve(&self, idx: Idx<Expr>) -> Res {
-        let Some(name) = crate::path_single(self.ast, idx) else {
+        let Some(name) = self.ast.path_name(idx) else {
             return Res::Unbound;
         };
-        if !self.root_paths.contains(&idx) {
+        if let Some(name) = self.ast.local_name_in(&self.root_paths, idx) {
             if let Some(res) = self.resolve_block(name) {
                 return res;
             }
@@ -96,7 +98,7 @@ impl<'a> Emitter<'a> {
     /// Yol bir const'a bağlanıyorsa (ad, tip, değer).
     pub(crate) fn const_path(&self, idx: Idx<Expr>) -> Option<(&'a str, Idx<TypeRef>, Idx<Expr>)> {
         match self.resolve(idx) {
-            Res::Const { ty, value } => Some((crate::path_single(self.ast, idx)?, ty, value)),
+            Res::Const { ty, value } => Some((self.ast.path_name(idx)?, ty, value)),
             Res::Local(_) | Res::Loop(_) | Res::Module | Res::Unbound => None,
         }
     }

@@ -31,7 +31,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use volt_ast::visibility::FileScopes;
+use volt_ast::visibility::{AliasTable, FileScopes, RootFilter};
 use volt_ast::{
     Attribute, AutoOrigin, AutoRule, BinOp, BundleOrigin, Contract, ContractKind, Expr, ExprKind,
     GenericArg, Idx, ItemKind, Name, Path, Port, PortDir, TypeRef, TypeRefKind, UnOp,
@@ -67,6 +67,8 @@ pub(super) struct PlainDefs {
     cyclic: HashSet<String>,
     /// Birimin dosya kapsamları (`SourceFile::file_scopes`).
     scopes: Option<FileScopes>,
+    /// Birimin takma ad tablosu (`SourceFile::import_aliases`).
+    aliases: AliasTable,
 }
 
 impl PlainDefs {
@@ -77,9 +79,8 @@ impl PlainDefs {
         types: &'a volt_ast::Arena<TypeRef>,
         ty: Idx<TypeRef>,
     ) -> Option<(&'a str, &'a PlainFields)> {
-        let root = visible_type(types, self.scopes.as_ref(), ty, |n| {
-            self.fields.get(n).map(|d| d.0)
-        })?;
+        let filter = RootFilter::new(self.scopes.as_ref(), &self.aliases);
+        let root = visible_type(types, filter, ty, |n| self.fields.get(n).map(|d| d.0))?;
         Some((root, &self.fields.get(root)?.1))
     }
 }
@@ -200,6 +201,7 @@ impl Parser<'_> {
             fields,
             cyclic,
             scopes: self.ast.file_scopes.clone(),
+            aliases: self.ast.import_aliases.clone(),
         }
     }
 

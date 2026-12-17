@@ -441,7 +441,14 @@ pub fn load_unit_with_text(
         .iter()
         .map(|(fid, _)| (*fid, loader.texts[fid].as_str()))
         .collect();
-    let parsed = volt_syntax::parse_unit(&sources, &loader.info);
+    let mut parsed = volt_syntax::parse_unit(&sources, &loader.info);
+    // Takma adlar gerçek öğeye bağlanır (#161, ADR-0181); ayrıştırma hatalı
+    // birim anlamsal aşamalara girmez.
+    if parsed.diagnostics.iter().all(|d| d.code.is_warning()) {
+        volt_syntax::with_compiler_stack(|| {
+            crate::import_alias::bind_resolved_names(&mut parsed.ast);
+        });
+    }
     register_generated(&mut loader.map, &parsed.generated);
     Ok(LoadedUnit {
         map: loader.map,

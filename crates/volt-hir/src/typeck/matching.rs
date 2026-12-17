@@ -343,7 +343,7 @@ impl TypeChecker<'_, '_> {
         span: Span,
     ) {
         let name = if let volt_ast::ExprKind::Path(p) = &self.ast.exprs[lit].kind {
-            p.segments[0].text.clone()
+            self.ast.written_name(&p.segments[0]).into_owned()
         } else {
             String::new()
         };

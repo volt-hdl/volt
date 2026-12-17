@@ -135,7 +135,8 @@ impl Resolver<'_> {
                     end: field.span.end,
                     ..seg.span
                 };
-                if self.whole_bundle_field(&seg.text.clone(), field, span, scope) {
+                let written = self.ast.written_name(seg).into_owned();
+                if self.whole_bundle_field(&written, field, span, scope) {
                     return;
                 }
             }

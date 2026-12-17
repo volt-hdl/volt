@@ -428,6 +428,23 @@ fn call_expr_is_e0003() {
     assert!(emit_codes("module M { in a : u8 out y : u8 y = stretch(a) }").contains(&"E0003"));
 }
 
+/// Struct değerli çağrılardan alan alan yazılabilenler `prev`, `sync` ve
+/// `sync3`'tür. Başka bir çağrı alanlarına bölünmez: E0003 struct
+/// döndüren çağrıyı anlatır, bölünmüş alanların çağrılarını değil.
+#[test]
+fn another_call_is_not_split_into_the_fields_of_a_struct() {
+    let src = "struct P { a : u8, b : u8 }\n\
+               module M { in p : P out q : P q = stretch(p) }";
+    let diagnostics = compile(src, "test.volt").diagnostics;
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0].code.as_str(), "E0003");
+    assert!(
+        diagnostics[0].message.contains("'P'"),
+        "{}",
+        diagnostics[0].message
+    );
+}
+
 // ═══ CDC köprüsü (§8) ═════════════════════════════════════════════
 
 const BRIDGE_SRC: &str = "domain Fast { clock = posedge, reset = sync active_high }\n\

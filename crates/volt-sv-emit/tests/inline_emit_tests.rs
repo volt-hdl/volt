@@ -96,3 +96,13 @@ fn substitution_keeps_parameter_and_result_widths() {
     assert!(codes(&out).is_empty(), "{:?}", codes(&out));
     assert!(out.sv.contains("8'(8'(x + 8'd1) + z)"), "{}", out.sv);
 }
+
+/// İkame kipi: struct `let`'in alanını okumak bit seçimi değildir. Alan
+/// değeriyle yerine konur, "seçilen `let`" tanısı (E0003) verilmez.
+#[test]
+fn a_field_of_a_struct_let_is_not_a_bit_select() {
+    let src = "struct P { a : u8, b : u8 }\nfn f(x: u8) -> u8 {\n    let p : P = P { a: x, b: 1 }\n    p.a ^ p.b\n}\nmodule M {\n    in  x : u8\n    out y : u8\n    comb {\n        let k = x ^ 3\n        y = f(k)\n    }\n}\n";
+    let out = emit_src(src);
+    assert!(codes(&out).is_empty(), "{:?}", codes(&out));
+    assert!(out.sv.contains("y = 8'(k ^ 8'd1);"), "{}", out.sv);
+}

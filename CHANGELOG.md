@@ -41,6 +41,51 @@ Depodaki derlemde (`git ls-files` içindeki 1173 `.volt` dosyası ve kitabın
 --emit=sva,sdc,xdc,rust,c,regmap`) bu iki değişiklik ve aşağıdaki düzeltme
 hiçbir tanıyı, çıktıyı ve çıkış kodunu değiştirmedi.
 
+- **Davranış değişikliği.** Takma adla içe aktarılan öğe (`use other::X as
+  J`) derleyicinin her geçidinde gerçek öğedir (#161; sessiz yanlış
+  düzeltmesi, ADR-0100; ADR-0181). 0.1.20 öğeyi ad çözümlemeden sonra
+  yazılan adla arıyordu:
+  - değer konumundaki sabit (`y = J`) SystemVerilog'a `assign y = J;`
+    diye, orada olmayan bir adla yazılıyordu; `volt build` çıkış 0
+    veriyor, hata Verilator'da görülüyordu;
+  - genişlikte ya da dizi uzunluğunda kullanılan sabit E2005, fn, struct,
+    enum, tip, modül ve `extern` E0003, generic modül E2021, saat alanı
+    E3002 alıyordu; test bloğu takma adlı modülü ve sabiti bulamıyordu
+    (E8501, E8506).
+
+  Şimdi takma adla yazılan tasarım, gerçek adla yazılanın tanılarını,
+  SystemVerilog'unu, SVA'sını ve SDC/XDC kısıtlarını verir; gerçek adı
+  taşıyan bir port, `let` ya da parametre takma adı yakalamaz. Öğe türü,
+  kullanım ifadesi, kullanım yeri ve aynı adlı yerelin birleşimlerinden
+  gerçek adla derlenen 3279'unda çıktı aynıdır. Kimi etkiler: `as` ile
+  içe aktaran dosyalar. Ne yapmalı: hiçbir şey; takma addan kaçınmak için
+  yazılmış `as`'sız içe aktarmalar da geçerli kalır. Gerçek adla
+  reddedilen bir kullanım artık takma adla da reddedilir. Takma adlı bir
+  sabit ile aynı gerçek adı taşıyan bir sinyal aynı modülde `sync()`'ten
+  geçiyorsa sabitin register'ları `sync_X_2_stage0` adını alır.
+- **Davranış değişikliği.** `sync()` ve `sync3()` sabit bir kaynağı
+  değeriyle yazar (#718; sessiz yanlış düzeltmesi, ADR-0100; ADR-0181).
+  0.1.20 `y = sync(K, clk)` için (`const K : bool = true`) SystemVerilog'a
+  `sync_K_stage0 <= K;` yazıyordu: `K` orada bildirilmediğinden `volt
+  build` çıkış 0 veriyor, Verilator dosyayı reddediyordu; `let s = sync(K,
+  clk)` yanlış bir E2005 alıyordu. Şimdi ikisi de derlenir ve ilk aşama
+  `1'd1` alır. Çıkış reset'ten hemen sonra sabitin değeri değildir:
+  aşamalar reset'te 0 alır, `rst` bırakıldıktan sonra `sync`'in çıkışı
+  4., `sync3`'ünki 5. saat kenarında sabitin değerine geçer. Kimi etkiler:
+  `sync()`'e sabit veren tasarımlar. Ne yapmalı: hiçbir şey; sabit bir
+  saat alanına ait olmadığından `y = K` yazmak da yeterlidir.
+- **Davranış değişikliği.** Fonksiyon argümanının tipi aynı adlı başka bir
+  bildirimden alınmaz (#722; sessiz yanlış düzeltmesi, ADR-0100). Bir kök
+  sabitle aynı adı taşıyan, tipi yazılmamış `let` ya da struct `reg`
+  fonksiyona verildiğinde 0.1.20 onu sabitin tipinde sayıyor ve
+  parametrenin tipine genişletmiyordu: `const X : u8` varken 5 bitlik `let
+  X` için `inv(X)` 254 yerine 30 veriyordu, tanısız. Ters yönü de vardı:
+  fonksiyon gövdesinde başka bir fonksiyona verilen u8 sabit, çağıran
+  modülde aynı adlı bir u16 port varsa genişletilmiyordu (65528 yerine
+  248). Şimdi her argüman kendi tipiyle okunur. Kimi etkiler: yerelinin ya
+  da portunun adı bir kök sabitle aynı olan (W1002) tasarımlar;
+  ürettikleri donanım değişir. Ne yapmalı: hiçbir şey; yanlış değere göre
+  ayarlanmış bir test varsa beklenen değerini düzeltin.
 - **Davranış değişikliği.** Bir struct'ın ya da açılan bir portun ürettiği
   düz ad ile kaynakta yazılan aynı ad artık karışmaz (#154; sessiz yanlış
   düzeltmesi, ADR-0100). `let p : S` (alanı `x`) SystemVerilog'da `p_x`

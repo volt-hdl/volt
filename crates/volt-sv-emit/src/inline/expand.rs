@@ -159,17 +159,12 @@ impl<'a> Expander<'a> {
     /// Çağrılan bir kullanıcı fn'i mi — çağıranın aynı adlı sinyali ya
     /// da blok yereli fn'i gölgeler (W1002).
     pub(super) fn user_fn(&self, callee: Idx<Expr>, ctx: &Ctx) -> Option<String> {
-        let ExprKind::Path(p) = &self.out.exprs[callee].kind else {
-            return None;
-        };
-        let [seg] = p.segments.as_slice() else {
-            return None;
-        };
-        let name = &seg.text;
-        (self.fns.contains_key(name)
-            && !self.module_names.contains(name)
-            && !ctx.locals.contains(name))
-        .then(|| name.clone())
+        let name = self.out.path_name(callee)?;
+        let shadowed = self
+            .out
+            .local_name(callee)
+            .is_some_and(|n| self.module_names.contains(n) || ctx.locals.iter().any(|l| l == n));
+        (self.fns.contains_key(name) && !shadowed).then(|| name.to_owned())
     }
 
     fn mentions_local(&self, args: &[Idx<Expr>], ctx: &Ctx) -> bool {
@@ -178,13 +173,9 @@ impl<'a> Expander<'a> {
         }
         let mut stack: Vec<Idx<Expr>> = args.to_vec();
         while let Some(e) = stack.pop() {
-            if let ExprKind::Path(p) = &self.out.exprs[e].kind {
-                if p.segments
-                    .first()
-                    .is_some_and(|s| ctx.locals.contains(&s.text))
-                {
-                    return true;
-                }
+            let name = self.out.local_name(e);
+            if name.is_some_and(|n| ctx.locals.iter().any(|l| l == n)) {
+                return true;
             }
             stack.extend(expr_children(&self.out.exprs[e].kind));
         }
@@ -366,7 +357,8 @@ impl<'a> Expander<'a> {
             return Some(arg);
         }
         if simple {
-            let arg_ty = self.decls.type_of(&self.out, arg, &ctx.locals);
+            let roots = &self.notes.global_paths;
+            let arg_ty = self.decls.type_of(&self.out, arg, &ctx.locals, roots);
             if arg_ty.and_then(|t| canon(&self.out, t)) == pty {
                 return Some(arg);
             }

@@ -70,12 +70,38 @@ impl Resolver<'_> {
         let Some(scopes) = self.file_scopes.filter(|_| scope == self.root) else {
             return bindings.get(name).copied();
         };
-        let filter = RootFilter::new(Some(scopes));
+        let filter = RootFilter::new(Some(scopes), &self.ast.import_aliases);
         let def = bindings
             .get(filter.root_name(self.current_file, name))
             .copied()?;
         let span = self.def(def).span;
         (span == synthetic_span() || filter.sees(self.current_file, name, span.file)).then_some(def)
+    }
+
+    /// Kullanılan bir adın kapsam zincirindeki tanımı. Takma adla bağlanmış
+    /// kullanımın (#161, ADR-0181) metni gerçek addır: yerel kapsamlarda
+    /// yazıldığı hâliyle aranır (aynı adlı yerel onu gölgeler, gerçek adı
+    /// taşıyan yerel onu yakalamaz), kökte gerçek adıyla.
+    pub(super) fn lookup_name(&self, name: &Name, scope: ScopeId) -> Option<DefId> {
+        let Some(written) = self.ast.import_aliases.written(name) else {
+            return self.lookup_visible(&name.text, scope);
+        };
+        let mut current = scope;
+        while current != self.root {
+            if let Some(def) = self.scope_get(current, &written) {
+                return Some(def);
+            }
+            current = self.scope(current).parent?;
+        }
+        self.scope(self.root).bindings.get(&name.text).copied()
+    }
+
+    /// Ad, kullanıcının yazdığı metinle (tanılar için).
+    pub(super) fn as_written(&self, name: &Name) -> Name {
+        Name {
+            text: self.ast.written_name(name).into_owned(),
+            span: name.span,
+        }
     }
 }
 

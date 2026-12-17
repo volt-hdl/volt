@@ -45,7 +45,7 @@ impl Resolver<'_> {
         // Yalnız alan anlamı taşıyan tanımlar olağan yola gider; kök
         // kapsamdaki bir struct/const/fn aynı adı taşıyorsa sembolik alanı
         // GÖLGELEMEZ (aksi halde yanlış E3002 + denetim sessizce kapanırdı).
-        let existing = self.lookup_visible(&name.text, scope);
+        let existing = self.lookup_name(name, scope);
         if existing.is_some_and(|d| {
             matches!(
                 self.def(d).kind,
@@ -68,10 +68,12 @@ impl Resolver<'_> {
     }
 
     pub(super) fn resolve_domain_ref(&mut self, name: &Name, scope: ScopeId) {
+        let def = self.lookup_name(name, scope);
         // Domain konumunda çözülemeyen isim E1001 değil E3002 üretir:
         // kullanıcı bir saat alanı bekliyordu, genel "tanımsız isim"
         // mesajı yanlış yöne götürür (domain-inference.md §5).
-        let Some(def) = self.lookup_visible(&name.text, scope) else {
+        let name = &self.as_written(name);
+        let Some(def) = def else {
             self.err_undefined_domain(name);
             return;
         };

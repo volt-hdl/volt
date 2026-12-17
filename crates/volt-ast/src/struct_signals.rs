@@ -285,17 +285,13 @@ impl StructTypes {
         match &ast.exprs[e].kind {
             ExprKind::Path(p) if p.segments.len() == 1 => {
                 let n = &p.segments[0].text;
-                let signal = if env.root_paths.contains(&e) {
-                    None
-                } else {
-                    env.sigs.get(n)
-                };
-                signal
+                ast.local_name_in(&env.root_paths, e)
+                    .and_then(|local| env.sigs.get(local))
                     .cloned()
                     .or_else(|| self.consts.get(n).map(|(s, _)| s.clone()))
             }
             ExprKind::Field { base, field } => {
-                if let Some(inst) = single_name(ast, *base) {
+                if let Some(inst) = ast.local_name(*base) {
                     if let Some((s, outs)) = env.prim_outs.get(inst) {
                         return outs.contains(&field.text.as_str()).then(|| s.clone());
                     }
@@ -325,7 +321,7 @@ impl StructTypes {
                 MatchArmBody::Expr(e) => self.struct_of_expr(ast, env, e),
                 MatchArmBody::Block(_) => None,
             }),
-            ExprKind::Call { callee, args } => match single_name(ast, *callee) {
+            ExprKind::Call { callee, args } => match ast.local_name(*callee) {
                 Some("prev" | "sync" | "sync3") => self.struct_of_expr(ast, env, *args.first()?),
                 _ => None,
             },
@@ -345,12 +341,4 @@ impl StructTypes {
             | ExprKind::Error => None,
         }
     }
-}
-
-/// Tek segmentli yolun adı.
-fn single_name(ast: &SourceFile, e: Idx<Expr>) -> Option<&str> {
-    let ExprKind::Path(p) = &ast.exprs[e].kind else {
-        return None;
-    };
-    (p.segments.len() == 1).then(|| p.segments[0].text.as_str())
 }

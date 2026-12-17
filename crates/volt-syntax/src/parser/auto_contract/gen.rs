@@ -25,8 +25,9 @@ pub(super) enum G {
     Prev(String),
     /// Kullanıcının yazdığı sabit ifade / literal (derin kopya).
     Copy(Idx<Expr>),
-    /// Üretilen yol (`State::Run` — ADR-0074 enum varyantı).
-    Path(Vec<String>),
+    /// Üretilen yol (`State::Run` — ADR-0074 enum varyantı); adlar
+    /// kaynaktaki kullanımdan, takma ad bağlaması kopyaya geçer (ADR-0181).
+    Path(Vec<Name>),
     Bin(BinOp, Box<G>, Box<G>),
 }
 
@@ -153,8 +154,27 @@ impl Builder<'_, '_> {
                 })
             })
             .collect::<Option<Vec<_>>>()?;
+        Some(self.path_of(segments))
+    }
+
+    fn path_of(&mut self, segments: Vec<Name>) -> Idx<Expr> {
         let span = self.from;
-        Some(self.alloc(ExprKind::Path(Path { span, segments })))
+        self.alloc(ExprKind::Path(Path { span, segments }))
+    }
+
+    /// Kaynaktaki adların taze konumlu kopyası; takma adla yazılmış ad
+    /// kopyada da içe aktarılan öğeye bağlıdır.
+    fn copy_path(&mut self, names: &[Name]) -> Option<Idx<Expr>> {
+        let mut segments = Vec::with_capacity(names.len());
+        for n in names {
+            let span = self.spans.fresh()?;
+            self.ast.import_aliases.copy_use(n, span);
+            segments.push(Name {
+                text: n.text.clone(),
+                span,
+            });
+        }
+        Some(self.path_of(segments))
     }
 
     fn g(&mut self, g: &G) -> Option<Idx<Expr>> {
@@ -169,7 +189,7 @@ impl Builder<'_, '_> {
                 }))
             }
             G::Copy(e) => self.copy(*e),
-            G::Path(segs) => self.path(segs),
+            G::Path(segs) => self.copy_path(segs),
             G::Bin(op, l, r) => {
                 let lhs = self.g(l)?;
                 let rhs = self.g(r)?;
@@ -192,8 +212,8 @@ impl Builder<'_, '_> {
             },
             ExprKind::BoolLit(v) => ExprKind::BoolLit(*v),
             ExprKind::Path(p) => {
-                let names: Vec<String> = p.segments.iter().map(|s| s.text.clone()).collect();
-                return self.path(&names);
+                let names = p.segments.clone();
+                return self.copy_path(&names);
             }
             &ExprKind::Binary { op, lhs, rhs } => {
                 let lhs = self.copy(lhs)?;

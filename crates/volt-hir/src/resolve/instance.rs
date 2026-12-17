@@ -1,7 +1,6 @@
 //! Örnekleme: hedef çözümü (kullanıcı modülü ya da yerleşik CDC
 //! primitifi, ADR-0027) ve port adı denetimleri (E1009).
 
-use volt_ast::local_names::written_name;
 use volt_ast::{ItemKind, Name, Path, Port, PortDir};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan};
 
@@ -32,7 +31,7 @@ impl Resolver<'_> {
         // Kapsamda çözülemeyen tek segmentli isim yerleşik bir CDC
         // primitifi olabilir (ADR-0027) — E1001 üretilmeden önce
         // denenir. Kullanıcı aynı adla modül tanımlarsa o kazanır.
-        if path.segments.len() == 1 && self.lookup_visible(&first.text, scope).is_none() {
+        if path.segments.len() == 1 && self.lookup_name(&first, scope).is_none() {
             if let Some(prim) = BuiltinPrim::from_name(&first.text) {
                 return InstanceTarget::Builtin(prim);
             }
@@ -60,11 +59,11 @@ impl Resolver<'_> {
             | DefKind::GenericParam
             | DefKind::DomainParam
             | DefKind::Builtin(_) => {
-                let shown = written_name(&first.text);
+                let written = self.ast.written_name(&first);
                 self.diagnostics.push(Diagnostic::error(
                     ErrorCode::E1001,
-                    lstr!(en: "'{}' is not a module", shown;
-                          tr: "'{}' bir modül değil", shown),
+                    lstr!(en: "'{written}' is not a module";
+                          tr: "'{written}' bir modül değil"),
                     LabeledSpan::primary(
                         first.span,
                         lstr!(en: "expected a module"; tr: "modül bekleniyor"),

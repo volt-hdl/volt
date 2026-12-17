@@ -83,37 +83,28 @@ impl<'a> FnInfo<'a> {
         let mut stack = vec![root];
         while let Some(e) = stack.pop() {
             match &ast.exprs[e].kind {
-                ExprKind::Path(p) if p.segments.len() == 1 => {
-                    let b = scope
-                        .get(&p.segments[0].text)
-                        .copied()
-                        .unwrap_or(Binding::Global);
-                    self.bindings.insert(e, b);
+                // Çok parçalı yol (`E::A`) hiçbir yereli adlandırmaz:
+                // `local_name` onu da kök kapsama bırakır.
+                ExprKind::Path(_) => {
+                    let b = ast.local_name(e).and_then(|n| scope.get(n)).copied();
+                    self.bindings.insert(e, b.unwrap_or(Binding::Global));
                 }
                 ExprKind::Index { base, .. }
                 | ExprKind::Range { base, .. }
                 | ExprKind::PartSelect { base, .. }
                 | ExprKind::Field { base, .. } => {
                     let is_field = matches!(ast.exprs[e].kind, ExprKind::Field { .. });
-                    if let ExprKind::Path(p) = &ast.exprs[*base].kind {
-                        let bound = p.segments.first().and_then(|s| scope.get(&s.text)).copied();
-                        match bound {
-                            Some(Binding::Param(i)) if p.segments.len() == 1 => {
-                                self.param_select_base[i] = true;
-                            }
-                            // Struct alanı (`s.a`) struct indirgemesiyle
-                            // yaprağa iner; yalnız bit seçimi sorun.
-                            Some(Binding::Let(j)) if p.segments.len() == 1 && !is_field => {
-                                self.let_select_base[j] = true;
-                            }
-                            _ => {}
-                        }
+                    match ast.local_name(*base).and_then(|n| scope.get(n)).copied() {
+                        Some(Binding::Param(i)) => self.param_select_base[i] = true,
+                        // Struct alanı (`s.a`) struct indirgemesiyle
+                        // yaprağa iner; yalnız bit seçimi sorun.
+                        Some(Binding::Let(j)) if !is_field => self.let_select_base[j] = true,
+                        _ => {}
                     }
                 }
                 ExprKind::IntLit { .. }
                 | ExprKind::BoolLit(_)
                 | ExprKind::StringLit(_)
-                | ExprKind::Path(_)
                 | ExprKind::Binary { .. }
                 | ExprKind::Unary { .. }
                 | ExprKind::Call { .. }

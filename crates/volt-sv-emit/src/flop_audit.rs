@@ -169,7 +169,7 @@ impl Emitter<'_> {
         let [src_arg, clk_arg] = args.as_slice() else {
             return;
         };
-        let (Some(src), Some(dst_name)) = (path_single(ast, *src_arg), path_single(ast, *clk_arg))
+        let (Some(_), Some(dst_name)) = (ast.path_name(*src_arg), path_single(ast, *clk_arg))
         else {
             return;
         };
@@ -178,7 +178,8 @@ impl Emitter<'_> {
         };
         let what = lstr!(en: "a sync() destination"; tr: "bir sync() hedefi");
         self.audit_edge(dst, ast.exprs[*clk_arg].span, what);
-        let capture = sync_capture_clock(ast, &self.domains, m, clocks, src, &dst.name);
+        let capture = path_single(ast, *src_arg)
+            .and_then(|src| sync_capture_clock(ast, &self.domains, m, clocks, src, &dst.name));
         if let Some(cap) = capture {
             let what = lstr!(en: "a sync() source capture"; tr: "bir sync() kaynak yakalaması");
             self.audit_edge(cap, ast.exprs[*src_arg].span, what);

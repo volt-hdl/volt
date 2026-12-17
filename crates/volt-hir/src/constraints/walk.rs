@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use volt_ast::builtin::BuiltinPrim;
 use volt_ast::struct_signals::{ModuleSignals, StructTypes};
+use volt_ast::sync_names::SyncNames;
 use volt_ast::{
     Attribute, ClockEdge, DomainValue, ExprKind, Idx, InstanceDecl, ItemKind, ModuleDecl, Port,
     PortDir, ResetSync, SourceFile, Stmt, StmtKind,
@@ -84,10 +85,17 @@ struct Scope<'a> {
     /// Struct tipli sinyaller (`StructTypes::module_signals`): hücre adı
     /// tablosunun girdisi (ADR-0154).
     signals: ModuleSignals,
+    /// `sync()` köprülerinin adları (sv-emit ile ortak).
+    sync_names: SyncNames,
 }
 
 impl<'a> Scope<'a> {
     fn new(c: &Collector<'a>, module: &'a ModuleDecl) -> Self {
+        let signals = c.types.module_signals(c.ast, module, HashSet::new());
+        let sync_names = SyncNames::of_module(c.ast, module, |name| {
+            let cells = signal_cells(&c.types, &signals, name);
+            cells.into_iter().map(|cell| cell.name).collect()
+        });
         let mut scope = Scope {
             module,
             ports: HashMap::new(),
@@ -96,7 +104,8 @@ impl<'a> Scope<'a> {
             insts: HashSet::new(),
             clock_domains: Vec::new(),
             out_clocks: Vec::new(),
-            signals: c.types.module_signals(c.ast, module, HashSet::new()),
+            signals,
+            sync_names,
         };
         for p in &module.ports {
             // ADR-0159: modülün sürdüğü saat çıkışı (`co = ci`, `c0 = p.c0`)
@@ -940,7 +949,7 @@ impl<'a> Collector<'a> {
         bridges: &mut Vec<Bridge>,
     ) {
         let made = self.sync_bridges(rhs, sliced, scope, ctx, clocks);
-        if let (true, Some(src)) = (ctx.prefix.is_empty(), self.call_source(rhs)) {
+        if let (true, Some((_, src))) = (ctx.prefix.is_empty(), self.call_source(scope, rhs)) {
             let span = self.ast.exprs[rhs].span;
             let owner = Owner {
                 name: src.to_string(),
@@ -958,12 +967,19 @@ impl<'a> Collector<'a> {
         bridges.extend(made.into_iter().map(|(bridge, _)| bridge));
     }
 
-    /// Çağrının ilk argümanı tek segmentli bir adsa o ad (`sync(src, clk)`).
-    fn call_source(&self, rhs: Idx<volt_ast::Expr>) -> Option<&'a str> {
-        let ExprKind::Call { args, .. } = &self.ast.exprs[rhs].kind else {
+    /// Çağrının ilk argümanı tek segmentli bir adsa (`sync(src, clk)`) ifade
+    /// ve ad: köprünün `sync_<ad>` adı buradan gelir (`SyncNames`).
+    fn call_source<'s>(
+        &self,
+        scope: &'s Scope<'a>,
+        rhs: Idx<volt_ast::Expr>,
+    ) -> Option<(Idx<volt_ast::Expr>, &'s str)> {
+        let ast: &'a SourceFile = self.ast;
+        let ExprKind::Call { args, .. } = &ast.exprs[rhs].kind else {
             return None;
         };
-        args.first().and_then(|&s| single(self.ast, s))
+        let src = *args.first()?;
+        Some((src, scope.sync_names.source(ast, src)?))
     }
 
     /// Struct kaynaklı `sync()` SV'de yaprak başına bir senkronizördür
@@ -979,13 +995,19 @@ impl<'a> Collector<'a> {
         ctx: &Ctx,
         clocks: &[ClockConstraint],
     ) -> Vec<(Bridge, Vec<String>)> {
-        let Some(src) = self.call_source(rhs) else {
+        let Some((src, name)) = self.call_source(scope, rhs) else {
             return Vec::new();
         };
-        self.signal_cells(scope, src)
-            .iter()
-            .filter_map(|cell| self.sync_bridge(rhs, sliced, scope, ctx, clocks, &cell.name))
-            .collect()
+        let bridge = |sv: &str| self.sync_bridge(rhs, sliced, scope, ctx, clocks, sv);
+        // Takma adlı sabit, gerçek adını taşıyan struct sinyali değildir.
+        match self.ast.local_name(src) {
+            Some(signal) => self
+                .signal_cells(scope, signal)
+                .iter()
+                .filter_map(|cell| bridge(&cell.name))
+                .collect(),
+            None => bridge(name).into_iter().collect(),
+        }
     }
 
     /// `dest = sync(src, dst_clk)` / `sync3(...)` (ya da `let dest = …`,
@@ -1014,7 +1036,10 @@ impl<'a> Collector<'a> {
         if sliced || args.len() != 2 {
             return None;
         }
-        let src = single(self.ast, args[0])?;
+        // Kaynak modülün bir adıysa o ad; takma adlı sabitte yoktur ve
+        // gerçek adını taşıyan port ya da register `-from` olmaz.
+        let signal = single(self.ast, args[0]);
+        let is_port = signal.is_some_and(|n| scope.ports.contains_key(n));
         let dst_clk = scope.clock_named(single(self.ast, args[1])?)?;
         // Kaynağın saati alan çıkarımından (ADR-0153): kaynağın alanının
         // modüldeki ilk saat portu. sv-emit'in yakalama kuralı aynı saati
@@ -1023,7 +1048,8 @@ impl<'a> Collector<'a> {
         let src_clk = scope
             .clock_of(self.def_domain(src_def))
             .filter(|c| *c != dst_clk);
-        // Köprünün adı ve register'ları; üyelik denetimi özgün adla (`src`).
+        // Köprünün adı ve register'ları; üyelik denetimi özgün adla
+        // (`signal`).
         let base = format!("{}{SYNC_PREFIX}{sv}", ctx.prefix);
         let stage = |i: usize| {
             format!(
@@ -1032,7 +1058,7 @@ impl<'a> Collector<'a> {
                 generated_flop(Generated::SyncStage(sv, i))
             )
         };
-        let capture = (src_clk.is_some() && scope.ports.contains_key(src)).then(|| {
+        let capture = (src_clk.is_some() && is_port).then(|| {
             format!(
                 "{}{}",
                 ctx.prefix,
@@ -1041,13 +1067,13 @@ impl<'a> Collector<'a> {
         });
         let from = if let Some(cell) = &capture {
             Some(Target::Cells(vec![cell.clone()]))
-        } else if scope.ports.contains_key(src) {
+        } else if is_port {
             Some(if ctx.prefix.is_empty() {
                 Target::Port(sv.to_string())
             } else {
                 Target::Pin(format!("{}{sv}", ctx.prefix))
             })
-        } else if scope.regs.contains(src) {
+        } else if signal.is_some_and(|n| scope.regs.contains(n)) {
             Some(Target::Cells(vec![format!("{}{sv}", ctx.prefix)]))
         } else {
             src_clk
@@ -1409,9 +1435,7 @@ impl Ctx {
     }
 }
 
+/// Modülün bir adını ya da bir yerleşiği adlandırabilen yolun adı.
 fn single(ast: &SourceFile, e: Idx<volt_ast::Expr>) -> Option<&str> {
-    let ExprKind::Path(p) = &ast.exprs[e].kind else {
-        return None;
-    };
-    (p.segments.len() == 1).then(|| p.segments[0].text.as_str())
+    ast.local_name(e)
 }

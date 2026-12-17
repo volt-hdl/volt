@@ -929,18 +929,11 @@ impl Lowerer {
     /// emitter tanımsız bir sinyal adı yazmasın.
     fn safety_net(&mut self, body: &[Idx<Stmt>], contracts: &[volt_ast::Contract]) {
         let env = self.env.clone();
-        let sigs = &env.sigs;
         let mut hits: Vec<(Span, String)> = Vec::new();
         let mut visit = |ast: &SourceFile, e: Idx<Expr>| {
-            if env.root_paths.contains(&e) {
-                return;
-            }
-            if let ExprKind::Path(p) = &ast.exprs[e].kind {
-                if let [seg] = p.segments.as_slice() {
-                    if let Some(s) = sigs.get(&seg.text) {
-                        hits.push((ast.exprs[e].span, s.clone()));
-                    }
-                }
+            let local = ast.local_name_in(&env.root_paths, e);
+            if let Some(s) = local.and_then(|n| env.sigs.get(n)) {
+                hits.push((ast.exprs[e].span, s.clone()));
             }
         };
         for &s in body {
@@ -965,11 +958,8 @@ impl Lowerer {
         };
         let mut reads: HashSet<String> = HashSet::new();
         let mut visit = |ast: &SourceFile, e: Idx<Expr>| {
-            if let ExprKind::Path(p) = &ast.exprs[e].kind {
-                if let [seg] = p.segments.as_slice() {
-                    reads.insert(seg.text.clone());
-                }
-            }
+            let local = ast.local_name_in(&self.env.root_paths, e);
+            reads.extend(local.map(str::to_owned));
         };
         for &s in &m.body {
             value::walk_stmt_exprs(&self.ast, s, &mut visit);

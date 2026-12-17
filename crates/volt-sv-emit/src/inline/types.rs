@@ -6,7 +6,7 @@
 //! `TypeRef`'leri üzerinden yapılır. Bilinmeyen (tipsiz `let`, blok
 //! yereli, döngü değişkeni) her zaman "farklı" sayılır — güvenli yön.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use volt_ast::{
     Expr, ExprKind, Idx, ItemKind, ModuleDecl, SourceFile, StmtKind, TypeRef, TypeRefKind,
@@ -82,7 +82,9 @@ fn widened(name: &str) -> Option<Canon> {
 }
 
 /// Çağıran modülün adı → bildirilen tip tablosu (port, reg, wire, tipli
-/// `let`, örnek adı → modül adı) ve birimin const'ları.
+/// `let`, örnek adı → modül adı) ve birimin const'ları. Modülün her adı
+/// aynı adlı const'u gölgeler (name-resolution.md §6): tipi yazılmamış
+/// `let`/`reg` ve örnek const'un girdisini siler, tipleri bilinmez (#722).
 #[derive(Default)]
 pub(super) struct DeclTypes {
     pub(super) types: HashMap<String, Idx<TypeRef>>,
@@ -103,25 +105,16 @@ impl DeclTypes {
         }
         for &s in &m.body {
             match &ast.stmts[s].kind {
-                StmtKind::Reg(r) => {
-                    if let Some(t) = r.ty {
-                        d.types.insert(r.name.text.clone(), t);
+                StmtKind::Reg(r) => d.declare(&r.name.text, r.ty),
+                StmtKind::Wire(w) => d.declare(&w.name.text, Some(w.ty)),
+                StmtKind::Let(l) => d.declare(&l.name.text, l.ty),
+                StmtKind::Instance(i) => {
+                    d.declare(&i.name.text, None);
+                    if let [module] = i.module_path.segments.as_slice() {
+                        d.instances.insert(i.name.text.clone(), module.text.clone());
                     }
                 }
-                StmtKind::Wire(w) => {
-                    d.types.insert(w.name.text.clone(), w.ty);
-                }
-                StmtKind::Let(l) => {
-                    if let Some(t) = l.ty {
-                        d.types.insert(l.name.text.clone(), t);
-                    }
-                }
-                StmtKind::Instance(i) if i.module_path.segments.len() == 1 => {
-                    d.instances
-                        .insert(i.name.text.clone(), i.module_path.segments[0].text.clone());
-                }
-                StmtKind::Instance(_)
-                | StmtKind::On(_)
+                StmtKind::On(_)
                 | StmtKind::Comb(_)
                 | StmtKind::Assign(_)
                 | StmtKind::For(_)
@@ -132,36 +125,51 @@ impl DeclTypes {
         d
     }
 
+    /// Modülün bir adı: `ty` yazılmış tipidir.
+    fn declare(&mut self, name: &str, ty: Option<Idx<TypeRef>>) {
+        match ty {
+            Some(t) => self.types.insert(name.to_string(), t),
+            None => self.types.remove(name),
+        };
+    }
+
     /// Yalın ad, struct alan yolu, dizi elemanı ya da kullanıcı modülü
-    /// çıkışı olan ifadenin bildirilen tipi. Blok yerelleri (`locals`) bilinmez.
+    /// çıkışı olan ifadenin bildirilen tipi. Blok yerelleri (`locals`) bilinmez;
+    /// açılmış bir gövdeden gelen kök yol (`root_paths`) aynı adlı sinyalin
+    /// tipini almaz.
     pub(super) fn type_of(
         &self,
         ast: &SourceFile,
         e: Idx<Expr>,
         locals: &[String],
+        root_paths: &HashSet<Idx<Expr>>,
     ) -> Option<Idx<TypeRef>> {
         match &ast.exprs[e].kind {
-            ExprKind::Path(p) if p.segments.len() == 1 => {
-                let name = &p.segments[0].text;
-                if locals.contains(name) {
+            ExprKind::Path(_) => {
+                let Some(name) = ast.local_name_in(root_paths, e) else {
+                    return const_type(ast, ast.path_name(e)?);
+                };
+                if locals.iter().any(|l| l == name) {
                     return None;
                 }
                 self.types.get(name).copied()
             }
             ExprKind::Field { base, field } => {
-                if let ExprKind::Path(p) = &ast.exprs[*base].kind {
-                    if p.segments.len() == 1 && !locals.contains(&p.segments[0].text) {
-                        if let Some(module) = self.instances.get(&p.segments[0].text) {
-                            return module_port(ast, module, &field.text);
-                        }
-                    }
+                // Örnekle aynı adlı blok yereli struct'tır (W1002); tipi
+                // bilinmez.
+                let outer = ast
+                    .local_name_in(root_paths, *base)
+                    .filter(|n| !locals.iter().any(|l| l == n));
+                if let Some(module) = outer.and_then(|n| self.instances.get(n)) {
+                    return module_port(ast, module, &field.text);
                 }
-                let base_ty = self.type_of(ast, *base, locals)?;
+                let base_ty = self.type_of(ast, *base, locals, root_paths)?;
                 struct_field(ast, base_ty, &field.text)
             }
             // Dizi elemanı (`arr[i]`): eleman tipi.
             ExprKind::Index { base, .. } => {
-                let base_ty = crate::alias::resolve(ast, self.type_of(ast, *base, locals)?);
+                let base_ty =
+                    crate::alias::resolve(ast, self.type_of(ast, *base, locals, root_paths)?);
                 if let TypeRefKind::Array { elem, .. } = &ast.types[base_ty].kind {
                     Some(*elem)
                 } else {
@@ -171,7 +179,6 @@ impl DeclTypes {
             ExprKind::IntLit { .. }
             | ExprKind::BoolLit(_)
             | ExprKind::StringLit(_)
-            | ExprKind::Path(_)
             | ExprKind::Binary { .. }
             | ExprKind::Unary { .. }
             | ExprKind::Range { .. }
@@ -188,6 +195,16 @@ impl DeclTypes {
             | ExprKind::Error => None,
         }
     }
+}
+
+/// Üst düzey const'un bildirilen tipi.
+fn const_type(ast: &SourceFile, name: &str) -> Option<Idx<TypeRef>> {
+    ast.items.iter().find_map(|&item| {
+        let ItemKind::Const(c) = &ast.items_arena[item].kind else {
+            return None;
+        };
+        (c.name.text == name).then_some(c.ty)
+    })
 }
 
 fn module_port(ast: &SourceFile, module: &str, port: &str) -> Option<Idx<TypeRef>> {

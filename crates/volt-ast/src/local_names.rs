@@ -250,9 +250,12 @@ impl<'a> LocalRenamer<'a> {
         }
     }
 
-    /// Yolun kökü yerelse iç adı alır.
+    /// Yolun kökü yerelse iç adı alır. Takma adla bağlanmış yol kök
+    /// öğenindir; öğenin gerçek adını taşıyan yerel onu yakalamaz
+    /// ([`SourceFile::is_alias_use`], ADR-0181).
     fn path(&self, p: &mut Path) {
-        if let Some(inner) = p.segments.first().and_then(|s| self.inner_name(&s.text)) {
+        let local = p.segments.first().filter(|s| !self.ast.is_alias_use(s));
+        if let Some(inner) = local.and_then(|s| self.inner_name(&s.text)) {
             p.segments[0].text = inner;
         }
     }

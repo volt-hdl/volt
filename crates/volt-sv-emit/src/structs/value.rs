@@ -174,23 +174,10 @@ pub(super) fn walk_module_exprs(
     }
 }
 
-fn callee_name(ast: &SourceFile, callee: Idx<Expr>) -> Option<&str> {
-    let ExprKind::Path(p) = &ast.exprs[callee].kind else {
-        return None;
-    };
-    (p.segments.len() == 1).then(|| p.segments[0].text.as_str())
-}
-
 impl Lowerer {
     /// Taban bir kullanıcı modülü örneğiyse hedef modülün adı.
     fn instance_target(&self, base: Idx<Expr>) -> Option<&String> {
-        let ExprKind::Path(p) = &self.ast.exprs[base].kind else {
-            return None;
-        };
-        if p.segments.len() != 1 {
-            return None;
-        }
-        self.env.insts.get(&p.segments[0].text)
+        self.env.insts.get(self.ast.local_name(base)?)
     }
 
     /// İfadenin struct tipi (adı); struct değilse `None`
@@ -232,12 +219,14 @@ impl Lowerer {
         }
         let span = self.ast.exprs[e].span;
         match self.ast.exprs[e].kind.clone() {
-            ExprKind::Path(p) if p.segments.len() == 1 => {
-                let n = p.segments[0].text.clone();
-                if !self.env.root_paths.contains(&e) && self.env.sigs.contains_key(&n) {
-                    return Some(self.path_expr(Self::leaf_name(&n, sub), span));
+            ExprKind::Path(_) => {
+                let local = self.ast.local_name_in(&self.env.root_paths, e);
+                if let Some(n) = local.filter(|n| self.env.sigs.contains_key(*n)) {
+                    let leaf = Self::leaf_name(n, sub);
+                    return Some(self.path_expr(leaf, span));
                 }
-                let (_, value) = self.types.const_struct(&n)?.clone();
+                let name = self.ast.path_name(e)?;
+                let (_, value) = self.types.const_struct(name)?.clone();
                 self.project(value, sub)
             }
             ExprKind::Field { base, field } => {
@@ -337,10 +326,7 @@ impl Lowerer {
                 ))
             }
             ExprKind::Call { callee, args }
-                if matches!(
-                    callee_name(&self.ast, callee),
-                    Some("prev" | "sync" | "sync3")
-                ) =>
+                if matches!(self.ast.local_name(callee), Some("prev" | "sync" | "sync3")) =>
             {
                 let first = *args.first()?;
                 let x = self.project(first, sub)?;
@@ -349,7 +335,7 @@ impl Lowerer {
                 let leaf = self.alloc(ExprKind::Call { callee, args }, span);
                 // #413: yaprağın tipi özgün `prev()`'in argümanının tipinden
                 // alan yoluyla okunur (`Emitter::prev_sig`).
-                if callee_name(&self.ast, callee) == Some("prev") {
+                if self.ast.local_name(callee) == Some("prev") {
                     self.notes.prev_leaves.insert(leaf, (e, sub.to_vec()));
                 }
                 Some(leaf)
@@ -357,7 +343,6 @@ impl Lowerer {
             ExprKind::IntLit { .. }
             | ExprKind::BoolLit(_)
             | ExprKind::StringLit(_)
-            | ExprKind::Path(_)
             | ExprKind::Binary { .. }
             | ExprKind::Unary { .. }
             | ExprKind::Index { .. }

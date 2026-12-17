@@ -1129,6 +1129,7 @@ fn ui_multifile_entry_files_declare_expected_outcome() {
         ("cyclic", "a.volt"),
         ("privconst", "main.volt"),
         ("aliasconst", "main.volt"),
+        ("aliasitems", "main.volt"),
         ("genericmangle", "main.volt"),
         ("genericnoargs", "main.volt"),
         ("genericdup", "main.volt"),

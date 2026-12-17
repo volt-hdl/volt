@@ -13,7 +13,6 @@
 //! Böylece yazım hatası (`LIMT`) ya da gölgeleyen ad sessizce "her şeyi
 //! yakalayan" kola dönüşemez.
 
-use volt_ast::local_names::written_name;
 use volt_ast::{ExprKind, Idx, Name, Pattern, PatternArgs, PatternKind};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 
@@ -75,7 +74,9 @@ impl Resolver<'_> {
         let Some(name) = single else {
             return self.resolve_expr(e, scope);
         };
-        let Some(def) = self.lookup_visible(&name.text, scope) else {
+        let def = self.lookup_name(&name, scope);
+        let name = self.as_written(&name);
+        let Some(def) = def else {
             self.error_unresolved_pattern(&name, scope);
             // Kol gövdesindeki aynı ad ikinci E1001 üretmesin (kaskad yok):
             // ad kol kapsamında hata tanımına bağlanır.
@@ -97,7 +98,7 @@ impl Resolver<'_> {
     fn error_pattern_not_constant(&mut self, name: &Name, def: DefId, kind: DefKind) {
         let what = describe_kind(kind);
         let decl = self.def(def).span;
-        let text = written_name(&name.text);
+        let text = self.ast.written_name(name).into_owned();
         let mut diag = Diagnostic::error(
             ErrorCode::E1015,
             lstr!(en: "'{text}' in a pattern must be a constant, but it is {what}";

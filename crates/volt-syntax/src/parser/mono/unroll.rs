@@ -36,7 +36,6 @@
 use std::collections::HashMap;
 
 use volt_ast::local_names::written_name;
-use volt_ast::visibility::RootFilter;
 use volt_ast::{
     AssignStmt, BlockStmt, ExprKind, ForStmt, GenerateIter, Idx, InstanceDecl, Item, ItemKind,
     LetDecl, PortBinding, SourceFile, Stmt, StmtKind,
@@ -195,7 +194,7 @@ pub(crate) fn visible_const_in(
     file: FileId,
     name: &str,
 ) -> Option<Idx<volt_ast::Expr>> {
-    let filter = RootFilter::new(ast.file_scopes.as_ref());
+    let filter = ast.root_filter();
     filter.pick(file, name, consts.get(filter.root_name(file, name))?)
 }
 
