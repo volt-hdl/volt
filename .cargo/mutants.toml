@@ -580,6 +580,18 @@ exclude_re = [
     "typeck/stmt\\.rs:\\d+:\\d+: replace match guard !self\\.in_nest && !self\\.rejected_nest with true in TypeChecker<'_, '_>::check_for$",
     # expect: crates/volt-hir/src/typeck/stmt.rs:206:43: replace && with || in TypeChecker<'_, '_>::check_for
     "typeck/stmt\\.rs:\\d+:\\d+: replace && with \\|\\| in TypeChecker<'_, '_>::check_for$",
+    # A2, assumes the first segment of a path of several segments is never
+    # the name of a constant in a design that reaches struct_of_expr (the
+    # emitter and the constraint walk run on a design without errors): such
+    # a value path is an enum variant (`E::V`), an enum and a constant share
+    # the root scope, across files too (E1003, name-resolution.md 2 and 6),
+    # and a package-qualified value path is E1001. With the guard `true` the
+    # path reaches self.consts.get(first segment), which finds nothing:
+    # None, as from the `ExprKind::Path(_) | ... => None` arm below. Proof of the assumption:
+    # struct_const_name_tests::a_path_of_several_segments_never_starts_with_a_constant
+    # (#724, gate run 50144452244).
+    # expect: crates/volt-ast/src/struct_signals.rs:321:34: replace match guard p.segments.len() == 1 with true in StructTypes::struct_of_expr
+    "volt-ast/src/struct_signals\\.rs:\\d+:\\d+: replace match guard p\\.segments\\.len\\(\\) == 1 with true in StructTypes::struct_of_expr$",
 ]
 
 # Every test of the workspace runs for every mutant: emitter faults are

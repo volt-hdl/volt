@@ -145,3 +145,69 @@ fn a_local_of_another_module_does_not_hide_the_constant() {
         Some("P".to_string())
     );
 }
+
+/// Dosyaları tek birim olarak ayrıştırıp çözer; hata kodları (uyarılar
+/// hariç). Paket adı dosya köküdür; son dosya giriştir.
+fn unit_errors(files: &[(&str, &str)]) -> Vec<&'static str> {
+    let sources: Vec<(FileId, &str)> = files
+        .iter()
+        .enumerate()
+        .map(|(i, (_, text))| (FileId(i as u32), *text))
+        .collect();
+    let mut info = volt_hir::UnitInfo::default();
+    for (i, (name, _)) in files.iter().enumerate() {
+        info.add(FileId(i as u32), vec![name.to_string()]);
+    }
+    let parsed = volt_syntax::parse_unit(&sources, &info);
+    let mut codes: Vec<&'static str> = parsed.error_codes();
+    if !codes.is_empty() {
+        return codes;
+    }
+    let imports = volt_hir::check_imports(&parsed.ast, &info);
+    codes.extend(imports.diagnostics.iter().map(|d| d.code.as_str()));
+    let result = volt_hir::analyze_unit(&parsed.ast, &imports.scopes);
+    codes.extend(
+        result
+            .diagnostics
+            .iter()
+            .filter(|d| !d.code.is_warning())
+            .map(|d| d.code.as_str()),
+    );
+    codes
+}
+
+/// `.cargo/mutants.toml`'daki A2 kaydının varsayımı (`struct_of_expr`'in
+/// tek parçalı yol koruması): tip denetiminden geçen bir tasarımda çok
+/// parçalı değer yolu bir enum varyantıdır (`E::V`) ve ilk parçası hiçbir
+/// sabitin adı değildir. Enum ile sabit kök kapsamda tek ad alanındadır,
+/// başka dosyanın private sabiti de (name-resolution.md §2, §6: E1003);
+/// paket nitelikli değer yolu yoktur, ad yalnız `use` ile gelir (E1001).
+/// Bu yüzden koruma kalktığında (`true`) sabit tablosu çok parçalı yolun ilk
+/// parçasını hiç bulmaz. Bu test düşerse A2 kaydı yeniden incelenir.
+#[test]
+fn a_path_of_several_segments_never_starts_with_a_constant() {
+    let same_file = "struct P { a : u8, b : u8 }\n\
+                     const X : P = P { a: 1, b: 2 }\n\
+                     enum X : bits<1> { A, B }\n\
+                     module Top { out y : X y = X::A }\n";
+    assert!(
+        unit_errors(&[("main", same_file)]).contains(&"E1003"),
+        "aynı dosya"
+    );
+    let lib = "struct P { a : u8, b : u8 }\n\
+               const X : P = P { a: 1, b: 2 }\n\
+               pub module Pass { in a : u8 out b : u8 b = a }\n";
+    let main = "use lib::Pass;\n\
+                enum X : bits<1> { A, B }\n\
+                module Top { out y : X y = X::A }\n";
+    assert!(
+        unit_errors(&[("lib", lib), ("main", main)]).contains(&"E1003"),
+        "başka dosyanın private sabiti"
+    );
+    let lib = "pub const K : u16 = 300\n";
+    let main = "use lib::K;\nmodule Top { out y : u16 y = lib::K }\n";
+    assert!(
+        unit_errors(&[("lib", lib), ("main", main)]).contains(&"E1001"),
+        "paket nitelikli değer yolu"
+    );
+}
