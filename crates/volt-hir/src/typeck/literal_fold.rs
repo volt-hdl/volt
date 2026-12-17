@@ -26,11 +26,14 @@
 //! Bileşim sayısı bütçeyi aşan kümenin (E2027, ADR-0174) gövdesinde
 //! bileşim gezilmez: küme SV'ye gitmez, tanıları atılır (#645).
 
-use volt_ast::{BinOp, Expr, ExprKind, Idx, UnOp};
+use std::collections::HashMap;
+
+use volt_ast::{BinOp, Expr, ExprKind, Idx, MatchArmBody, UnOp};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::Span;
 
 use super::TypeChecker;
+use crate::consteval::ConstValue;
 use crate::resolve::DefId;
 use crate::ty::{Ty, TypeId};
 
@@ -194,6 +197,58 @@ impl TypeChecker<'_, '_> {
         for e in nodes {
             if let Ok(v) = self.eval_literal(e, &[]) {
                 self.literal_values.insert(e, v);
+            }
+        }
+    }
+
+    /// `as`'ın kaynağı döngü değişkensiz bir literal ifadesiyse (#658:
+    /// `(3 + 4) as u8`) onun ve alt ifadelerinin değeri, sabit değer tablosu
+    /// için. Kaynak synth kipindedir; check kipinin yolu
+    /// ([`Self::check_literal_expr`]) ona uğramaz (#632, ADR-0171). Değer
+    /// yazmak tanı vermez: sığma ve taşma denetimi dönüşümündür (W2010).
+    pub(super) fn note_cast_source_values(&mut self, inner: Idx<Expr>) {
+        if self.literal_vars(inner).is_some_and(|vars| vars.is_empty()) {
+            self.note_literal_values(inner);
+        }
+    }
+
+    /// Değeri değerlendirilen sabit `if`/`match`'in kollarındaki döngü
+    /// değişkensiz literal ifadelerinin değeri, sabit değer tablosu için.
+    /// Değerlendirici yalnız alınan kolu değerlendirir; alınmayan koldaki
+    /// literalin (`else { P { a: 0 } }`'ın `0`'ı) değeri yine de yazıldığı
+    /// sayıdır ve SV üreticisi iki kolu da yazar (#632, ADR-0171). Yalnız
+    /// literal değeri yazılır, kol değerlendirilmez: tanı yoktur. `evaluated`
+    /// değerlendiricinin sonuçlarıdır; onda değeri olan düğüm değişmez.
+    pub(super) fn note_arm_literal_values(&mut self, evaluated: &HashMap<Idx<Expr>, ConstValue>) {
+        let ast = self.ast;
+        let mut arms = Vec::new();
+        for &e in evaluated.keys() {
+            let kind = &ast.exprs[e].kind;
+            if let ExprKind::If {
+                then_expr,
+                else_expr,
+                ..
+            } = kind
+            {
+                arms.extend([*then_expr, *else_expr]);
+            } else if let ExprKind::Match { arms: list, .. } = kind {
+                arms.extend(list.iter().filter_map(|arm| match arm.body {
+                    MatchArmBody::Expr(body) => Some(body),
+                    MatchArmBody::Block(_) => None,
+                }));
+            }
+        }
+        for root in arms {
+            let mut nodes = Vec::new();
+            volt_ast::visit::walk_expr(ast, root, |n| nodes.push(n));
+            for n in nodes {
+                if evaluated.contains_key(&n) || !self.literal_vars(n).is_some_and(|v| v.is_empty())
+                {
+                    continue;
+                }
+                if let Ok(v) = self.eval_literal(n, &[]) {
+                    self.literal_values.insert(n, v);
+                }
             }
         }
     }

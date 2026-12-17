@@ -6,16 +6,18 @@
 //! Sınıflar (ADR-0171):
 //! - (a) iki taraf değer veriyor ve farklı: sessiz-yanlış adayı;
 //! - (b1) üretici değer veriyor, tablo vermiyor: tip denetiminin görmediği
-//!   bir değer donanıma giriyor (#500'ün biçimi; bugünküler #632);
+//!   bir değer donanıma giriyor (#500'ün biçimi). #632 tablonun son üç
+//!   eksiğini kapattı; (b1) katıdır: tek bir okuma testi düşürür;
 //! - (b2) tablo değer veriyor, üretici vermiyor: bugünkü E0003/E2005
 //!   (#422'nin kalanı);
 //! - bilinen boşluk: tablonun bilinen bir eksiği ([`GAP_LOOP`], ADR-0172);
 //! - (c) dilin tanımladığı fark: kuralı ve dayandığı madde [`C_RULES`]'ta.
 //!
-//! Test katı değildir (katı hâl Aşama 1'in ikinci PR'ında): tablo
-//! `--nocapture` ile yazdırılır; bir sınıfın sayısı bu PR'da ölçülenden
-//! ([`LIMITS`]) büyükse ya da bilinen listede ([`KNOWN_A`]) olmayan bir (a)
-//! çıkarsa test düşer (ADR-0125 biçimi, [`verdict`]). Sonraki PR'lar
+//! Test (b1) için katıdır, öteki sınıflar için değil (katı hâl Aşama 1'in
+//! ikinci PR'ında): tablo `--nocapture` ile yazdırılır; bir (b1) çıkarsa,
+//! bir sınıfın sayısı bu PR'da ölçülenden ([`LIMITS`]) büyükse ya da
+//! bilinen listede ([`KNOWN_A`]) olmayan bir (a) çıkarsa test düşer
+//! (ADR-0125 biçimi, [`verdict`]). Sonraki PR'lar
 //! sayıları yalnız düşürür. Kayıt üretilen SV'yi değiştirmez: her birim
 //! kayıtlı ve kayıtsız iki kez üretilir, metinler aynı olmalı.
 
@@ -179,8 +181,10 @@ const RULE_FN_PARAM: &str = "fn parametresi (ADR-0081): değer çağrının arg�
 /// kuralına dayanır ve bir ADR ile buraya girer (ADR-0171).
 const C_RULES: [&str; 1] = [RULE_FN_PARAM];
 
-/// (b1)'in gerekçesi: bugünkü on dokuz okumanın issue'su #632.
-const B1_REASON: &str = "tablo değer vermiyor (#632)";
+/// (b1)'in gerekçesi. Sınırı yoktur, sayısı 0 olmalıdır: #632 tablonun
+/// eksiklerini kapattı (`~` işleneninin sınırları, alınmayan kolun
+/// literali, `as`'ın işlenenindeki literal aritmetiği; 19 okuma).
+const B1_REASON: &str = "tablo değer vermiyor";
 
 /// İfadenin özellikleri, sınıflamayı dilin kuralıyla ya da bilinen boşlukla
 /// açıklayanlar.
@@ -566,16 +570,7 @@ const KNOWN_A: [(&str, &str); 0] = [];
 /// test düşer. Sonraki PR'lar sayıları yalnız düşürür. (c) sınırlanmaz:
 /// kuralı dilin kuralıdır ve sayısı derlemin fn çağrılarıyla büyür;
 /// gerekçesi [`C_RULES`]'ta olmalıdır.
-const LIMITS: [(Class, &str, usize); 6] = [
-    // Tablo değer vermiyor (#632): sabitten seçimin aralık sınırları `~`'nin
-    // işleneninde (4: tip denetimi değerlendirip önbellekten siler,
-    // `forget`), değerlendirilmeyen `if` kolundaki toplu sabit yaprağı (2),
-    // `as`'ın işlenenindeki literal aritmetiği (1: `literal_fold` yalnız
-    // check kipinde değerlendirir). +12 #658'in eklediği
-    // tests/ui/pass/658'den: üretici `as`'ın kaynağı olan literal
-    // aritmetiğini artık katlar (`(3 + 4) as u8`), tablo o değeri yazmaz
-    // (#632'nin üçüncü türü; var olan derlemin sayısı 7'de kaldı).
-    (Class::B1, B1_REASON, 19),
+const LIMITS: [(Class, &str, usize); 5] = [
     // Bilinen boşluk (ADR-0172): blok içi `for` değişkeniyle kurulan
     // ifade. #631'in PR'ında var olan derlem 143'te kaldı (tip denetimi
     // her değeri denetler, tablonun anahtarı değişmedi); +34 o PR'ın
@@ -616,8 +611,9 @@ const LIMITS: [(Class, &str, usize); 6] = [
     (Class::Unmatched, "kopya düğüm, kökü yok", 462),
 ];
 
-/// Gölgenin kararı (ADR-0171): bilinen listede olmayan (a) yok, (c)
-/// gerekçeleri [`C_RULES`]'ta, sınıf sayıları [`LIMITS`]'i geçmiyor. Değilse
+/// Gölgenin kararı (ADR-0171): bilinen listede olmayan (a) yok, (b1) yok
+/// (#632), (c) gerekçeleri [`C_RULES`]'ta, sınıf sayıları [`LIMITS`]'i
+/// geçmiyor. Değilse
 /// hata metni ADR-0125'in üç parçasını taşır.
 fn verdict(totals: &Totals) -> Result<(), String> {
     let mut what = Vec::new();
@@ -628,6 +624,10 @@ fn verdict(totals: &Totals) -> Result<(), String> {
                 "  (a) yeni sessiz-yanlış adayı: {} | {} `{}`: üretici {}, tablo {}",
                 f.site, f.location, f.snippet, f.emitted, f.checked
             )),
+            Class::B1 => what.push(format!(
+                "  (b1) tablo değer vermiyor: {} | {} `{}`: üretici {}",
+                f.site, f.location, f.snippet, f.emitted
+            )),
             Class::C if !C_RULES.contains(&f.reason) => what.push(format!(
                 "  (c) listede olmayan gerekçe `{}`: {} `{}`",
                 f.reason, f.location, f.snippet
@@ -635,7 +635,6 @@ fn verdict(totals: &Totals) -> Result<(), String> {
             Class::Agree
             | Class::BothNone
             | Class::A
-            | Class::B1
             | Class::B2
             | Class::C
             | Class::KnownGap
@@ -652,11 +651,7 @@ fn verdict(totals: &Totals) -> Result<(), String> {
     }
     for (&(class, reason), &n) in &totals.by_class {
         let listed = LIMITS.iter().any(|&(c, r, _)| c == class && r == reason);
-        if matches!(
-            class,
-            Class::B1 | Class::B2 | Class::KnownGap | Class::Unmatched
-        ) && !listed
-        {
+        if matches!(class, Class::B2 | Class::KnownGap | Class::Unmatched) && !listed {
             what.push(format!("  {class:?} \"{reason}\": {n}, sınırı yok"));
         }
     }
@@ -677,7 +672,8 @@ fn verdict(totals: &Totals) -> Result<(), String> {
          KNOWN_A'ya issue numarasıyla ekle; susturan bir istisna eklenmez. Sayı \
          (b1) ya da (b2)'de arttıysa yeni girdinin hangi okuma yerinden geldiğine \
          bak (tablo `--nocapture` ile yazdırılır): tip denetimi değeri biliyorsa \
-         tabloya yazdır; bilerek eklenen bir biçimse sayıyı nedeniyle LIMITS'te \
+         tabloya yazdır. (b1)'in sınırı yoktur, değeri tabloya yazılmalıdır \
+         (#632); (b2) bilerek eklenen bir biçimse sayıyı nedeniyle LIMITS'te \
          güncelle. Yeni bir (c) gerekçesi dilin bir kuralına dayanır ve bir ADR \
          ile C_RULES'a girer.",
         what.join("\n")
@@ -741,6 +737,27 @@ fn only_the_listed_rules_are_expected_differences() {
     .is_ok());
 }
 
+/// Tek bir (b1) testi düşürür (#632: tablo üreticinin katladığı her değeri
+/// taşır); mesaj okuma yerini, konumu ve üreticinin değerini söyler.
+#[test]
+fn a_single_b1_read_fails() {
+    let message = verdict(&totals_with(Class::B1, B1_REASON, "b.volt:4:2"))
+        .expect_err("(b1) testi düşürmeli");
+    for part in [
+        "ne oldu:",
+        "(b1) tablo değer vermiyor",
+        "expr.rs::shift_amount",
+        "b.volt:4:2",
+        "üretici -1",
+    ] {
+        assert!(message.contains(part), "`{part}` yok:\n{message}");
+    }
+    assert!(
+        !LIMITS.iter().any(|&(c, ..)| c == Class::B1),
+        "(b1) sınırsız olmamalı"
+    );
+}
+
 /// Bir sınıfın sayısı bu PR'ın ölçümünü geçince test düşer; ölçüme eşitse
 /// düşmez. Sınırı yazılmamış bir (b) gerekçesi de düşürür.
 #[test]
@@ -755,7 +772,7 @@ fn a_count_above_the_measured_limit_fails() {
         message.contains(&format!("bu PR'ın ölçümü {limit}")),
         "{message}"
     );
-    let message = verdict(&totals_with(Class::B1, "yeni bir boşluk", "y.volt:1:1"))
+    let message = verdict(&totals_with(Class::B2, "yeni bir boşluk", "y.volt:1:1"))
         .expect_err("sınırı olmayan gerekçe düşürmeli");
     assert!(message.contains("sınırı yok"), "{message}");
     let message = verdict(&totals_with(

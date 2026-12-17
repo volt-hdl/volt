@@ -159,6 +159,7 @@ pub fn typecheck<'a>(
     checker.run();
     let mut consts = checker.ev.values();
     consts.retain(|_, v| !matches!(v, ConstValue::Error));
+    checker.note_arm_literal_values(&consts);
     for (&e, &v) in &checker.literal_values {
         consts.entry(e).or_insert(ConstValue::Int(v));
     }
@@ -445,24 +446,29 @@ impl TypeChecker<'_, '_> {
     /// işleneni esnektir, genişliğini (`u9`) yalnız tip denetimi bilir.
     /// Bildirilmezse değer verilmez ve sınır denetimi atlanırdı: `x[~(K +
     /// 1)]` (K : u8 = 5) donanımda 505. biti okur, `bits<8>` için tanısız
-    /// geçerdi. Yeni bir tip bildirildiyse ağacın önbellekteki değerleri
-    /// silinir: tipsiz yapılmış bir değerlendirme kalmasın.
+    /// geçerdi. Yeni bir tip bildirildiyse o `~`'nin ve kökle arasındaki
+    /// atalarının önbellekteki değerleri silinir: tipsiz yapılmış bir
+    /// değerlendirme kalmasın. Değeri `~`'ye bağlı olmayan düğümler
+    /// (işlenenin içi, kardeşler: `~K[7:6]`'nın sınırları) silinmez; tablo
+    /// onları önbellekten okur (#632, ADR-0171).
     fn publish_bit_not_operand_types(&mut self, root: Idx<Expr>) {
         let ast = self.ast;
-        let mut nodes = Vec::new();
+        let mut parent: HashMap<Idx<Expr>, Idx<Expr>> = HashMap::new();
         let mut operands = Vec::new();
         volt_ast::visit::walk_expr(ast, root, |e| {
-            nodes.push(e);
+            let kind = &ast.exprs[e].kind;
+            for child in volt_ast::visit::expr_children(kind) {
+                parent.insert(child, e);
+            }
             if let ExprKind::Unary {
                 op: UnOp::BitNot,
                 operand,
-            } = ast.exprs[e].kind
+            } = *kind
             {
-                operands.push(operand);
+                operands.push((e, operand));
             }
         });
-        let mut changed = false;
-        for operand in operands {
+        for (not, operand) in operands {
             let Some(&ty) = self.expr_types.get(&operand) else {
                 continue;
             };
@@ -487,13 +493,15 @@ impl TypeChecker<'_, '_> {
                 | Ty::IntLit
                 | Ty::Error => continue,
             };
-            changed |= self
+            if self
                 .ev
-                .note_bit_not_operand(operand, u32::from(width), signed);
-        }
-        if changed {
-            for e in nodes {
-                self.ev.forget(e);
+                .note_bit_not_operand(operand, u32::from(width), signed)
+            {
+                let mut at = Some(not);
+                while let Some(e) = at {
+                    self.ev.forget(e);
+                    at = parent.get(&e).copied();
+                }
             }
         }
     }
