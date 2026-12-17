@@ -5,6 +5,55 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+- **Davranış değişikliği.** Bir modül örneğinin `inout` ya da `opendrain`
+  portunu alan erişimiyle okumak E1009'dur (#719; yanlış tanı düzeltmesi,
+  ADR-0100; #218'deki giriş portu kararıyla aynı düzen). Çift yönlü port,
+  örnek literalinde ona bağlanan ağdır; örneğin `<örnek>_<port>` teli
+  yoktur (ADR-0051, sv-mapping §17). 0.1.21 `let s = Sub { q: pad }`
+  sonrası `p = s.q` yazımını `volt check` ve `volt build`'den geçiriyor,
+  SystemVerilog'a `assign p = s_q;` yazıyordu: `s_q` bildirilmediği için
+  Verilator dosyayı reddediyordu. Şimdi `volt check` E1009 verir ("inout
+  port 'q' of 'Sub' cannot be read via field access"); help bağlı ağı
+  okumayı anlatır. Makine önerisi yoktur: bağlı ağı okumak (`p = pad`)
+  o ağın W3007'sini bir kez daha verir. Çıkış portunu okumak ve çift
+  yönlü portu bağlamak değişmedi. Kimi etkiler: örneğin çift yönlü
+  portunu okuyan tasarımlar; ürettikleri SystemVerilog zaten
+  derlenmiyordu. Yapılacak: bağladığınız ağı okuyun (`p = pad`).
+- **Davranış değişikliği.** Generic bir modülle aynı adı taşıyan `fn`,
+  `const`, `struct`, `enum`, `type` ya da `domain` ikinci tanımında E1003
+  alır (#720; yanlış tanı düzeltmesi, ADR-0100; name-resolution.md §2,
+  §6: kök kapsamda modüller, fonksiyonlar, sabitler, tipler ve domain'ler
+  tek ad alanındadır). 0.1.21 generic modül örneklendiğinde bu çiftleri
+  tanısız kabul ediyordu (`domain` ile yalnız W3004); generic olmayan
+  modülün yanında aynı çift zaten E1003 alıyordu. Kimi etkiler: generic
+  modülüyle aynı adlı bir öğe tanımlayan tasarımlar; üretilen donanım
+  doğruydu. Yapılacak: ikisinden birine başka bir ad verin.
+- **Davranış değişikliği.** Takma adla içe aktarılan bir enum'da E0014'ün
+  (eksik `match` kolu), E2009'un (enum dönüşümü) ve desen tipindeki
+  E2003'ün help'i enum'u dosyanın gördüğü adla yazar (#725; ADR-0181
+  Karar 7). `use other::State as S` ile 0.1.21 "add an arm for each
+  missing variant (State::Busy => <value>)" diyordu; `State` o dosyada
+  görünmez. Şimdi help `S::Busy`, `S as u2` ve `S::A` yazar; ileti enum'u
+  tanımındaki adıyla anmaya devam eder. Kimi etkiler: yalnız help metni;
+  tanı kodları ve konumları değişmedi.
+- **Davranış değişikliği.** Testte takma adla içe aktarılan sabit, aynı
+  testte sabitin gerçek adını taşıyan bir `let` varken de içe aktarılan
+  sabittir (#726; ADR-0181). `use other::N as K` ve `let N = 5;` ile
+  0.1.21 `K`'yi okuyan her satıra E8506 ("'K' is not defined in this
+  test") veriyordu; şimdi `K` sabitin değerini okur, `N` testin `let`'idir.
+  Takma adı taşıyan `let K` ise takma adı gölgelemeye devam eder. Kimi
+  etkiler: bu testler artık derlenir ve koşar. Yapılacak: hiçbir şey.
+
+### Geliştirici notu — #720 için seeded-bug türü
+
+- `names.fn-named-like-generic-module` (E1003) her generic modülün adıyla
+  dosya sonuna bir `fn` ekleyen mutantlar üretir: 27 mutant, hepsi
+  yakalanır.
+
 ## [0.1.21] - 2026-12-17
 
 ### Behavior changes

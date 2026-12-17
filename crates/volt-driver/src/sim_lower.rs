@@ -130,7 +130,8 @@ fn lower_value(consts: &TestConsts, expr: &TestExpr) -> Option<TbValue> {
         TestExprKind::Bool(b) => TbValue::Lit(u64::from(*b)),
         // Struct yaprağı noktalı adla gelir (`q.a` → SV `q_a`, ADR-0077).
         TestExprKind::PortRead { port, .. } => TbValue::Port(volt_hir::sv_port_name(&port.text)),
-        TestExprKind::Var(name) => match consts.global(&name.text) {
+        // Takma adla bağlanmış ad yerel değil, kök `const`tur (#726).
+        TestExprKind::Var(name) => match consts.global_var(name) {
             Some(value) => TbValue::Lit(value?),
             None => TbValue::Var(name.text.clone()),
         },

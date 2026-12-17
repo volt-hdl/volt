@@ -81,12 +81,11 @@ impl Binder {
                     self.test_expr(v, locals);
                 }
             }
-            // Test dili değişkeni metniyle arar: takma adı taşıyan test
-            // yereli onu gölgeler; gerçek adı taşıyan yerel bağlanan adı
-            // yakalardı, o durumda ad bağlanmaz (E8506).
+            // Takma adı taşıyan test yereli onu gölgeler. Gerçek adı taşıyan
+            // yerel bağlanan adı yakalamaz: test dili bağlanmış adı kök
+            // öğede arar (`TestConsts::names_item`, #726).
             TestExprKind::Var(name) => {
-                let real = self.table.real(name.span.file, &name.text);
-                if !locals.contains(&name.text) && !real.is_some_and(|r| locals.contains(r)) {
+                if !locals.contains(&name.text) {
                     self.bind(name);
                 }
             }

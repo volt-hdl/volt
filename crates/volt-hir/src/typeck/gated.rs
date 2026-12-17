@@ -108,9 +108,11 @@ impl Walker<'_> {
             .variants
             .iter()
             .filter(|v| !covered.contains(&v.name.text))
-            .map(|v| format!("{}::{}", decl.name.text, v.name.text))
+            .map(|v| v.name.text.clone())
             .collect();
-        (!missing.is_empty()).then(|| enum_not_exhaustive(m.span, &decl.name.text, &missing, false))
+        let name = &decl.name.text;
+        let shown = self.ast.visible_name(m.span.file, name);
+        (!missing.is_empty()).then(|| enum_not_exhaustive(m.span, name, shown, &missing, false))
     }
 
     /// Desenin kapsadığı varyant adları. `Some(false)`: joker (kapsayıcı);

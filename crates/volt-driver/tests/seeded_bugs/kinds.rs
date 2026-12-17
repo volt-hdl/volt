@@ -233,6 +233,13 @@ pub fn kinds() -> Vec<Kind> {
             near_miss: false,
             sites: duplicate_generic_module,
         },
+        Kind {
+            name: "names.fn-named-like-generic-module",
+            spec: "name-resolution.md (modules and functions share the item scope; two definitions of one name in one scope: E1003), #720: a function with the name of a generic module is E1003 at the second, as next to a module without parameters",
+            expect: Some(&["E1003"]),
+            near_miss: false,
+            sites: fn_named_like_generic_module,
+        },
         // ── Near misses ──────────────────────────────────────────────
         Kind {
             name: "near.sync3-for-sync",
@@ -1372,6 +1379,28 @@ fn duplicate_generic_module(src: &Source) -> Sites {
         out.push((
             format!("{} defined twice", m.name),
             src.with_inserted(src.lines.len() - 1, &copy),
+        ));
+    }
+    number(out)
+}
+
+/// A function with the name of a generic module, at the end of the file.
+fn fn_named_like_generic_module(src: &Source) -> Sites {
+    let mut out = Vec::new();
+    for m in src.modules().iter().filter(|m| !m.is_extern) {
+        let header = src.code(m.start);
+        let generic = header.split_once("module").is_some_and(|(_, rest)| {
+            rest.trim_start()[m.name.len()..]
+                .trim_start()
+                .starts_with('<')
+        });
+        if !generic {
+            continue;
+        }
+        let f = format!("fn {}(x : u8) -> u8 {{ x }}", m.name);
+        out.push((
+            format!("fn {} next to the generic module", m.name),
+            src.with_inserted(src.lines.len() - 1, &f),
         ));
     }
     number(out)

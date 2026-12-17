@@ -117,6 +117,17 @@ impl AliasTable {
         self.names.get(&file)?.get(local).map(String::as_str)
     }
 
+    /// `file`ın `real` adlı kök öğeye verdiği takma ad; birden çoksa
+    /// sıralamada ilki (çıktı her koşuda aynı).
+    pub fn alias_of(&self, file: FileId, real: &str) -> Option<&str> {
+        self.names
+            .get(&file)?
+            .iter()
+            .filter(|(_, r)| r.as_str() == real)
+            .map(|(alias, _)| alias.as_str())
+            .min()
+    }
+
     /// `name` bir takma adsa onu gerçek öğeye bağlar: metni gerçek ad olur,
     /// yazılan ad tabloda kalır.
     pub fn bind(&mut self, name: &mut Name) {
@@ -126,6 +137,11 @@ impl AliasTable {
         let written = std::mem::replace(&mut name.text, real.clone());
         self.uses
             .insert(use_key(name.span), AliasUse { written, real });
+    }
+
+    /// Bağlanmış kullanımların konum anahtarları (açılım bağlamı sıfır).
+    pub fn bound_spans(&self) -> impl Iterator<Item = Span> + '_ {
+        self.uses.keys().copied()
     }
 
     /// Derleyicinin `to` konumunda ürettiği ad `from`un kopyasıdır: bağlama
@@ -175,6 +191,31 @@ impl SourceFile {
         self.import_aliases
             .written(name)
             .unwrap_or_else(|| Cow::Borrowed(written_name(&name.text)))
+    }
+
+    /// `real` adlı kök öğenin `file`da yazılabilen adı: öğe orada yalnız
+    /// takma adla görünüyorsa takma ad (`use a::St as T`'de `T`), değilse
+    /// gerçek adı. Yazılacak kaynağı veren yardım bunu kullanır; öğeyi
+    /// tanımından anlatan ileti gerçek adı gösterir (ADR-0181 Karar 7,
+    /// #725).
+    pub fn visible_name<'n>(&'n self, file: FileId, real: &'n str) -> &'n str {
+        let Some(alias) = self.import_aliases.alias_of(file, real) else {
+            return real;
+        };
+        let imported = self
+            .file_scopes
+            .as_ref()
+            .and_then(|scopes| scopes.get(&file))
+            .is_some_and(|scope| scope.visible.contains_key(real));
+        let own = self.items.iter().any(|&i| {
+            item_name(&self.items_arena[i].kind)
+                .is_some_and(|n| n.text == real && n.span.file == file)
+        });
+        if imported || own {
+            real
+        } else {
+            alias
+        }
     }
 
     /// Tek parçalı yolun adı, neye bağlandığına bakmadan.
