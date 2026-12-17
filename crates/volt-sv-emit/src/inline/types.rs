@@ -145,9 +145,9 @@ impl DeclTypes {
         root_paths: &HashSet<Idx<Expr>>,
     ) -> Option<Idx<TypeRef>> {
         match &ast.exprs[e].kind {
-            ExprKind::Path(p) if p.segments.len() == 1 => {
+            ExprKind::Path(_) => {
                 let Some(name) = ast.local_name_in(root_paths, e) else {
-                    return const_type(ast, &p.segments[0].text);
+                    return const_type(ast, ast.path_name(e)?);
                 };
                 if locals.iter().any(|l| l == name) {
                     return None;
@@ -179,7 +179,6 @@ impl DeclTypes {
             ExprKind::IntLit { .. }
             | ExprKind::BoolLit(_)
             | ExprKind::StringLit(_)
-            | ExprKind::Path(_)
             | ExprKind::Binary { .. }
             | ExprKind::Unary { .. }
             | ExprKind::Range { .. }

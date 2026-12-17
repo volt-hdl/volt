@@ -83,7 +83,9 @@ impl<'a> FnInfo<'a> {
         let mut stack = vec![root];
         while let Some(e) = stack.pop() {
             match &ast.exprs[e].kind {
-                ExprKind::Path(p) if p.segments.len() == 1 => {
+                // Çok parçalı yol (`E::A`) hiçbir yereli adlandırmaz:
+                // `local_name` onu da kök kapsama bırakır.
+                ExprKind::Path(_) => {
                     let b = ast.local_name(e).and_then(|n| scope.get(n)).copied();
                     self.bindings.insert(e, b.unwrap_or(Binding::Global));
                 }
@@ -103,7 +105,6 @@ impl<'a> FnInfo<'a> {
                 ExprKind::IntLit { .. }
                 | ExprKind::BoolLit(_)
                 | ExprKind::StringLit(_)
-                | ExprKind::Path(_)
                 | ExprKind::Binary { .. }
                 | ExprKind::Unary { .. }
                 | ExprKind::Call { .. }

@@ -219,13 +219,14 @@ impl Lowerer {
         }
         let span = self.ast.exprs[e].span;
         match self.ast.exprs[e].kind.clone() {
-            ExprKind::Path(p) if p.segments.len() == 1 => {
+            ExprKind::Path(_) => {
                 let local = self.ast.local_name_in(&self.env.root_paths, e);
                 if let Some(n) = local.filter(|n| self.env.sigs.contains_key(*n)) {
                     let leaf = Self::leaf_name(n, sub);
                     return Some(self.path_expr(leaf, span));
                 }
-                let (_, value) = self.types.const_struct(&p.segments[0].text)?.clone();
+                let name = self.ast.path_name(e)?;
+                let (_, value) = self.types.const_struct(name)?.clone();
                 self.project(value, sub)
             }
             ExprKind::Field { base, field } => {
@@ -342,7 +343,6 @@ impl Lowerer {
             ExprKind::IntLit { .. }
             | ExprKind::BoolLit(_)
             | ExprKind::StringLit(_)
-            | ExprKind::Path(_)
             | ExprKind::Binary { .. }
             | ExprKind::Unary { .. }
             | ExprKind::Index { .. }
