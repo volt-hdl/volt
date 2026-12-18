@@ -12,6 +12,7 @@ use crate::ty::{Ty, TypeId};
 impl TypeChecker<'_, '_> {
     pub(super) fn synth_cast(&mut self, inner: Idx<Expr>, ty: Idx<TypeRef>, span: Span) -> TypeId {
         let src = self.synth(inner);
+        self.note_cast_source_values(inner);
         let dst = self.resolve_type_ref(ty);
         // W2016 (ADR-0116): daraltan dönüşüm işlenenin yalnız alt `k`
         // bitini okur; içindeki en az `k` bitte yapılan kesme görünmez.

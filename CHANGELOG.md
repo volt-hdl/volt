@@ -72,6 +72,31 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   dosya sonuna bir `fn` ekleyen mutantlar üretir: 27 mutant, hepsi
   yakalanır.
 
+### Geliştirici notu — sabit tablosunun üç eksiği, (b1) katı (#632, ADR-0171, 2026-12-17)
+
+- Tip denetiminin sabit değer tablosu (`CheckedTypes::const_value`) SV
+  üreticisinin katladığı her sabit değeri taşır. Üç eksik kapandı
+  (`volt-hir`; üretici değişmedi):
+  - `~`'nin işleneninin tipi bildirildiğinde yalnız o `~` ve ataları
+    yeniden değerlendirilir; `~K[7:6]`'nın seçim sınırları (`7`, `6`)
+    tablodan silinmez;
+  - değerlendirilen sabit `if`/`match`'in alınmayan kolundaki literal
+    (`else { P { a: 0 } }`'ın `0`'ı) ve literal aritmetiği değerini taşır;
+    kol değerlendirilmez, tanı yoktur;
+  - `as`'ın kaynağındaki literal aritmetiği (`(3 + 4) as u8`) ve alt
+    ifadeleri değerini taşır.
+- Sabit gölgesi (`crates/volt-driver/tests/const_shadow_tests.rs`): (b1)
+  19'dan 0'a indi, uyuşan karşılaştırma 3 678'den 3 697'ye çıktı; (a),
+  (b2), bilinen boşluk ve kökü olmayan kopya aynı (0, 143, 297, 462).
+  (b1) artık katıdır: tek bir okuma testi düşürür. Üç eksiğin birim
+  testleri `crates/volt-hir/tests/const_table_gaps_tests.rs`'tedir.
+- Çıktı karşılaştırması: main'in (296bd952) ve dalın ikilisi 1 120 girdide
+  (examples, templates, kitabın 33 `volt` bloğu, `tests/ui`,
+  `tests/real_bugs`, `tests/fixtures`) `volt check --format json` ve
+  `volt build --single-file --emit=sva,sdc,xdc,rust,c,regmap` ile koştu:
+  çıkış kodları, stdout, stderr ve üretilen 1 463 dosya bayt bayt aynı
+  (süre alanları ve başlıktaki commit kısaltması dışında).
+
 ## [0.1.21] - 2026-12-17
 
 ### Behavior changes
