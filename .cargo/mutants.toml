@@ -110,7 +110,7 @@ exclude_re = [
     # The test moved from check_literal_expr to check_literal_in_range
     # (#630, ADR-0173); its new caller, the bits<N>/bool pattern, passes
     # min = 0, where `0 >= min` holds in both forms too.
-    # expect: crates/volt-hir/src/typeck/literal_fold.rs:282:35: replace < with <= in TypeChecker<'_, '_>::check_literal_in_range
+    # expect: crates/volt-hir/src/typeck/literal_fold.rs:337:35: replace < with <= in TypeChecker<'_, '_>::check_literal_in_range
     "typeck/literal_fold\\.rs:\\d+:\\d+: replace < with <= in TypeChecker<'_, '_>::check_literal_in_range$",
     # A1. Sig is {width, signed}; with equal sign and equal width, c == d, so
     # returning c instead of d returns the same value.
@@ -580,13 +580,13 @@ exclude_re = [
     "typeck/stmt\\.rs:\\d+:\\d+: replace match guard !self\\.in_nest && !self\\.rejected_nest with true in TypeChecker<'_, '_>::check_for$",
     # expect: crates/volt-hir/src/typeck/stmt.rs:206:43: replace && with || in TypeChecker<'_, '_>::check_for
     "typeck/stmt\\.rs:\\d+:\\d+: replace && with \\|\\| in TypeChecker<'_, '_>::check_for$",
-    # A2, assumes the first segment of a path of several segments is never
+    # A2, assumes the leading segment of a path of several segments is never
     # the name of a constant in a design that reaches struct_of_expr (the
     # emitter and the constraint walk run on a design without errors): such
     # a value path is an enum variant (`E::V`), an enum and a constant share
     # the root scope, across files too (E1003, name-resolution.md 2 and 6),
     # and a package-qualified value path is E1001. With the guard `true` the
-    # path reaches self.consts.get(first segment), which finds nothing:
+    # path reaches self.consts.get(leading segment), which finds nothing:
     # None, as from the `ExprKind::Path(_) | ... => None` arm below. Proof of the assumption:
     # struct_const_name_tests::a_path_of_several_segments_never_starts_with_a_constant
     # (#724, gate run 50144452244).

@@ -31,7 +31,7 @@ the cut operand of `+`, `-` and `*`
 ([#266](https://github.com/volt-hdl/volt/issues/266)) are under
 [Language](#language) below.
 
-**Wrong results without a diagnostic.** These open bugs of Volt 0.1.21
+**Wrong results without a diagnostic.** These open bugs of Volt 0.1.22
 compile without an error and give a result other than the one the source
 says. "Suspected" marks a bug that was found by reading the code and has
 not been reproduced by running it yet. Each entry ends with its
@@ -44,7 +44,7 @@ workaround; the paragraphs below give more detail.
 - [#527](https://github.com/volt-hdl/volt/issues/527) (suspected): the cell patterns of a built-in primitive's registers (`fifo_wgray_reg*` of an `AsyncFifo` instance `fifo`) and of a reset synchronizer (`rst_sync_clk_stage0_reg*`) are not checked against the module's registers, and the pattern of a register is not checked against instance names: a register named `fifo_wgray_regx`, or an instance named `slow_reg_u` next to a constrained register `slow` (`get_cells {slow_reg*}`), would get the other constraint too, without `E0017`. This was found by reading the patterns, not measured in a timing tool. Do not start a register name with such a generated name, and do not start an instance name with `<register>_reg` (`slow_u`, not `slow_reg_u`).
 - [#567](https://github.com/volt-hdl/volt/issues/567): in the SystemVerilog body of an `extern`, a variable whose initial value is not a constant (`logic [7:0] snap = a;`, or `initial snap = a;`) gets that value once, at time 0, and `volt test` follows SystemVerilog, but `volt verify` reads it as a continuous assignment that follows `a`, so a contract that `volt test` breaks can be reported verified (measured with Yosys 0.66, the tool that `volt verify` runs); write `assign snap = a;` for a value that follows `a`, and a constant (`logic [7:0] snap = 8'd5;`) for a value at time 0. The details are under [Formal verification](#formal-verification).
 
-**Errors, false warnings and failures.** These open bugs of Volt 0.1.21
+**Errors, false warnings and failures.** These open bugs of Volt 0.1.22
 do not give a wrong result: Volt stops with an error or warns where
 nothing is wrong, a step fails, or a command uses something other than
 what you gave it without saying so. The paragraphs below describe more
@@ -83,6 +83,7 @@ bugs of this kind, each with its workaround.
 - [#690](https://github.com/volt-hdl/volt/issues/690): a child module whose registers on one clock are the stages of a `sync3()` and nothing else (`q = sync3(d, b_clk)` next to an `extern` clocked by `a_clk`, both domains with an asynchronous reset) gets a false `E3003` at its instance in the parent ("reset 'rst_n' of instance 'u' is released on clock 'a_clk', but the registers it resets run on 'b_clk'"), while the same child with `sync()` compiles; do what the help says: give the child a raw reset port, `in rst_n : reset(async, active_low)`, and bind the raw reset of the parent to it (`rst_n: ext_rst_n`): the child then adds the reset synchronizer on `b_clk` itself, and the design compiles.
 - [#704](https://github.com/volt-hdl/volt/issues/704): the range check of a generic argument has three gaps. A parameter whose type is an alias of an integer type (`type B = i8`, `const K : B`) accepts `M<300>`, and `const K : i128` accepts 2¹²⁷, both without `E2010`; the module then works with the number you wrote. An argument written as arithmetic whose value is below the range of a 128-bit integer gets `E2008` ("must be a compile-time constant") instead of `E2010`. Declare the parameter with the type itself, `const K : i8`, or with `sint<128>` in place of `i128`, and write a large negative argument as one literal: each of these gets `E2010` for a value that does not fit.
 - [#710](https://github.com/volt-hdl/volt/issues/710): an array literal that is indexed in place (`y = [a, b][i]`, also `[a; 2][i]` and the constant index `[a, b][0]`) passes `volt check` and `volt build`, and Verilator stops `volt test` ("Assignment pattern member not underneath a supported construct"); write the literal to an array `wire` and index that: `wire xs : [u8; 2]`, `xs = [a, b]`, `y = xs[i]`. A `let` does not help: `let xs : [u8; 2]` gets `E0003`, and without the type `E2005`.
+- [#733](https://github.com/volt-hdl/volt/issues/733): in a test file that imports a constant under an alias (`use other::N as K`), the shadowing warning of the test language takes the wrong name: a `let N = 5;` in a test gets a false `W1002` ("'N' shadows a constant of the design"), although the file sees the constant as `K` and not as `N`, and a `let K = 5;` in a test hides the imported `K` without a `W1002`. The values follow the rules in both cases (measured with `volt test`: next to `let N = 5;`, `K` reads the constant; after `let K = 5;`, `K` reads the `let`). Give the locals of a test a name that is neither the alias nor the real name of an import (`let n = 5;`): the false warning is gone, and no local hides an import.
 
 **A test block can read a private constant of a file that is not its
 sibling**, without error `E1001`: `top_test.volt` with
