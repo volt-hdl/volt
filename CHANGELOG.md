@@ -90,12 +90,12 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   (b2), bilinen boşluk ve kökü olmayan kopya aynı (0, 143, 297, 462).
   (b1) artık katıdır: tek bir okuma testi düşürür. Üç eksiğin birim
   testleri `crates/volt-hir/tests/const_table_gaps_tests.rs`'tedir.
-- Çıktı karşılaştırması: main'in (0.1.21) ve dalın ikilisi 1 114 girdide
+- Çıktı karşılaştırması: main'in (296bd952) ve dalın ikilisi 1 120 girdide
   (examples, templates, kitabın 33 `volt` bloğu, `tests/ui`,
   `tests/real_bugs`, `tests/fixtures`) `volt check --format json` ve
   `volt build --single-file --emit=sva,sdc,xdc,rust,c,regmap` ile koştu:
-  çıkış kodları, stdout, stderr ve üretilen 1 454 dosya bayt bayt aynı
-  (süre alanları dışında).
+  çıkış kodları, stdout, stderr ve üretilen 1 463 dosya bayt bayt aynı
+  (süre alanları ve başlıktaki commit kısaltması dışında).
 
 ## [0.1.21] - 2026-12-17
 
