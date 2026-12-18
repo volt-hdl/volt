@@ -194,7 +194,13 @@ impl Scope<'_> {
     }
 
     fn expect_scalar_var(&self, name: &Name, diags: &mut Vec<Diagnostic>) {
-        match self.lookup(&name.text) {
+        // Takma adla bağlanmış ad kök öğedir: yerel onu yakalamaz (#726).
+        let local = if self.consts.names_item(name) {
+            None
+        } else {
+            self.lookup(&name.text)
+        };
+        match local {
             Some(VarKind::Scalar) => {}
             Some(VarKind::Array(_)) => diags.push(type_mismatch(
                 name.span,
@@ -207,7 +213,7 @@ impl Scope<'_> {
                       tr: "'{}' örneğin kendisi, değer değil", name.text),
             )),
             // Üst düzey `const` (ADR-0060): yalnız düz literal görünür.
-            None => match self.consts.global(&name.text) {
+            None => match self.consts.global_var(name) {
                 Some(Some(_)) => {}
                 Some(None) => diags.push(computed_const(name)),
                 None if self.assume_external_names => {}

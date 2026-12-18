@@ -12,11 +12,13 @@
 //! sayacı, dizi elemanı, `len()`, sıfıra bölme ve bunlara bağlı her ifade.
 //! Bunlar sessiz kalmaz — sürücü çalışma zamanı denetimi üretir.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use volt_ast::{
-    enum_layout, Expr, ExprKind, Idx, ItemKind, SourceFile, TestExpr, TestExprKind, TestUnOp, UnOp,
+    enum_layout, Expr, ExprKind, Idx, ItemKind, Name, SourceFile, TestExpr, TestExprKind, TestUnOp,
+    UnOp,
 };
+use volt_span::Span;
 
 use crate::sim_port::fold_binary;
 
@@ -32,6 +34,10 @@ pub struct TestConsts {
     /// Geçerli kodlamalı enum'lar: ad → (varyant, kod) bildirim sırasıyla
     /// (ADR-0074 — `State::Idle` test değeri ve rapordaki varyant adı).
     enums: HashMap<String, Vec<(String, u64)>>,
+    /// Takma adla yazılıp kök öğeye bağlanmış adların konumları (#726):
+    /// metinleri gerçek addır ve o adı taşıyan test yereli onları
+    /// yakalamaz (ADR-0181).
+    bound: HashSet<Span>,
 }
 
 impl TestConsts {
@@ -40,7 +46,9 @@ impl TestConsts {
     pub fn new(sources: &[&SourceFile]) -> Self {
         let mut globals = HashMap::new();
         let mut enums = HashMap::new();
+        let mut bound = HashSet::new();
         for src in sources {
+            bound.extend(src.import_aliases.bound_spans());
             for idx in &src.items {
                 match &src.items_arena[*idx].kind {
                     ItemKind::Const(decl) => {
@@ -78,7 +86,34 @@ impl TestConsts {
             globals,
             frames: Vec::new(),
             enums,
+            bound,
         }
+    }
+
+    /// Ad takma adla yazılıp kök öğeye bağlandı mı? Öyleyse yereller onu
+    /// gölgelemez: öğe kök kapsamdadır (#726).
+    ///
+    /// Anahtar `AliasTable`ınki gibi konumun bağlamsız hâlidir: test
+    /// dilindeki ad kullanıcının yazdığı addır, konumu boş değildir.
+    pub fn names_item(&self, name: &Name) -> bool {
+        self.bound.contains(&name.span.with_ctx(0))
+    }
+
+    /// Değişken adının değeri: takma adla bağlanmış ad kök `const`tur,
+    /// öteki ad önce yerellerde aranır.
+    pub fn var(&self, name: &Name) -> Option<u64> {
+        if self.names_item(name) {
+            return self.globals.get(&name.text).copied().flatten();
+        }
+        self.lookup(&name.text)
+    }
+
+    /// [`Self::global`] adla: takma adla bağlanmış ad yerel olamaz.
+    pub fn global_var(&self, name: &Name) -> Option<Option<u64>> {
+        if self.names_item(name) {
+            return self.globals.get(&name.text).copied();
+        }
+        self.global(&name.text)
     }
 
     /// `Enum::Varyant`'ın kodu; enum ya da varyant yoksa `None`.
@@ -145,7 +180,7 @@ impl TestConsts {
         match &expr.kind {
             TestExprKind::Int(n) => Some(*n),
             TestExprKind::Bool(b) => Some(u64::from(*b)),
-            TestExprKind::Var(name) => self.lookup(&name.text),
+            TestExprKind::Var(name) => self.var(name),
             TestExprKind::Variant { enum_name, variant } => {
                 self.variant(&enum_name.text, &variant.text)
             }
@@ -178,7 +213,7 @@ impl TestConsts {
     fn collect_bindings(&self, expr: &TestExpr, found: &mut Vec<(String, u64)>) {
         match &expr.kind {
             TestExprKind::Var(name) => {
-                if let Some(value) = self.lookup(&name.text) {
+                if let Some(value) = self.var(name) {
                     if !found.iter().any(|(n, _)| *n == name.text) {
                         found.push((name.text.clone(), value));
                     }

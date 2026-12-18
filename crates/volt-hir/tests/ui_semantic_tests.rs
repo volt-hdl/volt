@@ -1120,6 +1120,14 @@ fn ui_multifile_modulecase_is_e1003_in_either_file_order() {
     }
 }
 
+/// #725: takma adla içe aktarılan enum'un eksik kolu E0014; yardımın
+/// metni `volt-driver/tests/import_alias_tests.rs`ta denetlenir.
+#[test]
+fn ui_multifile_aliasenumhelp_is_e0014() {
+    let codes = analyze_multifile_dir("aliasenumhelp", "main.volt");
+    assert_eq!(codes, ["E0014"]);
+}
+
 #[test]
 fn ui_multifile_entry_files_declare_expected_outcome() {
     let base = format!("{}/../../tests/ui/multifile", env!("CARGO_MANIFEST_DIR"));
@@ -1135,6 +1143,7 @@ fn ui_multifile_entry_files_declare_expected_outcome() {
         ("genericnoargs", "main.volt"),
         ("genericdup", "main.volt"),
         ("modulecase", "main.volt"),
+        ("aliasenumhelp", "main.volt"),
     ] {
         let first = std::fs::read_to_string(format!("{base}/{dir}/{entry}"))
             .expect("giriş dosyası")

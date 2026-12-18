@@ -11,7 +11,7 @@
 // local; a name is bound to its own declaration (ADR-0181, decisions 6
 // and 8). Fixed by the pull request that closes #724: the struct of a
 // path comes from the declaration the path names, and the constant is
-// read only where no local of the module has the name.
+// read when no local of the module has the name.
 struct P { a : u8, b : u8 }
 const X : P = P { a: 1, b: 2 }
 

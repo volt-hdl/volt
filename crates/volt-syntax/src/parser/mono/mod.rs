@@ -221,30 +221,34 @@ fn collect_modules(ast: &SourceFile) -> HashMap<String, ModuleInfo> {
     map
 }
 
-/// Biri generic olan, birden çok tanımlı modül adları (#251). Hangi
-/// tanımın açılacağı belli değildir ve açılan şablon öğe listesinden
-/// düşer: açılsaydı ikinci tanım çözümleyiciye hiç ulaşmazdı. Bu adlar
-/// açılmaz, tanımların hepsi listede kalır ve çözümleyici ikincisine E1003
-/// verir (generic olmayan çiftteki gibi).
+/// Generic bir modülün (ya da `extern`'in) adını taşıyan birden çok kök
+/// öğe tanımı (#251, #720). Kök kapsamda modül, fonksiyon, sabit, tip ve
+/// alan tek ad alanındadır (name-resolution.md §2, §6). Hangi tanımın
+/// açılacağı belli değildir ve açılan şablon öğe listesinden düşer:
+/// açılsaydı ikinci tanım çözümleyiciye hiç ulaşmazdı. Bu adlar açılmaz,
+/// tanımların hepsi listede kalır ve çözümleyici ikincisine E1003 verir
+/// (generic olmayan çiftteki gibi).
 fn collect_duplicated(ast: &SourceFile) -> HashSet<String> {
-    let mut defined: HashMap<&str, bool> = HashMap::new();
-    let mut duplicated = HashSet::new();
+    let mut defined: HashMap<&str, (usize, bool)> = HashMap::new();
     for &item in &ast.items {
-        let (name, generic) = match &ast.items_arena[item].kind {
-            ItemKind::Module(m) => (m.name.text.as_str(), !m.generics.is_empty()),
-            ItemKind::Extern(x) => (x.name.text.as_str(), !x.generics.is_empty()),
-            _ => continue,
+        let kind = &ast.items_arena[item].kind;
+        let Some(name) = volt_ast::visibility::item_name(kind) else {
+            continue;
         };
-        if let Some(earlier) = defined.get_mut(name) {
-            *earlier |= generic;
-            if *earlier {
-                duplicated.insert(name.to_string());
-            }
-        } else {
-            defined.insert(name, generic);
-        }
+        let generic = match kind {
+            ItemKind::Module(m) => !m.generics.is_empty(),
+            ItemKind::Extern(x) => !x.generics.is_empty(),
+            _ => false,
+        };
+        let entry = defined.entry(name.text.as_str()).or_default();
+        entry.0 += 1;
+        entry.1 |= generic;
     }
-    duplicated
+    defined
+        .into_iter()
+        .filter(|&(_, (count, generic))| count > 1 && generic)
+        .map(|(name, _)| name.to_string())
+        .collect()
 }
 
 /// Bir örnekleme deyiminden okunan istek (arena ödünç alması bitmiş).

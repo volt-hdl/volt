@@ -115,16 +115,54 @@ impl Resolver<'_> {
     /// Kullanıcı modülü (ya da `extern`) örneğinin alan OKUMASI denetimi:
     /// bilinmeyen port ve giriş portu okuma E1009, yerleşik primitifteki
     /// gibi (#218). Yazma hedefi ve bağlama `check_port_exists`'tedir.
+    ///
+    /// Çift yönlü port (`inout`, `opendrain`) da E1009: örneğin `<örnek>_<port>`
+    /// teli yoktur (ADR-0051, sv-mapping §17); port, örnek literalinde ona
+    /// bağlanan ağdır ve o ağ doğrudan okunur (#719, #218 ile aynı düzen).
     pub(super) fn check_module_field(&mut self, module_def: DefId, field: &Name) {
         self.check_port_exists(module_def, field);
-        let is_input = self
+        let direction = self
             .module_ports(module_def)
             .and_then(|ports| ports.iter().find(|p| p.name.text == field.text))
-            .is_some_and(|p| p.direction == PortDir::In);
-        if is_input {
-            let module_name = self.def(module_def).name.clone();
-            self.err_input_read(&module_name, field);
+            .map(|p| p.direction);
+        let module_name = || self.def(module_def).name.clone();
+        match direction {
+            Some(PortDir::In) => {
+                let module_name = module_name();
+                self.err_input_read(&module_name, field);
+            }
+            Some(dir @ (PortDir::InOut | PortDir::OpenDrain)) => {
+                let module_name = module_name();
+                self.err_bidirectional_read(&module_name, field, dir);
+            }
+            Some(PortDir::Out) | None => {}
         }
+    }
+
+    /// E1009 — `inst.port` ile çift yönlü port okuma (#719). Makine önerisi
+    /// yok: bağlı ağı okumak (`p = pad`) o ağın W3007'sini bir kez daha
+    /// verir, öneri gidiş-dönüşte yeni uyarı doğururdu (ADR-0099).
+    fn err_bidirectional_read(&mut self, target: &str, field: &Name, dir: PortDir) {
+        let kind = if dir == PortDir::OpenDrain {
+            "opendrain"
+        } else {
+            "inout"
+        };
+        self.diagnostics.push(Diagnostic::error(
+            ErrorCode::E1009,
+            lstr!(en: "{} port '{}' of '{}' cannot be read via field access",
+                      kind, field.text, target;
+                  tr: "'{}' {} portu alan erişimiyle okunamaz ('{}')",
+                      field.text, kind, target),
+            LabeledSpan::primary(
+                field.span,
+                lstr!(en: "this is a bidirectional port"; tr: "bu çift yönlü bir port"),
+            ),
+            lstr!(en: "a bidirectional port is the net bound to it in the instance literal ('{}: <net>'); read that net directly",
+                      field.text;
+                  tr: "çift yönlü port, örnek literalinde ona bağlanan ağdır ('{}: <ağ>'); o ağı doğrudan okuyun",
+                      field.text),
+        ));
     }
 
     /// E1009 — `inst.port` ile giriş portu okuma; `target` modülün ya da
