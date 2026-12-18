@@ -220,8 +220,10 @@ impl Lowerer {
         let span = self.ast.exprs[e].span;
         match self.ast.exprs[e].kind.clone() {
             ExprKind::Path(_) => {
-                let local = self.ast.local_name_in(&self.env.root_paths, e);
-                if let Some(n) = local.filter(|n| self.env.sigs.contains_key(*n)) {
+                // Yerelse yerelin yaprağı; struct olmayan yerelin yaprağı
+                // yoktur, aynı adlı sabite düşülmez (#724).
+                if let Some(n) = self.env.local(&self.ast, e) {
+                    self.env.sigs.contains_key(n).then_some(())?;
                     let leaf = Self::leaf_name(n, sub);
                     return Some(self.path_expr(leaf, span));
                 }

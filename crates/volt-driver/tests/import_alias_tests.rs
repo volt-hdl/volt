@@ -12,8 +12,12 @@
 //! Verilator'daki değerler `tests/real_bugs/161_import_alias/`dedir
 //! (`real_bugs` testi `volt test` ile koşar; beklenenler elle hesaplandı).
 
+mod tools;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use tools::Tool;
 
 const OTHER: &str = "\
 pub const X : u8 = 7
@@ -596,11 +600,13 @@ fn an_alias_in_a_test_file_names_the_real_item() {
     };
     let (ok, text) = check("test-file", test);
     assert!(ok, "{text}");
-    // `X` yereli varken `J` bağlanmaz: yerelin değerini okumak yerine E8506.
+    // #726: `X` yereli `J`yi yakalamaz; `J` içe aktarılan sabittir
+    // (ADR-0181). 0.1.21 burada E8506 veriyordu. Değeri Verilator'da
+    // `a_test_local_with_the_real_name_does_not_capture_the_alias` denetler.
     let captured = "use other::Sub as T;\nuse other::X as J;\n\
-        test \"c\" { let dut = T { }; let X = 1; dut.a = X; step(1); assert_eq(dut.b, J); }\n";
+        test \"c\" { let dut = T { }; let X = 1; dut.a = X; step(1); assert_eq(dut.b, J ^ 6); }\n";
     let (ok, text) = check("test-capture", captured);
-    assert!(!ok && text.contains("error[E8506]"), "{text}");
+    assert!(ok && !text.contains("error["), "{text}");
 }
 
 #[test]
@@ -765,5 +771,203 @@ fn an_alias_gives_the_same_design_as_the_real_name_in_every_position() {
         "{} biçim:\n{}",
         wrong.len(),
         wrong.join("\n")
+    );
+}
+
+/// #725: yazılacak kaynağı veren yardım, enum'u dosyanın gördüğü adla
+/// yazar (ADR-0181 Karar 7): `use other::St as T` ile `T::B`, `St::B` değil.
+/// Öğeyi tanımından anlatan ileti gerçek adı korur. (biçim, gövde, yardımda
+/// geçen metin, iletide geçen metin.)
+const ENUM_HELPS: &[(&str, &str, &str, &str)] = &[
+    (
+        "e0014_expression",
+        "module M { in s : @ out y : u8 y = match s { @::A => 1, @::C => 2 } }",
+        "help: add an arm for each missing variant (T::B => <value>)",
+        "'match' on enum 'St' does not cover every variant: missing St::B",
+    ),
+    (
+        "e0014_statement",
+        "module M { in clk : clock in rst : reset in s : @ out y : u8 reg r : u8 = 0 on clk { match s { @::A => { r <= 1 } } } y = r }",
+        "help: add an arm for each missing variant (T::B => { })",
+        "missing St::B, St::C",
+    ),
+    (
+        "e2009_into_enum",
+        "module M { in raw : u2 out y : @ y = raw as @ }",
+        "s = T::A",
+        "cast 'u2' → 'St' is invalid",
+    ),
+    (
+        "e2009_narrow",
+        "module M { in s : @ out y : u1 y = s as u1 }",
+        "help: cast to at least 2 bits: T as u2",
+        "cast 'St' → 'u1' loses information",
+    ),
+    (
+        "e2003_pattern",
+        "module M { in s : @ out y : u8 y = match s { @::A => 1, 3 => 2, _ => 0 } }",
+        "(T::...)",
+        "cannot match a value of enum 'St'",
+    ),
+];
+
+#[test]
+fn a_help_writes_the_enum_with_the_name_the_file_sees() {
+    for &(tag, body, help, message) in ENUM_HELPS {
+        let (ok, text, _) = form(&format!("help-{tag}"), "other", "St as T", body, "T");
+        assert!(!ok, "{tag}: reddedilmeli\n{text}");
+        assert!(text.contains(help), "{tag}: '{help}' yok\n{text}");
+        assert!(text.contains(message), "{tag}: '{message}' yok\n{text}");
+        // Yardım dosyanın görmediği gerçek adı yazılacak kaynak olarak
+        // vermez.
+        for line in text.lines().filter(|l| l.contains("help:")) {
+            assert!(
+                !line.contains("St::") && !line.contains("St as"),
+                "{tag}: {line}"
+            );
+        }
+        // Takma adsız içe aktarmada yardım gerçek adı yazar.
+        let (_, plain, _) = form(&format!("help-{tag}-plain"), "other", "St", body, "St");
+        let help_plain = help.replace("T::", "St::").replace("T as", "St as");
+        assert!(
+            plain.contains(&help_plain),
+            "{tag}: '{help_plain}' yok\n{plain}"
+        );
+    }
+}
+
+/// #725, ADR-0125 §4: yardımın yazdırdığı kod takma adla uygulanınca
+/// tanı gider ve yeni hata ya da uyarı çıkmaz. (biçim, önce, sonra: yardımın
+/// kodu yerine konmuş gövde.)
+const ENUM_HELP_ROUND_TRIPS: &[(&str, &str, &str)] = &[
+    (
+        "e0014_expression",
+        "module M { in s : @ out y : u8 y = match s { @::A => 1, @::C => 2 } }",
+        "module M { in s : @ out y : u8 y = match s { @::A => 1, @::C => 2, @::B => 3 } }",
+    ),
+    (
+        "e0014_statement",
+        "#timing(clk = 100.mhz) module M { in clk : clock in rst : reset in s : @ out y : u8 reg r : u8 = 0 on clk { match s { @::A => { r <= 1 } } } y = r }",
+        "#timing(clk = 100.mhz) module M { in clk : clock in rst : reset in s : @ out y : u8 reg r : u8 = 0 on clk { match s { @::A => { r <= 1 } @::B => { } @::C => { } } } y = r }",
+    ),
+    (
+        "e2009_into_enum",
+        "module M { in raw : u2 out y : @ y = raw as @ }",
+        "module M { in raw : u2 out y : @ comb { match raw { 0 => { y = @::A } _ => { y = @::A } } } }",
+    ),
+    (
+        "e2009_narrow",
+        "module M { in s : @ out y : u1 y = s as u1 }",
+        "module M { in s : @ out y : u2 y = s as u2 }",
+    ),
+    (
+        "e2003_pattern",
+        "module M { in s : @ out y : u8 y = match s { @::A => 1, 3 => 2, _ => 0 } }",
+        "module M { in s : @ out y : u8 y = match s { @::A => 1, @::B => 2, _ => 0 } }",
+    ),
+];
+
+/// `main.volt`a düşen tanıların başlık satırları (`other.volt`un kendi
+/// W2010'u sayılmaz).
+fn main_file_headers(text: &str) -> Vec<String> {
+    let mut header = "";
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("error[") || line.starts_with("warning[") {
+            header = line;
+        } else if line.contains("┌─") && line.contains("main.volt") {
+            out.push(header.to_string());
+        }
+    }
+    out
+}
+
+#[test]
+fn the_help_code_with_the_alias_compiles_clean() {
+    for &(tag, before, after) in ENUM_HELP_ROUND_TRIPS {
+        let (ok, text, _) = form(&format!("rt-{tag}-before"), "other", "St as T", before, "T");
+        assert!(!ok, "{tag}: önce reddedilmeli\n{text}");
+        let had = main_file_headers(&text);
+        let (ok, text, _) = form(&format!("rt-{tag}-after"), "other", "St as T", after, "T");
+        assert!(ok, "{tag}: sonra derlenmeli\n{text}");
+        // Yeni tanı yok: kalan her tanı (W0022 gibi) önce de vardı.
+        for h in main_file_headers(&text) {
+            assert!(had.contains(&h), "{tag}: yeni tanı {h}\n{text}");
+        }
+    }
+}
+
+/// `tests/ui/multifile/aliasenumhelp` (#725): yardım `S::Busy` yazar,
+/// ileti enum'u tanımındaki adıyla (`State`) anar.
+#[test]
+fn the_aliasenumhelp_fixture_writes_the_alias_in_its_help() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui/multifile/aliasenumhelp");
+    let out = Command::new(env!("CARGO_BIN_EXE_volt"))
+        .env("VOLT_LANG", "en")
+        .env("NO_COLOR", "1")
+        .current_dir(&base)
+        .args(["check", "main.volt"])
+        .output()
+        .expect("volt check");
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{text}");
+    assert!(
+        text.contains("error[E0014]: 'match' on enum 'State' does not cover every variant: missing State::Busy"),
+        "{text}"
+    );
+    assert!(
+        text.contains("help: add an arm for each missing variant (S::Busy => <value>)"),
+        "{text}"
+    );
+}
+
+/// #726: gerçek adı taşıyan test yereli takma adı yakalamaz. Değerler
+/// elle: `other::X` = 7 (`OTHER`), yerel `X` = 1. `dut.a = X` → `b` = 1;
+/// `J` içe aktarılan sabittir: `b ^ J` = 1 ^ 7 = 6, `J + X` = 7 + 1 = 8.
+/// Yerel `J` ise takma adı gölgeler (name-resolution.md §6): `J` = 2.
+#[test]
+fn a_test_local_with_the_real_name_does_not_capture_the_alias() {
+    let test = "use other::Sub as T;\nuse other::X as J;\n\
+        test \"real name local\" { let dut = T { }; let X = 1; dut.a = X; step(1); \
+        assert_eq(dut.b, 1); assert_eq(dut.b ^ J, 6); assert_eq(J + X, 8); }\n\
+        test \"alias local\" { let dut = T { }; let J = 2; dut.a = J; step(1); assert_eq(dut.b, 2); }\n";
+    let dir = unit("test-726", &[("other.volt", OTHER), ("m_test.volt", test)]);
+    let run = |cmd: &str| {
+        Command::new(env!("CARGO_BIN_EXE_volt"))
+            .env("VOLT_LANG", "en")
+            .env("NO_COLOR", "1")
+            .env("VOLT_TOOL_BACKEND", "local")
+            .current_dir(&dir)
+            .args([cmd, "m_test.volt"])
+            .output()
+            .expect("volt")
+    };
+    let out = run("check");
+    let text = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success() && !text.contains("error["), "{text}");
+    if tools::require(Tool::Verilator).is_some() {
+        let out = run("test");
+        let log = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.status.code(), Some(0), "{log}");
+        assert!(log.contains("2 passed; 0 failed"), "{log}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #725: gerçek ad da içe aktarılmışsa (`use other::St;` ve
+/// `use other::St as T;`) dosya onu görür; help gerçek adı yazar
+/// (`SourceFile::visible_name`).
+#[test]
+fn a_help_writes_the_real_name_when_the_file_also_imports_it() {
+    let body = "module M { in s : @ out y : u8 y = match s { @::A => 1, St::C => 2 } }";
+    let (ok, text, _) = form("help-both", "other", "St;\nuse other::St as T", body, "T");
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("help: add an arm for each missing variant (St::B => <value>)"),
+        "{text}"
     );
 }

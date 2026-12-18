@@ -413,11 +413,13 @@ impl TypeChecker<'_, '_> {
         let missing: Vec<String> = variants
             .iter()
             .filter(|(_, d)| !cover.covered.contains(d))
-            .map(|(n, _)| format!("{enum_name}::{n}"))
+            .map(|(n, _)| n.clone())
             .collect();
         if !missing.is_empty() {
-            self.diagnostics
-                .push(enum_not_exhaustive(span, &enum_name, &missing, is_expr));
+            let shown = self.ast.visible_name(span.file, &enum_name);
+            self.diagnostics.push(enum_not_exhaustive(
+                span, &enum_name, shown, &missing, is_expr,
+            ));
         }
         dead
     }
@@ -494,10 +496,12 @@ impl TypeChecker<'_, '_> {
     }
 
     fn err_pattern_type(&mut self, span: Span, found: &str, enum_name: &str) {
+        // Yardım yazılacak deseni verir: dosyanın gördüğü ad (#725).
+        let shown = self.ast.visible_name(span.file, enum_name);
         self.err_type_mismatch_msg(
             span,
             &lstr!(en: "pattern of type '{found}' cannot match a value of enum '{enum_name}'"; tr: "'{found}' tipindeki desen '{enum_name}' enum'unun değeriyle eşleşemez"),
-            &lstr!(en: "use the variants of '{enum_name}' as patterns ({enum_name}::...)"; tr: "desen olarak '{enum_name}' varyantlarını kullanın ({enum_name}::...)"),
+            &lstr!(en: "use the variants of '{shown}' as patterns ({shown}::...)"; tr: "desen olarak '{shown}' varyantlarını kullanın ({shown}::...)"),
         );
     }
 
@@ -550,16 +554,23 @@ impl TypeChecker<'_, '_> {
 }
 
 /// Enum `match`'i her varyantı kapsamıyor (E0014, ADR-0074 Karar 4).
-/// `missing` boş olmamalı (`Enum::Varyant` biçiminde). Çözümleme hatalı
+/// `missing` eksik varyantların adlarıdır, boş olmamalı. İleti enum'u
+/// gerçek adıyla anlatır; yardımın yazdırdığı kol dosyanın gördüğü adı
+/// (`shown`) kullanır (ADR-0181 Karar 7, #725). Çözümleme hatalı
 /// birimdeki yedek denetim de aynı tanıyı verir (ADR-0075).
 pub(crate) fn enum_not_exhaustive(
     span: Span,
     enum_name: &str,
+    shown: &str,
     missing: &[String],
     is_expr: bool,
 ) -> Diagnostic {
-    let list = missing.join(", ");
-    let first = &missing[0];
+    let list = missing
+        .iter()
+        .map(|v| format!("{enum_name}::{v}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let first = format!("{shown}::{}", missing[0]);
     // İfadede her kol bir değer verir: öneri `=> <değer>` (ADR-0083 Karar 3).
     let help = if is_expr {
         lstr!(en: "add an arm for each missing variant ({first} => <value>) or a final '_ => <value>' arm"; tr: "her eksik varyant için kol ({first} => <değer>) ya da sona '_ => <değer>' kolu ekleyin")

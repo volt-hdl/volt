@@ -124,3 +124,40 @@ fn a_single_generic_module_is_expanded_as_before() {
     );
     assert!(errors(&src).is_empty(), "{:?}", errors(&src));
 }
+
+/// #720: kök kapsamda modüller, fonksiyonlar, sabitler, tipler ve alanlar
+/// tek ad alanındadır (name-resolution.md §2-§3, §6: aynı kapsamda ikinci
+/// tanım E1003). Generic modülle aynı adı taşıyan başka bir kök öğe de
+/// çifttir: generic olmayan modüldeki gibi ikinci tanım E1003 alır. Önce
+/// şablon açılıp öğe listesinden düşüyor, `M<8>` örneklenince ikinci tanım
+/// çözümleyiciye hiç ulaşmıyordu.
+#[test]
+fn a_generic_module_and_another_root_item_with_its_name_are_duplicates() {
+    let others = [
+        ("fn", "fn M(x : u8) -> u8 { x ^ 1 }\n"),
+        ("const", "const M : u8 = 3\n"),
+        ("struct", "struct M { a : u8 }\n"),
+        ("enum", "enum M { A, B }\n"),
+        ("type", "type M = u8\n"),
+        (
+            "domain",
+            "domain M { clock = posedge, reset = sync active_high }\n",
+        ),
+    ];
+    for (what, other) in others {
+        for (first, second) in [(other, GENERIC), (GENERIC, other)] {
+            let src = format!("{first}{second}{}", top("M<8>"));
+            let found = errors(&src);
+            let e1003: Vec<&Diagnostic> = found
+                .iter()
+                .filter(|d| d.code.as_str() == "E1003")
+                .collect();
+            assert_eq!(e1003.len(), 1, "{what}: {src}\n{found:?}");
+            // Tanı ikinci tanımdadır: onun adının konumu.
+            let second_name = first.len() + second.find(" M").expect("ad") + 1;
+            let span = e1003[0].primary_span().expect("konum").span;
+            assert_eq!(span.start as usize, second_name, "{what}: {src}");
+            assert_eq!(e1003[0].message, "'M' is already defined in this scope");
+        }
+    }
+}

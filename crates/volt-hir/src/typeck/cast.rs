@@ -153,24 +153,28 @@ impl TypeChecker<'_, '_> {
                 };
                 if width < w {
                     let (src_s, dst_s) = (self.show(src), self.show(dst));
+                    // Yardım dosyanın gördüğü adı yazar (#725).
+                    let src_w = self.ast.visible_name(span.file, &src_s).to_string();
                     self.error(
                         ErrorCode::E2009,
                         span,
                         lstr!(en: "cast '{src_s}' → '{dst_s}' loses information: the enum is {w} bits wide"; tr: "'{src_s}' → '{dst_s}' dönüşümü bilgi kaybeder: enum {w} bit genişliğinde"),
                         lstr!(en: "target narrower than the encoding"; tr: "hedef kodlamadan dar"),
-                        lstr!(en: "cast to at least {w} bits: {src_s} as u{w}"; tr: "en az {w} bite dönüştürün: {src_s} as u{w}"),
+                        lstr!(en: "cast to at least {w} bits: {src_w} as u{w}"; tr: "en az {w} bite dönüştürün: {src_w} as u{w}"),
                     );
                 }
                 true
             }
             (_, Ty::Enum(_)) => {
                 let (src_s, dst_s) = (self.show(src), self.show(dst));
+                // Yardım dosyanın gördüğü adı yazar (#725).
+                let dst_w = self.ast.visible_name(span.file, &dst_s).to_string();
                 self.error(
                     ErrorCode::E2009,
                     span,
                     lstr!(en: "cast '{src_s}' → '{dst_s}' is invalid: a number may hold a code that is no variant of '{dst_s}'"; tr: "'{src_s}' → '{dst_s}' dönüşümü geçersiz: sayı '{dst_s}' enum'unun hiçbir varyantı olmayan bir kod taşıyabilir"),
                     lstr!(en: "no implicit decoding into an enum"; tr: "enum'a örtük çözme yok"),
-                    lstr!(en: "decode explicitly with a match and choose what invalid codes become: match raw {{ 0 => {{ s = {dst_s}::A }} ... _ => {{ s = {dst_s}::A }} }}"; tr: "match ile açıkça çözün ve geçersiz kodların ne olacağını seçin: match raw {{ 0 => {{ s = {dst_s}::A }} ... _ => {{ s = {dst_s}::A }} }}"),
+                    lstr!(en: "decode explicitly with a match and choose what invalid codes become: match raw {{ 0 => {{ s = {dst_w}::A }} ... _ => {{ s = {dst_w}::A }} }}"; tr: "match ile açıkça çözün ve geçersiz kodların ne olacağını seçin: match raw {{ 0 => {{ s = {dst_w}::A }} ... _ => {{ s = {dst_w}::A }} }}"),
                 );
                 true
             }
