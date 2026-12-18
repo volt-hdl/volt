@@ -47,6 +47,24 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   test") veriyordu; şimdi `K` sabitin değerini okur, `N` testin `let`'idir.
   Takma adı taşıyan `let K` ise takma adı gölgelemeye devam eder. Kimi
   etkiler: bu testler artık derlenir ve koşar. Yapılacak: hiçbir şey.
+- **Davranış değişikliği.** Bir struct sabitiyle aynı adı taşıyan, struct
+  olmayan port, `wire`, `reg` ya da `let` her okunduğu yerde kendisidir
+  (#724; sessiz yanlış düzeltmesi, ADR-0100; name-resolution.md §6,
+  ADR-0181). 0.1.21'in struct indirgemesi adın modülde bir struct sinyali
+  olup olmadığına bakıyor, değilse aynı adlı struct sabitini alıyordu:
+  `const X : P = P { a: 1, b: 2 }` (iki `u8` alan) ve `in X : u16` ile
+  `y = X as u16` SystemVerilog'a `assign y = {8'd1, 8'd2};` olarak
+  yazılıyor, Verilator'da her girişte 258 veriyordu (`X = 300` için 300
+  beklenir); tek işaret W1002 uyarısıydı. Örnek bağlamasında
+  (`Sub { a: X as u16 }`) da sabit bağlanıyordu. Karşılaştırma
+  (`X == c`), tipsiz `let q = X`, `as` altındaki `if` kolu ve porttaki
+  sözleşme (`requires: X != 3`, `assert: prev(X) != 3`) ise yanlış bir
+  E0003 ("this struct 'P' value expression") alıyordu; şimdi derlenir.
+  Blok `let`'i, fonksiyon parametresi ve yereli, örnek ve örneğin portu
+  etkilenmiyordu. Kimi etkiler: yerelinin adı bir struct sabitiyle aynı
+  olan (W1002) tasarımlar; adı `as` ile okuyanların ürettiği donanım
+  değişir. Ne yapmalı: hiçbir şey; yanlış değere göre ayarlanmış bir test
+  varsa beklenen değerini düzeltin.
 
 ### Geliştirici notu — #720 için seeded-bug türü
 

@@ -50,10 +50,24 @@ pub struct ModuleSignals {
     pub root_paths: HashSet<Idx<Expr>>,
     /// Struct tipli sinyal → struct adı.
     pub sigs: HashMap<String, String>,
+    /// Modülün her yerel adı, struct olsun olmasın: port, `reg`, `wire`,
+    /// `let`, örnek ve (indirgemede) blok `let`'i. Yerel aynı adlı üst
+    /// düzey sabiti gölgeler (name-resolution.md §6, #724).
+    names: HashSet<String>,
     /// Örnek adı → hedef modülün (ya da primitifin) adı.
     pub insts: HashMap<String, String>,
     /// Struct öğeli primitif örneği → (öğe struct'ı, veri çıkış portları).
     prim_outs: HashMap<String, (String, Vec<&'static str>)>,
+}
+
+impl ModuleSignals {
+    /// Yol modülün bir yerelini adlandırıyorsa adı. Ad yerel olabilen bir
+    /// yolun (ADR-0181 Karar 8, [`SourceFile::local_name_in`]) modülde bir
+    /// bildirimi varsa yereldir; yoksa yol kök kapsamın öğesini adlandırır.
+    pub fn local<'a>(&self, ast: &'a SourceFile, e: Idx<Expr>) -> Option<&'a str> {
+        ast.local_name_in(&self.root_paths, e)
+            .filter(|n| self.names.contains(*n))
+    }
 }
 
 impl StructTypes {
@@ -146,9 +160,27 @@ impl StructTypes {
             ..ModuleSignals::default()
         };
         for p in &m.ports {
+            env.names.insert(p.name.text.clone());
             if let Some(s) = self.struct_of_type(ast, p.ty) {
                 env.sigs.insert(p.name.text.clone(), s);
             }
+        }
+        // Adlar değerlerden önce: `let a = b`'de `b` kendisinden sonra
+        // bildirilen bir yerel de olabilir.
+        for &stmt in &m.body {
+            let name = match &ast.stmts[stmt].kind {
+                StmtKind::Reg(r) => &r.name,
+                StmtKind::Wire(w) => &w.name,
+                StmtKind::Let(l) => &l.name,
+                StmtKind::Instance(inst) => &inst.name,
+                StmtKind::On(_)
+                | StmtKind::Comb(_)
+                | StmtKind::Assign(_)
+                | StmtKind::For(_)
+                | StmtKind::Expr(_)
+                | StmtKind::Error => continue,
+            };
+            env.names.insert(name.text.clone());
         }
         for _ in 0..2 {
             for &stmt in &m.body {
@@ -244,6 +276,7 @@ impl StructTypes {
         for s in &ast.blocks[block].stmts {
             match s {
                 BlockStmt::Let(l) => {
+                    env.names.insert(l.name.text.clone());
                     if let Some(st) = self.let_struct(ast, env, l) {
                         env.sigs.insert(l.name.text.clone(), st);
                     }
@@ -283,13 +316,12 @@ impl StructTypes {
         e: Idx<Expr>,
     ) -> Option<String> {
         match &ast.exprs[e].kind {
-            ExprKind::Path(p) if p.segments.len() == 1 => {
-                let n = &p.segments[0].text;
-                ast.local_name_in(&env.root_paths, e)
-                    .and_then(|local| env.sigs.get(local))
-                    .cloned()
-                    .or_else(|| self.consts.get(n).map(|(s, _)| s.clone()))
-            }
+            // Yolun tipi bağlandığı bildirimden: yerelse yerelinki (struct
+            // değilse `None`), değilse aynı adlı struct sabitininki (#724).
+            ExprKind::Path(p) if p.segments.len() == 1 => match env.local(ast, e) {
+                Some(local) => env.sigs.get(local).cloned(),
+                None => self.consts.get(&p.segments[0].text).map(|(s, _)| s.clone()),
+            },
             ExprKind::Field { base, field } => {
                 if let Some(inst) = ast.local_name(*base) {
                     if let Some((s, outs)) = env.prim_outs.get(inst) {
