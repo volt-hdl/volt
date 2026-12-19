@@ -564,9 +564,9 @@ fn emitter_constants_are_compared_with_the_type_checker() {
 
 /// Derlemde en az bir kez görülen okuma yerleri (ADR-0171'in envanteri).
 /// Değeri tip denetiminin tablosundan okuyan yer (ADR-0183:
-/// `builtin_prim.rs::builtin_inst_info`) ortak değerlendiriciyi çağırmaz,
-/// gölgede kaydı yoktur ve listeden çıkar.
-const SITES: [&str; 14] = [
+/// `builtin_prim.rs::builtin_inst_info`, `past.rs::prev_depth`) ortak
+/// değerlendiriciyi çağırmaz, gölgede kaydı yoktur ve listeden çıkar.
+const SITES: [&str; 13] = [
     "fold_literal_arith",
     "fold_const_path (loop)",
     "const_int (top level)",
@@ -580,7 +580,6 @@ const SITES: [&str; 14] = [
     "enums.rs::arm_cover",
     "expr.rs::write_const_value",
     "expr.rs::shift_amount",
-    "past.rs::prev_depth",
 ];
 
 /// Bilinen (a) ayrışmaları: (konum, issue). Her (a) bir issue'ya bağlıdır;

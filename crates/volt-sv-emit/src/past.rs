@@ -111,10 +111,12 @@ impl<'a> Emitter<'a> {
         self.checked.expr(x, self.ast.exprs[x].span)
     }
 
-    /// İkinci argüman (döngü sayısı); yoksa ya da sabit değilse 1.
+    /// İkinci argüman (döngü sayısı); yoksa ya da tip denetiminin tablosunda
+    /// değeri yoksa 1 (ADR-0183). Ön uç sayının pozitif bir literal olduğunu
+    /// denetler (E5017; generic parametre örnekte literale açılır).
     fn prev_depth(&self, args: &[Idx<Expr>]) -> u32 {
         args.get(1)
-            .and_then(|&n| self.eval_const(n))
+            .and_then(|&n| self.table_const(n))
             .map(|v| v.clamp(1, i128::from(u32::MAX)) as u32)
             .unwrap_or(1)
     }

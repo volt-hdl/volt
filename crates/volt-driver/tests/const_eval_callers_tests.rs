@@ -131,7 +131,7 @@ const ALLOWED_SHARED: [Allowed; 13] = [
 ];
 
 /// `Emitter::eval_const`'ı çağıranlar.
-const ALLOWED_EMITTER: [Allowed; 21] = [
+const ALLOWED_EMITTER: [Allowed; 20] = [
     Allowed {
         file: "crates/volt-sv-emit/src/const_array.rs",
         function: "try_emit_const_array_index",
@@ -251,12 +251,6 @@ const ALLOWED_EMITTER: [Allowed; 21] = [
         function: "match_arm_label",
         reason: "#422'nin biçimleri: üretici değeri SV ifadesi olarak yazar (gölgede B2 1)",
         until: UNTIL_422,
-    },
-    Allowed {
-        file: "crates/volt-sv-emit/src/past.rs",
-        function: "prev_depth",
-        reason: "gölgede temiz (uyuşan 20); `prev(x, N)`'nin sayısı ön uçta pozitif literal (E5017)",
-        until: "ADR-0183'ün ikinci yeri: bu PR'da tablodan okur",
     },
 ];
 
