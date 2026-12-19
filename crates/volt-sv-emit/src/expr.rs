@@ -269,7 +269,16 @@ impl<'a> Emitter<'a> {
         value: Option<i128>,
     ) {
         let origin = self.inline_notes.origins.get(&idx).copied();
-        crate::const_shadow::note(self.ast, idx, origin, site, caller, value);
+        // Yineleme zinciri (#644): açık döngüler dıştan içe, okunan
+        // değişkenler bu noktanın ad çözümüyle.
+        let open: Vec<(volt_span::Span, i128)> = self
+            .loop_vars
+            .iter()
+            .map(|l| (l.declared, l.value))
+            .collect();
+        let chain =
+            volt_ast::checked::LoopChain::of(self.ast, idx, &open, |e| self.loop_var_declared(e));
+        crate::const_shadow::note(self.ast, idx, origin, site, caller, value, chain);
     }
 
     /// Literal aritmetiğinin tam değeri (#144; type-inference.md §3.3,

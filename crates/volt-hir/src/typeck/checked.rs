@@ -36,6 +36,14 @@ impl TypeckResult {
                 out.insert_const(expr, ast.exprs[expr].span, value);
             }
         }
+        // Blok içi `for`'un yineleme başına değerleri (#644, ADR-0182).
+        for (&expr, values) in &self.loop_consts {
+            for (chain, value) in values {
+                if let Some(value) = checked_const(value) {
+                    out.insert_loop_const(expr, ast.exprs[expr].span, chain.clone(), value);
+                }
+            }
+        }
         for (&name, codes) in &self.enum_codes {
             out.insert_enum_codes(name, codes.clone());
         }

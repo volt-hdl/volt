@@ -59,6 +59,7 @@ pub use gated::gated_enum_exhaustiveness;
 
 use std::collections::{HashMap, HashSet};
 
+use volt_ast::checked::LoopChain;
 use volt_ast::{Expr, ExprKind, Idx, ItemKind, Name, SourceFile, TypeRef, UnOp};
 use volt_diagnostics::{Diagnostic, ErrorCode};
 
@@ -85,6 +86,10 @@ pub struct TypeckResult {
     /// Sabit değerlendiricinin değer verdiği her ifadenin değeri (RTL IR
     /// Aşama 1, ADR-0171): arka uçlar `checked_types` tablosundan okur.
     pub consts: HashMap<Idx<Expr>, ConstValue>,
+    /// `comb` ya da `on` içindeki `for`'un gövdesinde döngü değişkeni okuyan
+    /// ifadelerin yineleme başına değerleri (#644, ADR-0182): ifade →
+    /// yineleme zinciri (`LoopChain::of`) → değer.
+    pub loop_consts: HashMap<Idx<Expr>, HashMap<LoopChain, ConstValue>>,
     /// Kodlaması geçerli enum'ların varyant kodları (enum adının konumu;
     /// ADR-0074 Karar 2, ADR-0171).
     pub enum_codes: HashMap<volt_span::Span, Vec<i128>>,
@@ -154,6 +159,7 @@ pub fn typecheck<'a>(
         width_target: None,
         enum_codes: HashMap::new(),
         literal_values: HashMap::new(),
+        loop_literal_values: HashMap::new(),
         trit_params_used: HashSet::new(),
     };
     checker.run();
@@ -174,12 +180,22 @@ pub fn typecheck<'a>(
             }
         }
     }
+    // Yineleme başına değerler (#644): değerlendiricinin değeri önce, literal
+    // aritmetiğininki ondan sonra (düz tablodaki sıra).
+    let mut loop_consts = checker.ev.take_loop_values();
+    for (&e, values) in &checker.loop_literal_values {
+        let entry = loop_consts.entry(e).or_default();
+        for (chain, &v) in values {
+            entry.entry(chain.clone()).or_insert(ConstValue::Int(v));
+        }
+    }
     TypeckResult {
         types: checker.types,
         def_types: checker.def_types,
         expr_types: checker.expr_types,
         dead_arms: checker.dead_arms,
         consts,
+        loop_consts,
         enum_codes: checker.enum_codes,
         diagnostics: checker.diagnostics,
     }
@@ -272,6 +288,9 @@ struct TypeChecker<'a, 'ev> {
     /// değişkensiz literal aritmetiği (`literal_fold`) ve yerleşik
     /// primitifin sabit argümanı ([`TypeckResult::consts`]).
     literal_values: HashMap<Idx<Expr>, i128>,
+    /// Döngü değişkeni taşıyan literal ifadelerinin yineleme başına
+    /// değerleri (`literal_fold`, #644; [`TypeckResult::loop_consts`]).
+    loop_literal_values: HashMap<Idx<Expr>, HashMap<LoopChain, i128>>,
     /// Denetlenen monomorfta gövdenin tiplediği generic Trit parametreleri
     /// (bildirilen tipin referansıyla): değerleri kullanıldıkları yerde
     /// denetlendi, argümanın kendisi ikinci bir E2011 almaz

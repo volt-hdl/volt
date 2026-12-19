@@ -10,16 +10,20 @@
 //!   eksiğini kapattı; (b1) katıdır: tek bir okuma testi düşürür;
 //! - (b2) tablo değer veriyor, üretici vermiyor: bugünkü E0003/E2005
 //!   (#422'nin kalanı);
-//! - bilinen boşluk: tablonun bilinen bir eksiği ([`GAP_LOOP`], ADR-0172);
+//! - bilinen boşluk: blok içi `for`'un bir yinelemesinde tablonun değeri
+//!   yok ([`GAP_LOOP`]). #644 tablonun yineleme başına değerini getirdi
+//!   (ADR-0182); bilinen boşluk katıdır: tek bir okuma testi düşürür;
 //! - (c) dilin tanımladığı fark: kuralı ve dayandığı madde [`C_RULES`]'ta.
 //!
-//! Test (b1) için katıdır, öteki sınıflar için değil (katı hâl Aşama 1'in
-//! ikinci PR'ında): tablo `--nocapture` ile yazdırılır; bir (b1) çıkarsa,
-//! bir sınıfın sayısı bu PR'da ölçülenden ([`LIMITS`]) büyükse ya da
-//! bilinen listede ([`KNOWN_A`]) olmayan bir (a) çıkarsa test düşer
-//! (ADR-0125 biçimi, [`verdict`]). Sonraki PR'lar
-//! sayıları yalnız düşürür. Kayıt üretilen SV'yi değiştirmez: her birim
-//! kayıtlı ve kayıtsız iki kez üretilir, metinler aynı olmalı.
+//! Test (b1) ve bilinen boşluk için katıdır, öteki sınıflar için değil
+//! (katı hâl Aşama 1'in geçişinden önce, ADR-0171 §6): tablo `--nocapture`
+//! ile yazdırılır; bir (b1) ya da bilinen boşluk çıkarsa, bir sınıfın
+//! sayısı ölçülenden ([`LIMITS`]) büyükse ya da bilinen listede
+//! ([`KNOWN_A`]) olmayan bir (a) çıkarsa test düşer (ADR-0125 biçimi,
+//! [`verdict`]). Sonraki PR'lar sayıları yalnız düşürür. Okumanın tablodaki
+//! karşılığı okumanın yineleme zinciriyle aranır (`LoopChain::of`,
+//! `CheckedTypes::const_value_in`). Kayıt üretilen SV'yi değiştirmez: her
+//! birim kayıtlı ve kayıtsız iki kez üretilir, metinler aynı olmalı.
 
 mod shadow_corpus;
 
@@ -88,10 +92,21 @@ struct Totals {
 }
 
 /// Bir okumanın karşılaştırma anahtarı: (kök ifade, aralığın dosyası,
-/// başı ve sonu, okuma yeri, üreticinin değeri). Kopya AST'nin adresi
-/// anahtarda yoktur: sayılar koşudan koşuya aynı kalır (eşleşmeyen
-/// kopyalar aralıklarıyla sayılır).
-type ReadKey = (Option<Idx<Expr>>, u32, u32, u32, String, Option<i128>);
+/// başı ve sonu, okuma yeri, üreticinin değeri, tablonun değeri). Kopya
+/// AST'nin adresi anahtarda yoktur: sayılar koşudan koşuya aynı kalır
+/// (eşleşmeyen kopyalar aralıklarıyla sayılır). Yineleme zinciri anahtarda
+/// yoktur, okuduğu değer vardır: blok içi `for`'un turları aynı iki değeri
+/// veriyorsa bir kez sayılır, tablonun bir turdaki farklı değeri ayrı bir
+/// karşılaştırmadır (#644).
+type ReadKey = (
+    Option<Idx<Expr>>,
+    u32,
+    u32,
+    u32,
+    String,
+    Option<i128>,
+    Option<i128>,
+);
 
 fn value_text(v: Option<i128>) -> String {
     v.map_or("-".to_string(), |v| v.to_string())
@@ -161,15 +176,14 @@ fn root_expr(
 
 /// Bilinen boşluk, dilin kuralı değil: blok içi `for` değişkeni.
 /// `on`/`comb` içindeki `for`'u üretici açar ve döngü değişkenini her
-/// yinelemede değeriyle yazar (ADR-0041). #631'den beri tip denetimi
-/// gövdeyi her yineleme değeriyle denetler (ADR-0172): `i - 1`'in her
-/// değeri bilinir ve denetlenir (ADR-0149 Karar 6). Tablonun anahtarı
-/// (ifade indeksi) bir düğüme tek değer taşır; yinelemeden yinelemeye
-/// değişen değer tabloya yazılmaz (ADR-0172, ADR-0171 §5). Yineleme başına
-/// değer tabloya ikinci PR'da (ADR-0171 §6) girince bu satır düşer; o
-/// eksiği #644 izler.
+/// yinelemede değeriyle yazar (ADR-0041); tip denetimi gövdeyi her
+/// yineleme değeriyle denetler (ADR-0172) ve değişkeni okuyan ifadenin
+/// değerini o yinelemenin zinciriyle tabloya yazar (#644, ADR-0182).
+/// Sınırı yoktur, sayısı 0 olmalıdır: üreticinin değer verdiği bir
+/// yinelemede tablonun değeri yoksa tip denetimi o değeri zinciriyle
+/// yazmıyor demektir (#644 öncesi 297 okuma).
 const GAP_LOOP: &str =
-    "blok içi for değişkeni: tablo yineleme başına değer taşımıyor (ADR-0172, #644)";
+    "blok içi for değişkeni: tablo bu yinelemenin değerini taşımıyor (ADR-0182, #644)";
 
 /// (c) kuralı: fn parametresi (ADR-0081). Üretici fn çağrısını açar,
 /// parametreyi çağrının argümanıyla ikame eder: argüman sabitse gövdedeki
@@ -382,6 +396,12 @@ fn compare_notes(
         totals.reads += 1;
         let site = site_name(n, &mut totals.sources);
         let root = root_expr(&root_exprs, root_addr, n);
+        // Tablonun bu yinelemedeki değeri (#644: zincir `LoopChain::of`'tan).
+        let table = root.and_then(|(e, _)| {
+            checked
+                .const_value_in(e, ast.exprs[e].span, &n.chain)
+                .map(|v| v.as_int())
+        });
         let key = (
             root.map(|(e, _)| e),
             n.span.file.0,
@@ -389,6 +409,7 @@ fn compare_notes(
             n.span.end,
             site.clone(),
             n.value,
+            table,
         );
         if !seen.insert(key) {
             continue;
@@ -405,7 +426,7 @@ fn compare_notes(
                     }
                 }
                 let span = ast.exprs[e].span;
-                let c = checked.const_value(e, span).map(|v| v.as_int());
+                let c = table;
                 let shape = shapes.get(&e).copied().unwrap_or_default();
                 let (class, mut reason) = classify(n.value, c, shape);
                 if class == Class::B2 {
@@ -566,18 +587,13 @@ const SITES: [&str; 15] = [
 /// (a) yoktur.
 const KNOWN_A: [(&str, &str); 0] = [];
 
-/// Bu PR'da ölçülen sayılar (ADR-0171 §5); bir sınıfın sayısı bunu geçerse
+/// Ölçülen sayılar (ADR-0171 §5); bir sınıfın sayısı bunu geçerse
 /// test düşer. Sonraki PR'lar sayıları yalnız düşürür. (c) sınırlanmaz:
 /// kuralı dilin kuralıdır ve sayısı derlemin fn çağrılarıyla büyür;
 /// gerekçesi [`C_RULES`]'ta olmalıdır.
-const LIMITS: [(Class, &str, usize); 5] = [
-    // Bilinen boşluk (ADR-0172): blok içi `for` değişkeniyle kurulan
-    // ifade. #631'in PR'ında var olan derlem 143'te kaldı (tip denetimi
-    // her değeri denetler, tablonun anahtarı değişmedi); +34 o PR'ın
-    // eklediği dosyalardan: tests/ui/pass/6311 (22), 6312 (6), 6313 (6).
-    // +120 #652'nin eklediği tests/ui/pass/652'den: blok içi döngü
-    // değişkeninin `as`'ı (var olan dosyaların sayısı değişmedi).
-    (Class::KnownGap, GAP_LOOP, 297),
+const LIMITS: [(Class, &str, usize); 4] = [
+    // Bilinen boşluğun sınırı yok (katı, #644): 297 okuma tablonun
+    // yineleme başına değeriyle uyuşan oldu.
     // Üretici değeri katlamaz, ifadeyi SV'ye yazar (`K as u3`, `K[7:6]`,
     // `~B`, `K - 1`, enum tipli sabit adı): SystemVerilog hesaplar.
     // +1 #667'den (bakımcı onayı 2026-12-12; #632'nin kapsamı): hedefe
@@ -628,6 +644,10 @@ fn verdict(totals: &Totals) -> Result<(), String> {
                 "  (b1) tablo değer vermiyor: {} | {} `{}`: üretici {}",
                 f.site, f.location, f.snippet, f.emitted
             )),
+            Class::KnownGap => what.push(format!(
+                "  bilinen boşluk, tablo bu yinelemenin değerini taşımıyor: {} | {} `{}`: üretici {}",
+                f.site, f.location, f.snippet, f.emitted
+            )),
             Class::C if !C_RULES.contains(&f.reason) => what.push(format!(
                 "  (c) listede olmayan gerekçe `{}`: {} `{}`",
                 f.reason, f.location, f.snippet
@@ -637,7 +657,6 @@ fn verdict(totals: &Totals) -> Result<(), String> {
             | Class::A
             | Class::B2
             | Class::C
-            | Class::KnownGap
             | Class::Unmatched => {}
         }
     }
@@ -666,14 +685,17 @@ fn verdict(totals: &Totals) -> Result<(), String> {
          değerin farkıdır: donanım tip denetiminin denetlediğinden başka bir \
          değerle çalışır. (b1) tip denetiminin görmediği bir değerin donanıma \
          girmesi, (b2) tip denetiminin kabul ettiğini üreticinin katlayamamasıdır; \
-         bilinen boşluk tablonun issue'su açık bir eksiğidir. Sayıları RTL IR Aşama 1'in geçişinden önce yalnız düşer (ADR-0171).\n\
+         bilinen boşluk blok içi `for`'un bir yinelemesinde tablonun değerinin \
+         olmamasıdır. Sayıları RTL IR Aşama 1'in geçişinden önce yalnız düşer (ADR-0171).\n\
          ne yapabilirsin: spec'e göre doğru değeri bul (const-eval.md, ADR-0167). \
          Yeni bir (a) bir \"silent-wrong\" issue'sudur: issue'yu aç ve bulguyu \
          KNOWN_A'ya issue numarasıyla ekle; susturan bir istisna eklenmez. Sayı \
          (b1) ya da (b2)'de arttıysa yeni girdinin hangi okuma yerinden geldiğine \
          bak (tablo `--nocapture` ile yazdırılır): tip denetimi değeri biliyorsa \
          tabloya yazdır. (b1)'in sınırı yoktur, değeri tabloya yazılmalıdır \
-         (#632); (b2) bilerek eklenen bir biçimse sayıyı nedeniyle LIMITS'te \
+         (#632); bilinen boşluğun da sınırı yoktur: tip denetimi değeri o \
+         yinelemenin zinciriyle (LoopChain::of) yazmalıdır (#644). (b2) bilerek \
+         eklenen bir biçimse sayıyı nedeniyle LIMITS'te \
          güncelle. Yeni bir (c) gerekçesi dilin bir kuralına dayanır ve bir ADR \
          ile C_RULES'a girer.",
         what.join("\n")
@@ -758,6 +780,29 @@ fn a_single_b1_read_fails() {
     );
 }
 
+/// Tek bir bilinen boşluk okuması testi düşürür (#644: tablo blok içi
+/// `for`'un her yinelemesindeki değeri taşır); mesaj okuma yerini, konumu
+/// ve üreticinin değerini söyler. Bilinen boşluğun sınırı yoktur.
+#[test]
+fn a_single_known_gap_read_fails() {
+    let message = verdict(&totals_with(Class::KnownGap, GAP_LOOP, "g.volt:7:3"))
+        .expect_err("bilinen boşluk testi düşürmeli");
+    for part in [
+        "ne oldu:",
+        "bilinen boşluk, tablo bu yinelemenin değerini taşımıyor",
+        "expr.rs::shift_amount",
+        "g.volt:7:3",
+        "üretici -1",
+        "LoopChain::of",
+    ] {
+        assert!(message.contains(part), "`{part}` yok:\n{message}");
+    }
+    assert!(
+        !LIMITS.iter().any(|&(c, ..)| c == Class::KnownGap),
+        "bilinen boşluk sınırsız olmamalı"
+    );
+}
+
 /// Bir sınıfın sayısı bu PR'ın ölçümünü geçince test düşer; ölçüme eşitse
 /// düşmez. Sınırı yazılmamış bir (b) gerekçesi de düşürür.
 #[test]
@@ -782,6 +827,86 @@ fn a_count_above_the_measured_limit_fails() {
     ))
     .expect_err("sınırı olmayan bilinen boşluk düşürmeli");
     assert!(message.contains("sınırı yok"), "{message}");
+}
+
+/// Derlemde olmayan blok içi `for` biçimleri (#644): iç içe iki ve üç
+/// döngü, döngüden bağımsız ifade, turlar arası aynı değer (`i / 4 + 2`
+/// her turda 2), sınırı sabitten gelen ve dış değişkene bağlı iç sınır
+/// (`0..(N - i)`), aynı adla gölgeleme. (Modül düzeyi `for`'un gövdesi
+/// `comb`/`on` taşımaz: generate `for`'un içinde blok içi `for` yazılamaz.)
+const LOOP_FORMS: [(&str, &str); 6] = [
+    (
+        "nested_two",
+        "module M {\n    in  clk : clock\n    in  a : bits<8>\n    out y : bits<6>\n    reg r : bits<6> = 0 as bits<6>\n    on clk {\n        for i in 0..3 {\n            for j in 0..2 { r[i * 2 + j] <= a[i + j] }\n        }\n    }\n    y = r\n}\n",
+    ),
+    (
+        "nested_three",
+        "module M {\n    in  a : [bool; 8]\n    out y : [bool; 8]\n    wire w : [bool; 8]\n    comb {\n        for i in 0..2 {\n            for j in 0..2 {\n                for k in 0..2 { w[i * 4 + j * 2 + k] = a[k * 4 + j * 2 + i] }\n            }\n        }\n    }\n    y = w\n}\n",
+    ),
+    (
+        "independent",
+        "const K : u8 = 2\nmodule M {\n    in  a : [bool; 8]\n    out y : [bool; 4]\n    wire w : [bool; 4]\n    comb {\n        for i in 0..4 { w[i] = a[K + 1] }\n    }\n    y = w\n}\n",
+    ),
+    (
+        "same_value",
+        "module M {\n    in  a : [bool; 8]\n    out y : [bool; 4]\n    wire w : [bool; 4]\n    comb {\n        for i in 0..4 { w[i] = a[i / 4 + 2] }\n    }\n    y = w\n}\n",
+    ),
+    (
+        "const_bound",
+        "const N : u8 = 3\nmodule M {\n    in  a : [bool; 8]\n    out y : [bool; 8]\n    wire w : [bool; 8]\n    comb {\n        for i in 0..8 { w[i] = false }\n        for i in 0..N {\n            for j in 0..(N - i) { w[i * N + j] = a[i + j] }\n        }\n    }\n    y = w\n}\n",
+    ),
+    (
+        "shadowed_name",
+        "module M {\n    in  a : [bool; 8]\n    out y : [bool; 6]\n    wire w : [bool; 6]\n    comb {\n        for i in 0..2 {\n            for i in 0..3 { w[i] = a[i + 1] }\n            for j in 3..6 { w[j] = a[i] }\n        }\n    }\n    y = w\n}\n",
+    ),
+];
+
+/// Her biçimde üreticinin her okuması tablonun o yinelemedeki değeriyle
+/// karşılaştırılır: hepsi uyuşan ya da iki taraf değersizdir; bilinen
+/// boşluk yoktur (#644 öncesi 46 okuma bilinen boşluktu).
+#[test]
+fn loop_forms_have_a_table_value_in_every_iteration() {
+    let dir = std::env::temp_dir().join(format!("volt-const-loops-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("geçici dizin");
+    let mut report = String::new();
+    for (tag, src) in LOOP_FORMS {
+        let path = dir.join(format!("{tag}.volt"));
+        std::fs::write(&path, src).expect("yazılmalı");
+        let mut totals = Totals::default();
+        compare_unit(&path, &mut totals);
+        let _ = writeln!(
+            report,
+            "  {tag}: birim {}, atlanan {:?}, karşılaştırma {}, {:?}",
+            totals.units, totals.skipped, totals.comparisons, totals.by_class
+        );
+        for f in &totals.findings {
+            let _ = writeln!(
+                report,
+                "    [{:?}] {} | {} | `{}` | üretici {} | tablo {}",
+                f.class, f.site, f.location, f.snippet, f.emitted, f.checked
+            );
+        }
+        let agree = totals
+            .by_class
+            .get(&(Class::Agree, "aynı değer"))
+            .copied()
+            .unwrap_or(0);
+        assert!(
+            totals.units == 1
+                && agree > 0
+                && totals
+                    .by_class
+                    .keys()
+                    .all(|(c, _)| matches!(c, Class::Agree | Class::BothNone)),
+            "{tag}: her okuma uyuşmalı\n{report}"
+        );
+        if let Err(message) = verdict(&totals) {
+            panic!("{tag}: {message}\n{report}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("blok içi for biçimleri:\n{report}");
 }
 
 /// #422'nin kalanı: tip denetiminin kabul ettiği, üreticinin E0003/E2005

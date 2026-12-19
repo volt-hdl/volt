@@ -40,6 +40,7 @@ pub(crate) fn const_int(ast: &SourceFile, e: Idx<Expr>) -> Option<i128> {
         Some("const_int (top level)"),
         std::panic::Location::caller(),
         value,
+        volt_ast::checked::LoopChain::default(),
     );
     value
 }

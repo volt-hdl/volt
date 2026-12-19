@@ -22,7 +22,7 @@ use std::collections::HashMap;
 
 use volt_span::Span;
 
-use crate::{Expr, Idx};
+use crate::{Expr, Idx, SourceFile};
 
 /// Bir ifadenin tip denetimindeki değeri, arka ucun okuduğu biçimde.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +65,58 @@ impl CheckedConst {
     }
 }
 
+/// Yineleme zinciri (#644, ADR-0182): `comb` ya da `on` içindeki `for`'un
+/// gövdesinde bir ifadenin değerinin bağlı olduğu döngü değişkenleri ve
+/// bu yinelemedeki değerleri, dıştan içe. Tanının yineleme etiketiyle
+/// (ADR-0172 §4) aynı zincirdir; değişken adıyla değil bildirildiği
+/// konumla (`ForStmt::var`'ın aralığı) kimliklenir: aynı adı taşıyan iç
+/// döngü değişkeni dıştakini gölgelediğinde de iki değişken ayrıdır.
+///
+/// Zinciri yalnız [`LoopChain::of`] kurar: tip denetimi tabloya yazarken,
+/// üreticinin gölgesi okurken aynı kuralı kullanır.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct LoopChain(Vec<(Span, i128)>);
+
+impl LoopChain {
+    /// `expr`'in bu yinelemedeki zinciri. `open` açık döngülerdir, dıştan
+    /// içe: (değişkenin bildirildiği konum, bu yinelemedeki değeri).
+    /// `reads(e)`: `e` bir döngü değişkenini okuyan yolsa o değişkenin
+    /// bildirildiği konum (her taraf kendi ad çözümüyle verir).
+    ///
+    /// Normalize kuralı: zincir, açık döngülerden `expr`'in alt ağacının
+    /// okuduklarıdır, açık döngülerin sırasıyla (dıştan içe). Okunmayan
+    /// değişken zincire girmez: ifadenin değeri ona bağlı değildir
+    /// (const-eval.md §3: değerlendirme alt ifadelerden; §8: değişken o
+    /// yinelemede bir literaldir). Okunan ama açık olmayan değişken (değeri
+    /// bu yinelemede bağlı değil) de girmez. Hiçbir açık değişkeni
+    /// okumayan ifadenin zinciri boştur: değeri yinelemeden bağımsızdır.
+    pub fn of(
+        ast: &SourceFile,
+        expr: Idx<Expr>,
+        open: &[(Span, i128)],
+        mut reads: impl FnMut(Idx<Expr>) -> Option<Span>,
+    ) -> LoopChain {
+        let mut read = Vec::new();
+        crate::visit::walk_expr(ast, expr, |e| read.extend(reads(e)));
+        LoopChain(
+            open.iter()
+                .filter(|(declared, _)| read.contains(declared))
+                .copied()
+                .collect(),
+        )
+    }
+
+    /// Zincir boş mu: ifade hiçbir açık döngü değişkenini okumuyor.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// (bildirim konumu, değer) çiftleri, dıştan içe.
+    pub fn pairs(&self) -> &[(Span, i128)] {
+        &self.0
+    }
+}
+
 /// Tip denetiminin cevapları ([modül belgesi](self)).
 #[derive(Debug, Clone, Default)]
 pub struct CheckedTypes {
@@ -74,6 +126,9 @@ pub struct CheckedTypes {
     trits: HashMap<Idx<Expr>, Span>,
     /// Sabit değerlendiricinin değer verdiği ifadeler ve konumları.
     consts: HashMap<Idx<Expr>, (Span, CheckedConst)>,
+    /// Blok içi `for` gövdesinde döngü değişkeni okuyan ifadelerin
+    /// yineleme başına değerleri (#644): ifade → (konum, zincir → değer).
+    loop_consts: HashMap<Idx<Expr>, (Span, HashMap<LoopChain, CheckedConst>)>,
     /// Kodlaması geçerli enum'ların varyant kodları, bildirim sırasıyla;
     /// anahtar enum adının konumu.
     enum_codes: HashMap<Span, Vec<i128>>,
@@ -93,6 +148,44 @@ impl CheckedTypes {
             Some(&(s, value)) if s == span => Some(value),
             _ => None,
         }
+    }
+
+    /// Kök AST ifadesinin bir yinelemedeki sabit değeri (#644); zinciri
+    /// [`LoopChain::of`] kurar. Boş zincir yinelemeden bağımsız değerdir:
+    /// [`Self::insert_const`] gibi.
+    pub fn insert_loop_const(
+        &mut self,
+        expr: Idx<Expr>,
+        span: Span,
+        chain: LoopChain,
+        value: CheckedConst,
+    ) {
+        if chain.is_empty() {
+            self.insert_const(expr, span, value);
+            return;
+        }
+        self.loop_consts
+            .entry(expr)
+            .or_insert_with(|| (span, HashMap::new()))
+            .1
+            .insert(chain, value);
+    }
+
+    /// İfadenin `chain` yinelemesindeki sabit değeri ([`Self::const_value`]
+    /// gibi konum şartıyla). Zincirli kayıt yoksa yinelemeden bağımsız
+    /// değeri: düz tabloya yalnız döngü değişkeni okumadan değerlendirilen
+    /// değer girer.
+    pub fn const_value_in(
+        &self,
+        expr: Idx<Expr>,
+        span: Span,
+        chain: &LoopChain,
+    ) -> Option<CheckedConst> {
+        let chained = match self.loop_consts.get(&expr) {
+            Some((s, values)) if *s == span => values.get(chain).copied(),
+            _ => None,
+        };
+        chained.or_else(|| self.const_value(expr, span))
     }
 
     /// Enum'un varyant kodları (`name` enum adının konumu).
