@@ -78,6 +78,41 @@ pub fn emit_full_opts(
     emit_checked(ast, &analysis, source_name, source, mode, style)
 }
 
+/// Birden çok kaynak dosyalı birim (ADR-0042): sürücünün yoluyla (import
+/// görünürlüğü `info`'dan, `check_imports`; sonra `analyze_unit`) tip
+/// denetiminden geçen girdiyi `sources`'un adlarıyla üretir; `source_name`
+/// ana dosyanın adı.
+pub fn emit_sources(
+    ast: &SourceFile,
+    info: &volt_syntax::unit::UnitInfo,
+    source_name: &str,
+    sources: &[SourceText<'_>],
+    mode: SvaMode,
+) -> EmitOutput {
+    let imports = volt_hir::check_imports(ast, info);
+    let analysis = volt_hir::analyze_unit(ast, &imports.scopes);
+    let errors: Vec<&str> = imports
+        .diagnostics
+        .iter()
+        .filter(|d| !d.code.is_warning())
+        .map(|d| d.code.as_str())
+        .chain(front_end_errors(&analysis))
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "ön uç girdiyi reddetti ({errors:?}): sürücü bu birimi üreticiye vermez"
+    );
+    let checked = analysis.typeck.checked_types(ast);
+    emit_unit(
+        ast,
+        source_name,
+        sources,
+        mode,
+        ConstArrayStyle::default(),
+        &checked,
+    )
+}
+
 /// SV ve `mode`'a göre SVA.
 pub fn emit_full(ast: &SourceFile, source_name: &str, source: &str, mode: SvaMode) -> EmitOutput {
     emit_full_opts(ast, source_name, source, mode, ConstArrayStyle::default())
