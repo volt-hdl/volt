@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use volt_ast::checked::LoopChain;
+use volt_ast::checked::{CheckedConst, LoopChain, LoopConsts};
 use volt_ast::{
     ArrayLitKind, BinOp, Expr, ExprKind, Idx, IntSuffix, ItemKind, SourceFile, TypeRef,
     TypeRefKind, UnOp,
@@ -71,13 +71,17 @@ pub struct ConstEvaluator<'a> {
     /// ve o yinelemedeki değerleri (ADR-0172; const-eval.md §8: değişken her
     /// yinelemede soneksiz bir literaldir). Bağlı değişkeni okuyan ifadenin
     /// değeri yinelemeye bağlıdır: önbelleğe ve düz sabit değer tablosuna
-    /// yazılmaz, yineleme zinciriyle [`Self::loop_values`]'a yazılır
+    /// yazılmaz, yineleme zinciriyle [`Self::take_loop_values`]'a yazılır
     /// ([`Self::const_eval`], #644). Dıştan içe: (değişken, bildirildiği
     /// konum, değer).
     loop_stack: Vec<(DefId, Span, i128)>,
     /// Döngü değişkeni okuyan ifadelerin yineleme başına değerleri (#644):
     /// zinciri [`LoopChain::of`] kurar.
-    loop_table: HashMap<Idx<Expr>, HashMap<LoopChain, ConstValue>>,
+    loop_table: LoopConsts,
+    /// İfadenin alt ağacının okuduğu döngü değişkenleri
+    /// ([`LoopChain::reads`]): alt ağaçla sabittir, ifade başına bir kez
+    /// aranır (#736).
+    loop_reads: HashMap<Idx<Expr>, Vec<Span>>,
     /// Sürmekte olan değerlendirme bağlı bir döngü değişkenini okudu mu.
     reads_loop_value: bool,
     pub diagnostics: Vec<Diagnostic>,
@@ -97,7 +101,8 @@ impl<'a> ConstEvaluator<'a> {
             withheld: HashSet::new(),
             index_values: HashMap::new(),
             loop_stack: Vec::new(),
-            loop_table: HashMap::new(),
+            loop_table: LoopConsts::default(),
+            loop_reads: HashMap::new(),
             reads_loop_value: false,
             diagnostics: Vec::new(),
         }
@@ -116,25 +121,37 @@ impl<'a> ConstEvaluator<'a> {
     }
 
     /// `expr`'in bu yinelemedeki zinciri (#644, ADR-0182): açık döngüler ve
-    /// `expr`'in okuduğu değişkenler çözüm tablosundan.
-    pub(crate) fn loop_chain(&self, expr: Idx<Expr>) -> LoopChain {
-        let open: Vec<(Span, i128)> = self.loop_stack.iter().map(|&(_, s, v)| (s, v)).collect();
-        LoopChain::of(self.ast, expr, &open, |e| {
-            let def = self.res.resolutions.get(&e)?;
-            self.loop_stack
-                .iter()
-                .find(|(d, ..)| d == def)
-                .map(|&(_, s, _)| s)
-        })
+    /// `expr`'in okuduğu değişkenler. Okunan değişken çözüm tablosundan:
+    /// döngü değişkeninin tanımı bildirildiği konumdadır (`ForStmt::var`).
+    pub(crate) fn loop_chain(&mut self, expr: Idx<Expr>) -> LoopChain {
+        let (ast, res) = (self.ast, self.res);
+        let read = self.loop_reads.entry(expr).or_insert_with(|| {
+            LoopChain::reads(ast, expr, |e| {
+                let def = &res.defs[res.resolutions.get(&e)?.0 as usize];
+                matches!(def.kind, DefKind::LoopVar).then_some(def.span)
+            })
+        });
+        LoopChain::of(read, self.loop_stack.iter().map(|&(_, s, v)| (s, v)))
+    }
+
+    /// `expr`'in `chain` yinelemesindeki değeri, yineleme başına tabloya
+    /// (#644). `replace`: [`LoopConsts::insert`].
+    pub(crate) fn note_loop_value(
+        &mut self,
+        expr: Idx<Expr>,
+        chain: &LoopChain,
+        value: Option<CheckedConst>,
+        replace: bool,
+    ) {
+        let span = self.ast.exprs[expr].span;
+        self.loop_table.insert(expr, span, chain, value, replace);
     }
 
     /// Döngü değişkeni okuyan ifadelerin yineleme başına değerleri
-    /// (RTL IR Aşama 1, #644): ifade → zincir → değer. Tablo devredilir,
-    /// değerlendiricide kopyası kalmaz: bileşim bütçesindeki (ADR-0174) bir
-    /// küme ifade başına 65 535 kayıt yazabilir.
-    pub(crate) fn take_loop_values(
-        &mut self,
-    ) -> HashMap<Idx<Expr>, HashMap<LoopChain, ConstValue>> {
+    /// (RTL IR Aşama 1, #644). Tablo devredilir, değerlendiricide kopyası
+    /// kalmaz: bileşim bütçesindeki (ADR-0174) bir küme ifade başına 65 535
+    /// kayıt yazabilir.
+    pub(crate) fn take_loop_values(&mut self) -> LoopConsts {
         std::mem::take(&mut self.loop_table)
     }
 
@@ -527,13 +544,12 @@ impl<'a> ConstEvaluator<'a> {
         // girmez; değeri o yinelemenin zinciriyle yazılır (#644, ADR-0182).
         let outer = std::mem::replace(&mut self.reads_loop_value, false);
         let value = self.const_eval_tracked(expr);
-        // Hata değeri de yazılır: tabloya geçmez (`checked_const`).
+        // Hata değeri de yazılır, değersiz kayıt olarak (`checked_const`):
+        // literal aritmetiğinin aynı yinelemedeki değeri onun yerine geçmez.
         if self.reads_loop_value {
             let chain = self.loop_chain(expr);
-            self.loop_table
-                .entry(expr)
-                .or_default()
-                .insert(chain, value.clone());
+            let checked = crate::typeck::checked_const(&value);
+            self.note_loop_value(expr, &chain, checked, true);
         }
         self.reads_loop_value |= outer;
         value

@@ -30,10 +30,13 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `volt check --format json` ve `volt build --single-file
   --emit=sva,sdc,xdc,rust,c,regmap` ile koştu: çıkış kodları, stdout,
   stderr ve üretilen 1 465 dosya bayt bayt aynı (süre alanları dışında).
-  Bileşim bütçesinin (65 535) sınırında, gövdesi 20 satırlık yapay bir
-  kümede `volt check` 4,9 s ve 379 MiB yerine 11,0 s ve 1 239 MiB
-  kullanıyor; derlemdeki en büyük tepe bellek 13,7 MiB'tan 13,9 MiB'a
-  çıktı.
+- Kayıt sıkıdır (#736): zincirin değişkenleri ifade başına bir kez, kayıt
+  yalnız değerlerdir (`LoopConsts`); tablonun tek kopyası vardır,
+  `CheckedTypes` onu paylaşır. Bileşim bütçesinin (65 535) sınırında,
+  gövdesi 20 satırlık yapay bir kümede `volt check` main'de 5,04 s ve
+  379 MiB, bu dalda 6,14 s ve 455 MiB kullanıyor (ilk sürüm 11,0 s ve
+  1 239 MiB); tablo 2,64 milyon kayıt için 73 MiB tutuyor. Derlemdeki en
+  büyük tepe bellek main'le aynı (13,7 MiB).
 - ADR-0171'in statüsü "Kabul edildi" (bakımcı kararı, 2026-12-19).
 
 ## [0.1.22] - 2026-12-18

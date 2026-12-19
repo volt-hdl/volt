@@ -271,13 +271,9 @@ impl<'a> Emitter<'a> {
         let origin = self.inline_notes.origins.get(&idx).copied();
         // Yineleme zinciri (#644): açık döngüler dıştan içe, okunan
         // değişkenler bu noktanın ad çözümüyle.
-        let open: Vec<(volt_span::Span, i128)> = self
-            .loop_vars
-            .iter()
-            .map(|l| (l.declared, l.value))
-            .collect();
-        let chain =
-            volt_ast::checked::LoopChain::of(self.ast, idx, &open, |e| self.loop_var_declared(e));
+        use volt_ast::checked::LoopChain;
+        let read = LoopChain::reads(self.ast, idx, |e| self.loop_var_declared(e));
+        let chain = LoopChain::of(&read, self.loop_vars.iter().map(|l| (l.declared, l.value)));
         crate::const_shadow::note(self.ast, idx, origin, site, caller, value, chain);
     }
 

@@ -28,6 +28,7 @@
 
 use std::collections::HashMap;
 
+use volt_ast::checked::CheckedConst;
 use volt_ast::{BinOp, Expr, ExprKind, Idx, MatchArmBody, UnOp};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::Span;
@@ -213,10 +214,8 @@ impl TypeChecker<'_, '_> {
                 if chain.is_empty() {
                     self.literal_values.insert(e, v);
                 } else {
-                    self.loop_literal_values
-                        .entry(e)
-                        .or_default()
-                        .insert(chain, v);
+                    self.ev
+                        .note_loop_value(e, &chain, Some(CheckedConst::Int(v)), false);
                 }
             }
         }

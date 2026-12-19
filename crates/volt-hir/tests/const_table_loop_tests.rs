@@ -78,7 +78,7 @@ fn value_in(
     open: &[(Span, i128)],
     reads: &[(&str, Span)],
 ) -> Option<i128> {
-    let chain = LoopChain::of(ast, e, open, |x| {
+    let read = LoopChain::reads(ast, e, |x| {
         let ExprKind::Path(_) = ast.exprs[x].kind else {
             return None;
         };
@@ -87,6 +87,7 @@ fn value_in(
             .find(|(name, _)| *name == text(src, &ast.exprs[x]))
             .map(|&(_, d)| d)
     });
+    let chain = LoopChain::of(&read, open.iter().copied());
     table
         .const_value_in(e, ast.exprs[e].span, &chain)
         .map(CheckedConst::as_int)
@@ -227,6 +228,57 @@ module M {
         assert_eq!(
             value_in(&ast, src, &t, plus, &[(di, i)], &[("i", di)]),
             None,
+            "i = {i}"
+        );
+    }
+}
+
+/// Yineleme başına tablo yalnız döngü değişkeni okuyan ifadeleri taşır
+/// (#736: kayıt bileşim başınadır). Döngünün içinde de olsa değişken
+/// okumayan `N - 1` ve `N + 1`'in, döngü dışındaki `N * 2`'nin kaydı yoktur;
+/// değerleri düz tablodadır (spec'ten elle: N = 3).
+#[test]
+fn an_expression_that_reads_no_loop_variable_has_no_iteration_record() {
+    let src = "
+const N : u8 = 3
+module M {
+    in  a : [bool; 8]
+    out y : [bool; 8]
+    wire w : [bool; 8]
+    comb {
+        for i in 0..4 { w[i] = a[N - 1] }
+        for i in 4..8 { w[i] = a[i - (N + 1)] }
+    }
+    y = w
+}
+const M2 : u8 = N * 2
+";
+    let parsed = parse(FileId(0), src);
+    let result = analyze(&parsed.ast);
+    let ast = &parsed.ast;
+    let loops = &result.typeck.loop_consts;
+    let t = result.typeck.checked_types(ast);
+    for (text_of, value) in [("N - 1", 2), ("N + 1", 4), ("N * 2", 6)] {
+        let e = exprs_of(ast, src, text_of)[0];
+        let span = ast.exprs[e].span;
+        assert_eq!(
+            loops.get(e, span, &LoopChain::default()),
+            None,
+            "`{text_of}` yineleme başına kayıt almaz"
+        );
+        assert_eq!(
+            t.const_value(e, span),
+            Some(CheckedConst::Int(value)),
+            "`{text_of}` düz tabloda"
+        );
+    }
+    // Değişkeni okuyan `i - (N + 1)` her turda kendi değerini taşır.
+    let di = declared(src, "i", 1);
+    let minus = exprs_of(ast, src, "i - (N + 1)")[0];
+    for i in 4..8 {
+        assert_eq!(
+            value_in(ast, src, &t, minus, &[(di, i)], &[("i", di)]),
+            Some(i - 4),
             "i = {i}"
         );
     }
