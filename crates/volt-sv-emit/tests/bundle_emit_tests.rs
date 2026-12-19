@@ -3,8 +3,8 @@
 
 mod typed;
 
+use crate::typed::emit;
 use volt_span::FileId;
-use volt_sv_emit::emit;
 
 fn sv(src: &str) -> String {
     let parsed = volt_syntax::parser::parse(FileId(0), src);

@@ -106,8 +106,8 @@ fn clean_file_has_no_error_diagnostics() {
 
 /// #463 (ADR-0145): Trit çarpımının literalle karşılaştırması ve eksisi
 /// editörde de tanısızdır. LSP'nin emit doğrulaması tip denetiminin
-/// tablosunu `volt check` gibi verir; tablosuz üretici Trit aritmetiğinin
-/// genişliğini bilmez ve E2005 verir.
+/// tablosunu `volt check` gibi verir: Trit aritmetiğinin genişliği
+/// tablodandır.
 #[test]
 fn a_trit_product_compared_with_a_literal_is_clean_in_the_editor() {
     let src = "module M {

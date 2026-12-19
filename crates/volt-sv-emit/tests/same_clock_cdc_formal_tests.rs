@@ -12,8 +12,11 @@
 //! örnek vermesi, `volt-driver/tests/verify_same_clock_cdc_tests.rs`'te
 //! gerçek sby ile sınanır.
 
+mod typed;
+
+use crate::typed::emit_full;
 use volt_span::FileId;
-use volt_sv_emit::{emit_full, SvaMode};
+use volt_sv_emit::SvaMode;
 
 fn emitted(src: &str, mode: SvaMode) -> String {
     let parsed = volt_syntax::parser::parse(FileId(0), src);

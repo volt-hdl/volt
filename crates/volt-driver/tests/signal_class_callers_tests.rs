@@ -262,9 +262,10 @@ const TRIT_UNLINKED: [Unlinked; 9] = [
     Unlinked {
         file: "crates/volt-sv-emit/src/trit_shape.rs",
         function: "is_trit_by_shape",
-        knows: "tablonun tanımadığı düğümde tanımadığı Trit'in çarpımı düz SV `*` olur: \
-                yalnız 2 bitlik ikiye tümleyen kodda doğru (tablodaki düğümün cevabı \
-                tablodandır, #467)",
+        knows: "tablonun tanımadığı ad yolunda (fn açılımının hijyenle kopyaladığı const) \
+                Trit oluşu bildirimden okunur; tanımadığı Trit'in çarpımı düz SV `*` olur: \
+                yalnız 2 bitlik ikiye tümleyen kodda doğru. Çarpım, eksi, `if` ve match \
+                iç hatadır (ADR-0185); tablodaki düğümün cevabı tablodandır (#467)",
         until: "ADR-0136 Aşama 3: üretici ara temsili okur, sözdizimsel tanıma kalkar \
                 (ADR-0178 Karar 2)",
     },
@@ -361,9 +362,9 @@ const GENERATED_FLOPS: Tracked = Tracked {
 const ALLOWED_TRIT_SHAPE: [Allowed; 1] = [Allowed {
     file: "crates/volt-sv-emit/src/trit.rs",
     function: "is_trit",
-    reason: "tip denetiminin tablosunda olmayan düğüm: üreticinin kendi kurduğu kopyalar \
-             (fn açılımının ve struct indirgemesinin kopyaları) ve tablosuz üretim; \
-             tablodaki düğümün cevabı tablodandır",
+    reason: "tip denetiminin tablosunda olmayan düğüm: fn açılımının hijyenle kopyaladığı \
+             ad yolu (üretici her zaman tabloyla koşar; öteki kopyalar kökenini taşır, \
+             ADR-0185); tablodaki düğümün cevabı tablodandır",
     until: "ADR-0136 Aşama 3: üretici ara temsili okur (v0.2.0)",
 }];
 

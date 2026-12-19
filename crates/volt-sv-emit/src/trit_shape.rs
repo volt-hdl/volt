@@ -2,10 +2,15 @@
 //!
 //! Bir ifadenin Trit oluşu tip denetiminin tablosundan okunur
 //! ([`Emitter::is_trit`], trit.rs). Bu dosyadaki tanıma yalnız tablonun
-//! tanımadığı düğümler içindir: üreticinin kendi kurduğu kopyalar ve
-//! tablosuz üretim. Kuralın ikinci kopyası olduğu için (ADR-0137 §1)
-//! çağıranı izin listesindedir (`signal_class_callers_tests.rs`); ara
-//! temsille (ADR-0136 Aşama 3) kalkar.
+//! tanımadığı düğüm içindir. Üretici her zaman tabloyla koşar; tablonun
+//! tanımadığı tek düğüm fn açılımının hijyen için yeniden yazdığı ad
+//! yoludur (ADR-0185). Çarpım, eksi, `if` ve match biçimleri tablolu yoldan
+//! buraya gelmez (fn kopyaları kökenini taşır, struct indirgemesi bu
+//! biçimleri kurmaz, generic örnekleme ayrıştırıcıdadır); gelirlerse
+//! üretici iç hataya düşer, sessizce `false` demez. Kuralın ikinci kopyası
+//! olduğu için (ADR-0137 §1) çağıranı izin listesindedir
+//! (`signal_class_callers_tests.rs`); ara temsille (ADR-0136 Aşama 3)
+//! tümden kalkar.
 
 use volt_ast::{BinOp, Expr, ExprKind, Idx, UnOp};
 
@@ -14,10 +19,10 @@ use crate::Emitter;
 
 impl Emitter<'_> {
     /// Sözdiziminden tanıma: yalnız tip denetiminin tablosunda olmayan
-    /// düğümler için (çağıranı [`Emitter::is_trit`]'tir; izin listesi
-    /// `signal_class_callers_tests.rs`, ADR-0137 §4). Bilinmeyen biçim
-    /// `false` döner. Alt ifadeler yine [`Emitter::is_trit`]'e sorulur:
-    /// tablodaki bir alt düğümün cevabı tablodandır.
+    /// düğüm için (çağıranı [`Emitter::is_trit`]'tir; izin listesi
+    /// `signal_class_callers_tests.rs`, ADR-0137 §4). Ad yolu kendi
+    /// bildiriminden tanınır. Çarpım, eksi, `if` ve match iç hatadır
+    /// (ADR-0185); öteki biçimler `false` döner.
     pub(crate) fn is_trit_by_shape(&self, idx: Idx<Expr>) -> bool {
         match &self.ast.exprs[idx].kind {
             ExprKind::Path(_) | ExprKind::Index { .. } => {
@@ -37,26 +42,18 @@ impl Emitter<'_> {
                     Res::Loop(_) | Res::Unbound => false,
                 }
             }
-            ExprKind::Unary {
-                op: UnOp::Neg,
-                operand,
-            } => self.is_trit(*operand),
-            // Trit çarpımı kapalıdır; soneksiz literal karşı yanın tipini
-            // alır (type-inference.md §3.3, §4): `t * u`, `t * 1`, `(-1) * t`.
-            ExprKind::Binary {
-                op: BinOp::Mul,
-                lhs,
-                rhs,
-            } => {
-                let (l, r) = (self.is_trit(*lhs), self.is_trit(*rhs));
-                (l && (r || self.is_unsized_literal(*rhs))) || (r && self.is_unsized_literal(*lhs))
-            }
-            // Kolları Trit olan `if` ve match ifadesi (`value_arms`; kol
-            // listesi boş olmaz).
-            kind @ (ExprKind::If { .. } | ExprKind::Match { .. }) => crate::expr::value_arms(kind)
-                .unwrap_or_default()
-                .into_iter()
-                .all(|e| self.is_trit(e)),
+            // ADR-0185: tablolu yoldan ulaşılmaz. fn açılımının kopyası
+            // kökenini taşır ve tablo onu kökeninden cevaplar; struct
+            // indirgemesi bu biçimleri kurmaz; generic örnekleme
+            // ayrıştırıcıdadır. Buraya gelen düğüm tablonun eksik
+            // olduğunu gösterir: tahmin yerine iç hata.
+            ExprKind::Unary { op: UnOp::Neg, .. }
+            | ExprKind::Binary { op: BinOp::Mul, .. }
+            | ExprKind::If { .. }
+            | ExprKind::Match { .. } => unreachable!(
+                "is_trit_by_shape: tip denetiminin tablosunun tanımadığı çarpım, eksi, \
+                 if ya da match (ADR-0185)"
+            ),
             // Literalin tipini yalnız tip denetimi bilir (#468): tablonun
             // tanımadığı literal Trit sayılmaz.
             ExprKind::IntLit { .. }

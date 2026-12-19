@@ -5,8 +5,11 @@
 //! cover → cover property. Varsayılan çıktı ayrı .sva dosyası + bind;
 //! --sva=inline modunda SV modül gövdesine gömülür.
 
+mod typed;
+
+use crate::typed::{emit, emit_full};
 use volt_span::FileId;
-use volt_sv_emit::{emit, emit_full, EmitOutput, SvaMode};
+use volt_sv_emit::{EmitOutput, SvaMode};
 
 fn full(src: &str, mode: SvaMode) -> EmitOutput {
     let parsed = volt_syntax::parser::parse(FileId(0), src);

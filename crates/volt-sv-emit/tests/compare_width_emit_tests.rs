@@ -7,8 +7,10 @@
 //!   `(a + 8'd1)[3:0]` SystemVerilog sözdizimi hatasıdır.
 //! - Taşma biti okunan tipsiz `let` için "unused" yorumu basılmaz.
 
+mod typed;
+
+use crate::typed::emit;
 use volt_span::FileId;
-use volt_sv_emit::emit;
 
 fn sv(src: &str) -> String {
     let parsed = volt_syntax::parser::parse(FileId(0), src);

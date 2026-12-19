@@ -258,18 +258,6 @@ fn a_prev_argument_without_a_width_is_e2005_not_one_bit() {
     }
 }
 
-/// Tip denetiminin tablosu olmadan (`emit_full`) üretici `prev()`'in
-/// genişliğini kendisi hesaplamaz: E2005, register yok (#413, tek kaynak).
-#[test]
-fn without_the_type_checker_prev_has_no_width() {
-    let src = format!("{FOLLOWER}    invariant: prev(data) == data || busy\n}}");
-    let parsed = volt_syntax::parser::parse(FileId(0), &src);
-    let out = volt_sv_emit::emit_full(&parsed.ast, "test.volt", &src, SvaMode::Immediate);
-    let (decls, codes) = helper_decls(&out);
-    assert!(decls.is_empty(), "{decls:?}");
-    assert_eq!(codes, ["E2005"]);
-}
-
 /// Yardımcı register tip denetiminin argümana verdiği genişlikte ve
 /// işarettedir (#413, ADR-0040: `prev(x: T) -> T`); bildirim biçimi
 /// sv-mapping.md §15'inki (`logic [W-1:0] past_x_1;`), işaretli tipte

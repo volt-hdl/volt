@@ -2,8 +2,10 @@
 //! portlar, bildirim sırasıyla, adlandırılmış bağlantı; örtük reset portu
 //! yok; extern'in kendisi için SV modülü üretilmez.
 
+mod typed;
+
+use crate::typed::{emit, EmitResult};
 use volt_span::FileId;
-use volt_sv_emit::{emit, EmitResult};
 
 fn run(src: &str) -> EmitResult {
     let parsed = volt_syntax::parser::parse(FileId(0), src);

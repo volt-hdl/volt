@@ -1,7 +1,7 @@
 # ADR-0178: Trit'in Tanınması Tip Denetiminden — `is_trit` Tabloyu Okur, Sözdizimsel Tanıma İzin Listesinde Kalır
 
 > Statü: Önerildi
-> İlgili: ADR-0145 (Trit aritmetiğinin genişliği tablodan; "Sınırlar"daki bilinen risk bu ADR'yle kapanır), ADR-0141 (`CheckedTypes` tablosu: üretici ifadenin Trit oluşunu da oradan okur), ADR-0137 (§1 ve §4: sözdizimsel tanıma ikinci kopyadır, çağıranı izin listesindedir), ADR-0136 (Aşama 2'nin bir adımı; sözdizimsel yol Aşama 3'te kalkar)
+> İlgili: ADR-0145 (Trit aritmetiğinin genişliği tablodan; "Sınırlar"daki bilinen risk bu ADR'yle kapanır), ADR-0141 (`CheckedTypes` tablosu: üretici ifadenin Trit oluşunu da oradan okur), ADR-0137 (§1 ve §4: sözdizimsel tanıma ikinci kopyadır, çağıranı izin listesindedir), ADR-0136 (Aşama 2'nin bir adımı; sözdizimsel yol Aşama 3'te kalkar), ADR-0185 (sözdizimsel tanıma ad yoluna daralır; çarpım, eksi, `if` ve match iç hatadır)
 > Issue: #467
 > Tarih: 2026-12-14
 > Etkilenen: `crates/volt-sv-emit/src/trit.rs` (`is_trit` tabloyu okur), `crates/volt-sv-emit/src/trit_shape.rs` (YENİ: `is_trit_by_shape`, eski sözdizimsel tanıma), `crates/volt-driver/tests/trit_from_table_tests.rs` (YENİ), `crates/volt-driver/tests/signal_class_callers_tests.rs` (`ALLOWED_TRIT_SHAPE`), `tests/ui/pass/467_trit_values_from_the_table.volt` (YENİ), `tests/real_bugs/467_trit_value_not_a_name.volt` (YENİ), `book/src/limitations.md` (#467 kalktı), `CHANGELOG.md`

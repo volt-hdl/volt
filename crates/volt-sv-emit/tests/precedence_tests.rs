@@ -9,8 +9,11 @@
 //! öncelik ayrıştırıcısıyla geri okur: üreticinin tablosu ile bu dosyadaki
 //! tablo ayrı yazıldığından biri kayarsa test kırılır.
 
+mod typed;
+
+use crate::typed::{emit, emit_full};
 use volt_span::FileId;
-use volt_sv_emit::{emit, emit_full, SvaMode};
+use volt_sv_emit::SvaMode;
 
 fn sv(src: &str) -> String {
     let parsed = volt_syntax::parser::parse(FileId(0), src);
@@ -38,7 +41,13 @@ fn sv(src: &str) -> String {
 
 /// `y = <expr>` atamasının üretilen sağ tarafı.
 fn rhs_of(decls: &str, y_ty: &str, expr: &str) -> String {
-    let out = sv(&format!("module M {{ {decls} out y : {y_ty} y = {expr} }}"));
+    assign_rhs(&sv(&format!(
+        "module M {{ {decls} out y : {y_ty} y = {expr} }}"
+    )))
+}
+
+/// Üretilen SV'deki `assign y = …;` satırının sağ yanı.
+fn assign_rhs(out: &str) -> String {
     let line = out
         .lines()
         .find(|l| l.trim_start().starts_with("assign y = "))
@@ -383,9 +392,61 @@ fn node(op: &str, l: &str, r: &str) -> String {
     }
 }
 
+/// Volt'ta `bool` ile tam sayı arasında örtük dönüşüm yoktur
+/// (type-inference.md §3.3): mantıksal işleçler (`->`, `||`, `&&`) yalnız
+/// `bool` alır; aritmetik ve kaydırma tam sayı alır; karşılaştırma `bool`
+/// verir; bit işleçleri ikisinde de çalışır. İç işlecin sonucu dış işlecin
+/// alamayacağı sınıftaysa ifade hiçbir tiplemeyle yazılamaz; sürücü onu
+/// üreticiye vermez, gidiş-dönüşü de yoktur.
+fn typeable(outer: &str, inner: &str) -> bool {
+    let logical = |op: &str| matches!(op, "->" | "||" | "&&");
+    let int_only = |op: &str| matches!(op, "<<" | ">>" | "+" | "-" | "*" | "/" | "%");
+    let yields_bool = |op: &str| logical(op) || matches!(op, "==" | "!=" | "<" | ">" | "<=" | ">=");
+    !(logical(outer) && int_only(inner) || int_only(outer) && yields_bool(inner))
+}
+
+/// `src`'yi (`a`, `b`, `c` ve `y`) tip denetiminin kabul ettiği bir
+/// tiplemeyle yazan modül. İşlenenler sırayla `u8`, `bool`, `u9`, `u16`,
+/// `u17` denenir; `y`'nin tipi tip denetiminin ifadeye verdiği tiptir
+/// (atama uyuşmazlığının mesajından).
+fn typed_module(src: &str) -> Option<String> {
+    const TYPES: [&str; 5] = ["u8", "bool", "u9", "u16", "u17"];
+    for k in 0..TYPES.len().pow(3) {
+        let ty = |i: u32| TYPES[(k / TYPES.len().pow(i)) % TYPES.len()];
+        let decls = format!("in a : {} in b : {} in c : {}", ty(0), ty(1), ty(2));
+        let mut y = "bool".to_string();
+        for _ in 0..2 {
+            let module = format!("module M {{ {decls} out y : {y} y = {src} }}");
+            let parsed = volt_syntax::parser::parse(FileId(0), &module);
+            let analysis = volt_hir::analyze(&parsed.ast);
+            let errors: Vec<String> = analysis
+                .diagnostics
+                .iter()
+                .filter(|d| !d.code.is_warning())
+                .map(|d| format!("{} {}", d.code.as_str(), d.message))
+                .collect();
+            if errors.is_empty() {
+                return Some(module);
+            }
+            let found = match errors.as_slice() {
+                [only] => only
+                    .strip_prefix("E2003 type mismatch: expected '")
+                    .and_then(|rest| rest.split("found '").nth(1)),
+                _ => None,
+            };
+            match found {
+                Some(t) => y = t.trim_end_matches('\'').to_string(),
+                None => break,
+            }
+        }
+    }
+    None
+}
+
 #[test]
 fn every_operator_pair_round_trips_through_ieee_precedence() {
     let mut checked = 0;
+    let mut untypeable = 0;
     let mut failures = Vec::new();
     for outer in OPS {
         for inner in OPS {
@@ -400,15 +461,24 @@ fn every_operator_pair_round_trips_through_ieee_precedence() {
                 ),
             ];
             for (src, expected) in cases {
-                let rhs = rhs_of("in a : u8 in b : u8 in c : u8", "bool", &src);
+                if !typeable(outer, inner) {
+                    untypeable += 1;
+                    continue;
+                }
+                let module = typed_module(&src)
+                    .unwrap_or_else(|| panic!("`{src}`: tip denetiminden geçen tipleme yok"));
+                let rhs = assign_rhs(&sv(&module));
                 if parse_sv(&rhs) != expected {
-                    failures.push(format!("Volt `{src}` → SV `{rhs}`"));
+                    failures.push(format!("Volt `{module}` → SV `{rhs}`"));
                 }
                 checked += 1;
             }
         }
     }
-    assert_eq!(checked, 19 * 19 * 2);
+    // 3 mantıksal × 7 tam sayı ve 7 tam sayı × 9 `bool` veren çift, iki
+    // biçimde: 2 × (21 + 63) = 168.
+    assert_eq!(untypeable, 168);
+    assert_eq!(checked, 19 * 19 * 2 - 168);
     assert!(
         failures.is_empty(),
         "{} ifade SV'de farklı ağaca ayrışıyor:\n{}",

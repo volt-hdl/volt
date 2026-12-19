@@ -7,6 +7,45 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ## [Yayımlanmadı]
 
+### Geliştirici notu — üreticinin testleri tip denetiminden geçer, tablosuz girişler kalktı (ADR-0185, 2026-12-19)
+
+- `volt-sv-emit`'in tip denetimini atlayan girişleri (`emit`, `emit_full`,
+  `emit_full_opts`) ve `EmitResult` kalktı. Üretici her yolda tip
+  denetiminin tablosuyla kurulur (`Emitter::checked` artık seçimli değil);
+  ADR-0141 Karar 5'in "varsayılan yok" kuralı her yolda geçerlidir. Bu
+  girişleri yalnız crate'in kendi testleri kullanıyordu; sürücü, LSP ve
+  öteki crate'ler `emit_unit`'i kullanmayı sürdürür.
+- Testler `crates/volt-sv-emit/tests/typed` yardımcısına taşındı:
+  `volt_hir::analyze` koşar, ön ucun hata vermediğini doğrular,
+  `emit_unit`'i gerçek tabloyla çağırır (36 test dosyası). Ön ucun
+  reddettiği girdiyle üreticinin savunmasını sınayan testler
+  (ADR-0098 eki 2, ADR-0081 Karar 11) ayrı bir yardımcıdadır,
+  `typed::defense`: reddi beklenen tanı koduyla doğrular, sonra gerçek
+  tabloyla üretir (30 test; `src/inline/expand.rs`'in bütçe testi de).
+  Kazara geçersiz girdi kullanan 9 testin girdisi, iddiası aynı kalarak
+  düzeltildi.
+- Kaldırılan üç test tablosuz yolu sınıyordu:
+  `prev_emit_tests::without_the_type_checker_prev_has_no_width`
+  (yerini `a_prev_argument_without_a_width_is_e2005_not_one_bit` tutar),
+  `trit_emit_tests::without_the_table_a_trit_product_is_e2005` (sınadığı
+  yol yok) ve `::without_the_table_a_trit_product_is_recognized_by_its_shape`
+  (yerini `a_constant_copied_into_a_function_keeps_its_declared_type`
+  tutar). `precedence_tests`'in taraması 722 durumun tip denetiminden
+  geçen 554'ünü üretir; kalan 168'i bool ile tamsayının her tiplemede
+  yanlış karışımıdır, ön uç onları reddeder.
+- `is_trit_by_shape` (ADR-0185): tablolu yoldan ulaşılan tek kol, fn
+  açılımının kopyaladığı global ad yolu, kalır ve tablolu bir testle
+  sınanır. Çarpım, eksi, `if` ve match kolları kalktı; bu biçimler gelirse
+  üretici iç hataya düşer, sessizce `false` demez.
+- Ön ucun eksik kapsamı: `tests/ui/fail/7202_async_fifo_bad_depth.volt`
+  ve `7203_async_ram_bad_depth.volt` (E2025), `7204_instance_used_before_its_let.volt`
+  (E1002).
+- Kullanıcıya görünen bir şey değişmedi. main'in (2c6e9a0a) ve dalın
+  ikilisi 1 200 girdide `volt check --format json` ve `volt build
+  --single-file --emit=sva,sdc,xdc,rust,c,regmap` ile koştu: çıkış
+  kodları, stdout, stderr ve üretilen 1 428 dosya bayt bayt aynı (süre
+  alanları dışında). Sabit gölgesinin sayıları aynı.
+
 ### Geliştirici notu — sabit tablosu blok içi `for`'un her yinelemesindeki değeri taşır (#644, ADR-0182, 2026-12-19)
 
 - Tip denetiminin sabit değer tablosu (`CheckedTypes`) `comb` ve `on`

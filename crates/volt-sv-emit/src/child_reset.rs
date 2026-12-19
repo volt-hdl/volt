@@ -447,10 +447,27 @@ module Top {
 }
 ";
 
+    /// Sürücünün yolu (ADR-0141): girdi tip denetiminden geçer, üretici
+    /// tip denetiminin tablosunu okur.
     fn bodies(src: &str) -> Vec<(String, String)> {
         let parsed = volt_syntax::parser::parse(FileId(0), src);
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.error_codes());
-        let out = crate::emit_full(&parsed.ast, "t.volt", src, crate::SvaMode::None);
+        let analysis = volt_hir::analyze(&parsed.ast);
+        assert!(!analysis.has_errors(), "{:?}", analysis.error_codes());
+        let checked = analysis.typeck.checked_types(&parsed.ast);
+        let sources = [crate::SourceText {
+            file: FileId(0),
+            name: "t.volt",
+            text: src,
+        }];
+        let out = crate::emit_unit(
+            &parsed.ast,
+            "t.volt",
+            &sources,
+            crate::SvaMode::None,
+            crate::ConstArrayStyle::default(),
+            &checked,
+        );
         assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
         out.modules.into_iter().map(|m| (m.name, m.body)).collect()
     }
@@ -579,7 +596,7 @@ module Mid { in ca : clock @A in cb : clock @B in d : bool @B out q : bool @B le
     #[test]
     fn an_instance_cycle_ends_at_the_depth_limit() {
         // Örnekleme döngüsünü sürücü E1006 ile üretimden önce reddeder;
-        // `emit` API'si ad çözümlemeyi atlar. Döngüde reset A → B → A
+        // bu test kayıtları denetime doğrudan verir. Döngüde reset A → B → A
         // geçirilir: tarama derinlik sınırında durur, tanı yok.
         let pass = |parent: &str, child: &str| ChildReset {
             parent: parent.into(),

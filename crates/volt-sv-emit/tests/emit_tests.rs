@@ -5,8 +5,9 @@
 
 mod typed;
 
+use crate::typed::{emit, EmitResult};
 use volt_span::FileId;
-use volt_sv_emit::{emit, EmitResult, VOLT_VERSION, VOLT_VERSION_TEXT};
+use volt_sv_emit::{VOLT_VERSION, VOLT_VERSION_TEXT};
 
 fn compile(src: &str, name: &str) -> EmitResult {
     let parsed = volt_syntax::parser::parse(FileId(0), src);
@@ -36,6 +37,27 @@ fn emit_codes(src: &str) -> Vec<&'static str> {
     let parsed = volt_syntax::parser::parse(FileId(0), src);
     let result = emit(&parsed.ast, "test.volt");
     result.diagnostics.iter().map(|d| d.code.as_str()).collect()
+}
+
+/// Savunma testi (`typed::defense`): ön uç girdiyi `rejected_by` ile
+/// reddeder, üretici yine de kendi tanısını verir.
+fn rejected(src: &str, rejected_by: &str) -> EmitResult {
+    let parsed = volt_syntax::parser::parse(FileId(0), src);
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "parse hatasız olmalı: {:?}",
+        parsed.error_codes()
+    );
+    typed::defense::emit_rejected(&parsed.ast, "test.volt", rejected_by)
+}
+
+/// [`rejected`]'in tanı kodları.
+fn rejected_codes(src: &str, rejected_by: &str) -> Vec<&'static str> {
+    rejected(src, rejected_by)
+        .diagnostics
+        .iter()
+        .map(|d| d.code.as_str())
+        .collect()
 }
 
 /// sv-mapping.md §11 yasak yapı denetimi.
@@ -264,9 +286,11 @@ fn reg_init_lands_in_reset_block_with_width() {
 
 #[test]
 fn reg_missing_type_is_e2012() {
-    assert!(
-        emit_codes("module M { in clk : clock reg r = 0 on clk { r <= r } }").contains(&"E2012")
-    );
+    assert!(rejected_codes(
+        "module M { in clk : clock reg r = 0 on clk { r <= r } }",
+        "E2012"
+    )
+    .contains(&"E2012"));
 }
 
 #[test]
@@ -371,10 +395,8 @@ fn precedence_parens_preserved_in_output() {
 
 #[test]
 fn literal_sizing_dec_hex_bin() {
-    let out = sv(
-        "module M { in a : u8 out x : u8 out h : u8 out b : bits<4> \
-         x = a + 1 h = 0xFF b = 0b1010 }",
-    );
+    let out = sv("module M { in a : u8 out x : u8 out h : u8 out b : u4 \
+         x = a + 1 h = 0xFF b = 0b1010 }");
     assert!(out.contains("a + 8'd1"), "dec: {out}");
     assert!(out.contains("assign h = 8'hFF;"), "hex: {out}");
     assert!(out.contains("assign b = 4'b1010;"), "bin: {out}");
@@ -417,7 +439,10 @@ fn trit_port_is_no_longer_e0003() {
     // hâlâ kapsam dışı.
     assert!(emit_codes("module M { in t : Trit out y : bool y = true }").is_empty());
     assert!(emit_codes("module M { in r : reset out y : bool y = true }").is_empty());
-    assert!(emit_codes("module M { out r : reset out y : bool y = true }").contains(&"E0003"));
+    assert!(
+        emit_codes("module M { in a : reset out r : reset out y : bool r = a y = true }")
+            .contains(&"E0003")
+    );
 }
 
 #[test]
@@ -425,7 +450,10 @@ fn call_expr_is_e0003() {
     // NOT: 'sync' aktif anahtar kelime olduğundan sync() çağrısı parser'da
     // E0001 verir; Call düğümü ancak sıradan bir isimle oluşur. sync()'in
     // CDC çağrısı olarak özel ele alınması F1 parser işi.
-    assert!(emit_codes("module M { in a : u8 out y : u8 y = stretch(a) }").contains(&"E0003"));
+    assert!(
+        rejected_codes("module M { in a : u8 out y : u8 y = stretch(a) }", "E1001")
+            .contains(&"E0003")
+    );
 }
 
 /// Struct değerli çağrılardan alan alan yazılabilenler `prev`, `sync` ve
@@ -435,7 +463,7 @@ fn call_expr_is_e0003() {
 fn another_call_is_not_split_into_the_fields_of_a_struct() {
     let src = "struct P { a : u8, b : u8 }\n\
                module M { in p : P out q : P q = stretch(p) }";
-    let diagnostics = compile(src, "test.volt").diagnostics;
+    let diagnostics = rejected(src, "E1001").diagnostics;
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
     assert_eq!(diagnostics[0].code.as_str(), "E0003");
     assert!(
@@ -546,7 +574,7 @@ fn sync_bridge_dest_reset_none() {
 #[test]
 fn sync_unknown_clock_is_error() {
     let src = "module M { in clk : clock in f : bool out s : bool s = sync(f, nope) }";
-    assert!(emit_codes(src).contains(&"E0003"));
+    assert!(rejected_codes(src, "E1001").contains(&"E0003"));
 }
 
 // ═══ Çoklu saat alanı (§7 genişletmesi) ═══════════════════════════
@@ -667,7 +695,7 @@ fn ui_pass_sweep_no_panics_and_f0_files_emit_clean_sv() {
 
         // Panik yok garantisi: parse + emit her dosyada çalışır. Sürücünün
         // yolu: Trit aritmetiğinin genişliği tip denetiminin tablosundan
-        // (#463, ADR-0145; tablosuz `emit` onda E2005 verir).
+        // (#463, ADR-0145).
         let parsed = volt_syntax::parser::parse(FileId(0), &src);
         let out = typed::emit_full(&parsed.ast, &name, &src, volt_sv_emit::SvaMode::None);
         let result = EmitResult {
@@ -838,7 +866,7 @@ fn emit_immediate(src: &str) -> volt_sv_emit::EmitOutput {
         "parse hatasız olmalı: {:?}",
         parsed.error_codes()
     );
-    volt_sv_emit::emit_full(
+    crate::typed::emit_full(
         &parsed.ast,
         "test.volt",
         src,
@@ -870,7 +898,7 @@ fn async_fifo_field_access_becomes_prefixed_signal() {
 
 #[test]
 fn async_fifo_depth_12_is_e2025() {
-    let codes = emit_codes(&fifo_src("12"));
+    let codes = rejected_codes(&fifo_src("12"), "E2025");
     assert!(codes.contains(&"E2025"), "E2025 bekleniyor: {codes:?}");
 }
 
@@ -924,7 +952,7 @@ fn builtin_clock_binding_must_be_module_clock_port() {
     let src = format!(
         "{CDC_DOMAINS}module M {{ in fast_clk : clock @Fast in slow_clk : clock @Slow          in p : bool @Fast out q : bool @Slow          let u = PulseSync {{ src_clk: p, pulse_in: p, dst_clk: slow_clk }}          q = u.pulse_out }}"
     );
-    let codes = emit_codes(&src);
+    let codes = rejected_codes(&src, "E2003");
     assert!(codes.contains(&"E0003"), "saat bağlama tanısı: {codes:?}");
 }
 
@@ -1010,7 +1038,7 @@ fn multiclock_modules_lists_two_clock_module_only() {
 
     let single = "module S { in clk : clock in a : u8 out b : u8                   reg r : u8 = 0 on clk { r <= a } b = r }";
     let parsed = volt_syntax::parser::parse(FileId(0), single);
-    let out = volt_sv_emit::emit_full(&parsed.ast, "t.volt", single, volt_sv_emit::SvaMode::None);
+    let out = crate::typed::emit_full(&parsed.ast, "t.volt", single, volt_sv_emit::SvaMode::None);
     assert!(out.multiclock_modules.is_empty());
 }
 

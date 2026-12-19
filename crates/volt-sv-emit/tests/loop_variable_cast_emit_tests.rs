@@ -9,10 +9,12 @@
 //! yalnız tanının yokluğu ve bağlamı genişlik vermeyen işlenenin E2005'inin
 //! (#635) sürdüğü denetlenir.
 
-use volt_span::FileId;
-use volt_sv_emit::emit;
+mod typed;
 
-fn emitted(src: &str) -> volt_sv_emit::EmitResult {
+use crate::typed::emit;
+use volt_span::FileId;
+
+fn emitted(src: &str) -> crate::typed::EmitResult {
     let parsed = volt_syntax::parser::parse(FileId(0), src);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.error_codes());
     emit(&parsed.ast, "test.volt")
@@ -35,7 +37,7 @@ fn a_cast_of_the_loop_variable_in_a_block_gets_no_diagnostic() {
         ("u8", "y[i] = (i as u8) + 1"),
         ("i8", "y[i] = (i as i8) - 4"),
         ("bits<3>", "y[i] = i as bits<3>"),
-        ("u8", "y[i] = -(i as i8) as u8"),
+        ("u8", "y[i] = (-(i as i8)) as u8"),
         ("u4", "y[i] = (i + 8) as u4"),
         // Sığmayan değer hedefin alt bitleridir; uyarıyı tip denetimi verir.
         ("u4", "y[i] = (i + 12) as u4"),
@@ -53,7 +55,10 @@ fn a_cast_of_the_loop_variable_in_a_block_gets_no_diagnostic() {
 
 #[test]
 fn a_loop_variable_operand_without_a_cast_keeps_its_e2005() {
-    let out = emitted(&comb("u8", "y[i] = (i + 1) as u8 + (i < 3) as u8"));
+    let out = emitted(&comb(
+        "u8",
+        "y[i] = (i + 1) as u8 + (if i < 3 { 1 } else { 0 })",
+    ));
     let messages: Vec<String> = out
         .diagnostics
         .iter()

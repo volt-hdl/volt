@@ -4,8 +4,10 @@
 //! (`collect_written` `BlockStmt::For`'u gezmiyordu): `[7; 2]` başlangıç
 //! değeri kayboluyor, reset dalı boş kalıyordu.
 
+mod typed;
+
+use crate::typed::emit;
 use volt_span::FileId;
-use volt_sv_emit::emit;
 
 fn sv(src: &str) -> String {
     let parsed = volt_syntax::parser::parse(FileId(0), src);

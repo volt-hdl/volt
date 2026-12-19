@@ -8,16 +8,18 @@
 //! okunur; burada yalnız tanının yokluğu ve genişliği gerçekten bilinmeyen
 //! kaynağın E2005'inin sürdüğü denetlenir.
 
-use volt_span::FileId;
-use volt_sv_emit::emit;
+mod typed;
 
-fn emitted(src: &str) -> volt_sv_emit::EmitResult {
+use crate::typed::emit;
+use volt_span::FileId;
+
+fn emitted(src: &str) -> crate::typed::EmitResult {
     let parsed = volt_syntax::parser::parse(FileId(0), src);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.error_codes());
     emit(&parsed.ast, "test.volt")
 }
 
-fn messages(out: &volt_sv_emit::EmitResult) -> Vec<String> {
+fn messages(out: &crate::typed::EmitResult) -> Vec<String> {
     out.diagnostics
         .iter()
         .map(|d| format!("{} {}", d.code.as_str(), d.message))

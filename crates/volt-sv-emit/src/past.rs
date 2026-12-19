@@ -91,7 +91,7 @@ impl<'a> Emitter<'a> {
         let value = match self.struct_notes.prev_leaves.get(&call) {
             Some((orig, path)) => {
                 let v = self.prev_arg_value(*orig)?;
-                self.checked?.field(v, path)?
+                self.checked.field(v, path)?
             }
             None => self.prev_arg_value(call)?,
         };
@@ -108,7 +108,7 @@ impl<'a> Emitter<'a> {
             return None;
         };
         let x = *args.first()?;
-        self.checked?.expr(x, self.ast.exprs[x].span)
+        self.checked.expr(x, self.ast.exprs[x].span)
     }
 
     /// İkinci argüman (döngü sayısı); yoksa ya da sabit değilse 1.

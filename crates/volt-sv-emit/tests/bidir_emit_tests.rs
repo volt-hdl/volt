@@ -2,8 +2,11 @@
 //! port, `assign p = enable ? value : 'z` üç durumlu tampon, `tri1`
 //! veri yolu telleri, formal (Immediate) modda anyseq dış aygıt modeli.
 
+mod typed;
+
+use crate::typed::{emit, emit_full};
 use volt_span::FileId;
-use volt_sv_emit::{emit, emit_full, SvaMode};
+use volt_sv_emit::SvaMode;
 
 fn parse(src: &str) -> volt_ast::SourceFile {
     let parsed = volt_syntax::parser::parse(FileId(0), src);

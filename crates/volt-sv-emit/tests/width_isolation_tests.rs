@@ -14,8 +14,10 @@
 //! #119: seçimin seçimi geçerli SV olmalı (bir boyut dönüşümü seçilemez).
 //! #120: 1 bitlik değerden `[0]`/`[0:0]` seçimi değerin kendisi.
 
+mod typed;
+
+use crate::typed::emit;
 use volt_span::FileId;
-use volt_sv_emit::emit;
 
 fn sv(ports: &str, body: &str) -> String {
     let src = format!("module M {{\n{ports}\n{body}\n}}\n");
@@ -267,7 +269,7 @@ fn a_literal_wider_than_its_bitwise_context_is_written_truncated() {
     // #123: `1'd3` Verilator'da WIDTHTRUNC verirdi; SV onu zaten keser.
     let out = sv(
         "    in  a : u1\n    in  b : u1\n    in  c : u1\n    out o : bool",
-        "    o = ((a + b) | 3) & c as bool",
+        "    o = (((a + b) | 3) & c) as bool",
     );
     assert!(!out.contains("1'd3"), "{out}");
 }

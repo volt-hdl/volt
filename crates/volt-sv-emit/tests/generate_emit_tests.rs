@@ -2,10 +2,12 @@
 //! (`pe_0`, `pe_1_2`), paketlenmiş dizi port/wire (`logic [N*W-1:0]`),
 //! eleman erişimi part-select, bundle dizisi düz adları.
 
-use volt_span::FileId;
-use volt_sv_emit::emit;
+mod typed;
 
-fn compile(src: &str) -> volt_sv_emit::EmitResult {
+use crate::typed::emit;
+use volt_span::FileId;
+
+fn compile(src: &str) -> crate::typed::EmitResult {
     let parsed = volt_syntax::parser::parse(FileId(0), src);
     assert!(
         parsed.diagnostics.is_empty(),

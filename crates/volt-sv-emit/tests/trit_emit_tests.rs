@@ -5,12 +5,12 @@
 
 mod typed;
 
+use crate::typed::EmitResult;
 use volt_span::FileId;
-use volt_sv_emit::{EmitResult, SvaMode};
+use volt_sv_emit::SvaMode;
 
 /// Sürücünün yolu (`tests/typed`): Trit aritmetiğinin genişliği tip
-/// denetiminin tablosundan okunur (#463, ADR-0145); tablosuz `emit` onda
-/// E2005 verir.
+/// denetiminin tablosundan okunur (#463, ADR-0145).
 fn compile(src: &str) -> EmitResult {
     let parsed = volt_syntax::parser::parse(FileId(0), src);
     assert!(
@@ -152,7 +152,7 @@ fn unsupported_port_type_is_reported_once() {
     // Port tipi hem sembol geçişinde hem bildirimde sorgulanır; tanı bir
     // kez basılmalı (çift E0003 kök nedeni). ADR-0065: giriş yönlü reset
     // (ham port) artık desteklenir; çıkış yönlüsü kapsam dışı kalır.
-    let src = "module M { out r : reset out y : bool y = true }";
+    let src = "module M { in a : reset out r : reset out y : bool r = a y = true }";
     let codes: Vec<_> = compile(src)
         .diagnostics
         .iter()
@@ -175,68 +175,14 @@ fn trit_const_is_a_mux() {
     assert!(!out.contains(" * "), "çıktı:\n{out}");
 }
 
-/// Tablosuz giriş noktası (`emit`): Trit aritmetiğinin genişliği tip
-/// denetiminden gelir (#463, ADR-0145), üretici onu tahmin etmez; çarpım
-/// E2005 alır, yeri çarpımın kendisidir.
-#[test]
-fn without_the_table_a_trit_product_is_e2005() {
-    let parsed = volt_syntax::parser::parse(FileId(0), MAC);
-    let out = volt_sv_emit::emit(&parsed.ast, "test.volt");
-    let e: Vec<_> = out
-        .diagnostics
-        .iter()
-        .filter(|d| d.code.as_str() == "E2005")
-        .collect();
-    assert_eq!(e.len(), 1, "{:?}", out.diagnostics);
-    assert_eq!(
-        e[0].message,
-        "cannot determine the width of this Trit operation"
-    );
-    let span = e[0].primary_span().expect("konum").span;
-    assert_eq!(&MAC[span.start as usize..span.end as usize], "w * x");
-}
-
 /// Karşılaştırma ve Trit'in kendisi Trit aritmetiği değildir: tablosuz da
 /// üretilir (bool ve Trit'in bildirilen tipi).
 #[test]
 fn without_the_table_a_trit_comparison_still_emits() {
     let src = "module M { in a : Trit in b : Trit out y : bool out z : Trit y = a == b z = a }";
     let parsed = volt_syntax::parser::parse(FileId(0), src);
-    let out = volt_sv_emit::emit(&parsed.ast, "test.volt");
+    let out = crate::typed::emit(&parsed.ast, "test.volt");
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
-}
-
-/// Tablosuz üretimde bir ifadenin Trit oluşu sözdiziminden tanınır (#467,
-/// ADR-0178 Karar 2: `is_trit_by_shape`). Trit çarpımı kapalıdır ve soneksiz
-/// literal karşı yanın tipini alır (type-inference.md §3.3, §4): `a * 1`,
-/// `1 * a` ve `a * b` Trit'tir, öyleyse onun `x : i8` ile çarpımı Trit
-/// aritmetiğidir ve tablosuz genişliği yoktur: E2005 dış çarpımın tamamını
-/// gösterir. İç çarpım Trit sayılmasaydı dış çarpım sıradan tam sayı
-/// çarpımı olur, E2005 yalnız iç çarpımı gösterirdi. #467'nin mutasyon
-/// kapısında kaçan iki mutantı (çarpım kolunda `||` → `&&`) bu test yakalar.
-#[test]
-fn without_the_table_a_trit_product_is_recognized_by_its_shape() {
-    for inner in ["a * 1", "1 * a", "a * b"] {
-        let src = format!(
-            "module M {{ in a : Trit in b : Trit in x : i8 out y : i8 y = ({inner}) * x }}"
-        );
-        let parsed = volt_syntax::parser::parse(FileId(0), &src);
-        let out = volt_sv_emit::emit(&parsed.ast, "test.volt");
-        let spans: Vec<&str> = out
-            .diagnostics
-            .iter()
-            .filter(|d| d.code.as_str() == "E2005")
-            .map(|d| {
-                let span = d.primary_span().expect("konum").span;
-                &src[span.start as usize..span.end as usize]
-            })
-            .collect();
-        let outer = format!("({inner}) * x");
-        assert!(
-            spans.contains(&outer.as_str()),
-            "{inner}: E2005 dış çarpımı göstermeli; gösterdikleri: {spans:?}"
-        );
-    }
 }
 
 /// ADR-0145 Karar 8: `Trit × iN` bir işlemin işleneniyken iN'de sarar. İtilen
@@ -305,4 +251,65 @@ module M {
             .any(|l| l.starts_with("wire signed [13:0] h_0_s = ")),
         "çıktı:\n{out}"
     );
+}
+
+/// fn gövdesindeki global ad yolu (const) açılımda kökeni yazılmadan
+/// kopyalanır (ADR-0081 hijyeni); tip denetiminin tablosunun tanımadığı tek
+/// düğüm budur (ADR-0185). Trit oluşu const'un bildirilen tipinden okunur
+/// (`is_trit_by_shape`'in ad yolu kolu). Metin ADR-0062'nin: Trit × iN
+/// seçici yazılır (`K == 2'sb01 ? x : …`), iN × iN düz çarpımdır. Kolun
+/// iki mutantı bunun tersini yazar: `false` Trit const'ta düz `*`, `true`
+/// i8 const'ta seçici biçim (K = 3 için değer 0 olurdu).
+#[test]
+fn a_constant_copied_into_a_function_keeps_its_declared_type() {
+    let fns = "fn scale(x: i8) -> i8 { K * x }
+fn twice(x: i8) -> i8 { scale(scale(x)) }
+module M { in x : i8 out y : i8 y = twice(x) }
+";
+    let trit = sv(&format!("const K : Trit = 1\n{fns}"));
+    assert!(
+        trit.contains(
+            "wire signed [7:0] scale_0 = 2'sd1 == 2'sb01 ? x : (2'sd1 == 2'sb11 ? -(x) : 8'sd0);"
+        ),
+        "çıktı:\n{trit}"
+    );
+    let int = sv(&format!("const K : i8 = 3\n{fns}"));
+    assert!(
+        int.contains("wire signed [7:0] scale_0 = 8'sd3 * x;"),
+        "çıktı:\n{int}"
+    );
+}
+
+/// Tablonun tanımadığı çarpım, eksi, `if` ve match iç hatadır (ADR-0185):
+/// tablolu yoldan bu biçimler `is_trit_by_shape`'e gelmez; gelirse üretici
+/// Trit oluşunu biçimden tahmin etmez, sessizce `false` da demez. Girdi
+/// ön uçtan geçer, tablo boştur (`typed::defense::emit_with_empty_table`).
+#[test]
+fn a_shape_the_table_does_not_know_is_an_internal_error() {
+    for expr in [
+        "(t * 1) * x",
+        "(-t) * x",
+        "(if c { t } else { u }) * x",
+        "(match s { 0 => t, _ => u }) * x",
+    ] {
+        let src = format!(
+            "module M {{ in c : bool in s : u2 in t : Trit in u : Trit in x : i8 out y : i8 y = {expr} }}"
+        );
+        let parsed = volt_syntax::parser::parse(FileId(0), &src);
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.error_codes());
+        let ast = &parsed.ast;
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::typed::defense::emit_with_empty_table(ast, "test.volt")
+        }))
+        .expect_err(expr);
+        let message = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or_default();
+        assert!(
+            message.contains("is_trit_by_shape") && message.contains("ADR-0185"),
+            "{expr}: {message}"
+        );
+    }
 }

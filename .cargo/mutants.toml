@@ -110,7 +110,7 @@ exclude_re = [
     # The test moved from check_literal_expr to check_literal_in_range
     # (#630, ADR-0173); its new caller, the bits<N>/bool pattern, passes
     # min = 0, where `0 >= min` holds in both forms too.
-    # expect: crates/volt-hir/src/typeck/literal_fold.rs:337:35: replace < with <= in TypeChecker<'_, '_>::check_literal_in_range
+    # expect: crates/volt-hir/src/typeck/literal_fold.rs:358:35: replace < with <= in TypeChecker<'_, '_>::check_literal_in_range
     "typeck/literal_fold\\.rs:\\d+:\\d+: replace < with <= in TypeChecker<'_, '_>::check_literal_in_range$",
     # A1. Sig is {width, signed}; with equal sign and equal width, c == d, so
     # returning c instead of d returns the same value.
@@ -120,7 +120,7 @@ exclude_re = [
     # expect: crates/volt-sv-emit/src/let_width.rs:178:64: replace > with >= in Emitter<'_>::comparison_ctx
     "volt-sv-emit/src/let_width\\.rs:\\d+:\\d+: replace > with >= in Emitter<'_>::comparison_ctx$",
     # A1. demand(): at c.width == width both arms return the same number.
-    # expect: crates/volt-sv-emit/src/let_width.rs:498:28: replace < with <= in demand
+    # expect: crates/volt-sv-emit/src/let_width.rs:496:28: replace < with <= in demand
     "volt-sv-emit/src/let_width\\.rs:\\d+:\\d+: replace < with <= in demand$",
     # A2, assumes the emitter writes `'(` nowhere but after a decimal width (every
     # `{}'(` format in expr.rs): `>=` adds text that starts with a bare `'(`.
@@ -132,12 +132,12 @@ exclude_re = [
     # The pins of this entry and the next two moved in #253 (#239): they
     # had matched nothing since 3135ceef (lines added above), and since
     # 63e4ffe7 1605:48 matched another mutant, `sig.width < 127` -> `<=`.
-    # expect: crates/volt-sv-emit/src/expr.rs:1523:93: replace > with >= in Emitter<'a>::emit_prec
+    # expect: crates/volt-sv-emit/src/expr.rs:1528:93: replace > with >= in Emitter<'a>::emit_prec
     "volt-sv-emit/src/expr\\.rs:\\d+:93: replace > with >= in Emitter<'a>::emit_prec$",
     # A2, assumes no caller passes a parent_prec above PREC_ATOM (the
     # highest) and a right operand's parent has 1..=10: an atom never needs
     # parentheses.
-    # expect: crates/volt-sv-emit/src/expr.rs:1524:35: replace < with <= in Emitter<'a>::emit_prec
+    # expect: crates/volt-sv-emit/src/expr.rs:1529:35: replace < with <= in Emitter<'a>::emit_prec
     "volt-sv-emit/src/expr\\.rs:\\d+:35: replace < with <= in Emitter<'a>::emit_prec$",
     # Two of the three `<` -> `<=` mutants of part_select_from_value, both
     # at column 48 (the third, `down < ...`, is another column and is not
@@ -153,8 +153,8 @@ exclude_re = [
     #   less than 128 bits does not overflow): no i128 is below it, so the
     #   guard is false, as `127 < 127` makes it. True for every `down`,
     #   whatever calls the function.
-    # expect: crates/volt-sv-emit/src/expr.rs:1838:48: replace < with <= in Emitter<'a>::part_select_from_value
-    # expect: crates/volt-sv-emit/src/expr.rs:1841:48: replace < with <= in Emitter<'a>::part_select_from_value
+    # expect: crates/volt-sv-emit/src/expr.rs:1843:48: replace < with <= in Emitter<'a>::part_select_from_value
+    # expect: crates/volt-sv-emit/src/expr.rs:1846:48: replace < with <= in Emitter<'a>::part_select_from_value
     "volt-sv-emit/src/expr\\.rs:\\d+:48: replace < with <= in Emitter<'a>::part_select_from_value$",
     # A2 (#302, ADR-0120), assumes the referee Verilator simulates a signed
     # `a >>> w` correctly. `w - 1` -> `w / 1` writes the amount w instead of
@@ -172,7 +172,7 @@ exclude_re = [
     # difftest_tests 1) and the SV (`a >>> 63`, `65'(e) + 65'(f) >>> 65`)
     # is lint-clean: K = w stays below cppw in the residual class too.
     # Re-check when the referee changes (ISSUE_302_MEASURED in the canary).
-    # expect: crates/volt-sv-emit/src/expr.rs:1640:40: replace - with / in Emitter<'a>::clamped_signed_shift
+    # expect: crates/volt-sv-emit/src/expr.rs:1645:40: replace - with / in Emitter<'a>::clamped_signed_shift
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace - with / in Emitter<'a>::clamped_signed_shift$",
     # A2 (#303). Assumption: widen_if_narrow, through is_bare_cast, wraps the
     # bare text of a same-width cast chain in `$signed`/`$unsigned` before it
@@ -187,7 +187,7 @@ exclude_re = [
     # output net pass. Test of the assumption: with is_bare_cast looking
     # through a single cast, cast_chain_sim_tests fails (WIDTHEXPAND), the
     # signed same-width chains included. Pinned: emit_cast has several `>`.
-    # expect: crates/volt-sv-emit/src/expr.rs:2174:26: replace > with >= in Emitter<'a>::emit_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:2179:26: replace > with >= in Emitter<'a>::emit_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:26: replace > with >= in Emitter<'a>::emit_cast$",
     # A2 (#303). Assumption: widen_if_narrow, through is_bare_cast, wraps the
     # bare text of a same-width cast chain in `$signed`/`$unsigned` before it
@@ -208,7 +208,7 @@ exclude_re = [
     # mutant makes width_dependent_operands_under_same_width_chains_keep_their_width
     # fail on its values (`(~a) as u8 as u8` in u14 computed at 14 bits).
     # Pinned: emit_cast has several `==`.
-    # expect: crates/volt-sv-emit/src/expr.rs:2178:38: replace == with != in Emitter<'a>::emit_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:2183:38: replace == with != in Emitter<'a>::emit_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:38: replace == with != in Emitter<'a>::emit_cast$",
     # A1 (#604). `find("'(") + 1` is the index of the `(`; `* 1` and `- 1`
     # start the scan at the `'` or at the last digit of the width
@@ -257,23 +257,23 @@ exclude_re = [
     # operation around them, which can then be cut at its own width. A
     # comparison and `!` are 1 bit in Yosys too: what sits above them was
     # right without the cut.
-    # expect: crates/volt-sv-emit/src/expr.rs:1515:13: replace || with && in Emitter<'a>::emit_prec
+    # expect: crates/volt-sv-emit/src/expr.rs:1520:13: replace || with && in Emitter<'a>::emit_prec
     "volt-sv-emit/src/expr\\.rs:\\d+:13: replace \\|\\| with && in Emitter<'a>::emit_prec$",
     # A2 (#604), the assumption above: with `true` the arm takes every
     # binary operation, so region_garbles also looks into a shift amount
     # and into the operands of a comparison or a logical operation, and can
     # say yes where nothing garbles. The operand is then cut at the
     # region's width, which it already has.
-    # expect: crates/volt-sv-emit/src/expr.rs:2401:50: replace match guard is_arith(*op) || is_bitwise(*op) with true in Emitter<'a>::region_garbles
+    # expect: crates/volt-sv-emit/src/expr.rs:2406:50: replace match guard is_arith(*op) || is_bitwise(*op) with true in Emitter<'a>::region_garbles
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace match guard is_arith\\(\\*op\\) \\|\\| is_bitwise\\(\\*op\\) with true in Emitter<'a>::region_garbles$",
     # A2 (#604), the assumption above: `>=` also cuts when the width beside
     # equals the region's width, where Yosys already runs the operand at
     # that width.
-    # expect: crates/volt-sv-emit/src/expr.rs:2464:27: replace > with >= in Emitter<'a>::cut_garbling_operand
+    # expect: crates/volt-sv-emit/src/expr.rs:2469:27: replace > with >= in Emitter<'a>::cut_garbling_operand
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace > with >= in Emitter<'a>::cut_garbling_operand$",
     # A2 (#604), the same for the operation itself: `>=` also cuts when
     # the narrowed width equals the operation's width.
-    # expect: crates/volt-sv-emit/src/expr.rs:2488:38: replace > with >= in Emitter<'a>::cut_if_narrowed
+    # expect: crates/volt-sv-emit/src/expr.rs:2493:38: replace > with >= in Emitter<'a>::cut_if_narrowed
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace > with >= in Emitter<'a>::cut_if_narrowed$",
     # A2 (#618), assumes the one call that reaches the emitter and builds
     # is prev(): a user fn is expanded before emission (ADR-0081 Karar 12)
@@ -284,13 +284,13 @@ exclude_re = [
     # that E0003 already rejects. Pinned by
     # tests/ui/fail/618_sync_indexed_array.volt (an element select of
     # sync()'s array result is E0003).
-    # expect: crates/volt-sv-emit/src/expr.rs:573:48: replace match guard self.is_prev_call(*callee) with true in Emitter<'a>::packed_view
+    # expect: crates/volt-sv-emit/src/expr.rs:578:48: replace match guard self.is_prev_call(*callee) with true in Emitter<'a>::packed_view
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace match guard self\\.is_prev_call\\(\\*callee\\) with true in Emitter<'a>::packed_view$",
     # A2, assumes demand()'s two readers (flex_demand in let_width.rs,
     # Local::read in match_expr.rs) compare its result with `>= width` or
     # `< width` alone: returning c.width >= width instead of width for a
     # context at least as wide as the wire decides the same.
-    # expect: crates/volt-sv-emit/src/let_width.rs:498:20: replace match guard c.width < width with true in demand
+    # expect: crates/volt-sv-emit/src/let_width.rs:496:20: replace match guard c.width < width with true in demand
     "volt-sv-emit/src/let_width\\.rs:\\d+:\\d+: replace match guard c\\.width < width with true in demand$",
     # Source: targeted run 42034192061 (#130; parser/mono, 276 mutants).
     # A1. fold_binary: `BinOp::Div if r != 0 => l.checked_div(r)` (and Rem):
@@ -508,11 +508,11 @@ exclude_re = [
     # 49850711365 lowered every module of such a unit too
     # (`has_struct_prims -> true`, a guard that is gone now): 5384 tests
     # passed, and none failed but a lint test that failed without a mutant.
-    # expect: crates/volt-sv-emit/src/structs/mod.rs:292:9: replace Lowerer::touches_struct_ports -> bool with true
+    # expect: crates/volt-sv-emit/src/structs/mod.rs:293:9: replace Lowerer::touches_struct_ports -> bool with true
     "volt-sv-emit/src/structs/mod\\.rs:\\d+:\\d+: replace Lowerer::touches_struct_ports -> bool with true$",
-    # expect: crates/volt-sv-emit/src/structs/mod.rs:302:9: replace Lowerer::mentions_struct_values -> bool with true
+    # expect: crates/volt-sv-emit/src/structs/mod.rs:303:9: replace Lowerer::mentions_struct_values -> bool with true
     "volt-sv-emit/src/structs/mod\\.rs:\\d+:\\d+: replace Lowerer::mentions_struct_values -> bool with true$",
-    # expect: crates/volt-sv-emit/src/structs/mod.rs:304:34: replace match guard p.segments.len() == 1 with true in Lowerer::mentions_struct_values
+    # expect: crates/volt-sv-emit/src/structs/mod.rs:305:34: replace match guard p.segments.len() == 1 with true in Lowerer::mentions_struct_values
     "volt-sv-emit/src/structs/mod\\.rs:\\d+:\\d+: replace match guard p\\.segments\\.len\\(\\) == 1 with true in Lowerer::mentions_struct_values$",
     # A2, assumes the resolver binds a path of several segments to nothing but
     # an enum variant, which has no struct layout: struct_layout_of_def then
@@ -552,7 +552,7 @@ exclude_re = [
     # a_select_out_of_its_own_bounds_has_the_error_type (K[0 -: 2], K[0 - 1],
     # K[0 +: 0] assigned to a u8 get E2006 alone, no E2003; #500, gate run
     # 47645883829).
-    # expect: crates/volt-hir/src/consteval.rs:1741:16: replace || with && in select_bits
+    # expect: crates/volt-hir/src/consteval.rs:1797:16: replace || with && in select_bits
     "volt-hir/src/consteval\\.rs:\\d+:\\d+: replace \\|\\| with && in select_bits$",
     # A1. range_result passes `h - l + 1` to select_width_varies under the
     # key `hi`, the expression of this range's upper bound, and the map
