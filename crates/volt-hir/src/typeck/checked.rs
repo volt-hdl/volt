@@ -8,6 +8,7 @@
 //! yeni yaprak düğümlerinin tipini kök ifadenin tipinden okuyabilir.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use volt_ast::checked::{CheckedConst, CheckedTypes, CheckedValue, StructKey};
 use volt_ast::SourceFile;
@@ -36,6 +37,9 @@ impl TypeckResult {
                 out.insert_const(expr, ast.exprs[expr].span, value);
             }
         }
+        // Blok içi `for`'un yineleme başına değerleri (#644, ADR-0182):
+        // tablo paylaşılır, kopyalanmaz (#736).
+        out.set_loop_consts(Arc::clone(&self.loop_consts));
         for (&name, codes) in &self.enum_codes {
             out.insert_enum_codes(name, codes.clone());
         }
@@ -45,7 +49,7 @@ impl TypeckResult {
 
 /// Sabit değerin tablodaki biçimi: skaler değerler; dizi, demet ve struct
 /// değeri taşınmaz (parçaları kendi ifadelerinin kaydıdır, ADR-0171).
-fn checked_const(value: &ConstValue) -> Option<CheckedConst> {
+pub(crate) fn checked_const(value: &ConstValue) -> Option<CheckedConst> {
     match *value {
         ConstValue::Int(n) => Some(CheckedConst::Int(n)),
         ConstValue::Bool(b) => Some(CheckedConst::Bool(b)),

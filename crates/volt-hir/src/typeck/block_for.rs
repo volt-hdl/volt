@@ -126,7 +126,7 @@ impl TypeChecker<'_, '_> {
             Some(var) => {
                 for value in s..e {
                     self.loop_values.insert(var, value);
-                    self.ev.bind_loop_var(var, value);
+                    self.ev.bind_loop_var(var, f.var.span, value);
                     let over = self.over_budget_in_block(f.body, combinations, loops);
                     self.ev.unbind_loop_var(var);
                     self.loop_values.remove(&var);
@@ -275,7 +275,7 @@ impl TypeChecker<'_, '_> {
         for value in s..e {
             self.repeat_iteration = outer_repeat || value != s;
             self.loop_values.insert(var, value);
-            self.ev.bind_loop_var(var, value);
+            self.ev.bind_loop_var(var, f.var.span, value);
             let before = self.diagnostics.len();
             let nested = self.iteration_diags.len();
             self.check_block(f.body);

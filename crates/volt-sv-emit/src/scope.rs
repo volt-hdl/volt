@@ -78,13 +78,29 @@ impl<'a> Emitter<'a> {
     /// gölgeler.
     fn resolve_block(&self, name: &str) -> Option<Res> {
         let local = self.local_frame(name);
-        let lv = self.loop_vars.iter().rev().find(|l| l.name == name);
+        let lv = self.innermost_loop_var(name);
         match (local, lv) {
             (Some((frame, _)), Some(l)) if frame < l.frame => Some(Res::Loop(l.value)),
             (Some((_, i)), _) => Some(Res::Local(i)),
             (None, Some(l)) => Some(Res::Loop(l.value)),
             (None, None) => None,
         }
+    }
+
+    /// `name` adlı en içteki açık döngü değişkeni.
+    fn innermost_loop_var(&self, name: &str) -> Option<&LoopVar> {
+        self.loop_vars.iter().rev().find(|l| l.name == name)
+    }
+
+    /// Yol bir döngü değişkenine bağlanıyorsa o değişkenin bildirildiği
+    /// konum: sabit gölgesinin yineleme zinciri için (#644).
+    #[cfg(feature = "const-shadow")]
+    pub(crate) fn loop_var_declared(&self, idx: Idx<Expr>) -> Option<volt_span::Span> {
+        let Res::Loop(_) = self.resolve(idx) else {
+            return None;
+        };
+        let name = self.ast.local_name_in(&self.root_paths, idx)?;
+        self.innermost_loop_var(name).map(|l| l.declared)
     }
 
     /// Yol bir modül adına bağlanıyorsa adı (dizi, örnek ve sinyal
@@ -126,6 +142,10 @@ pub(crate) struct LoopVar {
     /// Döngü başladığında açık blok kapsamı sayısı: gövdenin kapsamı bu
     /// indekstedir.
     pub(crate) frame: usize,
+    /// Değişkenin bildirildiği konum (`ForStmt::var`): sabit gölgesinin
+    /// yineleme zincirinde değişkenin kimliği (#644, ADR-0182).
+    #[cfg(feature = "const-shadow")]
+    pub(crate) declared: volt_span::Span,
 }
 
 /// Birimin kök kapsamlı yolları: const öğelerinin değer ve tip

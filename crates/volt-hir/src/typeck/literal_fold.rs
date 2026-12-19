@@ -28,6 +28,7 @@
 
 use std::collections::HashMap;
 
+use volt_ast::checked::CheckedConst;
 use volt_ast::{BinOp, Expr, ExprKind, Idx, MatchArmBody, UnOp};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::Span;
@@ -188,27 +189,47 @@ impl TypeChecker<'_, '_> {
             .expect("döngü değişkeni ortamda"))
     }
 
-    /// Döngü değişkensiz literal ifadesinin ve `eval_literal`'in
-    /// değerlendirdiği her alt ifadesinin değeri, sabit değer tablosu için
+    /// Literal ifadesinin ve `eval_literal`'in değerlendirdiği her alt
+    /// ifadesinin değeri, sabit değer tablosu için
     /// ([`TypeckResult::consts`](super::TypeckResult::consts), ADR-0171).
-    fn note_literal_values(&mut self, expr: Idx<Expr>) {
+    /// `vars` ifadenin döngü değişkenleridir (`literal_vars`). Gövdesi
+    /// yineleme başına denetlenen döngünün değişkeni bu yinelemenin
+    /// değeriyle hesaplanır; değeri ona bağlı alt ifade o yinelemenin
+    /// zinciriyle yazılır ([`TypeckResult::loop_consts`](super::TypeckResult::loop_consts),
+    /// #644). Değeri bağlı olmayan değişken (bir kez denetlenen döngü)
+    /// taşıyan ifade yazılmaz: üretici o döngüyü açmaz (E2027).
+    fn note_literal_values(&mut self, expr: Idx<Expr>, vars: &[LoopVar]) {
+        let Some(env) = vars
+            .iter()
+            .map(|&(def, ..)| self.loop_values.get(&def).map(|&v| (def, v)))
+            .collect::<Option<Env>>()
+        else {
+            return;
+        };
         let mut nodes = Vec::new();
         volt_ast::visit::walk_expr(self.ast, expr, |e| nodes.push(e));
         for e in nodes {
-            if let Ok(v) = self.eval_literal(e, &[]) {
-                self.literal_values.insert(e, v);
+            if let Ok(v) = self.eval_literal(e, &env) {
+                let chain = self.ev.loop_chain(e);
+                if chain.is_empty() {
+                    self.literal_values.insert(e, v);
+                } else {
+                    self.ev
+                        .note_loop_value(e, &chain, Some(CheckedConst::Int(v)), false);
+                }
             }
         }
     }
 
-    /// `as`'ın kaynağı döngü değişkensiz bir literal ifadesiyse (#658:
-    /// `(3 + 4) as u8`) onun ve alt ifadelerinin değeri, sabit değer tablosu
-    /// için. Kaynak synth kipindedir; check kipinin yolu
-    /// ([`Self::check_literal_expr`]) ona uğramaz (#632, ADR-0171). Değer
-    /// yazmak tanı vermez: sığma ve taşma denetimi dönüşümündür (W2010).
+    /// `as`'ın kaynağı bir literal ifadesiyse (#658: `(3 + 4) as u8`;
+    /// blok içi döngüde `i as u8`, #644) onun ve alt ifadelerinin değeri,
+    /// sabit değer tablosu için. Kaynak synth kipindedir; check kipinin
+    /// yolu ([`Self::check_literal_expr`]) ona uğramaz (#632, ADR-0171).
+    /// Değer yazmak tanı vermez: sığma ve taşma denetimi dönüşümündür
+    /// (W2010).
     pub(super) fn note_cast_source_values(&mut self, inner: Idx<Expr>) {
-        if self.literal_vars(inner).is_some_and(|vars| vars.is_empty()) {
-            self.note_literal_values(inner);
+        if let Some(vars) = self.literal_vars(inner) {
+            self.note_literal_values(inner, &vars);
         }
     }
 
@@ -347,12 +368,10 @@ impl TypeChecker<'_, '_> {
             // Sıfıra bölme sentez yolunda raporlanır.
             false
         });
-        // Döngü değişkensiz literal ifadesinin tek değeri ve alt
-        // ifadelerininki sabit değer tablosuna (ADR-0171): üretici aynı
-        // değeri yazar (`fold_literal_arith`).
-        if vars.is_empty() {
-            self.note_literal_values(expr);
-        }
+        // Literal ifadesinin değeri ve alt ifadelerininki sabit değer
+        // tablosuna (ADR-0171); döngü değişkeni taşıyanınki bu yinelemenin
+        // zinciriyle (#644): üretici aynı değeri yazar (`fold_literal_arith`).
+        self.note_literal_values(expr, &vars);
         let span = self.ast.exprs[expr].span;
         let (diag, env) = match found {
             None => return,

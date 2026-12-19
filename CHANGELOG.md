@@ -5,6 +5,40 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Geliştirici notu — sabit tablosu blok içi `for`'un her yinelemesindeki değeri taşır (#644, ADR-0182, 2026-12-19)
+
+- Tip denetiminin sabit değer tablosu (`CheckedTypes`) `comb` ve `on`
+  içindeki `for`'un döngü değişkenini okuyan ifadenin değerini her
+  yineleme için taşır. Anahtar ifade ve yineleme zinciridir: dıştan içe
+  (değişkenin bildirim konumu, değer), ifadenin okuduğu açık döngüler.
+  Zinciri `volt_ast::checked::LoopChain::of` kurar; tip denetimi ve SV
+  üreticisinin sabit gölgesi yalnız onu çağırır. Okuma
+  `CheckedTypes::const_value_in`'dir; düz tablonun (`const_value`) anahtarı
+  değişmedi. Üretici tablodan okumuyor; dil, tanılar ve üretilen dosyalar
+  değişmedi.
+- Sabit gölgesi (`crates/volt-driver/tests/const_shadow_tests.rs`): bilinen
+  boşluk 297'den 0'a indi, uyuşan karşılaştırma 3 697'den 3 994'e çıktı;
+  (a), (b1), (b2), (c) ve kökü olmayan kopya aynı (0, 0, 143, 2, 462).
+  Bilinen boşluk artık katıdır: tek bir okuma testi düşürür. Derlem
+  dışındaki biçimler (iç içe iki ve üç `for`, sınırı `const` olan `for`,
+  gölgelenen döngü değişkeni) `LOOP_FORMS`'ta; zincirin birim testleri
+  `crates/volt-ast/tests/loop_chain_tests.rs`'te, tip denetiminin elle
+  hesaplanmış değerleri `crates/volt-hir/tests/const_table_loop_tests.rs`'te.
+- Çıktı karşılaştırması: main'in (7a2fbed2) ve dalın ikilisi 1 116 girdide
+  `volt check --format json` ve `volt build --single-file
+  --emit=sva,sdc,xdc,rust,c,regmap` ile koştu: çıkış kodları, stdout,
+  stderr ve üretilen 1 465 dosya bayt bayt aynı (süre alanları dışında).
+- Kayıt sıkıdır (#736): zincirin değişkenleri ifade başına bir kez, kayıt
+  yalnız değerlerdir (`LoopConsts`); tablonun tek kopyası vardır,
+  `CheckedTypes` onu paylaşır. Bileşim bütçesinin (65 535) sınırında,
+  gövdesi 20 satırlık yapay bir kümede `volt check` main'de 5,04 s ve
+  379 MiB, bu dalda 6,14 s ve 455 MiB kullanıyor (ilk sürüm 11,0 s ve
+  1 239 MiB); tablo 2,64 milyon kayıt için 73 MiB tutuyor. Derlemdeki en
+  büyük tepe bellek main'le aynı (13,7 MiB).
+- ADR-0171'in statüsü "Kabul edildi" (bakımcı kararı, 2026-12-19).
+
 ## [0.1.22] - 2026-12-18
 
 ### Behavior changes

@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::mem::Discriminant;
 use std::panic::Location;
 
+use volt_ast::checked::LoopChain;
 use volt_ast::{Expr, ExprKind, Idx, SourceFile};
 use volt_span::Span;
 
@@ -36,6 +37,10 @@ pub struct ConstNote {
     pub caller: &'static Location<'static>,
     /// Üreticinin değeri; `None`: katlayamadı.
     pub value: Option<i128>,
+    /// Okumanın yineleme zinciri: blok içi `for` gövdesinde ifadenin
+    /// okuduğu döngü değişkenleri ve bu yinelemedeki değerleri (#644,
+    /// `LoopChain::of`); döngü dışında boş.
+    pub chain: LoopChain,
 }
 
 /// Üreticinin bir enum'a verdiği kodlama (`enum_layout`).
@@ -76,6 +81,7 @@ pub(crate) fn note(
     site: Option<&'static str>,
     caller: &'static Location<'static>,
     value: Option<i128>,
+    chain: LoopChain,
 ) {
     NOTES.with(|n| {
         if let Some(notes) = n.borrow_mut().as_mut() {
@@ -89,6 +95,7 @@ pub(crate) fn note(
                 site,
                 caller,
                 value,
+                chain,
             });
         }
     });

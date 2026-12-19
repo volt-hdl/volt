@@ -34,6 +34,7 @@ mod block_for;
 mod cast;
 mod check;
 mod checked;
+pub(crate) use checked::checked_const;
 mod compare_width;
 mod const_fit;
 mod contract;
@@ -58,7 +59,9 @@ mod width;
 pub use gated::gated_enum_exhaustiveness;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
+use volt_ast::checked::LoopConsts;
 use volt_ast::{Expr, ExprKind, Idx, ItemKind, Name, SourceFile, TypeRef, UnOp};
 use volt_diagnostics::{Diagnostic, ErrorCode};
 
@@ -85,6 +88,11 @@ pub struct TypeckResult {
     /// Sabit değerlendiricinin değer verdiği her ifadenin değeri (RTL IR
     /// Aşama 1, ADR-0171): arka uçlar `checked_types` tablosundan okur.
     pub consts: HashMap<Idx<Expr>, ConstValue>,
+    /// `comb` ya da `on` içindeki `for`'un gövdesinde döngü değişkeni okuyan
+    /// ifadelerin yineleme başına değerleri (#644, ADR-0182): ifade ve
+    /// yineleme zinciri (`LoopChain::of`). `checked_types` paylaşır,
+    /// kopyalamaz (#736).
+    pub loop_consts: Arc<LoopConsts>,
     /// Kodlaması geçerli enum'ların varyant kodları (enum adının konumu;
     /// ADR-0074 Karar 2, ADR-0171).
     pub enum_codes: HashMap<volt_span::Span, Vec<i128>>,
@@ -174,12 +182,17 @@ pub fn typecheck<'a>(
             }
         }
     }
+    // Yineleme başına değerler (#644): değerlendiricinin değeri literal
+    // aritmetiğininkinin yerine geçer (düz tablodaki sıra; `literal_fold`
+    // var olan kaydı değiştirmez).
+    let loop_consts = Arc::new(checker.ev.take_loop_values());
     TypeckResult {
         types: checker.types,
         def_types: checker.def_types,
         expr_types: checker.expr_types,
         dead_arms: checker.dead_arms,
         consts,
+        loop_consts,
         enum_codes: checker.enum_codes,
         diagnostics: checker.diagnostics,
     }
