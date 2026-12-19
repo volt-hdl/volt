@@ -258,6 +258,30 @@ impl<'a> Emitter<'a> {
         value
     }
 
+    /// Tip denetiminin ifadeye verdiği sabit değer (ADR-0141, ADR-0183):
+    /// ortak değerlendiricinin yerine tablodan okuyan yerlerin okuyucusu.
+    /// Toplu sabitin yaprağı bildirimdeki ifadedir (`eval_const` gibi).
+    /// İfade kök AST'nin aynı indeksli ve aynı konumlu düğümüyse onun değeri;
+    /// değilse fn açılımının kopyası gövdedeki özgün düğümün değerini okur
+    /// ([`Emitter::checked_value`] gibi). Değer bu yinelemenin zinciriyle
+    /// okunur: açık döngülerden ifadenin okudukları (#644, ADR-0182). `None`:
+    /// tip denetimi bu ifadeye değer vermedi; çağıran bugünkü tanısını verir,
+    /// değer tahmin etmez (ADR-0141 Karar 5).
+    pub(crate) fn table_const(&self, idx: Idx<Expr>) -> Option<i128> {
+        use volt_ast::checked::{CheckedConst, LoopChain};
+        let idx = self.const_leaves.get(&idx).map_or(idx, |leaf| leaf.origin);
+        let read = LoopChain::reads(self.ast, idx, |e| self.loop_var_declared(e));
+        let chain = LoopChain::of(&read, self.loop_vars.iter().map(|l| (l.declared, l.value)));
+        let table = self.checked;
+        table
+            .const_value_in(idx, self.ast.exprs[idx].span, &chain)
+            .or_else(|| {
+                let origin = *self.inline_notes.origins.get(&idx)?;
+                table.const_value_in(origin, self.ast.exprs[origin].span, &chain)
+            })
+            .map(CheckedConst::as_int)
+    }
+
     /// Sabit gölgesinin kaydı (ADR-0171): fn açılımının kopya düğümü
     /// özgün düğümüyle.
     #[cfg(feature = "const-shadow")]

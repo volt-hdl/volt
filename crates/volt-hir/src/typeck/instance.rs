@@ -318,15 +318,18 @@ impl TypeChecker<'_, '_> {
             GenericArg::Const(e) => {
                 let span = self.ast.exprs[*e].span;
                 match self.ast.exprs[*e].kind {
-                    ExprKind::IntLit { value, .. } if rule.allows(value) => {
+                    ExprKind::IntLit { value, .. } => {
                         // Sabit değer tablosu için (ADR-0171): üretici aynı
-                        // literali okur (`builtin_inst_info`).
+                        // literali tablodan okur (`builtin_inst_info`,
+                        // ADR-0183). Kurala uymayan literalin değeri de
+                        // odur: kural ihlali ayrı tanıdır (E2025), üretici
+                        // savunmasında aynı kuralı denetler.
                         if let Ok(v) = i128::try_from(value) {
                             self.literal_values.insert(*e, v);
                         }
-                        return value as u32;
-                    }
-                    ExprKind::IntLit { value, .. } => {
+                        if rule.allows(value) {
+                            return value as u32;
+                        }
                         self.err_builtin_const_rule(prim, value, span);
                     }
                     ExprKind::BoolLit(_)

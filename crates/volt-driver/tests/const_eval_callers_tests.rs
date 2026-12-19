@@ -131,13 +131,7 @@ const ALLOWED_SHARED: [Allowed; 13] = [
 ];
 
 /// `Emitter::eval_const`'ı çağıranlar.
-const ALLOWED_EMITTER: [Allowed; 22] = [
-    Allowed {
-        file: "crates/volt-sv-emit/src/builtin_prim.rs",
-        function: "builtin_inst_info",
-        reason: "gölgede temiz (uyuşan 91); sabit argüman ön uçta literal (E2008), generic parametre örnekte açılır",
-        until: "ADR-0183'ün ilk yeri: bu PR'da tablodan okur",
-    },
+const ALLOWED_EMITTER: [Allowed; 21] = [
     Allowed {
         file: "crates/volt-sv-emit/src/const_array.rs",
         function: "try_emit_const_array_index",

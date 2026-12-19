@@ -563,7 +563,10 @@ fn emitter_constants_are_compared_with_the_type_checker() {
 }
 
 /// Derlemde en az bir kez görülen okuma yerleri (ADR-0171'in envanteri).
-const SITES: [&str; 15] = [
+/// Değeri tip denetiminin tablosundan okuyan yer (ADR-0183:
+/// `builtin_prim.rs::builtin_inst_info`) ortak değerlendiriciyi çağırmaz,
+/// gölgede kaydı yoktur ve listeden çıkar.
+const SITES: [&str; 14] = [
     "fold_literal_arith",
     "fold_const_path (loop)",
     "const_int (top level)",
@@ -574,7 +577,6 @@ const SITES: [&str; 15] = [
     "generate.rs::for_bounds",
     "lib.rs::match_arm_label",
     "lib.rs::array_reg_sig",
-    "builtin_prim.rs::builtin_inst_info",
     "enums.rs::arm_cover",
     "expr.rs::write_const_value",
     "expr.rs::shift_amount",
