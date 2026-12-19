@@ -4,8 +4,10 @@
 //! hesaplanır (`a + b` u8 + u8 → 9 bit), seçimin alt ucu kadar kaydırılır
 //! ve boyut dönüşümüyle kesilir; taşma biti (bit 8) seçilebilir.
 
+mod typed;
+
+use crate::typed::emit;
 use volt_span::FileId;
-use volt_sv_emit::emit;
 
 fn sv(body: &str) -> String {
     let src = format!(

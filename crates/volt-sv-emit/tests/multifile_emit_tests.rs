@@ -1,7 +1,10 @@
 //! ADR-0024: modül başına SV dosyası; ADR-0042: birim kaynakları.
 
+mod typed;
+
+use crate::typed::emit_full;
 use volt_span::FileId;
-use volt_sv_emit::{emit_full, emit_unit, ConstArrayStyle, SourceText, SvaMode};
+use volt_sv_emit::{emit_unit, ConstArrayStyle, SourceText, SvaMode};
 use volt_syntax::{parse, parse_unit};
 
 /// Dosya 0 `lib` paketidir (ADR-0042).

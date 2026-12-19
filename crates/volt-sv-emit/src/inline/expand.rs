@@ -857,7 +857,7 @@ thread_local! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{emit_full, SvaMode};
+    use crate::{emit_unit, ConstArrayStyle, EmitOutput, SourceText, SvaMode};
     use volt_span::FileId;
 
     /// `f`'nin bu iş parçacığında bütçeden düşürdüğü düğümler.
@@ -865,6 +865,37 @@ mod tests {
         let before = CHARGES.with(std::cell::Cell::get);
         let value = f();
         (value, CHARGES.with(std::cell::Cell::get) - before)
+    }
+
+    /// Savunma testi (ADR-0081 Karar 11): ön uç girdiyi E2027 ile
+    /// reddeder, sürücü onu üreticiye vermez; üretici yine de çağrılır
+    /// (tip denetiminin hatalı birimdeki tablosuyla). Döner: çıktı ve
+    /// üretimin bütçeden düşürdüğü düğümler.
+    fn emit_rejected_charged(src: &str) -> (EmitOutput, usize) {
+        let parsed = volt_syntax::parser::parse(FileId(0), src);
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.error_codes());
+        let analysis = volt_hir::analyze(&parsed.ast);
+        assert!(
+            analysis.error_codes().contains(&"E2027"),
+            "ön uç E2027 ile reddetmeli: {:?}",
+            analysis.error_codes()
+        );
+        let checked = analysis.typeck.checked_types(&parsed.ast);
+        let sources = [SourceText {
+            file: FileId(0),
+            name: "t.volt",
+            text: src,
+        }];
+        charged(|| {
+            emit_unit(
+                &parsed.ast,
+                "t.volt",
+                &sources,
+                SvaMode::None,
+                ConstArrayStyle::default(),
+                &checked,
+            )
+        })
     }
 
     /// `f0` … `f(top)`: her `f(k)` `f(k-1)`'i iki kez çağırır, modül
@@ -896,9 +927,7 @@ mod tests {
     fn an_exponential_call_tree_charges_the_budget_and_a_bounded_overshoot() {
         for top in [18, 23] {
             let src = call_tree(top);
-            let parsed = volt_syntax::parser::parse(FileId(0), &src);
-            assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.error_codes());
-            let (out, nodes) = charged(|| emit_full(&parsed.ast, "t.volt", &src, SvaMode::None));
+            let (out, nodes) = emit_rejected_charged(&src);
             let e2027 = out
                 .diagnostics
                 .iter()

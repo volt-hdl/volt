@@ -3,8 +3,10 @@
 //! YOK (adresler kendi alanlarında kalır), Immediate modda saat başına
 //! adres kontratı ve yazma cover'ı.
 
+mod typed;
+
+use crate::typed::{emit, EmitResult};
 use volt_span::FileId;
-use volt_sv_emit::{emit, EmitResult};
 
 const CDC_DOMAINS: &str = "domain Fast { clock = posedge, reset = sync active_high }
                            domain Slow { clock = posedge, reset = sync active_high }
@@ -45,9 +47,11 @@ fn sv(src: &str) -> String {
     result.sv
 }
 
-fn emit_codes(src: &str) -> Vec<&'static str> {
+/// Savunma testi (`typed::defense`): ön uç girdiyi `rejected_by` ile
+/// reddeder, sürücü onu üreticiye vermez; üretici yine de çağrılır.
+fn emit_codes_rejected(src: &str, rejected_by: &str) -> Vec<&'static str> {
     let parsed = volt_syntax::parser::parse(FileId(0), src);
-    let result = emit(&parsed.ast, "test.volt");
+    let result = typed::defense::emit_rejected(&parsed.ast, "test.volt", rejected_by);
     result.diagnostics.iter().map(|d| d.code.as_str()).collect()
 }
 
@@ -58,7 +62,7 @@ fn emit_immediate(src: &str) -> volt_sv_emit::EmitOutput {
         "parse hatasız olmalı: {:?}",
         parsed.error_codes()
     );
-    volt_sv_emit::emit_full(
+    crate::typed::emit_full(
         &parsed.ast,
         "test.volt",
         src,
@@ -180,7 +184,7 @@ fn module_with_two_clocks_is_marked_multiclock() {
 
 #[test]
 fn depth_not_power_of_two_is_e2025() {
-    let codes = emit_codes(&ram_src("12"));
+    let codes = emit_codes_rejected(&ram_src("12"), "E2025");
     assert!(codes.contains(&"E2025"), "E2025 bekleniyor: {codes:?}");
 }
 

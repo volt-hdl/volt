@@ -284,7 +284,7 @@ module Weights {
     in  one : Trit
     out o   : i8
 
-    o = one * 3
+    o = one as i8
 }
 ";
     let info = waves(src);

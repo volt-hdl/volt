@@ -2,8 +2,11 @@
 //! (`W'(x)`), const diziler, `for` açma, `wire`/`comb`, kullanıcı
 //! modülü örnekleme, `uint<N>`/`sint<N>`.
 
+mod typed;
+
+use crate::typed::{emit, emit_full_opts, EmitResult};
 use volt_span::FileId;
-use volt_sv_emit::{emit, emit_full_opts, ConstArrayStyle, EmitResult, SvaMode};
+use volt_sv_emit::{ConstArrayStyle, SvaMode};
 
 fn compile(src: &str) -> EmitResult {
     let parsed = volt_syntax::parser::parse(FileId(0), src);
@@ -36,6 +39,34 @@ fn codes(src: &str) -> Vec<&'static str> {
         .iter()
         .map(|d| d.code.as_str())
         .collect()
+}
+
+/// Savunma testi (`typed::defense`): ön uç girdiyi `rejected_by` ile
+/// reddeder, sürücü onu üreticiye vermez; üretici yine de çağrılır.
+fn compile_rejected(src: &str, rejected_by: &str) -> EmitResult {
+    let parsed = volt_syntax::parser::parse(FileId(0), src);
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "parse hatasız olmalı: {:?}",
+        parsed.error_codes()
+    );
+    typed::defense::emit_rejected(&parsed.ast, "test.volt", rejected_by)
+}
+
+/// [`compile_rejected`]'in tanı kodları.
+fn codes_rejected(src: &str, rejected_by: &str) -> Vec<&'static str> {
+    compile_rejected(src, rejected_by)
+        .diagnostics
+        .iter()
+        .map(|d| d.code.as_str())
+        .collect()
+}
+
+/// [`compile_rejected`]'in SV'si; üretici hata vermemeli.
+fn sv_rejected(src: &str, rejected_by: &str) -> String {
+    let result = compile_rejected(src, rejected_by);
+    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    result.sv
 }
 
 fn assert_has(sv: &str, needle: &str) {
@@ -229,15 +260,19 @@ fn bare_const_array_initializes_register() {
 
 #[test]
 fn bare_const_array_as_value_is_e2005() {
-    let c = codes(&format!("{COEFFS}module M {{ out y : i16\n y = COEFFS }}"));
+    let c = codes_rejected(
+        &format!("{COEFFS}module M {{ out y : i16\n y = COEFFS }}"),
+        "E2003",
+    );
     assert!(c.contains(&"E2005"), "{c:?}");
 }
 
 #[test]
 fn const_array_constant_index_out_of_bounds_is_e2006() {
-    let c = codes(&format!(
-        "{COEFFS}module M {{ out y : i16\n y = COEFFS[7] }}"
-    ));
+    let c = codes_rejected(
+        &format!("{COEFFS}module M {{ out y : i16\n y = COEFFS[7] }}"),
+        "E2006",
+    );
     assert!(c.contains(&"E2006"), "{c:?}");
 }
 
@@ -335,9 +370,9 @@ fn user_module_instance_emits_named_port_connections() {
 
 #[test]
 fn instance_output_wires_are_predeclared_before_use() {
-    let out = sv(&format!(
+    let out = sv_rejected(&format!(
         "{CHILD}module Top {{ in clk : clock\n in x : u8\n out y : u8\n y = f.y\n let f = Add {{ clk, a: x, b: x }} }}"
-    ));
+    ), "E1002");
     assert_has(&out, "    logic [7:0] f_y;");
     assert_has(&out, "    logic f_v;");
     assert!(out.find("logic [7:0] f_y;").unwrap() < out.find("assign y = f_y;").unwrap());
@@ -379,7 +414,10 @@ fn two_instances_of_the_same_module_get_separate_wires() {
 
 #[test]
 fn instance_of_unknown_module_is_e0003() {
-    let c = codes("module Top { in clk : clock\n out y : u8\n let f = Nope { clk }\n y = 0 }");
+    let c = codes_rejected(
+        "module Top { in clk : clock\n out y : u8\n let f = Nope { clk }\n y = 0 }",
+        "E1001",
+    );
     assert!(c.contains(&"E0003"), "{c:?}");
 }
 

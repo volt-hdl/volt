@@ -7,8 +7,11 @@
 //! - HIR'ın E2020 ile reddettiği döngüsel const zinciri ve zincirin derinlik
 //!   sınırı (tanı testleri: SV metni karşılaştırılmaz).
 
+mod typed;
+
+use crate::typed::emit_full;
 use volt_span::FileId;
-use volt_sv_emit::{emit_full, EmitOutput, SvaMode};
+use volt_sv_emit::{EmitOutput, SvaMode};
 
 fn emit_src(src: &str) -> EmitOutput {
     let parsed = volt_syntax::parser::parse(FileId(0), src);
@@ -18,6 +21,18 @@ fn emit_src(src: &str) -> EmitOutput {
         parsed.error_codes()
     );
     emit_full(&parsed.ast, "t.volt", src, SvaMode::None)
+}
+
+/// Savunma testi (`typed::defense`): ön uç girdiyi `rejected_by` ile
+/// reddeder, sürücü onu üreticiye vermez; üretici yine de çağrılır.
+fn emit_src_rejected(src: &str, rejected_by: &str) -> EmitOutput {
+    let parsed = volt_syntax::parser::parse(FileId(0), src);
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "parse hatasız olmalı: {:?}",
+        parsed.error_codes()
+    );
+    typed::defense::emit_full_rejected(&parsed.ast, "t.volt", src, SvaMode::None, rejected_by)
 }
 
 /// Metin testi, dayanağı ADR-0025'in "Tipsiz `let` telinin SV genişliği"
@@ -49,7 +64,7 @@ module Top {
     z = K
 }
 ";
-    let out = emit_src(src);
+    let out = emit_src_rejected(src, "E2001");
     assert!(out.sv.contains("wire [16:0] f_0_t = "), "{}", out.sv);
     assert!(out.sv.contains("wire [16:0] f_0_u = "), "{}", out.sv);
 }
@@ -65,13 +80,25 @@ fn emit_codes(src: &str) -> (Vec<String>, String) {
     (codes, out.sv)
 }
 
+/// Savunma testi (`typed::defense`): ön uç girdiyi `rejected_by` ile
+/// reddeder, sürücü onu üreticiye vermez; üretici yine de çağrılır.
+fn emit_codes_rejected(src: &str, rejected_by: &str) -> (Vec<String>, String) {
+    let out = emit_src_rejected(src, rejected_by);
+    let codes = out
+        .diagnostics
+        .iter()
+        .map(|d| d.code.as_str().to_string())
+        .collect();
+    (codes, out.sv)
+}
+
 /// Döngüsel const zinciri (`A → B → A`) emitter'da sonsuz özyinelemeye
 /// girmez: derinlik sınırında değerlendirme biter, katlanamayan const
 /// E0003 olur. (HIR bu girdiyi E2020 ile emitter'a varmadan reddeder;
 /// emitter'ın kendi sınırı yine de yığın taşmasını önler.)
 #[test]
 fn a_cyclic_const_chain_stops_at_the_depth_limit() {
-    let (codes, sv) = emit_codes(
+    let (codes, sv) = emit_codes_rejected(
         "const A : u32 = B
 const B : u32 = A
 module M {
@@ -79,6 +106,7 @@ module M {
     o = A
 }
 ",
+        "E2020",
     );
     assert_eq!(codes, ["E0003"], "{sv}");
 }
@@ -88,7 +116,7 @@ module M {
 /// yığın taşıyordu.
 #[test]
 fn a_cyclic_enum_const_chain_in_a_match_stops_at_the_depth_limit() {
-    let (codes, sv) = emit_codes(
+    let (codes, sv) = emit_codes_rejected(
         "enum E { X, Y }
 const A : E = B
 const B : E = A
@@ -98,6 +126,7 @@ module M {
     o = N
 }
 ",
+        "E2020",
     );
     assert_eq!(codes, ["E0003"], "{sv}");
 }

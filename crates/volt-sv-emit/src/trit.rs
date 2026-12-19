@@ -53,7 +53,7 @@ impl Emitter<'_> {
     /// kopyasıysa kökeni) onun dediği olur, sözdizimi `true` dese de.
     /// Çarpımın seçici olarak basılması (ADR-0062) ve Trit aritmetiğinin
     /// genişliği (ADR-0145) bu tek cevaba bağlıdır. Tablonun tanımadığı
-    /// düğümde (üreticinin kurduğu kopyalar; tablosuz üretim) cevap
+    /// düğümde (fn açılımının hijyenle kopyaladığı ad yolu, ADR-0185) cevap
     /// [`Emitter::is_trit_by_shape`]'tendir (trit_shape.rs).
     pub(crate) fn is_trit(&self, idx: Idx<Expr>) -> bool {
         match self.checked_value(idx) {

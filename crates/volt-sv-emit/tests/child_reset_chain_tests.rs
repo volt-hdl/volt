@@ -6,8 +6,10 @@
 //! ADR-0152 C1'in kuralıdır. Ölçüm tasarımları d01–d09 (v0.1.9 karar
 //! belgesi §6.1); 0.1.8'in çıktısı her testin yorumunda.
 
+mod typed;
+
+use crate::typed::emit;
 use volt_span::FileId;
-use volt_sv_emit::emit;
 
 fn parse(src: &str) -> volt_ast::SourceFile {
     let parsed = volt_syntax::parser::parse(FileId(0), src);
@@ -18,6 +20,18 @@ fn parse(src: &str) -> volt_ast::SourceFile {
 /// Üretilen SV ve hata kodları.
 fn emit_codes(src: &str) -> (String, Vec<String>) {
     let out = emit(&parse(src), "test.volt");
+    let codes = out
+        .diagnostics
+        .iter()
+        .map(|d| d.code.as_str().to_string())
+        .collect();
+    (out.sv, codes)
+}
+
+/// Savunma testi (`typed::defense`): ön uç girdiyi `rejected_by` ile
+/// reddeder, sürücü onu üreticiye vermez; üretici yine de çağrılır.
+fn emit_codes_rejected(src: &str, rejected_by: &str) -> (String, Vec<String>) {
+    let out = typed::defense::emit_rejected(&parse(src), "test.volt", rejected_by);
     let codes = out
         .diagnostics
         .iter()
@@ -252,8 +266,9 @@ fn instance_clock_in_the_chain_domain_is_the_chain_clock() {
 #[test]
 fn clock_buffer_loop_has_no_identity_and_ends() {
     // İki saat tamponu birbirinin çıkışını alıyor (`@i`: çıkış girişin
-    // saatidir). Sürücü bu döngüyü saat alanı çıkarımında reddeder;
-    // `emit` doğrudan çağrılınca kimlik araması derinlik sınırında durur.
+    // saatidir). Ön uç bu girdiyi reddeder (E1002), sürücü onu üreticiye
+    // vermez; savunma yardımcısıyla üretilince kimlik araması derinlik
+    // sınırında durur.
     // ca'nın kimliği çözülemez (osc değil): son güvence E3003 verir.
     let src = "domain Osc { clock = posedge, reset = async active_high }
 extern module Buf { in i : clock @Osc out o : clock @i }
@@ -285,7 +300,7 @@ module Top {
     q = c.q
 }
 ";
-    let (_, codes) = emit_codes(src);
+    let (_, codes) = emit_codes_rejected(src, "E1002");
     assert_eq!(codes, ["E3003"]);
 }
 

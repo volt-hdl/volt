@@ -3,8 +3,10 @@
 //! Kapsam: gövde üretimi, alan erişimi çevirisi, Immediate modda
 //! formal kontratlar ve üretilen SV'nin ASCII temizliği.
 
+mod typed;
+
+use crate::typed::{emit, EmitResult};
 use volt_span::FileId;
-use volt_sv_emit::{emit, EmitResult};
 
 fn compile(src: &str, name: &str) -> EmitResult {
     let parsed = volt_syntax::parser::parse(FileId(0), src);
@@ -30,9 +32,11 @@ fn sv(src: &str) -> String {
     result.sv
 }
 
-fn emit_codes(src: &str) -> Vec<&'static str> {
+/// Savunma testi (`typed::defense`): ön uç girdiyi `rejected_by` ile
+/// reddeder, sürücü onu üreticiye vermez; üretici yine de çağrılır.
+fn emit_codes_rejected(src: &str, rejected_by: &str) -> Vec<&'static str> {
     let parsed = volt_syntax::parser::parse(FileId(0), src);
-    let result = emit(&parsed.ast, "test.volt");
+    let result = typed::defense::emit_rejected(&parsed.ast, "test.volt", rejected_by);
     result.diagnostics.iter().map(|d| d.code.as_str()).collect()
 }
 
@@ -43,7 +47,7 @@ fn sv_immediate(src: &str) -> String {
         "parse hatasız olmalı: {:?}",
         parsed.error_codes()
     );
-    let result = volt_sv_emit::emit_full(
+    let result = crate::typed::emit_full(
         &parsed.ast,
         "test.volt",
         src,
@@ -123,7 +127,7 @@ fn sync_fifo_field_access_becomes_prefixed_signal() {
 
 #[test]
 fn sync_fifo_depth_10_is_e2025() {
-    let codes = emit_codes(&sync_fifo_src("10"));
+    let codes = emit_codes_rejected(&sync_fifo_src("10"), "E2025");
     assert!(codes.contains(&"E2025"), "E2025 bekleniyor: {codes:?}");
 }
 

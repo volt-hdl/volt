@@ -12,8 +12,11 @@
 //! resetten başlatması, `volt-driver/tests/verify_multiclock_reset_tests.rs`'te
 //! gerçek sby ile sınanır.
 
+mod typed;
+
+use crate::typed::emit_full;
 use volt_span::FileId;
-use volt_sv_emit::{emit_full, CoverReach, SvaMode, COVER_HARNESS_STEPS};
+use volt_sv_emit::{CoverReach, SvaMode, COVER_HARNESS_STEPS};
 
 fn parse(src: &str) -> volt_ast::SourceFile {
     let parsed = volt_syntax::parser::parse(FileId(0), src);

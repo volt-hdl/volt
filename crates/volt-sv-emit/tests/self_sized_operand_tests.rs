@@ -6,8 +6,10 @@
 //! dönüşüm ve birleştirme `W'(...)` ile açıkça genişletilir (Verilator
 //! `-Wall` WIDTHEXPAND vermez).
 
+mod typed;
+
+use crate::typed::emit;
 use volt_span::FileId;
-use volt_sv_emit::emit;
 
 fn sv(body: &str) -> String {
     let src = format!(

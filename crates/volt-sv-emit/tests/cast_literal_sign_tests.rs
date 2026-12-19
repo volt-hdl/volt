@@ -10,8 +10,10 @@
 //! işaretsiz işlenen SV'de bütün işlemi işaretsiz yapar. En küçük negatif
 //! literal örüntüsüyle (`1'sh1`): `-1'sd1` geniş bağlamda +1 olurdu.
 
+mod typed;
+
+use crate::typed::emit;
 use volt_span::FileId;
-use volt_sv_emit::emit;
 
 fn sv(ports: &str, body: &str) -> String {
     let src = format!("module M {{\n{ports}\n{body}\n}}\n");

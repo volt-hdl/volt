@@ -59,9 +59,7 @@ use volt_ast::{
     LValue, LValueSuffix, MatchArmBody, MatchStmt, ModuleDecl, OnBlock, OnTrigger, Pattern,
     PatternKind, PortDir, ResetPolarity, ResetSync, SourceFile, StmtKind, TypeRef, TypeRefKind,
 };
-use volt_diagnostics::{
-    lstr, Applicability, Diagnostic, ErrorCode, LabeledSpan, Severity, Suggestion,
-};
+use volt_diagnostics::{lstr, Applicability, Diagnostic, ErrorCode, LabeledSpan, Suggestion};
 use volt_span::{FileId, Span};
 
 pub use const_array::ConstArrayStyle;
@@ -92,20 +90,6 @@ pub const VOLT_VERSION_TEXT: &str = env!("VOLT_VERSION_TEXT");
 
 mod version_text;
 pub use version_text::{short_commit, version_text};
-
-#[derive(Debug)]
-pub struct EmitResult {
-    pub sv: String,
-    pub diagnostics: Vec<Diagnostic>,
-}
-
-impl EmitResult {
-    pub fn has_errors(&self) -> bool {
-        self.diagnostics
-            .iter()
-            .any(|d| d.severity == Severity::Error)
-    }
-}
 
 /// Reset üretim varyantı (sv-mapping.md §7).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -345,15 +329,6 @@ fn verilator_cpp_word_port(name: &str, decl: String) -> String {
     )
 }
 
-/// Dosyadaki tüm modülleri tek SV dosyasına üretir (SVA'sız).
-pub fn emit(ast: &SourceFile, source_name: &str) -> EmitResult {
-    let out = emit_full(ast, source_name, "", SvaMode::None);
-    EmitResult {
-        sv: out.sv,
-        diagnostics: out.diagnostics,
-    }
-}
-
 /// SV + SVA çıktısı (F4a). `source` kaynak metni — SVA yorumlarındaki
 /// satır numaraları buradan hesaplanır.
 #[derive(Debug)]
@@ -461,40 +436,6 @@ pub fn validate_unit(
     .diagnostics
 }
 
-/// Tüm modülleri üretir; `mode`'a göre kontratlardan SVA da çıkarır.
-pub fn emit_full(ast: &SourceFile, source_name: &str, source: &str, mode: SvaMode) -> EmitOutput {
-    emit_full_opts(ast, source_name, source, mode, ConstArrayStyle::default())
-}
-
-/// `emit_full` + değişken indeksli const dizilerin SV biçimi (ADR-0041).
-///
-/// Tip denetiminin tablosu olmadan üretir: `prev()`'in genişliği tip
-/// denetiminden gelir (#413), bu yüzden kontratında `prev()` olan bir
-/// modül SVA, Immediate ya da Simulation kipinde E2005 alır; Trit
-/// aritmetiği (`-t`, Trit'li çarpım, `t ± u`) de her kipte (#463,
-/// ADR-0145). Sürücü [`emit_unit`]'i tabloyla çağırır.
-pub fn emit_full_opts(
-    ast: &SourceFile,
-    source_name: &str,
-    source: &str,
-    mode: SvaMode,
-    const_array_style: ConstArrayStyle,
-) -> EmitOutput {
-    let sources = [SourceText {
-        file: FileId(0),
-        name: source_name,
-        text: source,
-    }];
-    emit_unit(
-        ast,
-        source_name,
-        &sources,
-        mode,
-        const_array_style,
-        &CheckedTypes::default(),
-    )
-}
-
 /// Çoklu dosya derleme birimi (ADR-0042): `sources` birimdeki tüm
 /// dosyalar, `source_name` ana dosyanın adı (birleşik çıktı başlığı).
 /// `checked` tip denetiminin `ast`'e verdiği genişlik ve işaret
@@ -536,8 +477,8 @@ pub fn emit_unit(
         const_array_style,
         struct_notes,
         inline_notes,
+        checked,
     );
-    emitter.checked = Some(checked);
     let mut diagnostics = fn_diags;
     diagnostics.extend(inline_diags);
     diagnostics.extend(struct_diags);
@@ -629,6 +570,9 @@ pub fn emit_unit(
 }
 
 /// Emitter'ı kurar (asıl emit ve fn doğrulaması aynı kurulumu kullanır).
+/// Tip denetiminin tablosu zorunlu argümandır: üretici tablosuz kurulmaz
+/// (ADR-0141 Karar 5).
+#[allow(clippy::too_many_arguments)]
 fn new_emitter<'a>(
     ast: &'a SourceFile,
     source_name: &'a str,
@@ -637,6 +581,7 @@ fn new_emitter<'a>(
     const_array_style: ConstArrayStyle,
     struct_notes: &'a structs::StructNotes,
     inline_notes: &'a inline::InlineNotes,
+    checked: &'a CheckedTypes,
 ) -> Emitter<'a> {
     Emitter {
         ast,
@@ -677,7 +622,7 @@ fn new_emitter<'a>(
         wave_modules: Vec::new(),
         struct_notes,
         inline_notes,
-        checked: None,
+        checked,
         inline_headers_done: HashSet::new(),
         self_sizing: HashSet::new(),
         narrowed: 0,
@@ -774,8 +719,8 @@ fn validate_functions(
         const_array_style,
         struct_notes,
         &inline_notes,
+        checked,
     );
-    emitter.checked = Some(checked);
     for &item in &unit.items {
         let ItemKind::Module(m) = &unit.items_arena[item].kind else {
             continue;
@@ -1016,9 +961,9 @@ pub(crate) struct Emitter<'a> {
     /// yaprak, paketlenmiş dizi register'ı.
     pub(crate) struct_notes: &'a structs::StructNotes,
     /// Tip denetiminin kök AST'ye verdiği genişlik ve işaret (ADR-0141);
-    /// `prev()`'in ve Trit aritmetiğinin (ADR-0145) genişliği. Tablosuz
-    /// giriş noktaları (`emit`, `emit_full`) boş tablo verir.
-    pub(crate) checked: Option<&'a CheckedTypes>,
+    /// `prev()`'in ve Trit aritmetiğinin (ADR-0145) genişliği. Her giriş
+    /// noktası tabloyu alır; üretici tablosuz koşmaz.
+    pub(crate) checked: &'a CheckedTypes,
     /// fn açılımının notları (ADR-0081): çağrı başlığı yorumu, boyut
     /// dönüşümleri, const'a bağlı gövde yolları.
     pub(crate) inline_notes: &'a inline::InlineNotes,

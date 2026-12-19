@@ -2,10 +2,13 @@
 //! biçimi, polarite, port sırası, örnekleme bağlantısı, yerleşik
 //! primitifler, SVA ve Verilator testbench'i.
 
+mod typed;
+
+use crate::typed::{emit, emit_full};
 use volt_span::FileId;
 use volt_sv_emit::{
-    collect_sim_ports, emit, emit_full, find_module, run_testbench_cpp, test_testbench_cpp,
-    SimReset, SvaMode, TbStep, TbTest,
+    collect_sim_ports, find_module, run_testbench_cpp, test_testbench_cpp, SimReset, SvaMode,
+    TbStep, TbTest,
 };
 
 fn parse(src: &str) -> volt_ast::SourceFile {
@@ -25,6 +28,14 @@ fn sv(src: &str) -> String {
             .map(|d| d.code.as_str())
             .collect::<Vec<_>>()
     );
+    out.sv
+}
+
+/// Savunma testi (`typed::defense`): ön uç girdiyi `rejected_by` ile
+/// reddeder, sürücü onu üreticiye vermez; üretici yine de çağrılır.
+fn sv_rejected(src: &str, rejected_by: &str) -> String {
+    let out = typed::defense::emit_rejected(&parse(src), "test.volt", rejected_by);
+    assert!(!out.has_errors(), "{:?}", out.diagnostics);
     out.sv
 }
 
@@ -185,7 +196,7 @@ fn child_raw_port_is_connected_from_the_binding() {
     let src = "domain D { clock = posedge, reset = async active_low }\n\
                module C { in clk : clock @D in cr_n : reset(async, active_low) out q : u8 \
                reg r : u8 = 0 on clk { r <= r + 1 } q = r }\n\
-               module T { in clk : clock @D in ext_n : reset(async, active_low) @Other out q : u8 \
+               module T { in clk : clock @D in ext_n : reset(async, active_low) out q : u8 \
                let u = C { clk: clk, cr_n: ext_n } q = u.q }";
     let out = sv(src);
     assert!(out.contains(".cr_n(ext_n)"), "{out}");
@@ -420,7 +431,7 @@ fn level_with_its_own_flop_keeps_the_chain() {
         "{LEAF_RAW}module Top {{\n    in clk : clock @Fast\n    in rst_n : reset(async, active_low)\n    in a : bool @Fast\n    out y : bool @Fast\n    \
          reg t : bool = false\n    on clk {{ t <= a }}\n    let u = Leaf {{ c: clk, r: rst_n, a: t }}\n    y = u.y\n}}\n"
     );
-    let top = sv(&src);
+    let top = sv_rejected(&src, "E3003");
     let top = module_text(&top, "Top");
     assert!(top.contains("logic rst_sync_clk_stage1;"), "{top}");
 }

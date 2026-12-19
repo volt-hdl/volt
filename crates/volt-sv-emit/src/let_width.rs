@@ -393,9 +393,7 @@ impl Emitter<'_> {
     /// açılımının kopyası gövdedeki özgün düğümünkini okur
     /// ([`Emitter::checked_value`] gibi).
     pub(crate) fn checked_trit(&self, idx: Idx<Expr>) -> bool {
-        let Some(table) = self.checked else {
-            return false;
-        };
+        let table = self.checked;
         let span = self.ast.exprs[idx].span;
         table.is_trit(idx, span)
             || self
@@ -470,7 +468,7 @@ impl Emitter<'_> {
     /// kopyası (ADR-0081) gövdedeki özgün düğümün değerini okur: fn generic
     /// değildir, gövde parametrelerin bildirilen tipleriyle bir kez denetlenir.
     pub(crate) fn checked_value(&self, idx: Idx<Expr>) -> Option<CheckedValue> {
-        let table = self.checked?;
+        let table = self.checked;
         let span = self.ast.exprs[idx].span;
         table.expr(idx, span).or_else(|| {
             // Köken gövdedeki özgün düğümdür; kopyada aynı indekste durur.

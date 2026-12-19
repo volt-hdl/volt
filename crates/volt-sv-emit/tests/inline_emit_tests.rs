@@ -1,9 +1,12 @@
-//! fn açılımı (ADR-0081 Karar 12) — emitter'ın doğrudan kullanımı: HIR
-//! tanıları olmadan da açılım sınırlıdır (bütçe, döngü), fn tanımı
-//! çağrılmadıkça çıktıyı değiştirmez, kiplerin biçimi.
+//! fn açılımı (ADR-0081 Karar 12): ön ucun reddettiği girdide de açılım
+//! sınırlıdır (bütçe, döngü; savunma testleri), fn tanımı çağrılmadıkça
+//! çıktıyı değiştirmez, kiplerin biçimi.
 
+mod typed;
+
+use crate::typed::emit_full;
 use volt_span::FileId;
-use volt_sv_emit::{emit_full, EmitOutput, SvaMode};
+use volt_sv_emit::{EmitOutput, SvaMode};
 
 fn emit_src(src: &str) -> EmitOutput {
     let parsed = volt_syntax::parser::parse(FileId(0), src);
@@ -13,6 +16,18 @@ fn emit_src(src: &str) -> EmitOutput {
         parsed.error_codes()
     );
     emit_full(&parsed.ast, "t.volt", src, SvaMode::None)
+}
+
+/// Savunma testi (ADR-0081 Karar 11, `typed::defense`): ön uç girdiyi
+/// `rejected_by` ile reddeder; üretici yine de sınırsız açılıma girmez.
+fn emit_rejected(src: &str, rejected_by: &str) -> EmitOutput {
+    let parsed = volt_syntax::parser::parse(FileId(0), src);
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "parse hatasız olmalı: {:?}",
+        parsed.error_codes()
+    );
+    typed::defense::emit_full_rejected(&parsed.ast, "t.volt", src, SvaMode::None, rejected_by)
 }
 
 fn codes(out: &EmitOutput) -> Vec<&'static str> {
@@ -34,8 +49,8 @@ fn an_uncalled_function_does_not_change_the_output() {
     );
 }
 
-/// Savunma bütçesi (Karar 11): HIR'ı atlayan emitter kullanımı da üstel
-/// çağrı ağacını açmaya kalkmaz; E2027 bir kez. Açılımın işi (bütçeden
+/// Savunma bütçesi (Karar 11): ön ucun E2027 ile reddettiği üstel çağrı
+/// ağacını üretici de açmaya kalkmaz; E2027 bir kez. Açılımın işi (bütçeden
 /// düşülen düğümler) `inline::expand`'in
 /// `an_exponential_call_tree_charges_the_budget_and_a_bounded_overshoot`
 /// birim testinde sayılır; eskiden burada 20 s süre sınırı vardı (#180).
@@ -53,7 +68,7 @@ fn the_emitter_stops_an_exponential_call_tree_with_e2027() {
     src.push_str("module M {\n    in  a : u8\n    out y : u8\n    y = f23(a)\n}\n");
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(codes(&emit_src(&src)));
+        let _ = tx.send(codes(&emit_rejected(&src, "E2027")));
     });
     let codes = rx
         .recv_timeout(std::time::Duration::from_secs(60))
@@ -65,12 +80,12 @@ fn the_emitter_stops_an_exponential_call_tree_with_e2027() {
     );
 }
 
-/// Döngü savunması: özyineli fn (HIR'da E4013) emitter'ı sonsuz açılıma
+/// Döngü savunması: özyineli fn (ön uçta E4013) üreticiyi sonsuz açılıma
 /// sokmaz.
 #[test]
 fn a_recursive_call_is_not_expanded_forever() {
     let src = "fn f(a: u8) -> u8 { g(a) + 1 }\nfn g(a: u8) -> u8 { f(a) }\nmodule M {\n    in  a : u8\n    out y : u8\n    y = f(a)\n}\n";
-    let out = emit_src(src);
+    let out = emit_rejected(src, "E4013");
     assert!(!out.sv.contains("function"), "{}", out.sv);
 }
 

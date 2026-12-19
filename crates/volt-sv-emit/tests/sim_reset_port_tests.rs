@@ -5,10 +5,12 @@
 //! modülde, `reset = none` alanında ve `active_low` alanında (`rst_n`)
 //! böyle bir port yoktur: `volt test` C++ derlemesinde düşüyordu.
 
+mod typed;
+
+use crate::typed::emit;
 use volt_span::FileId;
 use volt_sv_emit::{
-    collect_sim_ports, emit, find_module, run_testbench_cpp, test_testbench_cpp, SimReset, TbStep,
-    TbTest,
+    collect_sim_ports, find_module, run_testbench_cpp, test_testbench_cpp, SimReset, TbStep, TbTest,
 };
 
 fn parse(src: &str) -> volt_ast::SourceFile {

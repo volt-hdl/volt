@@ -10,8 +10,11 @@
 //! başlatması, `volt-driver/tests/verify_extern_reset_tests.rs`'te gerçek
 //! sby ile sınanır.
 
+mod typed;
+
+use crate::typed::emit_full;
 use volt_span::FileId;
-use volt_sv_emit::{emit_full, CoverReach, SvaMode, COVER_HARNESS_STEPS};
+use volt_sv_emit::{CoverReach, SvaMode, COVER_HARNESS_STEPS};
 
 fn parse(src: &str) -> volt_ast::SourceFile {
     let parsed = volt_syntax::parser::parse(FileId(0), src);
@@ -26,6 +29,17 @@ fn formal(src: &str) -> String {
 fn emitted(src: &str, mode: SvaMode) -> String {
     let ast = parse(src);
     let out = emit_full(&ast, "t.volt", src, mode);
+    let codes: Vec<&str> = out.diagnostics.iter().map(|d| d.code.as_str()).collect();
+    assert!(codes.is_empty(), "{codes:?}");
+    out.sv
+}
+
+/// Savunma testi (`typed::defense`): ön uç girdiyi `rejected_by` ile
+/// reddeder, sürücü onu üreticiye vermez; üretici yine de çağrılır.
+fn formal_rejected(src: &str, rejected_by: &str) -> String {
+    let ast = parse(src);
+    let out =
+        typed::defense::emit_full_rejected(&ast, "t.volt", src, SvaMode::Immediate, rejected_by);
     let codes: Vec<&str> = out.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(codes.is_empty(), "{codes:?}");
     out.sv
@@ -95,7 +109,7 @@ fn active_low_port_in_an_active_high_domain_keeps_the_port_polarity() {
                extern module E { in clk : clock @D in rst_n : reset(async, active_low) out q : u2 }\n\
                module Top { in clk : clock @D in rst_n : reset(async, active_low) out q : u2 \
                let e = E { clk: clk, rst_n: rst_n } q = e.q invariant: q != 3 }";
-    let sv = formal(src);
+    let sv = formal_rejected(src, "E3003");
     assert!(
         sv.contains("    initial assume (rst_sync_clk_stage1);\n"),
         "{sv}"

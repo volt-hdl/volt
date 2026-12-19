@@ -2,8 +2,10 @@
 //! (type-inference.md §3.3, ADR-0025). `u8 + u8` sonucu `u9`'dur; tel
 //! 8 bit basılırsa `sum : u9 = s` taşma bitini sessizce kaybeder.
 
+mod typed;
+
+use crate::typed::emit;
 use volt_span::FileId;
-use volt_sv_emit::emit;
 
 fn sv(src: &str) -> String {
     let parsed = volt_syntax::parser::parse(FileId(0), src);

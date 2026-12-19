@@ -8,8 +8,10 @@
 //! Verilator'da `crates/volt-driver/tests/packed_array_literal_tests.rs` ve
 //! `tests/real_bugs/135_packed_array_literal.volt` ile ölçülür.
 
+mod typed;
+
+use crate::typed::emit;
 use volt_span::FileId;
-use volt_sv_emit::emit;
 
 fn sv(src: &str) -> String {
     let parsed = volt_syntax::parser::parse(FileId(0), src);
