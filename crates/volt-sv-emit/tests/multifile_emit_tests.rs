@@ -2,9 +2,9 @@
 
 mod typed;
 
-use crate::typed::emit_full;
+use crate::typed::{emit_full, emit_sources};
 use volt_span::FileId;
-use volt_sv_emit::{emit_unit, ConstArrayStyle, SourceText, SvaMode};
+use volt_sv_emit::{SourceText, SvaMode};
 use volt_syntax::{parse, parse_unit};
 
 /// Dosya 0 `lib` paketidir (ADR-0042).
@@ -51,7 +51,8 @@ fn emit_full_returns_one_sv_per_module_with_module_header() {
 fn per_module_header_names_the_module_source_file() {
     let a = "package lib;\npub module A { in clk : clock in x : bool out y : bool y = x }\n";
     let b = "use lib::A;\nmodule B { in clk : clock in x : bool out y : bool y = !x }\n";
-    let parsed = parse_unit(&[(FileId(0), a), (FileId(1), b)], &lib_info());
+    let info = lib_info();
+    let parsed = parse_unit(&[(FileId(0), a), (FileId(1), b)], &info);
     let sources = [
         SourceText {
             file: FileId(1),
@@ -64,14 +65,7 @@ fn per_module_header_names_the_module_source_file() {
             text: a,
         },
     ];
-    let out = emit_unit(
-        &parsed.ast,
-        "main.volt",
-        &sources,
-        SvaMode::None,
-        ConstArrayStyle::default(),
-        &volt_sv_emit::CheckedTypes::default(),
-    );
+    let out = emit_sources(&parsed.ast, &info, "main.volt", &sources, SvaMode::None);
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     assert!(
         out.modules[0].sv.contains("// Source:  lib.volt"),
@@ -90,7 +84,8 @@ fn per_module_header_names_the_module_source_file() {
 fn sva_comment_lines_are_numbered_per_source_file() {
     let a = "package lib;\n\n\npub module A {\n    in clk : clock\n    in x : bool\n    out y : bool\n    invariant: y == x\n    y = x\n}\n";
     let b = "use lib::A;\nmodule B {\n    in clk : clock\n    in x : bool\n    out y : bool\n    invariant: y != x\n    y = !x\n}\n";
-    let parsed = parse_unit(&[(FileId(0), a), (FileId(1), b)], &lib_info());
+    let info = lib_info();
+    let parsed = parse_unit(&[(FileId(0), a), (FileId(1), b)], &info);
     let sources = [
         SourceText {
             file: FileId(1),
@@ -103,14 +98,7 @@ fn sva_comment_lines_are_numbered_per_source_file() {
             text: a,
         },
     ];
-    let out = emit_unit(
-        &parsed.ast,
-        "main.volt",
-        &sources,
-        SvaMode::Inline,
-        ConstArrayStyle::default(),
-        &volt_sv_emit::CheckedTypes::default(),
-    );
+    let out = emit_sources(&parsed.ast, &info, "main.volt", &sources, SvaMode::Inline);
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     assert!(out.sv.contains("from lib.volt:8"), "{}", out.sv);
     assert!(out.sv.contains("from main.volt:6"), "{}", out.sv);

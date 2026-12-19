@@ -93,8 +93,8 @@ impl<'a> Emitter<'a> {
     }
 
     /// Yol bir döngü değişkenine bağlanıyorsa o değişkenin bildirildiği
-    /// konum: sabit gölgesinin yineleme zinciri için (#644).
-    #[cfg(feature = "const-shadow")]
+    /// konum: yineleme zinciri için (#644; tablonun okuyucusu
+    /// `Emitter::table_const` ve sabit gölgesi, ADR-0183).
     pub(crate) fn loop_var_declared(&self, idx: Idx<Expr>) -> Option<volt_span::Span> {
         let Res::Loop(_) = self.resolve(idx) else {
             return None;
@@ -142,9 +142,8 @@ pub(crate) struct LoopVar {
     /// Döngü başladığında açık blok kapsamı sayısı: gövdenin kapsamı bu
     /// indekstedir.
     pub(crate) frame: usize,
-    /// Değişkenin bildirildiği konum (`ForStmt::var`): sabit gölgesinin
-    /// yineleme zincirinde değişkenin kimliği (#644, ADR-0182).
-    #[cfg(feature = "const-shadow")]
+    /// Değişkenin bildirildiği konum (`ForStmt::var`): yineleme zincirinde
+    /// değişkenin kimliği (#644, ADR-0182, ADR-0183).
     pub(crate) declared: volt_span::Span,
 }
 

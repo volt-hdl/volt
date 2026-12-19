@@ -7,6 +7,39 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ## [Yayımlanmadı]
 
+### Geliştirici notu — üretici iki sabit okumasında tip denetiminin tablosunu okur; ortak değerlendiricinin çağıranları izin listesinde (ADR-0183, 2026-12-19)
+
+- Kullanıcıya görünen hiçbir şey değişmez: main'in izlediği her `.volt`
+  dosyasında `volt check --format json` ve `volt build --emit sva`
+  çıktısı bayt bayt aynıdır.
+- Üretici sabitin değerini okuma yeri başına tip denetiminin tablosundan
+  okumaya başlar (`Emitter::table_const`; tablo cevap vermezse bugünkü
+  tanı, ADR-0141 Karar 5). Bu değişiklikte iki yer geçer: yerleşik
+  primitifin sabit argümanı (`builtin_inst_info`) ve `prev(x, N)`'nin
+  sayısı (`prev_depth`). Her biri ayrı bir committir ve ayrı geri alınır.
+- Planın öteki on yeri bu değişikliğe girmedi; nedenleri ve ne zaman
+  geçtikleri ADR-0183'tedir. #422'nin biçimlerine (`clog2`, `~`, `as`)
+  ulaşan sekiz yer v0.2.0'da #422'nin kabulüyle aynı değişiklikte geçer;
+  `part_select_from_value` fn kopyalarının kökünü, `for_bounds` sabit
+  zincirinin derinlik sınırına dair kararı bekler.
+- `const_eval_callers_tests` (YENİ): ortak değerlendiriciye
+  (`volt_ast::const_eval`) başvuran ve üreticinin `eval_const`'ını çağıran
+  her (dosya, fonksiyon) gerekçesi ve onu kaldıracak adımla bir listede
+  durur; listede olmayan yeni bir çağıran ya da artık çağırmayan bir girdi
+  testi düşürür. Aynı test, üreticinin testlerinde tablosuz çağrının
+  (`CheckedTypes::default()`) yalnız `typed::defense`'in iç hata testinde
+  kaldığını denetler.
+- #422'nin bugün reddedilen 11 biçiminin tanısı ve satırı kilitli
+  (`emitter_refusal_lock_tests`; YENİ `tests/ui/fail/4221`..`4229`, var
+  olan `498` ve `600`). #422 düzeltildiğinde bu dosyaların beklenen
+  çıktısı bilerek değişir.
+- `multifile_emit_tests`'in iki testi sürücünün yolundan (`check_imports`,
+  `analyze_unit`) tip denetimli üretir (`typed::emit_sources`).
+- Tip denetimi primitifin kurala uymayan sabit argümanının
+  (`AsyncDualPortRam<u8, 12>`) değerini de tabloya yazar; kural ihlali
+  E2025 olarak kalır. Ön ucun reddettiği birim üreticiye verilmediği için
+  çıktıyı etkilemez.
+
 ### Geliştirici notu — üreticinin testleri tip denetiminden geçer, tablosuz girişler kalktı (ADR-0185, 2026-12-19)
 
 - `volt-sv-emit`'in tip denetimini atlayan girişleri (`emit`, `emit_full`,

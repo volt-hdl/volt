@@ -98,7 +98,6 @@ impl<'a> Emitter<'a> {
                 name: f.var.text.clone(),
                 value: v,
                 frame: self.local_frames(),
-                #[cfg(feature = "const-shadow")]
                 declared: f.var.span,
             });
             lines.extend(self.emit_block(f.body, indent));
