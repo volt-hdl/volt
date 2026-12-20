@@ -40,19 +40,214 @@ otherwise, and it is the one job with write permissions.
 
 ## Which branch a patch release comes from
 
-A patch release is cut from `main` while `main` holds no change that
-belongs to v0.2: every entry under `## [Yayımlanmadı]` in `CHANGELOG.md`
-passes the [patch rules](#the-patch-rules). This is ADR-0100 §2: fixes go
-into `main` and leave with the next release; there is no backport and no
-maintenance branch.
+Every release is tagged on a commit of `main`, with one exception: [the
+safety valve](#the-safety-valve) below (ADR-0184, proposed). There is no
+`next` branch and no `release/0.Y` maintenance branch: fixes go into
+`main` and leave with the next release, with no backport (ADR-0100 §2).
 
-Before the earliest change that needs v0.2.0 is merged into `main` (a
-change the patch rules do not allow, such as the width of operations,
-#266, or the steps of ADR-0118), the maintainer decides how 0.1.x patch
-releases go on, for example from a `release/0.1` branch. This file does
-not make that decision. A `release/0.1` branch is a maintenance branch,
-which ADR-0100 §2 rules out, so the decision is a new ADR. Until there is
-one, every step below starts from `main`.
+**The middle-digit boundary.** A change belongs to the next middle digit
+when its entry under `## [Yayımlanmadı]` does not pass the [patch
+rules](#the-patch-rules), such as the width of operations (#266) or the
+steps of ADR-0118. The pull request that merges the earliest such change
+into `main` writes this paragraph directly under `## [Yayımlanmadı]`, and
+every later pull request of that kind adds its number to the list:
+
+```markdown
+**0.2.0'a ait (ADR-0184).** Bu bölümde 0.1.x'in son hane kurallarını
+geçmeyen değişiklik var: main'den çıkan sıradaki sürüm 0.2.0'dır. Sınırı
+geçen ilk değişiklik #NNN (YYYY-AA-GG). 0.2.0 işleri: #NNN.
+```
+
+From that merge on, every release cut from `main` is 0.2.0 or later, and
+0.1.x ends on `main`. The release pull request of 0.2.0 removes the
+paragraph in step 1b and names its list in the summary of the release
+notes. While the paragraph is absent, a patch release is cut from `main`
+by the steps below. This command prints nothing while `main` has not
+crossed the boundary:
+
+```powershell
+git fetch origin
+git show origin/main:CHANGELOG.md | Select-String -Pattern "^\*\*0\.\d+\.0'a ait \(ADR-0184\)\.\*\*"
+```
+
+**A silent wrong result after the boundary.** When a fix of a silent
+wrong result is merged into `main` after the boundary and has to leave
+within the window of [Scope](#scope), the maintainer asks four questions
+of every pull request in the paragraph's list (ADR-0184 §5):
+
+1. **Complete on its own.** No step of the change it starts, as its ADR
+   lists them, is left to an open pull request or issue; when the ADR
+   splits its steps over releases, the steps on `main` stop at a point
+   that can be released.
+2. **A behavior change entry.** Its entry is marked "**Davranış
+   değişikliği.**" and says what 0.1.x did, what happens now, whom it
+   affects and what a user does about it, ready for the release notes'
+   `## Behavior changes`.
+3. **The book.** Every change a user can see is written in the book of
+   `main`, and `book/tools/check_book.py` passes.
+4. **The migration warning.** When the meaning of a rule changes, the
+   migration warning of ADR-0119 (İ3) is part of a published 0.1.x
+   release.
+
+Yes to all four, for every pull request: 0.2.0 leaves early, from
+`main`, by the steps below as a middle-digit release, and the open work
+of the v0.2.0 milestone moves to v0.3.0. A no to any of them: the patch
+release takes [the safety valve](#the-safety-valve). The answers and the choice go into the
+description of the release pull request.
+
+### The safety valve
+
+A patch release from a short-lived branch, cut from the latest tag, that
+carries the fixes of silent wrong results of the window and nothing else
+(ADR-0184 §4). It is a narrow exception to ADR-0100 §2: it serves the
+latest release, lives for one release, and the fixes stay on `main`. The
+maintainer opens and deletes the branch and sets the tag; agents may
+prepare the pull requests and run the dry runs, as in step 1. The
+example is 0.1.23, after v0.1.22, while `main` has crossed the boundary.
+
+ADR-0184 is proposed. Until the maintainer accepts it, these steps are a
+plan.
+
+**V1. The branch** (maintainer). Its name is `patch/` and the new
+version:
+
+```powershell
+git fetch origin --tags
+git switch -c patch/0.1.23 v0.1.22
+git push -u origin patch/0.1.23
+```
+
+**V2. The release pull request.** One pull request into
+`patch/0.1.23`. It starts with the fixes, one `git cherry-pick -x` for
+each commit of `main` that fixes a silent wrong result within the window,
+in the order of `main`:
+
+```powershell
+git switch -c chore/release-0.1.23 origin/patch/0.1.23
+git cherry-pick -x <commit on main>
+```
+
+Each commit comes whole: the fix, its tests (`tests/real_bugs/`,
+`tests/ui/`), its changes to `known_failures.json`, `KNOWN_MISSES` and
+`.cargo/mutants.toml`, and the entry it removes from the book's "Known
+bugs". Nothing else comes: no middle-digit work, no developer notes, no
+fix of another kind. A conflict is resolved toward the old code (a name,
+a place); when the fix needs code that belongs to 0.2, stop: the valve
+does not apply, and the maintainer decides (ADR-0184, "Sınırlar").
+v0.1.22 has no `## [Yayımlanmadı]`: the entry of each fix goes under a
+new one. On a conflict in `.test-baseline` or `.github/badges.json`, run
+`scripts/check-consistency.ps1 -Update`, which writes both files again;
+they are never edited by hand.
+
+Then steps 1a to 1e as written, on this branch, with `0.1.22` as the old
+number and `0.1.23` as the new one, and with `--base patch/0.1.23` in
+`gh pr create`. The description pairs each commit of `main` with its copy
+on the branch.
+
+**V3. CI.** Nothing is pushed to `patch/0.1.23` directly: everything
+reaches it through a pull request. The checks of a pull request run
+there as on `main` (their trigger is `pull_request`, for any base), but
+the branch has no ruleset, so GitHub does not hold the merge until the
+ten required checks of `main` pass. Read each of them in the log, by its
+name (AGENTS.md, "Verifying CI from the logs"). These two commands list
+the ten names from `main`'s ruleset:
+
+```powershell
+$id = gh api repos/volt-hdl/volt/rulesets --jq '.[] | select(.name == \"main protection\") | .id'
+gh api "repos/volt-hdl/volt/rulesets/$id" --jq '.rules[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks[].context'
+```
+
+"Known failures" and "Mutation exclusions" read the state of each issue
+they name from GitHub as it is today. When one of them is red on the
+branch's pull request because an issue it names was closed on `main`
+after v0.1.22, the valve waits for a change to those checks (ADR-0184,
+"Sınırlar"): an agent stops and reports it.
+
+The dry run of the branch is step 1f with `$branch = 'chore/release-0.1.23'`.
+
+**V4. A dry run of the merged commit.** Step 2, on the valve's branch,
+selected by commit:
+
+```powershell
+git fetch origin
+$branch = 'patch/0.1.23'
+$head = git rev-parse "origin/$branch"
+gh workflow run release.yml --ref $branch
+$run = $null
+foreach ($i in 1..12) {
+    Start-Sleep 5   # the new run takes a few seconds to appear
+    $run = gh run list --workflow release.yml --branch $branch --event workflow_dispatch --commit $head --limit 1 --json databaseId --jq '.[].databaseId'
+    if ($run) { break }
+}
+if (-not $run) { throw "no dry run of $head on $branch" }
+gh run watch $run --exit-status
+gh run view $run --log | Select-String 'Smoke test [a-z0-9_-]+: volt|notice\]Dry run of Volt'
+```
+
+Four `Smoke test <target>: volt 0.1.23 (<commit>)` lines, where
+`<commit>` is the short hash of `$head`.
+
+**V5. The nightly runs.** Scheduled runs test `main` alone, so step 3
+runs the three workflows by hand on the branch and checks those runs:
+
+```powershell
+$branch = 'patch/0.1.23'
+$head = git rev-parse "origin/$branch"
+foreach ($w in 'difftest.yml', 'metamorphic-nightly.yml', 'fuzz-nightly.yml') { gh workflow run $w --ref $branch }
+```
+
+Wait for the three, then:
+
+```powershell
+$problems = 0
+foreach ($w in 'difftest.yml', 'metamorphic-nightly.yml', 'fuzz-nightly.yml') {
+    $line = gh run list --workflow $w --branch $branch --event workflow_dispatch --commit $head --limit 1 --json databaseId,status,conclusion --jq '.[] | [.databaseId, .status, .conclusion] | @tsv'
+    if (-not $line) { Write-Host "${w}: no run of $head on $branch"; $problems++; continue }
+    $id, $status, $conclusion = $line -split "`t"
+    Write-Host "${w}: run $id, $status $conclusion"
+    if ($status -ne 'completed' -or $conclusion -ne 'success') { $problems++ }
+}
+"$problems nightly problem(s)"
+```
+
+Expected: three lines that end in `completed success`, then
+`0 nightly problem(s)`. The runs read the Rust caches and the fuzz
+corpus of `main` and write nothing `main` reads. A red metamorphic run
+opens or updates the nightly issue, as a red night does.
+
+**V6. Tag, release, publish** (maintainer). Step 4 with the branch in
+place of `main`:
+
+```powershell
+git fetch origin
+git tag -a v0.1.23 -m "Volt 0.1.23" origin/patch/0.1.23
+git push origin v0.1.23
+```
+
+Then steps 5 to 8 as written. `release.yml` and `book.yml` do not depend
+on the branch of the tagged commit: the book's root moves to the book of
+v0.1.23, `/dev/` stays the book of `main`, and the install scripts
+install v0.1.23 once step 7 marks it latest.
+
+**V7. Record the release on `main`.** A pull request into `main` brings
+three things: in `CHANGELOG.md`, the `## [0.1.23] - <date>` section of
+the branch, as it is, between `## [Yayımlanmadı]` and `## [0.1.22]`,
+with the entries of the fixes taken out of `## [Yayımlanmadı]`;
+`docs/release-notes/v0.1.23.md`; and `main`'s version number 0.1.23
+(step 1a, with `0.1.22` as the old number) with the status line of
+`README.md`. The version on `main` stays the latest release's, as
+"Before release day" expects. The recorded output of the book on `main`
+stays as it is: `/dev/` describes `main`.
+
+**V8. Delete the branch** (maintainer), after step 8:
+
+```powershell
+git push origin --delete patch/0.1.23
+```
+
+The tag keeps the commit; the book's root and the GitHub Release follow
+the tag. A later silent wrong result while the boundary still stands
+takes a new valve from the new latest tag: `patch/0.1.24` from v0.1.23.
 
 ## The patch rules
 
