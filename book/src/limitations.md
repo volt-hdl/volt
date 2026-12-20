@@ -38,10 +38,8 @@ not been reproduced by running it yet. Each entry ends with its
 workaround; the paragraphs below give more detail.
 
 - [#220](https://github.com/volt-hdl/volt/issues/220): an `@mmio` module accepts an unaligned base address and a repeated argument, and a `*/` in a `///` comment ends the C comment of the generated header; use a base address that is a multiple of 4, each argument once, and no `*/` in the comments of an `@mmio` module.
-- [#229](https://github.com/volt-hdl/volt/issues/229): a port bound twice in one instance takes the last binding, and `@false_path` or `@multicycle` on a struct port constrains nothing; bind each port once, and declare such inputs as plain ports.
 - [#231](https://github.com/volt-hdl/volt/issues/231): `@false_path` and `@multicycle` are written to the SDC file without a check, and the timing tool then leaves the path untimed; `volt explain E6003` and `E6004` say that Volt proves them ([#345](https://github.com/volt-hdl/volt/issues/345)). Treat both attributes as your own claim and check every path you mark.
 - [#311](https://github.com/volt-hdl/volt/issues/311): in `volt test` with Verilator 5.054, a signed `>>` of a sum wider than 64 bits, whose width is one more than a multiple of 32, by a port that an instance ties to a constant gives `...0001` instead of all ones for a negative value; this is a Verilator bug ([verilator#9256](https://github.com/verilator/verilator/issues/9256)), and synthesis and `volt verify` give all ones. Make the amount a `const` or a generic parameter of the module that shifts; the details are under [Simulation and tests](#simulation-and-tests).
-- [#527](https://github.com/volt-hdl/volt/issues/527) (suspected): the cell patterns of a built-in primitive's registers (`fifo_wgray_reg*` of an `AsyncFifo` instance `fifo`) and of a reset synchronizer (`rst_sync_clk_stage0_reg*`) are not checked against the module's registers, and the pattern of a register is not checked against instance names: a register named `fifo_wgray_regx`, or an instance named `slow_reg_u` next to a constrained register `slow` (`get_cells {slow_reg*}`), would get the other constraint too, without `E0017`. This was found by reading the patterns, not measured in a timing tool. Do not start a register name with such a generated name, and do not start an instance name with `<register>_reg` (`slow_u`, not `slow_reg_u`).
 - [#567](https://github.com/volt-hdl/volt/issues/567): in the SystemVerilog body of an `extern`, a variable whose initial value is not a constant (`logic [7:0] snap = a;`, or `initial snap = a;`) gets that value once, at time 0, and `volt test` follows SystemVerilog, but `volt verify` reads it as a continuous assignment that follows `a`, so a contract that `volt test` breaks can be reported verified (measured with Yosys 0.66, the tool that `volt verify` runs); write `assign snap = a;` for a value that follows `a`, and a constant (`logic [7:0] snap = 8'd5;`) for a value at time 0. The details are under [Formal verification](#formal-verification).
 
 **Errors, false warnings and failures.** These open bugs of Volt 0.1.22
@@ -130,11 +128,6 @@ compiles too (Verilator reports `UNDRIVEN`). Assign every output of a
 top of the block (`y = 0`), and drive every `wire`. Tracked in
 [issue #230](https://github.com/volt-hdl/volt/issues/230).
 
-**A port bound twice in one instance takes the last binding.**
-`Child { x: 1, x: a }` compiles without a diagnostic and connects `x` to
-`a`. Bind each port once. Tracked in
-[issue #229](https://github.com/volt-hdl/volt/issues/229).
-
 **`delay<K>` adds no register.** `delay<K>(x)` tells the timing check
 that `x` is K cycles older than its inferred delay. It adds no hardware,
 and Volt does not check the claim: `let sum = delay<1>(a) + b` compiles,
@@ -148,15 +141,9 @@ tracked in [issue #358](https://github.com/volt-hdl/volt/issues/358).
 the SDC file for any two registers, also for a real one-cycle path, and
 the timing tool then leaves that path untimed. `volt explain E6003` and
 `E6004` say that Volt proves these attributes; it does not, and the two
-codes are never reported. Treat both attributes as your own claim. On a
-port whose type is a `struct` or a `struct port`, neither attribute
-constrains anything: `@false_path in cfg : Cfg` writes
-`get_ports cfg`, which matches none of the generated ports (`cfg_a`,
-`cfg_b`), or no line at all for a `struct port`. Declare such inputs as
-plain ports. Tracked in
-[issue #231](https://github.com/volt-hdl/volt/issues/231),
-[issue #345](https://github.com/volt-hdl/volt/issues/345) and
-[issue #229](https://github.com/volt-hdl/volt/issues/229).
+codes are never reported. Treat both attributes as your own claim. Tracked in
+[issue #231](https://github.com/volt-hdl/volt/issues/231) and
+[issue #345](https://github.com/volt-hdl/volt/issues/345).
 
 **A constant index of a wider type than the address stops `volt test`.**
 With `const K : u4 = 2`, `a[K]` on a `u8` is written as `a[4'd2]`, and

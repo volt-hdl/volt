@@ -25,8 +25,9 @@ use std::collections::{HashMap, HashSet};
 use volt_ast::local_names::LocalRenamer;
 use volt_ast::visibility::RootFilter;
 use volt_ast::{
-    BinOp, Block, BlockStmt, BundleOrigin, ElseBranch, Expr, ExprKind, Idx, IfStmt, Item, ItemKind,
-    LValue, LValueSuffix, Name, Path, Port, PortDir, Stmt, StmtKind, TypeRef, TypeRefKind, UnOp,
+    Attribute, BinOp, Block, BlockStmt, BundleOrigin, ElseBranch, Expr, ExprKind, Idx, IfStmt,
+    Item, ItemKind, LValue, LValueSuffix, Name, Path, Port, PortDir, Stmt, StmtKind, TypeRef,
+    TypeRefKind, UnOp,
 };
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::{FileId, Span};
@@ -245,7 +246,7 @@ impl Parser<'_> {
                 for k in 0..n {
                     let elem_port = Port {
                         span: port.span,
-                        attrs: Vec::new(),
+                        attrs: timing_attrs(&port.attrs),
                         doc: None,
                         direction: port.direction,
                         name: Name {
@@ -436,6 +437,10 @@ impl Parser<'_> {
         } else {
             None
         };
+        // Zamanlama nitelikleri (#229, ADR-0190) açılan portlara taşınır:
+        // kısıt modeli bundle portuna yazılanı görür ve reddeder (E0017).
+        let start = out.len();
+        let timing = timing_attrs(&port.attrs);
         match (bundle, payload) {
             (Some(bundle), _) => {
                 // `in` port yönleri tersler; `out`/`inout` bildirildiği gibi.
@@ -454,7 +459,15 @@ impl Parser<'_> {
                     handshakes.push(info);
                 }
             }
-            (None, None) => out.push(port),
+            (None, None) => {
+                out.push(port);
+                return;
+            }
+        }
+        if !timing.is_empty() {
+            for p in out.iter_mut().skip(start) {
+                p.attrs.clone_from(&timing);
+            }
         }
     }
 
@@ -1035,6 +1048,16 @@ pub(super) fn flatten_note() -> String {
         en: "a port group is expanded field by field at compile time; the expansion must be finite and bounded";
         tr: "port grubu derleme zamanında alan alan açılır; açılım sonlu ve sınırlı olmalıdır"
     )
+}
+
+/// Bir portun zamanlama kısıtı nitelikleri (`@false_path`, `@multicycle`,
+/// `@timing`): bundle açılınca alan portlarına taşınır (#229, ADR-0190).
+fn timing_attrs(attrs: &[Attribute]) -> Vec<Attribute> {
+    attrs
+        .iter()
+        .filter(|a| matches!(a.name.text.as_str(), "false_path" | "multicycle" | "timing"))
+        .cloned()
+        .collect()
 }
 
 /// Bir bundle portunu düz portlara açar (iç içe bundle'larda özyineli).

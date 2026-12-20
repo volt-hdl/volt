@@ -680,7 +680,8 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #154, #714: 1541 struct yaprağı, 1542 düz port ve aynı adlı yerel;
     // #155: 1551 `@mmio` portlarının boş kalan adları.
     // #724: 7241 struct sabitiyle aynı adlı, struct olmayan yereller.
-    assert_eq!(checked, 200);
+    // #229: 2291 struct tipli port kısıt uçları.
+    assert_eq!(checked, 201);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

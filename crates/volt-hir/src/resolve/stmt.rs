@@ -82,6 +82,7 @@ impl Resolver<'_> {
                 GenericArg::Const(e) => self.resolve_expr(*e, scope),
             }
         }
+        self.check_repeated_bindings(inst);
         for b in &inst.bindings {
             match target {
                 InstanceTarget::Module(def) => {
@@ -104,6 +105,44 @@ impl Resolver<'_> {
                 self.instance_builtin.insert(inst_def, prim);
             }
             InstanceTarget::Unknown => {}
+        }
+    }
+
+    /// E1003 (#229, ADR-0190): bir örnekte aynı porta ikinci bağlama.
+    /// Bağlamalar port adlarının kapsamıdır; hangi değerin geçerli olduğunu
+    /// kaynak söylemez (0.1.22 sonuncusunu SV'ye yazıyordu). Her tekrar
+    /// için bir tanı, ilk bağlama ikinci etiket.
+    fn check_repeated_bindings(&mut self, inst: &InstanceDecl) {
+        let target = inst
+            .module_path
+            .segments
+            .last()
+            .map_or("", |s| s.text.as_str());
+        let name = &inst.name.text;
+        for (i, b) in inst.bindings.iter().enumerate() {
+            let port = &b.port_name.text;
+            let Some(first) = inst.bindings[..i]
+                .iter()
+                .find(|f| f.port_name.text == *port)
+            else {
+                continue;
+            };
+            let diag = Diagnostic::error(
+                ErrorCode::E1003,
+                lstr!(en: "port '{port}' is bound twice in instance '{name}' of '{target}'";
+                      tr: "'{target}' tipindeki '{name}' örneğinde '{port}' portu iki kez bağlanmış"),
+                LabeledSpan::primary(
+                    b.port_name.span,
+                    lstr!(en: "second binding of '{port}'"; tr: "'{port}' için ikinci bağlama"),
+                ),
+                lstr!(en: "a port takes one value: keep one of the two '{port}' bindings and remove the other";
+                      tr: "bir port tek değer alır: iki '{port}' bağlamasından birini bırakın, ötekini silin"),
+            )
+            .with_secondary(
+                first.port_name.span,
+                lstr!(en: "'{port}' first bound here"; tr: "'{port}' ilk burada bağlandı"),
+            );
+            self.diagnostics.push(diag);
         }
     }
 

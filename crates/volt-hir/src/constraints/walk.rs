@@ -429,9 +429,10 @@ impl<'a> Collector<'a> {
         })
     }
 
-    /// Modülün register'ları (struct alanlarıyla) ve flop üreten yerleşik
-    /// primitif örnekleri hücre adı tablosuna (ADR-0154). Üretilen
-    /// senkronizör ve reset zinciri register'ları gövde yürüyüşünde eklenir.
+    /// Modülün register'ları (struct alanlarıyla), flop üreten yerleşik
+    /// primitif örnekleri (ADR-0154) ve kullanıcı modülü ile `extern`
+    /// örnekleri (ADR-0189) hücre adı tablosuna. Üretilen senkronizör ve
+    /// reset zinciri register'ları gövde yürüyüşünde eklenir.
     fn table_flops(&mut self, m: &'a ModuleDecl, scope: &Scope<'a>) {
         for &stmt in &m.body {
             match &self.ast.stmts[stmt].kind {
@@ -441,8 +442,12 @@ impl<'a> Collector<'a> {
                 }
                 StmtKind::Instance(inst) => {
                     let target = inst.module_path.segments.last().map(|s| s.text.as_str());
-                    if let Some(prim) = target.and_then(BuiltinPrim::from_name) {
-                        self.table.prim(prim, &inst.name.text, inst.name.span);
+                    match (target, target.and_then(BuiltinPrim::from_name)) {
+                        (_, Some(prim)) => self.table.prim(prim, &inst.name.text, inst.name.span),
+                        (Some(module), None) => {
+                            self.table.inst(&inst.name.text, inst.name.span, module);
+                        }
+                        (None, None) => {}
                     }
                 }
                 StmtKind::Wire(_)
@@ -682,6 +687,29 @@ impl<'a> Collector<'a> {
         paths: &mut Vec<PathRule>,
     ) {
         let name = port.name.text.as_str();
+        let kind = attr.name.text.as_str();
+        if let (Some(b), ATTR_FALSE_PATH | ATTR_MULTICYCLE) = (&port.bundle, kind) {
+            // ADR-0190: bundle portu tek bir port değildir; alanları kendi
+            // yönleriyle ayrı portlardır. Nitelik her alan portuna taşınır
+            // (parser); tanı nitelik konumunda bir kez (`push` konuma göre
+            // tekilleştirir: alan portları ve alt modül yürüyüşü aynı
+            // konumu verir).
+            let bundle = &b.bundle;
+            let shown = if bundle == "Handshake" {
+                format!("'{bundle}'")
+            } else {
+                format!("'struct port {bundle}'")
+            };
+            let whole = &b.port.text;
+            self.push(unsupported(
+                attr.span,
+                lstr!(en: "'{whole}' is a bundle port ({shown}): its fields are separate ports with their own directions";
+                      tr: "'{whole}' bir bundle portu ({shown}): alanları kendi yönleri olan ayrı portlardır"),
+                lstr!(en: "declare the inputs to constrain as plain ports with @{kind} on them, or put @{kind} on the register a field feeds";
+                      tr: "kısıtlanacak girişleri üstlerinde @{kind} olan düz portlar olarak bildirin ya da @{kind} niteliğini bir alanın beslediği register'a yazın"),
+            ));
+            return;
+        }
         let (from, to) = match port.direction {
             PortDir::In => (Some(name), None),
             PortDir::Out | PortDir::InOut | PortDir::OpenDrain => (None, Some(name)),
@@ -829,6 +857,20 @@ impl<'a> Collector<'a> {
     ) -> Result<Target, Box<Diagnostic>> {
         let hier = format!("{}{name}", ctx.prefix);
         if scope.ports.contains_key(name) {
+            // Struct tipli port SV'de alan başına bir porttur (ADR-0077
+            // Karar 5): kısıt her alan portunu adlandırır (ADR-0190).
+            let cells = self.signal_cells(scope, name);
+            if cells.iter().any(|c| c.field.is_some()) {
+                let names = cells
+                    .into_iter()
+                    .map(|c| format!("{}{}", ctx.prefix, c.name))
+                    .collect();
+                return Ok(if ctx.prefix.is_empty() {
+                    Target::Ports(names)
+                } else {
+                    Target::Pins(names)
+                });
+            }
             return Ok(if ctx.prefix.is_empty() {
                 Target::Port(hier)
             } else {
@@ -892,6 +934,14 @@ impl<'a> Collector<'a> {
                     };
                     self.table.generated(RESET_PREFIX, stage, owner);
                 }
+                // ADR-0189: zincirin aşamaları XDC'de ASYNC_REG desenidir.
+                self.table.add_use(
+                    UseKind::Reset,
+                    clk.name.span,
+                    RESET_PREFIX,
+                    &clk.name.text,
+                    &chain.stages,
+                );
             }
         }
         chains.extend(own_chains);
@@ -1176,6 +1226,19 @@ impl<'a> Collector<'a> {
             from_clock.as_deref().unwrap_or("?"),
             to_clock.as_deref().unwrap_or("?")
         );
+        // ADR-0189: geçişlerin `-to` hücreleri ve ASYNC_REG listesi başka
+        // bir hücreyi seçmemeli; `-from` hücresi denetlenmez (yalnız kendi
+        // `-to` hücresini besler). Alt modül yürüyüşünde adlar önekli
+        // (`u/fifo_…`): üst modülün hiçbir hücresi `/` taşımaz, çakışma
+        // alt modülün kendi yürüyüşünde bulunur.
+        let cells: Vec<String> = crossings
+            .iter()
+            .map(|&(_, to, _, _)| to)
+            .chain(async_regs.iter().copied())
+            .map(|r| generated_flop(Generated::Prim(&name, r)))
+            .collect();
+        self.table
+            .add_use(UseKind::Prim(kind), inst.name.span, "", &name, &cells);
         let rules = crossings
             .iter()
             .map(|&(from, to, class, reverse)| PathRule {

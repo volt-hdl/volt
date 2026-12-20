@@ -288,7 +288,7 @@ fn path_rule(r: &PathRule) -> String {
 fn endpoints(r: &PathRule) -> String {
     let mut s = String::new();
     let mut end = |flag: &str, t: &Target| {
-        let flag = if matches!(t, Target::Pin(_)) {
+        let flag = if matches!(t, Target::Pin(_) | Target::Pins(_)) {
             "-through"
         } else {
             flag
@@ -305,7 +305,8 @@ fn endpoints(r: &PathRule) -> String {
 }
 
 /// Uç noktanın Tcl sorgusu. Register'ın her SV sinyali bir desen: struct
-/// register `[get_cells {p_a_reg* p_b_reg*}]` (ADR-0154).
+/// register `[get_cells {p_a_reg* p_b_reg*}]` (ADR-0154); struct port her
+/// alan portu, `[get_ports {cfg_a cfg_b}]` (ADR-0190).
 pub fn target(t: &Target) -> String {
     match t {
         Target::Port(n) => format!("[get_ports {n}]"),
@@ -313,7 +314,9 @@ pub fn target(t: &Target) -> String {
             let cells: Vec<String> = names.iter().map(|n| format!("{n}_reg*")).collect();
             format!("[get_cells {{{}}}]", cells.join(" "))
         }
+        Target::Ports(names) => format!("[get_ports {{{}}}]", names.join(" ")),
         Target::Pin(n) => format!("[get_pins {{{n}}}]"),
+        Target::Pins(names) => format!("[get_pins {{{}}}]", names.join(" ")),
         Target::Clock(n) => format!("[get_clocks {n}]"),
     }
 }

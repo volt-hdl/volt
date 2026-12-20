@@ -61,8 +61,15 @@ pub enum Target {
     /// bir ad (`p_a`, `p_b`; ADR-0154). Adlar hücre adı tablosundan gelir
     /// (`cells::signal_cells`).
     Cells(Vec<String>),
+    /// Struct tipli modül portunun alan portları (`get_ports {cfg_a cfg_b}`):
+    /// struct port SV'de alan başına bir porttur (ADR-0077 Karar 5,
+    /// ADR-0190).
+    Ports(Vec<String>),
     /// Alt modül örneğinin portu (`get_pins {örnek/port}`).
     Pin(String),
+    /// Alt modül örneğinin struct tipli portunun alan pinleri
+    /// (`get_pins {u/cfg_a u/cfg_b}`, ADR-0190).
+    Pins(Vec<String>),
     /// Adlı saat (`get_clocks`).
     Clock(String),
 }
@@ -73,7 +80,7 @@ impl Target {
     pub fn name(&self) -> String {
         match self {
             Target::Port(n) | Target::Pin(n) | Target::Clock(n) => n.clone(),
-            Target::Cells(names) => names.join(" "),
+            Target::Cells(names) | Target::Ports(names) | Target::Pins(names) => names.join(" "),
         }
     }
 }
