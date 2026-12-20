@@ -355,6 +355,7 @@ Kurallar:
 | `@timing(clk = F)` / `@timing(clk >= F)` | alan frekansı yoksa `create_clock` kaynağı; varsa tutarlılık denetimi (E0017) |
 | `@timing(max_delay(a, b) <= 5.ns)` / `min_delay(a, b) >= 1.ns` | `set_max_delay 5.000 -from ... -to ...` / `set_min_delay` |
 | `@false_path(from = a, to = b)` (modül, port, `reg`) | `set_false_path -from ... -to ...` |
+| struct tipli port ucu (`in cfg : Cfg`, ADR-0190) | her alan portu: `[get_ports {cfg_a cfg_b}]`; alt modülde `-through [get_pins {u/cfg_a u/cfg_b}]`; `struct port` bundle'ına `@false_path`/`@multicycle` E0017 |
 | `@multicycle(from = a, to = b, cycles = N)` / `reg` üstünde `@multicycle(N)` | `set_multicycle_path N -setup` + `N-1 -hold` |
 
 Kurallar:
@@ -392,7 +393,11 @@ Kurallar:
   (register, struct alanı, üretilen senkronizör ya da reset zinciri
   register'ı, yerleşik primitif örneği; ör. `slow` ve `slow_reg`) **E0017**:
   kısıt o flop'a da uygulanırdı. Adı ötekini `_reg` olmadan uzatan register
-  (`slower`) seçilmez (ADR-0154).
+  (`slower`) seçilmez (ADR-0154). Aynı kural yerleşik CDC primitifinin
+  geçiş `-to` ve ASYNC_REG desenlerine (`fifo_wgray_s0_reg*`), ham reset
+  zincirinin ASYNC_REG desenine (`rst_sync_clk_stage0_reg*`) ve kullanıcı
+  modülü ile `extern` örneklerinin hücrelerine (`slow_reg_u`) uygulanır;
+  primitifin `-from` deseni denetlenmez (ADR-0189).
 - Yollar JSON `artifacts` listesine RTL ve SVA'dan sonra girer; saat
   portlu modül yoksa `Note: no module with a clock port in the unit;
   --emit=sdc produced nothing`, çıkış 0.

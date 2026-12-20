@@ -1,6 +1,6 @@
 # ADR-0190: Struct Tipli Port Kısıt Ucu Her Alan Portunu Adlandırır, Bundle Portuna Kısıt E0017; Bir Örnekte Aynı Porta İkinci Bağlama E1003
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-21
 > İlgili: ADR-0154 ("Sınırlar"daki "Struct port (#229)" maddesini kapatır: `signal_cells` port ucuna da uygulanır), ADR-0054 (uç nokta kuralı: port `get_ports`, alt modül portu `get_pins` ve `-through`; struct tipli port alan portlarına açılır), ADR-0077 (Karar 5: struct port SV'de alan başına bir port), ADR-0039 (bundle portu alan başına bir port; zamanlama nitelikleri açılan portlara taşınır), ADR-0140 (E1003'ün kapsam kuralı: domain alanı gibi bir örneğin bağlamaları da port adlarının kapsamıdır), ADR-0100 (sessiz yanlış düzeltmesi: yeni kod, yazım ve seçenek yok; v0.1.23), ADR-0117 (gerçek hata derlemi: `229_port_bound_twice_and_struct_port_target.volt`), ADR-0125 (tanı ne oldu, neden, ne yapılmalı)
 > Issue: #229 (yalnız iki madde: çift bağlama ve struct porta `@false_path`/`@multicycle`; kalan maddeler açık)
 > Tarih: 2026-12-20 (bakımcı kararı 2026-12-20: düz struct port alan portlarını alır, `struct port` bundle'ına yazılan kısıt E0017)
