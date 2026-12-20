@@ -1,6 +1,6 @@
 # ADR-0189: Kısıt Hücre Tablosu Yerleşik Primitifin ve Reset Zincirinin Desenlerini, Örnek Hücrelerini Kapsar — `-to` ve ASYNC_REG Denetlenir, `-from` Denetlenmez
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-21
 > İlgili: ADR-0154 ("Sınırlar"daki "Denetlenmeyen desenler" maddesini kapatır: yerleşik primitifin `-to` ve ASYNC_REG desenleri, ham reset zincirinin ASYNC_REG deseni ve kullanıcı modülü örnekleri aynı tabloya girer; kural ve tanı aynıdır), ADR-0065 (köprülerin ve reset zincirlerinin desenleri: hangi kısıtın hangi hücreyi adlandırdığı), ADR-0054 (`<ad>_reg*` geleneği), ADR-0100 (sessiz yanlış düzeltmesi: önce kabul edilen bir girdi E0017 alabilir; yeni kod ve yazım yok, v0.1.23), ADR-0117 (gerçek hata derlemi: `527_primitive_pattern_and_instance_name.volt`), ADR-0125 (tanı ne oldu, neden, ne yapılmalı), ADR-0099 (önerilen ad uygulanınca tanı gider)
 > Issue: #527
 > Tarih: 2026-12-20 (bakımcı kararı 2026-12-20: `-to` ve ASYNC_REG desenleri denetlenir, `-from` desenleri denetlenmez)
