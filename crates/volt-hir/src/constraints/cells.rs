@@ -11,10 +11,13 @@
 //!
 //! Modülün flop tablosu ([`CellTable`]) kullanıcı register'larını (struct
 //! alanlarıyla), modelin ürettiği senkronizör ve reset zinciri
-//! register'larını ve yerleşik primitif örneklerini tutar. Bir niteliğin ya
-//! da bir `sync()` köprüsünün aşamalarının `<ad>_reg*` deseni tablodaki
-//! başka bir flop'un hücresini (`<öteki>_reg…`) de seçiyorsa E0017
-//! ([`CellTable::diagnostics`]): kısıt o flop'a da uygulanırdı.
+//! register'larını, yerleşik primitif örneklerini ve kullanıcı modülü
+//! örneklerini (ADR-0189) tutar. Bir niteliğin, bir `sync()` köprüsünün
+//! aşamalarının, yerleşik bir CDC primitifinin `-to` ve ASYNC_REG
+//! hücrelerinin ya da bir reset zincirinin aşamalarının (ADR-0189)
+//! `<ad>_reg*` deseni tablodaki başka bir flop'un hücresini (`<öteki>_reg…`)
+//! ya da bir örnek hücresini de seçiyorsa E0017
+//! ([`CellTable::diagnostics`]): kısıt o hücreye de uygulanırdı.
 //!
 //! Üretilen adlar ([`generated_flop`]) sv-emit'in adlandırmasının kısıt
 //! modelindeki kopyasıdır (`try_emit_sync_bridge`, `reset_sync`,
@@ -108,6 +111,9 @@ pub(super) enum OwnerKind {
     Reset,
     /// Yerleşik primitif örneği (tür adı).
     Prim(&'static str),
+    /// Kullanıcı modülü ya da `extern` örneği (modül adı): hücresi örneğin
+    /// adıdır (ADR-0189).
+    Inst(String),
 }
 
 /// Yeniden adlandırılabilecek ad, tanının göstereceği konum ve tür.
@@ -158,8 +164,9 @@ impl Flop {
     fn selected_by(&self, prefix: &str, rename: Option<(&str, &str)>) -> bool {
         let cell = self.cell.text(rename);
         match self.owner.kind {
-            // Örneğin her flop'u `<örnek>_<ad>`, `<ad>` "reg" içermez.
-            OwnerKind::Prim(_) => cell.starts_with(prefix),
+            // Yerleşik örneğin her flop'u `<örnek>_<ad>`, `<ad>` "reg"
+            // içermez; kullanıcı örneğinin hücresi adının kendisidir.
+            OwnerKind::Prim(_) | OwnerKind::Inst(_) => cell.starts_with(prefix),
             OwnerKind::Reg(_) | OwnerKind::Sync | OwnerKind::Reset => {
                 format!("{cell}_reg").starts_with(prefix)
             }
@@ -173,6 +180,11 @@ pub(super) enum UseKind {
     Attr,
     /// Bir `sync()` köprüsünün aşamaları (ilk aşamaya giden yol ve ASYNC_REG).
     Sync,
+    /// Yerleşik CDC primitifi örneğinin geçiş `-to` hücreleri ve ASYNC_REG
+    /// listesi (tür adı; ADR-0189). `-from` hücreleri denetlenmez.
+    Prim(&'static str),
+    /// Ham reset bırakma zincirinin aşamaları (XDC'de ASYNC_REG; ADR-0189).
+    Reset,
 }
 
 /// Bir desen kullanımı: aynı kısıtta birlikte adlandırılan hücreler.
@@ -217,6 +229,19 @@ impl CellTable {
         self.flops.push(Flop {
             cell: Cell::split(pre, &owner.name, cell),
             owner,
+        });
+    }
+
+    /// Kullanıcı modülü ya da `extern` örneği: hücresi örneğin adıdır
+    /// (ADR-0189).
+    pub(super) fn inst(&mut self, name: &str, span: Span, module: &str) {
+        self.flops.push(Flop {
+            cell: Cell::split("", name, name),
+            owner: Owner {
+                name: name.to_string(),
+                span,
+                kind: OwnerKind::Inst(module.to_string()),
+            },
         });
     }
 
@@ -336,6 +361,14 @@ impl CellTable {
                 en: "constraint pattern '{base}_reg*' of the synchronizer of '{target}' also selects the cells of {other_en}";
                 tr: "'{target}' senkronizörünün kısıt deseni '{base}_reg*', {other_tr} hücrelerini de seçiyor"
             ),
+            UseKind::Prim(ty) => lstr!(
+                en: "constraint pattern '{base}_reg*' of {ty} instance '{target}' also selects the cells of {other_en}";
+                tr: "'{target}' {ty} örneğinin kısıt deseni '{base}_reg*', {other_tr} hücrelerini de seçiyor"
+            ),
+            UseKind::Reset => lstr!(
+                en: "constraint pattern '{base}_reg*' of the reset synchronizer of clock '{target}' also selects the cells of {other_en}";
+                tr: "'{target}' saatinin reset senkronizörünün kısıt deseni '{base}_reg*', {other_tr} hücrelerini de seçiyor"
+            ),
         };
         let label = match u.kind {
             UseKind::Attr => {
@@ -352,11 +385,23 @@ impl CellTable {
                 en: "this synchronizer is constrained as get_cells {{{base}_reg*}}";
                 tr: "bu senkronizör get_cells {{{base}_reg*}} ile kısıtlanır"
             ),
+            UseKind::Prim(_) => lstr!(
+                en: "this instance is constrained as get_cells {{{base}_reg*}}";
+                tr: "bu örnek get_cells {{{base}_reg*}} ile kısıtlanır"
+            ),
+            UseKind::Reset => lstr!(
+                en: "the reset synchronizer of this clock is constrained as get_cells {{{base}_reg*}}";
+                tr: "bu saatin reset senkronizörü get_cells {{{base}_reg*}} ile kısıtlanır"
+            ),
         };
         let other_label = match f.owner.kind {
             OwnerKind::Prim(_) => lstr!(
                 en: "its flip-flops are synthesized as {cell}_<register>_reg*";
                 tr: "flop'ları sentezde {cell}_<register>_reg* olur"
+            ),
+            OwnerKind::Inst(_) => lstr!(
+                en: "synthesized as the cell {cell}";
+                tr: "sentezde {cell} hücresi olur"
             ),
             OwnerKind::Reg(_) | OwnerKind::Sync | OwnerKind::Reset => lstr!(
                 en: "synthesized as {cell}_reg*";
@@ -410,6 +455,10 @@ fn describe(o: &Owner) -> (String, String) {
         OwnerKind::Prim(ty) => (
             format!("{ty} instance '{n}'"),
             format!("'{n}' {ty} örneğinin"),
+        ),
+        OwnerKind::Inst(module) => (
+            format!("{module} instance '{n}'"),
+            format!("'{n}' {module} örneğinin"),
         ),
     }
 }

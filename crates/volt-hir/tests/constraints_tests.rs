@@ -1048,6 +1048,316 @@ fn no_name_is_suggested_when_reg_is_in_a_generated_prefix() {
     assert!(!h[0].contains("for example"), "{h:?}");
 }
 
+// ═══ Yerleşik primitifin ve reset zincirinin desenleri, örnek adları (#527, ADR-0189) ═══
+//
+// ADR-0154'ün tablosu üç kullanıma genişler: yerleşik CDC primitifinin
+// `-to` ve ASYNC_REG desenleri, ham reset zincirinin ASYNC_REG deseni;
+// tablo kullanıcı modülü örneklerini de bilir. Primitifin `-from` deseni
+// `sync()` kaynağı gibi denetlenmez: `-to` hücresi yalnız kendi
+// kaynağından beslenir, seçilen öteki flop'tan ona yol yoktur.
+
+/// AsyncFifo `fifo` (yazma `clk`, okuma `b_clk`) ve gövde.
+fn fifo_module(body: &str) -> String {
+    one_clock(
+        "",
+        &format!(
+            "    in we : bool @A\n    in re : bool @B\n    out rq : u8 @B\n    \
+             let fifo = AsyncFifo<u8, 16> {{ wr_clk: clk, rd_clk: b_clk, wr_en: we, wr_data: d, rd_en: re }}\n    \
+             rq = fifo.rd_data\n{body}"
+        ),
+    )
+}
+
+#[test]
+fn builtin_crossing_destination_pattern_selecting_a_register_is_e0017() {
+    // `-to [get_cells {fifo_wgray_s0_reg*}]` (ve ASYNC_REG) kullanıcının
+    // `fifo_wgray_s0_regq`'sunu da seçer: `fifo_wgray_regx → fifo_wgray_s0_regq`
+    // yolu gevşerdi.
+    let r = collect(&fifo_module(
+        "    reg fifo_wgray_regx : u8 = 0\n    reg fifo_wgray_s0_regq : u8 = 0\n    \
+         on clk { fifo_wgray_regx <= d\n fifo_wgray_s0_regq <= fifo_wgray_regx }\n    q = fifo_wgray_s0_regq",
+    ));
+    let m = e0017_messages(&r);
+    assert_eq!(m.len(), 1, "{:?}", codes(&r.diagnostics));
+    assert_eq!(
+        m[0],
+        "constraint pattern 'fifo_wgray_s0_reg*' of AsyncFifo instance 'fifo' also selects the cells of register 'fifo_wgray_s0_regq'"
+    );
+    let h = e0017_helps(&r);
+    assert!(
+        h[0].contains("rename 'fifo_wgray_s0_regq'")
+            && h[0].contains("for example to 'fifo_wgray_s0_rq'"),
+        "{h:?}"
+    );
+}
+
+#[test]
+fn builtin_crossing_source_pattern_is_not_checked() {
+    // `-from [get_cells {fifo_wgray_reg*}]` seçer, ama `fifo_wgray_s0` yalnız
+    // `fifo_wgray`'den beslenir: yol kümesi değişmez (#527 ölçümü).
+    let r = collect(&fifo_module(
+        "    reg fifo_wgray_regx : u8 = 0\n    reg fifo_mem_regx : u8 = 0\n    \
+         on clk { fifo_wgray_regx <= d\n fifo_mem_regx <= d }\n    q = fifo_wgray_regx ^ fifo_mem_regx",
+    ));
+    assert!(e0017_messages(&r).is_empty(), "{:?}", e0017_messages(&r));
+}
+
+#[test]
+fn builtin_async_reg_only_and_destination_only_patterns_are_checked() {
+    // `fifo_rgray_s1` yalnız ASYNC_REG listesinde, `fifo_rd_data` yalnız
+    // veri geçişinin `-to`'sunda.
+    for (reg, pattern) in [
+        ("fifo_rgray_s1_regq", "fifo_rgray_s1_reg*"),
+        ("fifo_rd_data_regq", "fifo_rd_data_reg*"),
+    ] {
+        let r = collect(&fifo_module(&format!(
+            "    reg {reg} : u8 = 0\n    on clk {{ {reg} <= d }}\n    q = {reg}"
+        )));
+        let m = e0017_messages(&r);
+        assert_eq!(m.len(), 1, "{reg}: {:?}", codes(&r.diagnostics));
+        assert!(
+            m[0].contains(&format!("'{pattern}'")) && m[0].contains(&format!("register '{reg}'")),
+            "{m:?}"
+        );
+    }
+}
+
+#[test]
+fn every_crossing_primitive_checks_its_patterns() {
+    // HandshakeSync, PulseSync ve AsyncDualPortRam'in `-to` hücreleri.
+    for (inst, reg) in [
+        (
+            "out o : u8 @B\n    let h = HandshakeSync<u8> { src_clk: clk, dst_clk: b_clk, data_in: d, send: true }\n    o = h.data_out",
+            "h_req_s0_regq",
+        ),
+        (
+            "out o : bool @B\n    let h = PulseSync { src_clk: clk, dst_clk: b_clk, pulse_in: true }\n    o = h.pulse_out",
+            "h_sync0_regq",
+        ),
+        (
+            "out o : u8 @B\n    let h = AsyncDualPortRam<u8, 16> { wr_clk: clk, rd_clk: b_clk, wr_en: true, wr_addr: d[3:0] as bits<4>, wr_data: d, rd_addr: 0 as bits<4> }\n    o = h.rd_data",
+            "h_rd_data_regq",
+        ),
+    ] {
+        let r = collect(&one_clock(
+            "",
+            &format!("    {inst}\n    reg {reg} : u8 = 0\n    on clk {{ {reg} <= d }}\n    q = {reg}"),
+        ));
+        let m = e0017_messages(&r);
+        assert_eq!(m.len(), 1, "{reg}: {:?}", codes(&r.diagnostics));
+        assert!(m[0].contains(&format!("register '{reg}'")), "{m:?}");
+    }
+}
+
+#[test]
+fn a_builtin_collision_in_a_child_module_is_reported_once() {
+    let src = "domain A { clock = posedge, reset = none, frequency = 100.mhz }\n\
+               domain B { clock = posedge, reset = none, frequency = 50.mhz }\n\
+               module Sub {\n    in clk : clock @A\n    in b_clk : clock @B\n    in d : u8 @A\n    out q : u8 @A\n    \
+               out rq : u8 @B\n    \
+               let fifo = AsyncFifo<u8, 16> { wr_clk: clk, rd_clk: b_clk, wr_en: true, wr_data: d, rd_en: true }\n    \
+               rq = fifo.rd_data\n    reg fifo_wgray_s1_regq : u8 = 0\n    on clk { fifo_wgray_s1_regq <= d }\n    \
+               q = fifo_wgray_s1_regq\n}\n\
+               module Top {\n    in clk : clock @A\n    in b_clk : clock @B\n    in d : u8 @A\n    out q : u8 @A\n    \
+               out q2 : u8 @A\n    out r : u8 @B\n    out r2 : u8 @B\n    \
+               let u = Sub { clk: clk, b_clk: b_clk, d: d }\n    let u_2 = Sub { clk: clk, b_clk: b_clk, d: d }\n    \
+               q = u.q\n    q2 = u_2.q\n    r = u.rq\n    r2 = u_2.rq\n}\n";
+    let r = collect(src);
+    assert_eq!(e0017_messages(&r).len(), 1, "{:?}", e0017_messages(&r));
+}
+
+/// Ham reset portu `rst` (`reset = async`) `clk`'nin alanını besler: zincir
+/// `rst_sync_clk_stage0/1`, XDC'de ASYNC_REG.
+fn raw_reset_module(body: &str) -> String {
+    format!(
+        "domain R {{ clock = posedge, reset = async active_low, frequency = 100.mhz }}\n\
+         module M {{\n    in clk : clock @R\n    in rst_n : reset(async, active_low)\n    \
+         in d : u8 @R\n    out q : u8 @R\n{body}\n}}\n"
+    )
+}
+
+#[test]
+fn reset_synchronizer_pattern_selecting_a_register_is_e0017() {
+    let r = collect(&raw_reset_module(
+        "    reg rst_sync_clk_stage1_regx : u8 = 0\n    on clk { rst_sync_clk_stage1_regx <= d }\n    \
+         q = rst_sync_clk_stage1_regx",
+    ));
+    let m = e0017_messages(&r);
+    assert_eq!(m.len(), 1, "{:?}", codes(&r.diagnostics));
+    assert_eq!(
+        m[0],
+        "constraint pattern 'rst_sync_clk_stage1_reg*' of the reset synchronizer of clock 'clk' also selects the cells of register 'rst_sync_clk_stage1_regx'"
+    );
+    let clean = collect(&raw_reset_module(
+        "    reg rst_sync_clk_stage1x : u8 = 0\n    on clk { rst_sync_clk_stage1x <= d }\n    q = rst_sync_clk_stage1x",
+    ));
+    assert!(
+        e0017_messages(&clean).is_empty(),
+        "{:?}",
+        e0017_messages(&clean)
+    );
+}
+
+/// `slow` kısıtlı; alt modül `Sub` örneği adının sonuna göre seçilir ya da
+/// seçilmez.
+fn instance_module(attr_target: &str, inst: &str) -> String {
+    format!(
+        "domain A {{ clock = posedge, reset = none, frequency = 100.mhz }}\n\
+         module Sub {{\n    in clk : clock @A\n    in a : u8 @A\n    out y : u8 @A\n    reg r : u8 = 0\n    \
+         on clk {{ r <= a }}\n    y = r\n}}\n\
+         module M {{\n    in clk : clock @A\n    in d : u8 @A\n    out q : u8 @A\n    out z : u8 @A\n    \
+         {attr_target}\n    reg slow : u8 = 0\n    on clk {{ slow <= d }}\n    q = slow\n    \
+         let {inst} = Sub {{ clk: clk, a: slow }}\n    z = {inst}.y\n}}\n"
+    )
+}
+
+#[test]
+fn an_instance_whose_name_starts_with_a_constrained_register_reg_is_e0017() {
+    let r = collect(&instance_module("@multicycle(2)", "slow_reg_u"));
+    let m = e0017_messages(&r);
+    assert_eq!(m.len(), 1, "{:?}", codes(&r.diagnostics));
+    assert_eq!(
+        m[0],
+        "constraint pattern 'slow_reg*' of 'slow' also selects the cells of Sub instance 'slow_reg_u'"
+    );
+    let h = e0017_helps(&r);
+    assert!(
+        h[0].contains("rename 'slow_reg_u'") && h[0].contains("for example to 'slow_r_u'"),
+        "{h:?}"
+    );
+    let r = collect(&instance_module("@false_path", "slow_u"));
+    assert!(e0017_messages(&r).is_empty(), "{:?}", e0017_messages(&r));
+}
+
+#[test]
+fn an_extern_instance_and_a_builtin_destination_select_instances_too() {
+    // Extern örneği de bir hücredir; primitifin `-to` deseni de onu seçer.
+    let src = one_clock(
+        "extern module Box { in clk : clock in a : u8 out y : u8 }",
+        "    in we : bool @A\n    in re : bool @B\n    out rq : u8 @B\n    out z : u8 @A\n    \
+         let fifo = AsyncFifo<u8, 16> { wr_clk: clk, rd_clk: b_clk, wr_en: we, wr_data: d, rd_en: re }\n    \
+         rq = fifo.rd_data\n    let fifo_wgray_s0_reg_b = Box { clk: clk, a: d }\n    z = fifo_wgray_s0_reg_b.y\n    q = d",
+    );
+    let m = e0017_messages(&collect(&src));
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(m[0].contains("Box instance 'fifo_wgray_s0_reg_b'"), "{m:?}");
+}
+
+// ═══ Struct tipli port uçları (#229, ADR-0190) ═══════════════════════
+//
+// Struct tipli port SV'de alan başına bir porttur (ADR-0077 Karar 5):
+// kısıt her alan portunu adlandırır (`get_ports {cfg_a cfg_b}`), alt
+// modülde her alan pinini. `struct port` bundle'ı uç olamaz: E0017.
+
+fn struct_port_module(attr: &str, decl: &str, body: &str) -> String {
+    format!(
+        "domain A {{ clock = posedge, reset = none, frequency = 100.mhz }}\n\
+         struct Cfg {{ a : u8, b : u8 }}\n\
+         struct Nest {{ i : Cfg, c : bool }}\n\
+         struct port Link {{ out a : u8, out b : u8 }}\n{attr}\n\
+         module M {{\n    in clk : clock @A\n{decl}\n    out q : u8 @A\n    reg r : u8 = 0\n{body}\n    q = r\n}}\n"
+    )
+}
+
+fn ports(names: &[&str]) -> Option<Target> {
+    Some(Target::Ports(names.iter().map(|s| s.to_string()).collect()))
+}
+
+#[test]
+fn false_path_on_a_struct_input_port_names_every_field_port() {
+    let r = collect(&struct_port_module(
+        "",
+        "    @false_path\n    in cfg : Cfg @A",
+        "    on clk { r <= cfg.a ^ cfg.b }",
+    ));
+    assert!(r.diagnostics.is_empty(), "{:?}", codes(&r.diagnostics));
+    let p = &r.modules[0].paths[0];
+    assert_eq!(p.from, ports(&["cfg_a", "cfg_b"]));
+    assert_eq!(p.to, None);
+}
+
+#[test]
+fn multicycle_on_a_struct_output_port_and_module_endpoints_name_every_field_port() {
+    let out = collect(&struct_port_module(
+        "",
+        "    in d : u8 @A\n    @multicycle(2)\n    out o : Cfg @A",
+        "    on clk { r <= d }\n    o = Cfg { a: r, b: d }",
+    ));
+    assert!(out.diagnostics.is_empty(), "{:?}", codes(&out.diagnostics));
+    assert_eq!(out.modules[0].paths[0].to, ports(&["o_a", "o_b"]));
+    let module = collect(&struct_port_module(
+        "@timing(max_delay(n, r) <= 5.ns)",
+        "    in n : Nest @A",
+        "    on clk { r <= n.i.a ^ n.i.b ^ (n.c as u8) }",
+    ));
+    assert!(
+        module.diagnostics.is_empty(),
+        "{:?}",
+        codes(&module.diagnostics)
+    );
+    let p = &module.modules[0].paths[0];
+    assert_eq!(p.from, ports(&["n_i_a", "n_i_b", "n_c"]));
+    assert_eq!(p.to, Some(Target::Cells(vec!["r".into()])));
+}
+
+#[test]
+fn a_struct_port_of_a_child_module_names_every_field_pin() {
+    let src = "domain A { clock = posedge, reset = none, frequency = 100.mhz }\n\
+               struct Cfg { a : u8, b : u8 }\n\
+               module Sub {\n    in clk : clock @A\n    @false_path\n    in cfg : Cfg @A\n    out q : u8 @A\n    \
+               reg r : u8 = 0\n    on clk { r <= cfg.a ^ cfg.b }\n    q = r\n}\n\
+               module Top {\n    in clk : clock @A\n    in c : Cfg @A\n    out q : u8 @A\n    \
+               let u = Sub { clk: clk, cfg: c }\n    q = u.q\n}\n";
+    let r = collect(src);
+    assert!(r.diagnostics.is_empty(), "{:?}", codes(&r.diagnostics));
+    let top = r.modules.iter().find(|m| m.module == "Top").expect("Top");
+    assert_eq!(
+        top.paths[0].from,
+        Some(Target::Pins(vec!["u/cfg_a".into(), "u/cfg_b".into()]))
+    );
+}
+
+#[test]
+fn a_plain_port_stays_one_port() {
+    let r = collect(&struct_port_module(
+        "",
+        "    @false_path\n    in cfg_a : u8 @A",
+        "    on clk { r <= cfg_a }",
+    ));
+    assert_eq!(
+        r.modules[0].paths[0].from,
+        Some(Target::Port("cfg_a".into()))
+    );
+}
+
+#[test]
+fn false_path_or_multicycle_on_a_bundle_port_is_e0017() {
+    for attr in ["@false_path", "@multicycle(2)"] {
+        let r = collect(&struct_port_module(
+            "",
+            &format!("    {attr}\n    in lk : Link @A"),
+            "    on clk { r <= lk.a ^ lk.b }",
+        ));
+        let d: Vec<_> = r
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_str() == "E0017")
+            .collect();
+        assert_eq!(
+            d.len(),
+            1,
+            "{attr}: bundle'ın iki alanı, tek tanı: {:?}",
+            codes(&r.diagnostics)
+        );
+        let label = &d[0].spans[0].label;
+        assert!(
+            label.contains("'lk' is a bundle port ('struct port Link')"),
+            "{label}"
+        );
+        assert!(r.modules[0].paths.is_empty(), "{attr}: kısıt yazılmaz");
+    }
+}
+
 // ═══ Örnek saat çıkışı (#514, ADR-0157) ═══════════════════════════
 
 /// Frekanslı alanlı PLL çıkışı (Core 100 MHz) ve saat tamponu çıkışı
@@ -1271,5 +1581,69 @@ module Top {{
         fast.diagnostics.is_empty(),
         "{:?}",
         codes(&fast.diagnostics)
+    );
+}
+
+#[test]
+fn a_timing_attribute_on_a_handshake_port_is_e0017() {
+    // Yerleşik `Handshake<T>` da bundle'dır: alanları (`valid`, `ready`,
+    // `data`) kendi yönleri olan ayrı portlardır (ADR-0050, ADR-0190).
+    let r = collect(
+        "domain A { clock = posedge, reset = none, frequency = 100.mhz }\n\
+         module M {\n    in clk : clock @A\n    @multicycle(2)\n    in rx : Handshake<u8> @A\n    \
+         out q : u8 @A\n    reg r : u8 = 0\n    on clk { if rx.fired { r <= rx.data } }\n    \
+         rx.ready = true\n    q = r\n}\n",
+    );
+    let d: Vec<_> = r
+        .diagnostics
+        .iter()
+        .filter(|d| d.code.as_str() == "E0017")
+        .collect();
+    assert_eq!(d.len(), 1, "{:?}", codes(&r.diagnostics));
+    assert!(
+        d[0].spans[0]
+            .label
+            .contains("'rx' is a bundle port ('Handshake')"),
+        "{}",
+        d[0].spans[0].label
+    );
+}
+
+#[test]
+fn a_bundle_port_attribute_of_an_instantiated_child_is_reported_once() {
+    let src = "domain A { clock = posedge, reset = none, frequency = 100.mhz }\n\
+               struct port Link { out a : u8, out b : u8 }\n\
+               module Sub {\n    in clk : clock @A\n    @false_path\n    in lk : Link @A\n    out q : u8 @A\n    \
+               reg r : u8 = 0\n    on clk { r <= lk.a ^ lk.b }\n    q = r\n}\n\
+               module Top {\n    in clk : clock @A\n    in lk : Link @A\n    out q : u8 @A\n    \
+               out q2 : u8 @A\n    let u = Sub { clk: clk, lk: lk }\n    \
+               let u_2 = Sub { clk: clk, lk: lk }\n    q = u.q\n    q2 = u_2.q\n}\n";
+    let r = collect(src);
+    let n = r
+        .diagnostics
+        .iter()
+        .filter(|d| d.code.as_str() == "E0017")
+        .count();
+    assert_eq!(n, 1, "{:?}", codes(&r.diagnostics));
+    for m in &r.modules {
+        assert!(
+            m.paths
+                .iter()
+                .all(|p| !matches!(p.kind, PathKind::FalsePath)),
+            "{}: bundle portunun niteliği kısıt yazmaz",
+            m.module
+        );
+    }
+}
+
+#[test]
+fn a_field_port_target_names_its_ports_joined_by_spaces() {
+    assert_eq!(
+        Target::Ports(vec!["cfg_a".into(), "cfg_b".into()]).name(),
+        "cfg_a cfg_b"
+    );
+    assert_eq!(
+        Target::Pins(vec!["u/cfg_a".into(), "u/cfg_b".into()]).name(),
+        "u/cfg_a u/cfg_b"
     );
 }

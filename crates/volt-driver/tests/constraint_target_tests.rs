@@ -341,6 +341,12 @@ fn applying_the_suggested_rename_clears_the_diagnostic() {
         ("219.volt", read(&root().join("tests/real_bugs/219_constraint_prefix_capture.volt"))),
         ("387.volt", read(&root().join("tests/ui/fail/387_constraint_pattern_catches_register.volt"))),
         ("388.volt", read(&root().join("tests/ui/fail/388_sync_stage_pattern_catches_register.volt"))),
+        // #527 (ADR-0189): primitifin `-to`/ASYNC_REG deseni, örnek adı ve
+        // reset zincirinin ASYNC_REG deseni.
+        ("5271.volt", read(&root().join("tests/ui/fail/5271_builtin_crossing_pattern_catches_register.volt"))),
+        ("5272.volt", read(&root().join("tests/ui/fail/5272_constraint_pattern_catches_instance.volt"))),
+        ("5273.volt", read(&root().join("tests/ui/fail/5273_reset_chain_pattern_catches_register.volt"))),
+        ("527.volt", read(&root().join("tests/real_bugs/527_primitive_pattern_and_instance_name.volt"))),
         // Üç çakışma (b02 ölçümü): iki uç da başka register'ı seçer,
         // `@false_path`'in deseni de.
         (
@@ -511,4 +517,214 @@ fn every_builtin_flop_carries_its_instance_prefix_and_no_reg() {
         "flop'u olmayan örnekler; SV register'ları: {regs:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ═══ #527: primitif ve reset zinciri desenleri, örnek adları (ADR-0189) ═══
+
+/// `check`'in stderr'i `parts`'ın her birini içerir; tek E0017, çıkış 1.
+fn one_e0017_with(path: &Path, parts: &[&str]) {
+    let out = check(path);
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert_eq!(err.matches("error[E0017]").count(), 1, "{err}");
+    for part in parts {
+        assert!(err.contains(part), "`{part}` yok:\n{err}");
+    }
+}
+
+/// `tests/ui/fail/5271`: AsyncFifo'nun yazma işaretçisi geçişinin `-to`
+/// deseni `fifo_wgray_s0_reg*` (ve ASYNC_REG'i) `fifo_wgray_s0_regq`'yu da
+/// seçer (#527 ölçümü); `volt build` kısıt dosyası yazmaz.
+#[test]
+fn ui_fail_5271_a_builtin_crossing_pattern_that_selects_a_register_is_e0017() {
+    let src = root().join("tests/ui/fail/5271_builtin_crossing_pattern_catches_register.volt");
+    one_e0017_with(
+        &src,
+        &[
+            "constraint pattern 'fifo_wgray_s0_reg*' of AsyncFifo instance 'fifo' also selects the cells of register 'fifo_wgray_s0_regq'",
+            "this instance is constrained as get_cells {fifo_wgray_s0_reg*}",
+            "synthesized as fifo_wgray_s0_regq_reg*",
+            "= reason: synthesis names the flip-flops of a register",
+            "= help: rename 'fifo_wgray_s0_regq' so that its cells no longer start with 'fifo_wgray_s0_reg', for example to 'fifo_wgray_s0_rq'",
+            "explain E0017",
+        ],
+    );
+    let dir = temp_dir("5271");
+    let built = build(&dir, &src);
+    assert_eq!(built.status.code(), Some(1), "{}", stderr(&built));
+    assert!(!dir.join("b/constraints").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `tests/ui/fail/5272`: `@multicycle(2) reg slow`'un deseni `slow_reg*`,
+/// `slow_reg_u` örneğinin hücresini de seçer.
+#[test]
+fn ui_fail_5272_a_pattern_that_selects_an_instance_is_e0017() {
+    one_e0017_with(
+        &root().join("tests/ui/fail/5272_constraint_pattern_catches_instance.volt"),
+        &[
+            "constraint pattern 'slow_reg*' of 'slow' also selects the cells of Sub instance 'slow_reg_u'",
+            "synthesized as the cell slow_reg_u",
+            "for example to 'slow_r_u'",
+        ],
+    );
+}
+
+/// `tests/ui/fail/5273`: reset senkronizörünün ASYNC_REG deseni
+/// `rst_sync_clk_stage1_reg*` kullanıcının `rst_sync_clk_stage1_regx`'ini
+/// de seçer.
+#[test]
+fn ui_fail_5273_a_reset_chain_pattern_that_selects_a_register_is_e0017() {
+    one_e0017_with(
+        &root().join("tests/ui/fail/5273_reset_chain_pattern_catches_register.volt"),
+        &[
+            "constraint pattern 'rst_sync_clk_stage1_reg*' of the reset synchronizer of clock 'clk' also selects the cells of register 'rst_sync_clk_stage1_regx'",
+            "the reset synchronizer of this clock is constrained as get_cells {rst_sync_clk_stage1_reg*}",
+            "for example to 'rst_sync_clk_stage1_rx'",
+        ],
+    );
+}
+
+/// Primitifin `-from` deseni (`fifo_wgray_reg*`) tek başına seçtiği
+/// register için tanı vermez: `fifo_wgray_s0` yalnız `fifo_wgray`'den
+/// beslenir (#527 ölçümü, ADR-0189); kısıt dosyaları yazılır.
+#[test]
+fn a_register_selected_only_by_a_builtin_source_pattern_is_accepted() {
+    let dir = temp_dir("527src");
+    let text =
+        read(&root().join("tests/ui/fail/5271_builtin_crossing_pattern_catches_register.volt"))
+            .replace("fifo_wgray_s0_regq", "fifo_late");
+    let src = write(&dir, "src.volt", &text);
+    let out = build(&dir, &src);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let sdc = read(&dir.join("b/constraints/T.sdc"));
+    assert!(sdc.contains("-from [get_cells {fifo_wgray_reg*}]"), "{sdc}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ═══ #229: struct tipli port uçları ve çift bağlama (ADR-0190) ═════════
+
+/// Üretilen SV modülünün port adları (`input`/`output` satırlarından).
+fn sv_ports(sv: &str) -> BTreeSet<String> {
+    sv.lines()
+        .map(str::trim_start)
+        .filter(|l| l.starts_with("input ") || l.starts_with("output "))
+        .filter_map(|l| {
+            l.trim_end_matches(',')
+                .split_whitespace()
+                .last()
+                .map(str::to_string)
+        })
+        .collect()
+}
+
+/// `get_ports {...}` ve `get_ports x` içindeki adlar.
+fn sdc_port_names(sdc: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = sdc;
+    while let Some(i) = rest.find("[get_ports ") {
+        rest = &rest[i + "[get_ports ".len()..];
+        let end = rest.find(']').expect("kapanan köşeli ayraç");
+        let inner = rest[..end].trim_matches(|c| c == '{' || c == '}');
+        out.extend(inner.split_whitespace().map(str::to_string));
+        rest = &rest[end..];
+    }
+    out
+}
+
+/// `tests/ui/pass/2291`: struct tipli portun her alanı kendi SV portudur
+/// (ADR-0077 Karar 5); `@false_path`, `@multicycle` ve onu adlandıran
+/// `@timing(max_delay)` her alan portunu yazar (ADR-0190 bu biçimi
+/// tanımlar). Yazılan her port adı üretilen SV'nin portudur.
+#[test]
+fn struct_port_endpoints_name_every_field_port_in_sdc_and_xdc() {
+    let dir = temp_dir("structport");
+    let out = build(
+        &dir,
+        &root().join("tests/ui/pass/2291_struct_port_timing_targets.volt"),
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let sv = read(&dir.join("b/rtl/T.sv"));
+    let ports = sv_ports(&sv);
+    for dialect in ["sdc", "xdc"] {
+        let text = read(&dir.join(format!("b/constraints/T.{dialect}")));
+        for line in [
+            "set_false_path -from [get_ports {cfg_a cfg_b}]",
+            "set_max_delay 5.000 -from [get_ports {lim_a lim_b}] -to [get_cells {acc_reg*}]",
+            "set_multicycle_path 2 -setup -to [get_ports {o_a o_b}]",
+            "set_multicycle_path 1 -hold -to [get_ports {o_a o_b}]",
+        ] {
+            assert!(text.contains(line), "{dialect}: `{line}` yok:\n{text}");
+        }
+        for name in sdc_port_names(&text) {
+            assert!(
+                ports.contains(&name),
+                "{dialect}: '{name}' SV'de port değil: {ports:?}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Alt modülün struct portu: üst modülün dosyası alan pinlerinden geçen
+/// yolu yazar (`-through`, ADR-0079 §1.3), her alan pini bir ad.
+#[test]
+fn a_struct_port_of_a_child_is_every_field_pin_in_the_parent() {
+    let dir = temp_dir("structpin");
+    let src = write(
+        &dir,
+        "pins.volt",
+        &format!(
+            "{PAIR_DESIGN_HEAD}struct Cfg {{ a : u8, b : u8 }}\n\
+             module Sub {{\n    in clk : clock @A\n    @false_path\n    in cfg : Cfg @A\n    out q : u8 @A\n    \
+             reg r : u8 = 0\n    on clk {{ r <= cfg.a ^ cfg.b }}\n    q = r\n}}\n\
+             module Top {{\n    in clk : clock @A\n    in c : Cfg @A\n    out q : u8 @A\n    \
+             let u = Sub {{ clk: clk, cfg: c }}\n    q = u.q\n}}\n"
+        ),
+    );
+    let out = build(&dir, &src);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let sdc = read(&dir.join("b/constraints/Top.sdc"));
+    assert!(
+        sdc.contains("set_false_path -through [get_pins {u/cfg_a u/cfg_b}]"),
+        "{sdc}"
+    );
+    let child = read(&dir.join("b/constraints/Sub.sdc"));
+    assert!(
+        child.contains("set_false_path -from [get_ports {cfg_a cfg_b}]"),
+        "{child}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `tests/ui/fail/2292`: `struct port` bundle'ı tek bir port değildir;
+/// nitelik E0017 alır (0.1.22 hiçbir satır yazmıyordu).
+#[test]
+fn ui_fail_2292_a_timing_attribute_on_a_bundle_port_is_e0017() {
+    one_e0017_with(
+        &root().join("tests/ui/fail/2292_false_path_on_bundle_port.volt"),
+        &[
+            "'lk' is a bundle port ('struct port Link')",
+            "explain E0017",
+        ],
+    );
+}
+
+/// `tests/ui/fail/2291`: aynı porta ikinci bağlama E1003; ilk bağlama ikinci
+/// etiket, yardım birini bırakmayı söyler.
+#[test]
+fn ui_fail_2291_a_port_bound_twice_is_e1003() {
+    let out = check(&root().join("tests/ui/fail/2291_port_bound_twice.volt"));
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert_eq!(err.matches("error[E1003]").count(), 1, "{err}");
+    for part in [
+        "port 'x' is bound twice in instance 'c' of 'Child'",
+        "second binding of 'x'",
+        "'x' first bound here",
+        "= help: a port takes one value: keep one of the two 'x' bindings and remove the other",
+        "explain E1003",
+    ] {
+        assert!(err.contains(part), "`{part}` yok:\n{err}");
+    }
 }

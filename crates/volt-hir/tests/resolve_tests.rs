@@ -569,3 +569,105 @@ fn closest_match_ignores_exact_duplicates() {
     let cands = vec!["tam".to_string()];
     assert_eq!(closest_match("tam", &cands), None);
 }
+
+// ═══ Bir örnekte aynı porta iki bağlama (#229, ADR-0190) ════════════
+//
+// `Child { x: 1, x: a }` bir porta iki değer verir; hangisinin geçerli
+// olduğunu kaynak söylemez (bugüne dek sonuncusu SV'ye yazılıyordu).
+// Bir örneğin bağlamaları port adlarının kapsamıdır: aynı ad iki kez
+// E1003 (domain alanının iki kez yazılması gibi, ADR-0140).
+
+fn e1003(src: &str) -> Vec<volt_diagnostics::Diagnostic> {
+    check(src)
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.code.as_str() == "E1003")
+        .collect()
+}
+
+const CHILD: &str = "module Child { in x : u8 in y : u8 out q : u8 q = x ^ y }\n";
+
+#[test]
+fn a_port_bound_twice_in_one_instance_is_e1003() {
+    let src = format!(
+        "{CHILD}module Top {{ in a : u8 out q : u8 let c = Child {{ x: 1, y: a, x: a }} q = c.q }}"
+    );
+    let d = e1003(&src);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(
+        d[0].message,
+        "port 'x' is bound twice in instance 'c' of 'Child'"
+    );
+    let primary = d[0].primary_span().expect("birincil konum");
+    let second = src.rfind("x: a").expect("ikinci bağlama");
+    assert_eq!(
+        primary.span.start as usize, second,
+        "ikinci bağlamayı gösterir"
+    );
+    assert_eq!(
+        d[0].spans.len(),
+        2,
+        "ilk bağlama ikinci etiket: {:?}",
+        d[0].spans
+    );
+    let first = src.find("x: 1").expect("ilk bağlama");
+    assert!(
+        d[0].spans.iter().any(|l| l.span.start as usize == first),
+        "{:?}",
+        d[0].spans
+    );
+    assert!(
+        d[0].help
+            .as_deref()
+            .is_some_and(|h| h.contains("keep one of the two 'x' bindings")),
+        "{:?}",
+        d[0].help
+    );
+}
+
+#[test]
+fn every_repeated_binding_is_reported_and_distinct_ports_are_not() {
+    let src = format!(
+        "{CHILD}module Top {{ in a : u8 out q : u8 let c = Child {{ x: 1, y: 2, x: a, y: a, x: 3 }} q = c.q }}"
+    );
+    // x üç kez (iki tekrar), y iki kez (bir tekrar).
+    assert_eq!(e1003(&src).len(), 3, "{:?}", e1003(&src));
+    let clean = format!(
+        "{CHILD}module Top {{ in a : u8 out q : u8 let c = Child {{ x: 1, y: a }} q = c.q }}"
+    );
+    assert!(e1003(&clean).is_empty(), "{:?}", e1003(&clean));
+}
+
+#[test]
+fn a_shorthand_binding_repeated_is_e1003() {
+    // `Child { x, x: a }`: kısayol `x: x`'e açılır, aynı port iki kez.
+    let src = format!(
+        "{CHILD}module Top {{ in x : u8 in a : u8 out q : u8 let c = Child {{ x, y: a, x: a }} q = c.q }}"
+    );
+    assert_eq!(e1003(&src).len(), 1, "{:?}", e1003(&src));
+}
+
+#[test]
+fn a_builtin_or_generic_instance_bound_twice_is_e1003() {
+    let builtin = "module Top { in clk : clock in e : bool in f : bool out q : u8 \
+                   let k = Counter<8> { clk: clk, enable: e, clear: f, enable: f } q = k.count as u8 }";
+    let d = e1003(builtin);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(
+        d[0].message,
+        "port 'enable' is bound twice in instance 'k' of 'Counter'"
+    );
+    let generic = "module G<const W : u32> { in x : bits<W> out q : bits<W> q = x }\n\
+                   module Top { in a : bits<4> out q : bits<4> let g = G<4> { x: a, x: a } q = g.q }";
+    assert_eq!(e1003(generic).len(), 1, "{:?}", e1003(generic));
+}
+
+#[test]
+fn a_repeated_binding_inside_a_generic_module_is_reported_once() {
+    // Generic modülün iki örneği iki kopya üretir; kaynak satırı tektir.
+    let src = format!(
+        "{CHILD}module G<const W : u32> {{ in a : u8 out q : u8 let c = Child {{ x: a, x: 1, y: a }} q = c.q }}\n\
+         module Top {{ in a : u8 out q : u8 out r : u8 let g = G<1> {{ a: a }} let h = G<2> {{ a: a }} q = g.q r = h.q }}"
+    );
+    assert_eq!(e1003(&src).len(), 1, "{:?}", e1003(&src));
+}

@@ -7,6 +7,52 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ## [Yayımlanmadı]
 
+### Behavior changes
+
+- **Davranış değişikliği.** Yerleşik bir CDC primitifinin ya da ham reset
+  zincirinin kısıt deseni başka bir register'ı ya da bir örneği seçerse,
+  ve kısıtlı bir register'ın deseni bir örneğin adını seçerse E0017
+  (#527; sessiz yanlış düzeltmesi, ADR-0100; ADR-0189, ADR-0154'ün
+  kuralı). 0.1.22 `AsyncFifo` örneği `fifo`'nun `-to [get_cells
+  {fifo_wgray_s0_reg*}]` ve ASYNC_REG desenini, ham reset zincirinin
+  `rst_sync_clk_stage0_reg*` ASYNC_REG desenini ve `@multicycle(2) reg
+  slow`'un `get_cells {slow_reg*}` desenini denetlemiyordu: adı bu
+  desenle başlayan register (`fifo_wgray_s0_regq`,
+  `rst_sync_clk_stage0_regx`) ya da örnek (`slow_reg_u`) tanısız aynı
+  kısıtı alıyordu; `fifo_wgray_regx → fifo_wgray_s0_regq` gibi alan içi
+  bir yol normal zamanlamasını yitiriyordu. Şimdi `volt check` E0017
+  verir, yardım yeni bir ad önerir (`fifo_wgray_s0_rq`, `slow_r_u`) ve
+  `volt build` kısıt dosyası yazmaz. Primitifin `-from` deseni
+  (`fifo_wgray_reg*`) tek başına seçtiği register için tanı vermez:
+  `-to` hücresi yalnız kendi kaynağından beslenir. Üretilen dosyalar
+  değişmez. Kimi etkiler: adı bir primitif örneğinin ya da
+  `rst_sync_<saat>`'in üretilen adıyla `_reg` üzerinden başlayan
+  register ya da örnek, ve adı kısıtlı bir register'ın `<ad>_reg`'iyle
+  başlayan örnek içeren tasarımlar. Yapılacak: yardımın önerdiği adı
+  kullanın.
+- **Davranış değişikliği.** Struct tipli porta yazılan ya da onu
+  adlandıran `@false_path`, `@multicycle` ve `@timing(max_delay)` her
+  alan portunu yazar (#229'un bir maddesi; sessiz yanlış düzeltmesi,
+  ADR-0190). 0.1.22 `@false_path in cfg : Cfg` için `set_false_path
+  -from [get_ports cfg]` yazıyordu, ama SystemVerilog'da portlar `cfg_a`
+  ve `cfg_b`'dir: kısıt hiçbir portu seçmiyordu. Şimdi `set_false_path
+  -from [get_ports {cfg_a cfg_b}]` yazılır; alt modülün struct portu
+  `-through [get_pins {u/cfg_a u/cfg_b}]` olur. `struct port` bundle'ına
+  (ve `Handshake<T>` portuna) yazılan `@false_path` ya da `@multicycle`
+  0.1.22'de hiçbir satır yazmıyordu; şimdi E0017 verir (bundle'ın
+  alanları kendi yönleri olan ayrı portlardır). Kimi etkiler: struct
+  tipli port ucu olan kısıtlar (kısıt dosyasının metni değişir) ve
+  bundle portunda bu nitelikleri kullanan tasarımlar. Yapılacak: bundle
+  portunda kısıtlanacak girişleri düz port olarak bildirin ya da
+  niteliği bir alanın beslediği register'a yazın.
+- **Davranış değişikliği.** Bir örnekte aynı porta ikinci bağlama E1003
+  (#229'un bir maddesi; sessiz yanlış düzeltmesi, ADR-0190).
+  0.1.22 `Child { x: 1, x: a }` için tanı vermiyor, SystemVerilog'a
+  `.x(a)` yazıyordu (sonuncusu kazanıyordu). Şimdi `volt check` E1003
+  verir ("port 'x' is bound twice in instance 'c' of 'Child'"), iki
+  bağlamayı da gösterir. Kimi etkiler: bir portu iki kez bağlayan
+  örnekler. Yapılacak: kastettiğiniz bağlamayı bırakıp ötekini silin.
+
 ### Geliştirici notu — ifade anlamının v0.2.0 kararları (ADR-0187, ADR-0188, 2026-12-20)
 
 - Kullanıcıya görünen hiçbir şey değişmez: yalnız belge. Kod, spec ve

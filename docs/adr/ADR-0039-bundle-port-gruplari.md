@@ -1,7 +1,7 @@
 # ADR-0039: Bundle (Port Grubu) Desteği — `struct port`
 
 > Statü: Uygulandı
-> İlgili: ADR-0056 (bundle dizileri), ADR-0067 (özyineli bundle tespiti), ADR-0077 (struct değerleri).
+> İlgili: ADR-0056 (bundle dizileri), ADR-0067 (özyineli bundle tespiti), ADR-0077 (struct değerleri), ADR-0190 (zamanlama nitelikleri açılan portlara taşınır; bundle portuna `@false_path`/`@multicycle` E0017)
 > Tarih: 2026-09-13
 > Etkilenen: grammar-full.ebnf §7 (StructField), sv-mapping.md §14,
 > volt-syntax (parser/bundle.rs düzleştirme, struct port alan yönü),
