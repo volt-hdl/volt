@@ -53,6 +53,26 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   bağlamayı da gösterir. Kimi etkiler: bir portu iki kez bağlayan
   örnekler. Yapılacak: kastettiğiniz bağlamayı bırakıp ötekini silin.
 
+### Geliştirici notu — ifade anlamının v0.2.0 kararları (ADR-0187, ADR-0188, 2026-12-20)
+
+- Kullanıcıya görünen hiçbir şey değişmez: yalnız belge. Kod, spec ve
+  testler aynıdır.
+- ADR-0187 (Kabul edildi, #668): geniş hedefe yazılan `if`/`match`
+  ifadesinin kolundaki Trit çarpımı bugün kendi iN'inde sarar (ADR-0177),
+  deyim biçimi hedefe iter; t = -1, w = -128, i12'de ifade 3968, deyim
+  128 verir (Verilator 5.054). Karar K2: her kol hedefe itilir.
+- ADR-0188 (Kabul edildi, #122): #122'nin kapanmış ifade satırları tek
+  satırla, on açık madde ölçümle ve kararla (esnek işlenen #150/#266,
+  işaretsiz çıkarma, işaretli daraltma, `iN as bits<N>` ve özdeş
+  dönüşümler #464, karşılaştırmada işaret farkının kodu, `bool`/`bits<N>`
+  ve Trit sıralaması, sıfıra bölme, işaretli bölmenin yönü,
+  `iN::MIN / -1`).
+- Bakımcı iki ADR'yi 2026-12-20'de kabul etti; uygulama v0.2.0'da, K2'nin
+  geçiş uyarısı v0.1.24'te (#746). Spec yaması bakımcıya ayrı verildi.
+- ADR-0108'in "Spesifikasyon belirsizlikleri" tablosundaki A8 satırı
+  ("Kabul eder") bugün geçerli değil: derleyici `iN as bits<N>`'e E2009
+  verir. ADR-0188 K4 bu dönüşümü v0.2.0'da kabul eder.
+
 ### Geliştirici notu — `volt-ir` crate'i: RTL IR'nin bildirimleri, doğrulayıcı ve IR gölgesi yalnız testte (ADR-0186, 2026-12-20)
 
 - Kullanıcıya görünen hiçbir şey değişmez: `volt` ikilisinin
