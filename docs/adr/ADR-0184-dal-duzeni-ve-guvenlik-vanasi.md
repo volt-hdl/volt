@@ -1,8 +1,8 @@
 # ADR-0184: Dal Düzeni — Tek main, Orta Hane Sınırı ve Sessiz Yanlış İçin Güvenlik Vanası (ADR-0100 §2'ye Dar İstisna)
 
-> Statü: Önerildi
+> Statü: Kabul edildi — 2026-12-20 (bakımcı kararı)
 > İlgili: ADR-0100 (§2'ye dar istisna: sessiz yanlış düzeltmesi için son etiketten açılan, tek sürümlük geçici yama dalı; bakım dalı ve geri taşıma yine yok)
-> Tarih: 2026-12-20 (bakımcı kararı 2026-12-17, "v0.2.0 yön kararları" notu, Karar 2: seçenek A ve güvenlik vanası)
+> Tarih: 2026-12-20 (bakımcı kararı 2026-12-17, "v0.2.0 yön kararları" notu, Karar 2: seçenek A ve güvenlik vanası; kabul 2026-12-20: sınırın işareti CHANGELOG paragrafı, erken orta hane ölçütü dört soru, vanadan sonra main'in sürüm numarası 0.Y.Z, vananın taşıyamadığı düzeltmenin kuralı §7)
 > Etkilenen: yalnız süreç: `RELEASING.md` ("Which branch a patch release comes from" yeniden yazıldı, YENİ alt bölüm "The safety valve"), `CHANGELOG.md` (orta hane sınırının işareti, §3). Kod ve iş akışı değişikliği yok.
 
 ## Sorun
@@ -91,7 +91,7 @@ Vananın adımları:
    hiçbir şey alınmaz: 0.2 işleri, geliştirici notu düzeyindeki
    yeniden düzenlemeler ve sessiz yanlış olmayan düzeltmeler 0.2.0'ı
    bekler. Uyarlama yalnız eski koda uymak için olabilir (ad, konum,
-   çakışma); düzeltme 0.2 koduna dayanıyorsa vana kullanılmaz (Sınırlar).
+   çakışma); düzeltme 0.2 koduna dayanıyorsa vana kullanılmaz (§7).
 3. **Sürüm PR'ı.** Seçilen commit'ler ve RELEASING'in 1a-1e adımları tek
    bir PR'da, tabanı `patch/0.Y.Z`: sürüm numarası, `## [Yayımlanmadı]`
    altında düzeltmelerin maddeleri ve onun `## [0.Y.Z]`'ye dönüşmesi,
@@ -133,7 +133,7 @@ Pencere açıldığında (sınırdan sonra main'e merge edilen ilk sessiz yanlı
 düzeltmesiyle) bakımcı §3'teki listedeki her 0.2 PR'ı için şu dört
 soruyu sorar. Hepsi her PR için "evet" ise main'deki 0.2 işleri birlikte
 çıkabilir ve 0.(Y+1).0 main'den erken çıkar; birinde "hayır" varsa vana
-kullanılır:
+kullanılır (vananın taşıyamadığı düzeltme için §7):
 
 1. **Kendi başına tamam.** PR'ın uyguladığı ADR'nin bu PR'la başlayan
    kullanıcıya görünen değişikliği main'de bitmiş: o değişiklik için
@@ -175,6 +175,29 @@ Vana §2'ye dar bir istisnadır, bakım dalı değildir:
 ADR-0100'ün karar metni değişmez; başlığındaki `> İlgili:` satırı bu
 ADR'yi adlandırır.
 
+### 7. Vananın taşıyamadığı düzeltme
+
+Sınırdan sonra gelen bir sessiz yanlış düzeltmesi 0.2 koduna dayanıyorsa
+(cherry-pick ancak 0.2 davranışı getirerek uygulanabiliyorsa) vana
+kullanılmaz. Kural:
+
+1. main'deki 0.2 işleri §5'in dört sorusunu geçiyorsa 0.(Y+1).0 erken
+   çıkar ve düzeltmeyi taşır.
+2. Geçmiyorsa düzeltme 0.(Y+1).0'ı bekler. O sürede sorun son sürümün
+   "Known issues" bölümüne girer: main'de
+   `docs/release-notes/v0.Y.Z.md`'ye bir PR'la, yayımlanmış GitHub
+   Release'in notuna bakımcının aynı metinle güncellemesiyle. Madde issue
+   bağlantısını, hangi girdinin yanlış sonuç verdiğini ve bir çözüm
+   yolunu taşır; çözüm yolu yazılmadan önce sınanır (son sürümün ikilisiyle
+   koşturulur ve doğru sonucu verdiği görülür). Sınanmış bir çözüm yolu
+   yoksa madde "no workaround" der.
+3. Bu sürede 0.(Y+1).0'ın dört soruyu geçmeyen işleri öncelik alır: amaç
+   onları soruları geçer hâle getirip 0.(Y+1).0'ı, dolayısıyla düzeltmeyi
+   çıkarmaktır.
+
+Bakımcı bu kuraldan sapabilir; sapmanın gerekçesi sürüm PR'ının
+açıklamasına yazılır.
+
 ## Uygulanabilirlik ölçümü (2026-12-20)
 
 Kod değiştirmeden, main 8c1ef4e7'deki iş akışları ve deponun kuralları
@@ -208,10 +231,6 @@ Kod değiştirmeden, main 8c1ef4e7'deki iş akışları ve deponun kuralları
   kapanan bir issue yüzünden kırmızıysa, o vana bu ADR'nin uygulanmasını
   bekler: denetimin `patch/*` tabanında hangi issue durumunu okuyacağı bir
   iş akışı değişikliğidir. Bugün (v0.1.22) böyle bir giriş yok.
-- **0.2 koduna dayanan düzeltme.** Cherry-pick ancak 0.2 davranışı
-  getirerek uygulanabiliyorsa vana kullanılmaz. O durumda seçim (erken
-  0.(Y+1).0 ya da düzeltmenin 0.(Y+1).0'ı beklemesi ve "Known issues"e
-  girmesi) bakımcınındır.
 - **Sık vana bir işarettir.** Sınırdan sonra art arda vana açılıyorsa
   main'deki 0.2 işi çok uzun yarım kalıyordur; bu ADR bir sayı
   koymaz.
@@ -233,7 +252,7 @@ Kod değiştirmeden, main 8c1ef4e7'deki iş akışları ve deponun kuralları
   kimliğini, golden kayıtları ve `release.yml`'nin denetimini değiştirir
   (§3).
 
-Dış örnekler (bakımcının notunda kaynaklarıyla): mpv ve Yosys tek dal ve
+Dış örnekler (kaynakları bakımcının 2026-12-17 karar notunda): mpv ve Yosys tek dal ve
 yalnız son sürüm tutar; PMD main'den çıkar, gerektiğinde son etiketten
 bir yama dalı açar (bu ADR'nin vanası); Julia kalıcı sürüm dalları tutar
 (C seçeneği).

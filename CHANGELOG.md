@@ -7,17 +7,21 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ## [Yayımlanmadı]
 
-### Geliştirici notu — dal düzeni ve güvenlik vanası önerildi (ADR-0184, 2026-12-20)
+### Geliştirici notu — dal düzeni ve güvenlik vanası (ADR-0184, 2026-12-20)
 
 - Kullanıcıya görünen hiçbir şey değişmez; yalnız sürüm süreci. ADR-0184
-  (Önerildi): kalıcı dal yalnız main'dir. Son hane kurallarını geçmeyen
+  (Kabul edildi, 2026-12-20): kalıcı dal yalnız main'dir. Son hane kurallarını geçmeyen
   ilk değişiklik main'e girince `## [Yayımlanmadı]`'nın altına sabit bir
   paragraf yazılır ve main'den çıkan sıradaki sürüm 0.2.0 olur. Sonra
   gelen bir sessiz yanlış düzeltmesi, main'deki 0.2 işleri dört soruluk
   ölçütü geçiyorsa erken 0.2.0 ile, geçmiyorsa son etiketten açılan tek
-  sürümlük `patch/0.1.Z` dalından (güvenlik vanası) çıkar. `RELEASING.md`
-  "Which branch a patch release comes from" buna göre yeniden yazıldı,
-  vananın adımları "The safety valve" alt bölümünde.
+  sürümlük `patch/0.1.Z` dalından (güvenlik vanası) çıkar. 0.2 koduna
+  dayanan düzeltme vanaya girmez: ölçüt tutmuyorsa 0.2.0'ı bekler, o
+  sürede son sürümün "Known issues"inde sınanmış çözüm yoluyla (yoksa
+  "no workaround") durur. `RELEASING.md` "Which branch a patch release
+  comes from" buna göre yeniden yazıldı; vananın adımları "The safety
+  valve", vananın taşıyamadığı düzeltme "A fix the valve cannot carry"
+  alt bölümünde.
 
 ### Geliştirici notu — üretici iki sabit okumasında tip denetiminin tablosunu okur; ortak değerlendiricinin çağıranları izin listesinde (ADR-0183, 2026-12-19)
 

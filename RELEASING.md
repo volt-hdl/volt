@@ -41,7 +41,7 @@ otherwise, and it is the one job with write permissions.
 ## Which branch a patch release comes from
 
 Every release is tagged on a commit of `main`, with one exception: [the
-safety valve](#the-safety-valve) below (ADR-0184, proposed). There is no
+safety valve](#the-safety-valve) below (ADR-0184). There is no
 `next` branch and no `release/0.Y` maintenance branch: fixes go into
 `main` and leave with the next release, with no backport (ADR-0100 §2).
 
@@ -105,9 +105,6 @@ maintainer opens and deletes the branch and sets the tag; agents may
 prepare the pull requests and run the dry runs, as in step 1. The
 example is 0.1.23, after v0.1.22, while `main` has crossed the boundary.
 
-ADR-0184 is proposed. Until the maintainer accepts it, these steps are a
-plan.
-
 **V1. The branch** (maintainer). Its name is `patch/` and the new
 version:
 
@@ -133,7 +130,8 @@ Each commit comes whole: the fix, its tests (`tests/real_bugs/`,
 bugs". Nothing else comes: no middle-digit work, no developer notes, no
 fix of another kind. A conflict is resolved toward the old code (a name,
 a place); when the fix needs code that belongs to 0.2, stop: the valve
-does not apply, and the maintainer decides (ADR-0184, "Sınırlar").
+does not apply, and [a fix the valve cannot
+carry](#a-fix-the-valve-cannot-carry) says what happens.
 v0.1.22 has no `## [Yayımlanmadı]`: the entry of each fix goes under a
 new one. On a conflict in `.test-baseline` or `.github/badges.json`, run
 `scripts/check-consistency.ps1 -Update`, which writes both files again;
@@ -248,6 +246,29 @@ git push origin --delete patch/0.1.23
 The tag keeps the commit; the book's root and the GitHub Release follow
 the tag. A later silent wrong result while the boundary still stands
 takes a new valve from the new latest tag: `patch/0.1.24` from v0.1.23.
+
+### A fix the valve cannot carry
+
+When the fix of a silent wrong result needs code that belongs to 0.2 (it
+applies to the latest tag just by bringing 0.2 behavior with it), the
+valve does not apply (ADR-0184 §7):
+
+1. When the middle-digit work on `main` passes the four questions above,
+   0.2.0 leaves early and carries the fix.
+2. When it does not, the fix waits for 0.2.0. Until then the bug is an
+   item of "Known issues" of the latest release: a pull request adds it
+   to that release's notes on `main` (`docs/release-notes/v0.1.22.md`
+   in the example), and the maintainer puts the same text into the notes
+   of the published GitHub Release. The item links the issue, says which
+   input gives a wrong result, and gives a workaround that was tested
+   with the binary of the latest release and gave the right result; with
+   no tested workaround it says "no workaround".
+3. Meanwhile the middle-digit work that does not pass the four questions
+   comes before other work, so that 0.2.0, and the fix with it, can
+   leave.
+
+The maintainer may depart from this rule; the reason goes into the
+description of the release pull request.
 
 ## The patch rules
 
