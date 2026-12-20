@@ -1,7 +1,7 @@
 # ADR-0005: Workspace Crate Sınırları ve Araç Zinciri (Rust, logos, codespan-reporting)
 
 > Statü: Uygulandı — geriye dönük belgelendi (2026-09-16)
-> İlgili: ADR-0136 (arka uçların `volt-ast` bağımlılığı Aşama 3'te kalkar; o aşamada "Karar"ın katmanlar maddesinin kısmen yerini alır)
+> İlgili: ADR-0136 (arka uçların `volt-ast` bağımlılığı Aşama 3'te kalkar; o aşamada "Karar"ın katmanlar maddesinin kısmen yerini alır), ADR-0186 (`volt-ir` `volt-hir`'in üstüne girer; bu aşamada yalnız `volt-driver`'ın dev-dependency'si)
 > Tarih: 2026-09-03
 > Etkilenen: Cargo.toml (workspace members/dependencies), crates/*/Cargo.toml,
 > scripts/check-consistency (kontrol 4), CLAUDE.md "Dizin Yapısı"

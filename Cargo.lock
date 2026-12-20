@@ -1346,6 +1346,7 @@ dependencies = [
  "volt-diagnostics",
  "volt-difftest",
  "volt-hir",
+ "volt-ir",
  "volt-lower",
  "volt-lsp",
  "volt-sdc-emit",
@@ -1363,6 +1364,16 @@ dependencies = [
  "toml",
  "volt-ast",
  "volt-diagnostics",
+ "volt-span",
+ "volt-syntax",
+]
+
+[[package]]
+name = "volt-ir"
+version = "0.1.22"
+dependencies = [
+ "volt-ast",
+ "volt-hir",
  "volt-span",
  "volt-syntax",
 ]

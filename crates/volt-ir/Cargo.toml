@@ -1,0 +1,17 @@
+[package]
+name = "volt-ir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# RTL ara temsili (RTL IR Aşama 2, ADR-0171, ADR-0186). Bu aşamada IR'yi
+# kimse okumaz: kurucu ve doğrulayıcı yalnız testte koşar. Crate kullanıcı
+# ikilisine girmez; yalnız volt-driver'ın [dev-dependencies]'i onu çeker
+# (ADR-0136 §4'ün gerekçesi).
+[dependencies]
+volt-span = { path = "../volt-span" }
+volt-ast = { path = "../volt-ast" }
+volt-hir = { path = "../volt-hir" }
+
+[dev-dependencies]
+volt-syntax = { path = "../volt-syntax" }
