@@ -1,22 +1,23 @@
 # ADR-0188: İfade Anlamının Açık Okumaları (#122) — v0.2.0 İçin Esnek İşlenen, İşaretsiz Çıkarma, Dönüşüm, Sıralama ve Bölme Kuralları
 
-> Statü: Önerildi
-> İlgili: ADR-0108 ("Spesifikasyon belirsizlikleri" tablosunun açık satırları burada karara sunulur; A8 satırının "Kabul eder" gözlemi bugün geçerli değil), ADR-0025 (esnek aralık: K1 işlenenin kesişime kesilmesini kaldırır), ADR-0112 (W2015: K1 kabul edilirse 0.2.0'da kalkar), ADR-0116 (W2016: K1 kabul edilirse 0.2.0'da kalkar), ADR-0187 (aynı karar oturumu: `if`/`match` kolunun Trit çarpımı)
+> Statü: Kabul edildi — 2026-12-20 (bakımcı kararı)
+> İlgili: ADR-0108 ("Spesifikasyon belirsizlikleri" tablosunun açık satırları burada karara bağlanır; A8 satırının "Kabul eder" gözlemi bugün geçerli değil, K4 A8'i kabul olarak karara bağlar), ADR-0025 (esnek aralık: K1 işlenenin kesişime kesilmesini kaldırır), ADR-0112 (W2015: K1 ile v0.2.0'da kalkar), ADR-0116 (W2016: K1 ile v0.2.0'da kalkar), ADR-0187 (aynı karar oturumu: `if`/`match` kolunun Trit çarpımı)
 > Issue: #122 (ifade satırları); bağlı: #150, #266 (K1), #464 (K4b)
-> Tarih: 2026-12-20 (karar oturumu; bakımcının kararını bekler)
-> Etkilenen (öneriler kabul edilirse): `crates/volt-hir/src/typeck/` (esnek aralık, `arith_cut.rs` ve W2015/W2016'nın kaldırılması, `cast.rs`, karşılaştırma ve sıralama kuralları, sabit sıfır bölen), `crates/volt-sv-emit/src/expr.rs` (esnek işlenenin genişliği), `crates/volt-difftest/src/{model,gen,reject,regress}.rs`, `crates/volt-diagnostics` (E2023'ün açıklaması), `tests/ui/{pass,fail}`, `tests/real_bugs/`, `book/src/limitations.md`, `CHANGELOG.md`; spec yamaları bakımcıya ayrı verilir
+> Tarih: 2026-12-20 (karar oturumu); bakımcının kararı 2026-12-20: bütün öneriler (K1 (a) ve K1b-i, K2 (a), K3 (a), K4 (a) ve K4b (a), K5 (b), K6 (b), K7 (a), K8 (a) + (b), K9 (a), K10 (b))
+> Etkilenen: `crates/volt-hir/src/typeck/` (esnek aralık, `arith_cut.rs` ve W2015/W2016'nın kaldırılması, `cast.rs`, karşılaştırma ve sıralama kuralları, sabit sıfır bölen), `crates/volt-sv-emit/src/expr.rs` (esnek işlenenin genişliği), `crates/volt-difftest/src/{model,gen,reject,regress}.rs`, `crates/volt-diagnostics` (E2023'ün açıklaması), `tests/ui/{pass,fail}`, `tests/real_bugs/`, `book/src/limitations.md`, `CHANGELOG.md`, ADR-0025, ADR-0112 ve ADR-0116'nın Statü satırları (K1'i uygulayan PR'da); spec yaması bakımcıya ayrı verilir
 
-## Bu ADR ne ister
+## Özet
 
-Bu ADR bir karar önerisidir, karar değildir. Fark testinin referans
-modeli (ADR-0108) ifade anlamını spec'ten yazarken spec'in sessiz ya da
-belirsiz kaldığı yerlerde bir okuma seçti; #122 bu okumaları bakımcının
-kararına topladı. Bu ADR her açık madde için bugünkü davranışı ölçer,
-seçenekleri ve etkilerini yazar ve bir öneri yapar. "Karar" bölümü
-bakımcı onaylayana dek yürürlükte değildir. Kod ve spec bu ADR'nin
-PR'ında değişmez.
+Fark testinin referans modeli (ADR-0108) ifade anlamını spec'ten
+yazarken spec'in sessiz ya da belirsiz kaldığı yerlerde bir okuma seçti;
+#122 bu okumaları bakımcının kararına topladı. Bu ADR her açık madde
+için bugünkü davranışı ölçer, seçenekleri ve etkilerini yazar. Bakımcı
+2026-12-20'de her maddede aşağıda "Karar" diye işaretli seçeneği seçti;
+seçilmeyen seçenekler maddelerin "Seçenekler" kısmında kalır. Kural
+v0.2.0'da uygulanır ("Uygulama"). Kod ve spec bu ADR'nin PR'ında
+değişmez.
 
-Bakımcıya sorular (her biri bir karar; ayrıntı aşağıda):
+Sorular (her biri bir karar; ayrıntı ve karar aşağıda):
 
 1. **K1 (A1, #150, #266):** Esnek bir işlenen işlemden önce kesişime mi
    kesilsin (bugün), doğal genişliğinde mi kalsın (2026-11-12'de
@@ -146,7 +147,7 @@ uygulama PR'ının derlem karşılaştırması, main ve dalın `volt check
 1`) yakalayıp yakalamadığı ölçülmedi (tahmin); aynı karşılaştırma bunu
 da gösterir.
 
-**Öneri: (a), K1b-i.** Yön kararını uygular; kural tek cümledir ("bir
+**Karar: (a), K1b-i** (bölüm de esnek). Yön kararını uygular; kural tek cümledir ("bir
 değer hedefine yazılana dek kesilmez") ve sabit değerlendirmeyle aynı
 değeri verir. K1b-ii bölmede yine bir ara kesme bırakır; #150'nin
 konusu olan "işlenen bölmeden önce kesiliyor" sorununu bölümün
@@ -170,7 +171,7 @@ konusu olan "işlenen bölmeden önce kesiliyor" sorununu bölümün
   dahil, tahmin: çoğu sayaç ve indeks); `cnt - 1` gibi sayaç deseni
   gürültü alır. Yeni bir kod 0.2.0 ister.
 
-**Öneri: (a).** Değer bugünkü ve SV'nin değeridir; sarma ADR-0025'in
+**Karar: (a).** Değer bugünkü ve SV'nin değeridir; sarma ADR-0025'in
 "taşma bitinin atılması ... kullanıcının seçtiği hedef genişliğe bağlıdır"
 ilkesinin aynısıdır.
 
@@ -190,7 +191,7 @@ daraltma ya da literal kesmesidir; işaretli daraltma 0 dosyada.
 **Seçenekler.** (a) §3.6'ya işaretli kolu yaz (W2010, alt M biti tutar);
 (b) E2009 (bugün kabul edilen girdiyi reddeder; derlemde 0 dosya).
 
-**Öneri: (a).** İki işaret aynı kuralı izler; uN'deki gibi niyet
+**Karar: (a).** İki işaret aynı kuralı izler; uN'deki gibi niyet
 `as` ile açıktır ve W2010 kesmeyi gösterir.
 
 ### K4 — `iN as bits<N>` (A8) ve özdeş dönüşümler (#464)
@@ -219,7 +220,7 @@ döner, `cast.rs:88`); §3.6'da kol yoktur, `(_, Trit) => false` `t as
 Trit`'i harfiyen reddeder. Seçenekler: (a) özdeş kolu yaz (derleyici
 doğru); (b) E2009 (kabul edileni reddeder).
 
-**Öneri: K4 (a), K4b (a).** §3.6'nın kendi yorumu `↔` der: eksik kol
+**Karar: K4 (a), K4b (a).** §3.6'nın kendi yorumu `↔` der: eksik kol
 bir yazım boşluğudur. Değer bit desenidir, belirsizlik yoktur; `(x as
 u8) as bits<8>` dolambacı kalkar. Özdeş dönüşüm değeri değiştirmez.
 
@@ -240,7 +241,7 @@ yerde (ölçüm). Fark testinin modeli bu durumda kod beklemez
 tamsayı yanın karşılaştırması E2002 (aynı bulgu, aynı kod, aynı yardım
 "as ile açık dönüşüm"); başka tip farkı E2003 kalır.
 
-**Öneri: (b).** Bir bulgu tek kod alır (ADR-0075); kullanıcı aynı
+**Karar: (b), E2002.** Bir bulgu tek kod alır (ADR-0075); kullanıcı aynı
 düzeltmeyi aynı kodla görür. Tanı kodunun değişmesi reddedilen girdiyi
 değiştirmez; derlemde etkilenen test yok.
 
@@ -265,7 +266,7 @@ işaretsiz desen sırası; (b) E2003: sıralama yalnız sayısal tiplerde
 (uN, iN, Trit); yardım `as uN` ile karşılaştırmayı gösterir (`bool as u1`,
 `bits<N> as uN`, §3.6'da var).
 
-**Öneri: (b).** `bits<N>` sayı değildir: aritmetiği E2004'tür, literalle
+**Karar: (b).** `bits<N>` sayı değildir: aritmetiği E2004'tür, literalle
 karşılaştırması bugün de E2003'tür; sıralama bir sayı okumasıdır ve enum
 sıralaması gibi açık dönüşüm ister. Bugün kabul edilen girdiyi reddeder
 (0.2.0, ADR-0100); görünür bir hatadır, değer sessizce değişmez.
@@ -284,7 +285,7 @@ t`).
 **Seçenekler.** (a) Değer sırası (-1 < 0 < +1) yaz; (b) E2003 (iki test
 dosyası değişir).
 
-**Öneri: (a).** Trit'in değer kümesi sıralıdır (ADR-0003); bit deseninin
+**Karar: (a).** Trit'in değer kümesi sıralıdır (ADR-0003); bit deseninin
 SV'deki işaretli karşılaştırması değer sırasını verir. K6'dan farkı:
 Trit bir sayıdır.
 
@@ -311,7 +312,7 @@ sıfıra bölme E2023'tür (const-eval.md §4, §12). Derlemde sinyalin sabit
   eklenir (donanım maliyeti); `volt test`'in değeri değişir (0 → hepsi
   1): ADR-0119 İ3 ve geçiş uyarısı gerekir.
 
-**Öneri: (a) ve (b).** Sinyalin sabit 0'a bölümü her zaman bir
+**Karar: (a) ve (b).** Sinyalin sabit 0'a bölümü her zaman bir
 yanlıştır ve derleyici onu görür; değişken bölende değer SV'nin x'idir
 ve bunu söylemek kuralı SV'ye yakın tutar (ADR-0119, "SystemVerilog'daki
 karşılığından ancak bir gerekçeyle uzaklaşır"). (c) ayrı bir karar
@@ -330,7 +331,7 @@ verify` koşusu bunu çözer. Ayrılıyorsa (c) yeniden düşünülmelidir.
 işaretini alır (SV ve sabit değerlendirme); (b) başka bir kural (taban
 yönü): her işaretli bölmeye düzeltme devresi, değer değişir, İ3.
 
-**Öneri: (a).** Üç kaynak (SV, sabit değerlendirme, derleyici) aynı
+**Karar: (a).** Üç kaynak (SV, sabit değerlendirme, derleyici) aynı
 değeri verir; değişen bir şey yok.
 
 ### K10 — `iN::MIN / -1`
@@ -350,16 +351,17 @@ sarar, en üstte geniş hedefe itilince hedefin genişliğinde hesaplanır ve
 sarmaz (ADR-0145 Karar 8'in Trit çarpımı için yazdığı yapının aynısı);
 (c) bir W-kodu (değer bilinmez; her işaretli bölmede çıkar: gürültü).
 
-**Öneri: (b).** Değer değişmez; kural Trit çarpımının kuralıyla aynı
+**Karar: (b).** Değer değişmez; kural Trit çarpımının kuralıyla aynı
 biçimdedir (taşma yalnız işlenen konumunda); matematiksel değeri isteyen
 `(a as i(N+1)) / b` yazar.
 
 ## Karar
 
-**Öneriler, bakımcının onayını bekler. Bu bölüm onaylanana dek karar
-değildir; bugünkü kural spec ve ADR-0025, ADR-0112, ADR-0116'dır.**
+Bakımcının kararı, 2026-12-20: her maddede aşağıdaki seçenek. v0.2.0
+yayımlanana dek yürürlükteki kural spec ve ADR-0025, ADR-0112,
+ADR-0116'dır.
 
-| Karar | Önerilen | Değer değişir mi | Reddedilen girdi | İ3 geçiş uyarısı |
+| Karar | Seçilen | Değer değişir mi | Reddedilen girdi | İ3 geçiş uyarısı |
 |---|---|---|---|---|
 | K1 | (a) doğal genişlik, K1b-i esnek bölüm | evet, W2015/W2016 yerlerinde | olabilir (E2031) | var: W2015, W2016 (0.1.1, 0.1.2) |
 | K2 | (a) yaz | hayır | yok | gerekmez |
@@ -368,15 +370,22 @@ değildir; bugünkü kural spec ve ADR-0025, ADR-0112, ADR-0116'dır.**
 | K5 | (b) E2002 | hayır | aynı girdi, başka kod | gerekmez |
 | K6 | (b) E2003 | hayır | evet (derlemde 0, tahmin) | gerekmez (görünür hata) |
 | K7 | (a) değer sırası | hayır | yok | gerekmez |
-| K8 | (a) + (b) | hayır | evet (sabit 0 bölen; derlemde 0) | gerekmez; (c) seçilirse gerekir |
+| K8 | (a) + (b) | hayır | evet (sabit 0 bölen; derlemde 0) | gerekmez |
 | K9 | (a) yaz | hayır | yok | gerekmez |
-| K10 | (b) yaz | hayır | yok | gerekmez; (a) seçilirse gerekir |
+| K10 | (b) yaz | hayır | yok | gerekmez |
 
-Önerilen biçimiyle tek değer değişikliği K1'dir ve geçiş uyarıları
+Seçilen kararlarla tek değer değişikliği K1'dir ve geçiş uyarıları
 v0.1.1/v0.1.2'den beri yayımlanmaktadır. Spec'in bugün yazdığı bir
-değeri değiştiren öneri yoktur; K1 ADR-0025'in kesişim kuralını
-değiştirir (kabul edilirse ADR-0025, ADR-0112 ve ADR-0116'nın Statü
-satırları bakımcının onay PR'ında güncellenir).
+değeri değiştiren başka karar yoktur. K1 ADR-0025'in kesişim kuralını
+değiştirir. ADR-0025, ADR-0112 ve ADR-0116'nın Statü satırları bu PR'da
+değişmez; K1'i uygulayan PR değiştirir ("Uygulama", 1. PR).
+
+Bugün derlenen kodu reddeden ya da tanı kodunu değiştiren kararlar
+(K5, K6, K8 (b)) ve değeri değiştiren K1, uygulandıkları PR'da
+CHANGELOG'a "**Davranış değişikliği.**" maddesi ve sürüm notunun
+"Behavior changes" bölümüne birer satır ister (ADR-0100). K4 (a) önce
+reddedilen bir girdiyi kabul eder; CHANGELOG'da yeni özellik olarak
+yazılır.
 
 ## İlke denetimi
 
@@ -389,72 +398,75 @@ satırları bakımcının onay PR'ında güncellenir).
    yön: kesme kalkar; (3) maliyet: işlem doğal genişlikte yapılır, devre
    genişleyebilir (`a * b - a` i32'de 33 yerine 65 bit); uygulama PR'ı
    bunu CHANGELOG'da ve W2016'nın son metninde söyler; (4) geçiş
-   uyarıları yayımlandı. Öteki önerilen seçenekler var olan bir anlamı
+   uyarıları yayımlandı. Öteki seçilen seçenekler var olan bir anlamı
    değiştirmez.
 4. **Niyet tahmini (İ4):** uygulanmaz.
 
 ## Uygulama
 
-Spec önce: bakımcı onayladığı kararların yamalarını uygular
-(`docs/spec/` bakımcının). Yamalar notlar klasöründedir,
-`v020/karar/patches/`:
+Hepsi v0.2.0'da. Spec önce: bakımcı yamayı uygular (`docs/spec/`
+bakımcının). Bu ADR'nin ve ADR-0187'nin kararları tek bir yamadadır,
+notlar klasöründe: `v020/karar/patches/v020-ifade-kararlari.patch`.
+Bu ADR'nin payı:
 
-- `0188-K1-type-inference.patch` (§3.3'e esnek aralık ve işlenenin doğal
-  genişliği paragrafı, K1b-i),
-- `0188-K2-K9-K10-type-inference.patch` (§3.3 aritmetik: işaretsiz
-  çıkarmanın sarması, işaretli bölmenin yönü, `iN::MIN / -1`),
-- `0188-K3-K4-type-inference.patch` (§3.6: işaretli daraltma kolu, `iN →
-  bits<N>` kolu, özdeş dönüşüm kolu),
-- `0188-K5-K6-K7-type-inference.patch` (§3.3 karşılaştırma: işaret farkı
-  E2002, sıralamanın tipleri, Trit sırası),
-- `0188-K8-type-inference.patch` (§3.3: çalışma zamanında sıfıra bölme,
-  sabit 0 bölen E2023),
-- `0188-K8-const-eval.patch` (const-eval.md §12'nin test vektörlerine
-  sabit 0 bölenli çalışma zamanı bölmesinin satırı),
-- `0188-all-type-inference.patch` (type-inference.md'nin yukarıdaki beş
-  yamasının birlikte uygulanmış hâli; K2-K9-K10 ve K8 aynı yere
-  eklendiğinden ikisi tek tek art arda uygulanmaz).
+- type-inference.md §3.3: esnek aralık ve işlenenin doğal genişliği
+  (K1, K1b-i); işaretsiz çıkarmanın sarması (K2), işaretli bölmenin
+  yönü (K9), `iN::MIN / -1` (K10); çalışma zamanında sıfıra bölme ve
+  sabit 0 bölen E2023 (K8); karşılaştırmada işaret farkı E2002 (K5),
+  sıralamanın tipleri (K6), Trit sırası (K7),
+- type-inference.md §3.6: işaretli daraltma kolu (K3), `iN → bits<N>`
+  kolu (K4), özdeş dönüşüm (K4b),
+- const-eval.md §12: sabit 0 bölenli çalışma zamanı bölmesinin test
+  vektörü (K8).
 
-Her yama mevcut main'e tek başına uygulanır (`git apply --check`);
-birleşik yama ADR-0187'nin K2 yamasıyla birlikte de uygulanır.
-Seçenek (a)/(b) farkı olan kararlarda yama önerilen seçeneği yazar;
-öteki seçenek seçilirse yamanın ilgili paragrafı ona göre değişir.
+Kod, üç PR. Sıra: spec yaması, sonra 1; 2 ve 3 birbirinden ve 1'den
+bağımsızdır, herhangi bir sırada gelebilir.
 
-Kod, en az üç PR:
-
-1. **K1 (0.2.0, sınırı geçen değişiklik).** Tip denetiminde esnek
-   aralığın üst ucu, üreticide işlenenin genişliği; W2015 ve W2016 ve
-   `arith_cut.rs` kalkar (ADR-0112, ADR-0116 "geçici"). `tests/ui/fail/245_*`
-   ve `274_*` uyarı kalkınca beklenen kodlarını kaybeder: test silinmez
-   (AGENTS.md), yeni kurala göre düzeltilir ve nedeni commit gövdesine
-   yazılır; yanlarına elle hesaplanmış değerli Verilator testleri gelir
-   (#150: 256, #266: `false`). #150 ve
-   #266 sessiz yanlış ise (`silent-wrong?` sınıflaması bakımcının) en
-   küçük biçimleri `tests/real_bugs/`'a girer (ADR-0117). Fark testi:
-   model A1'i yeni kurala göre yazar (bugün `n = c + 1`'e keser, ADR-0116),
-   `VOLT_DIFFTEST_DIV_OPERANDS` varsayılan açılır (ADR-0108 "Ek: `/` ve
-   `%`"), `DIV_CUT` işareti kalkar, doğal genişliği 64'ü aşan ara değer
-   (`MAX_INT`) üretilir ya da bunun sınırı yazılır. Derlem karşılaştırması
-   (main ve dal, `volt check --format json`, `--emit=sva`) değişen her
-   dosyayı PR'da listeler; CHANGELOG'da "**Davranış değişikliği.**".
-2. **K5, K6, K8(b), K4(a) (0.2.0).** Tip denetiminin kuralları ve tanı
-   kodları; fark testinin ret tablosuna satırlar (`reject.rs`: `bool` ve
-   `bits<N>` sıralaması E2003, işaret farklı karşılaştırma E2002, sabit 0
-   bölen E2023); `tests/ui/fail/` her biri için, `tests/ui/pass/` K4 için;
-   yardım satırlarının makine önerileri gidiş-dönüşlü (ADR-0099). E2023'ün
-   `volt explain` metni (en/tr). Seeded-bug derlemi: K6 ve K8(b) bir
-   güvenlik özelliğini korumaz, mutasyon türü gerekmez (ADR-0113 bunu
-   yalnız güvenlik denetimleri için ister).
-3. **K2, K3, K4b, K7, K9, K10 (son hane olabilir; kural yazılır, davranış
-   aynı).** Fark testinin modeli: A3, A7, A13, A16 etiketleri A12 ve A15
-   gibi kural olur ve raporda kalır (açıklamaları kuralı söyler); A8 etiketi
+1. **K1 (v0.2.0, değer değiştirir).** Tip denetiminde esnek aralığın üst
+   ucu, üreticide işlenenin genişliği; W2015 ve W2016 ve `arith_cut.rs`
+   kalkar (ADR-0112, ADR-0116 "geçici"). K1'in İ3 geçiş uyarıları
+   yayındadır: W2015 v0.1.1'den, W2016 v0.1.2'den beri; yeni bir uyarı
+   gerekmez. `tests/ui/fail/245_*` ve `274_*` uyarı kalkınca beklenen
+   kodlarını kaybeder: test silinmez (AGENTS.md), yeni kurala göre
+   düzeltilir ve nedeni commit gövdesine yazılır; yanlarına elle
+   hesaplanmış değerli Verilator testleri gelir (#150: 256, #266:
+   `false`). #150 ve #266 sessiz yanlış ise (`silent-wrong?` sınıflaması
+   bakımcının) en küçük biçimleri `tests/real_bugs/`'a girer (ADR-0117).
+   Fark testi: model A1'i yeni kurala göre yazar (bugün `n = c + 1`'e
+   keser, ADR-0116), `VOLT_DIFFTEST_DIV_OPERANDS` varsayılan açılır
+   (ADR-0108 "Ek: `/` ve `%`"), `DIV_CUT` işareti kalkar, doğal genişliği
+   64'ü aşan ara değer (`MAX_INT`) üretilir ya da bunun sınırı yazılır.
+   Derlem karşılaştırması (main ve dal, `volt check --format json`,
+   `--emit=sva`) değişen her dosyayı PR'da listeler. CHANGELOG'da
+   "**Davranış değişikliği.**" (W2015/W2016'nın gösterdiği yerlerde değer
+   değişir; tipsiz `let`'in teli genişleyebilir). Bu PR, ADR-0025'in
+   Statü'sünü "Kısmen yerini aldı: ADR-0188" yapar (kesişim kuralı);
+   ADR-0112 ve ADR-0116'nın Statü'sünü, uyarılarını kaldırdığı için
+   "Kısmen yerini aldı: ADR-0188" ya da ADR'nin bütünü yalnız uyarıysa
+   "Yerini aldı: ADR-0188" yapar; bu ADR'ye `> Önceki karar:`
+   satırlarını ekler (kontrol 11).
+2. **K5, K6, K8 (b), K4 (a) (v0.2.0, bugün derlenen kodu reddeder ya da
+   tanı kodunu değiştirir).** Tip denetiminin kuralları ve tanı kodları;
+   fark testinin ret tablosuna satırlar (`reject.rs`: `bool` ve `bits<N>`
+   sıralaması E2003, işaret farklı karşılaştırma E2002, sabit 0 bölen
+   E2023); `tests/ui/fail/` her biri için, `tests/ui/pass/` K4 için;
+   yardım satırlarının makine önerileri gidiş-dönüşlü (ADR-0099).
+   E2023'ün `volt explain` metni (en/tr). Seeded-bug derlemi: K6 ve
+   K8 (b) bir güvenlik özelliğini korumaz, mutasyon türü gerekmez
+   (ADR-0113 bunu yalnız güvenlik denetimleri için ister). CHANGELOG'da
+   üç "**Davranış değişikliği.**" maddesi: K5 (işaretleri farklı
+   karşılaştırma E2003 yerine E2002), K6 (`bool`/`bits<N>` sıralaması
+   E2003; düzeltme `as uN`), K8 (b) (değeri bilinen 0 bölen E2023;
+   düzeltme bölenin denetimi). K4 (a) yeni kabul edilen bir dönüşümdür.
+3. **K2, K3, K4b, K7, K9, K10 (v0.2.0; kural yazılır, davranış aynı).**
+   Fark testinin modeli: A3, A7, A13, A16 etiketleri A12 ve A15 gibi
+   kural olur ve raporda kalır (açıklamaları kuralı söyler); A8 etiketi
    K4'e göre güncellenir; `t as Trit` (#458) ve `bool`/`bits<N>` özdeş
    dönüşümleri üretilebilir olur. ADR-0108'in metni değişmez; başlığının
    İlgili satırı bu ADR'yi anar (bu PR'da).
 
-Sıra: spec yamaları, sonra 1 (K1'in alt sorusu kapanmış olmalı), 2 ve 3
-bağımsızdır. #150, #266 ve #464 kendi PR'larıyla kapanır; #122 bu
-ADR'nin ve ADR-0187'nin kabulüyle ifade satırlarını kapatır, ifade dışı
+#150, #266 ve #464 kendi PR'larıyla kapanır; #122 bu ADR'nin ve
+ADR-0187'nin kabulüyle (2026-12-20) ifade satırlarını kapatır, ifade dışı
 satırları ayrı issue'lara taşınmalıdır (aşağıda).
 
 ## İfade dışı satırlar

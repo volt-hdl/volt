@@ -1,21 +1,21 @@
 # ADR-0187: `if` ve `match` İfadesinin Kolu Deyim Biçimiyle Aynı Değeri Verir mi — v0.2.0 İçin Koldaki Trit Çarpımının Kuralı (#668)
 
-> Statü: Önerildi
-> İlgili: ADR-0177 (bugünkü kural K1; bu ADR v0.2.0 için K2'yi önerir, kabul edilirse ADR-0177 Karar 2'nin yerini alır), ADR-0145 (Karar 8'in "seçim" maddesi K2 ile değişir; `t * x`'in tipinin i(N+1) olup olmaması v0.2'ye bırakılmıştı: seçenek K4), ADR-0188 (aynı karar oturumu: #122'nin açık ifade okumaları)
-> Issue: #668
-> Tarih: 2026-12-20 (karar oturumu; bakımcının kararını bekler)
-> Etkilenen (K2 kabul edilirse): `crates/volt-sv-emit/src/expr.rs` (`emit_arm_prec`'in Trit çarpımı kolu), `tests/real_bugs/463_trit_product_width.volt` (o6), `tests/real_bugs/662_trit_product_match_arm.volt`, `tests/ui/pass/667_if_arm_push_forms.volt` (`trit`), `crates/volt-driver/tests/if_arm_push_tests.rs` (yorum), fark testinin modeli ve `regress.rs` (kol biçimi üretilirse), `crates/volt-driver/tests/metamorphic/` (yeni yeniden yazım), `book/src/limitations.md`, `CHANGELOG.md`; spec yaması bakımcıya ayrı verilir
+> Statü: Kabul edildi — 2026-12-20 (bakımcı kararı)
+> İlgili: ADR-0177 (bugünkü kural K1; bu ADR v0.2.0 için K2'yi seçer, K2'yi uygulayan PR'da ADR-0177 Karar 2'nin yerini alır), ADR-0145 (Karar 8'in "seçim" maddesi K2 ile değişir; `t * x`'in tipinin i(N+1) olup olmaması v0.2'ye bırakılmıştı: seçenek K4, seçilmedi), ADR-0188 (aynı karar oturumu: #122'nin açık ifade okumaları)
+> Issue: #668; geçiş uyarısı #746 (v0.1.24)
+> Tarih: 2026-12-20 (karar oturumu); bakımcının kararı 2026-12-20: K2, takvim A (geçiş uyarısı v0.1.24, kural v0.2.0)
+> Etkilenen (K2): `crates/volt-sv-emit/src/expr.rs` (`emit_arm_prec`'in Trit çarpımı kolu), `tests/real_bugs/463_trit_product_width.volt` (o6), `tests/real_bugs/662_trit_product_match_arm.volt`, `tests/ui/pass/667_if_arm_push_forms.volt` (`trit`), `crates/volt-driver/tests/if_arm_push_tests.rs` (yorum), fark testinin modeli ve `regress.rs` (kol biçimi üretilirse), `crates/volt-driver/tests/metamorphic/` (yeni yeniden yazım), `book/src/limitations.md`, `CHANGELOG.md`, ADR-0145 ve ADR-0177'nin Statü satırları (K2'yi uygulayan PR'da); spec yaması bakımcıya ayrı verilir
 
-## Bu ADR ne ister
+## Özet
 
-Bu ADR bir karar önerisidir, karar değildir. Seçenekleri, ölçümü ve
-önerimi yazar; "Karar" bölümü bakımcı onaylayana dek yürürlükte
-değildir. Kod ve spec bu ADR'nin PR'ında değişmez.
+Soru: **Geniş bir hedefe yazılan `if` ya da `match` ifadesinin kolundaki
+Trit çarpımı v0.2.0'da da kendi iN'inde mi sarsın (bugün), yoksa her kol
+gibi hedefe mi itilsin (ifade biçimi deyim biçimiyle hep aynı değeri
+versin)?**
 
-Bakımcıya soru: **Geniş bir hedefe yazılan `if` ya da `match`
-ifadesinin kolundaki Trit çarpımı v0.2.0'da da kendi iN'inde mi sarsın
-(bugün), yoksa her kol gibi hedefe mi itilsin (ifade biçimi deyim
-biçimiyle hep aynı değeri versin)?**
+Karar (bakımcı, 2026-12-20): **K2**, her kol hedefe itilir. Geçiş
+uyarısı v0.1.24'te çıkar (#746), kural v0.2.0'da uygulanır ("Uygulama").
+Kod ve spec bu ADR'nin PR'ında değişmez.
 
 ## Sorun
 
@@ -91,7 +91,7 @@ köşede ayrıldığını yazar.
   yol (`emit_arm_prec`'in Trit kolu) kalır. Metamorfik test ifade ile
   deyim biçimini eşdeğer sayamaz.
 
-### K2 — Her kol itilir, Trit çarpımı dahil (öneri)
+### K2 — Her kol itilir, Trit çarpımı dahil (seçildi)
 
 Geniş bir hedefe yazılan `if` ya da `match` ifadesinin her kolu, o kol
 hedefe doğrudan yazılsaydı nasıl hesaplanacaksa öyle hesaplanır: en
@@ -135,8 +135,8 @@ değeri verir.
   (tahmin: çoğu, Trit çarpımını aynı genişlikte tutan test dosyaları;
   uygulama PR'ının derlem karşılaştırması çözer). Spec'in "ternary MAC deseni"
   yorumu (§3.3, `Trit × sayı → sayının tipi`) ve ADR-0062'nin donanım
-  modeli değişir. v0.2.0'ın bu oturumunda önerilmez; isterse bakımcı
-  ayrı bir issue açar.
+  modeli değişir. Seçilmedi; istenirse ayrı bir issue'yla yeniden
+  açılır.
 
 ### K3 — Hiçbir kol itilmez
 
@@ -145,20 +145,22 @@ olan `a - b` kolu değişirdi). Yeniden önerilmez.
 
 ## Karar
 
-**Öneri, bakımcının onayını bekler. Bu bölüm onaylanana dek karar
-değildir; bugünkü kural ADR-0177'dir.**
+Bakımcının kararı, 2026-12-20: **K2.**
 
-Önerilen: **K2.** v0.2.0'dan başlayarak geniş bir hedefe yazılan `if` ya
-da `match` ifadesinin her kolu hedefe itilir; kol olan Trit çarpımı da
-en üstteki çarpım gibi hedefin genişliğinde hesaplanır ve sarmaz.
-ADR-0145 Karar 8'in işlenen listesinden "seçim" çıkar; geri kalanı
-(`as`, `+`/`-` işleneni, bit işlemi, karşılaştırma) aynen kalır.
+1. v0.2.0'dan başlayarak geniş bir hedefe yazılan `if` ya da `match`
+   ifadesinin her kolu hedefe itilir; kol olan Trit çarpımı da en
+   üstteki çarpım gibi hedefin genişliğinde hesaplanır ve sarmaz. Hedefe
+   yazılan bir `if`/`match` ifadesi, her kolunda hedefe atayan deyim
+   biçimiyle her girdide aynı değeri verir.
+2. ADR-0145 Karar 8'in işlenen listesinden "seçim" çıkar; geri kalanı
+   (`as`, `+`/`-` işleneni, bit işlemi, karşılaştırma) aynen kalır:
+   işlenen konumundaki Trit çarpımı kendi iN'inde sarar.
+3. Takvim A: ADR-0119 İ3'ün geçiş uyarısı v0.1.24'te yayımlanır (#746);
+   kural v0.2.0'da uygulanır.
 
-Bağlantılı karar: K2 kabul edilirse, ADR-0145'in Statü'sü "Kısmen yerini
-aldı: ADR-0187 — Karar 8'in 'seçim' maddesi" ve ADR-0177'nin Statü'sü
-"Kısmen yerini aldı: ADR-0187 — Karar 2", bu ADR'ye de `> Önceki karar:`
-satırları eklenir (bakımcının onay PR'ında; bu PR Statü satırlarına
-dokunmaz).
+v0.2.0 yayımlanana dek yürürlükteki kural ADR-0177'dir. ADR-0145 ve
+ADR-0177'nin Statü satırları bu PR'da değişmez; K2'yi uygulayan PR
+değiştirir ("Uygulama", 2. adım).
 
 ## Gerekçe
 
@@ -200,9 +202,9 @@ dokunmaz).
 
 ## Uygulama
 
-K2 kabul edilirse üç PR, bu sırayla:
+Üç PR, bu sırayla:
 
-1. **Geçiş uyarısı (0.1.x, son hane; ADR-0119 İ3 istisnası).** Yeni bir
+1. **Geçiş uyarısı (v0.1.24, #746; son hane, ADR-0119 İ3 istisnası).** Yeni bir
    W kodu (W2 ailesinin sıradaki boş numarası; numarası ve metni o PR'ın
    ADR'sinde, bu ADR'de değil): tip denetimi, geniş bir hedefe yazılan
    `if`/`match` ifadesinin kolu bir `Trit × iN` çarpımıysa (iN hedeften
@@ -214,11 +216,11 @@ K2 kabul edilirse üç PR, bu sırayla:
    §3.3). Makine önerisi verilirse gidiş-dönüş testinden geçer
    (ADR-0099). Uyarı reddetmez, SV değişmez. Derlemde çıkacağı yerler:
    yukarıdaki üç test dosyası (`//~` satırları ya da uyarı kabulü).
-   **Sıra şartı:** ADR-0184'e göre main 0.2 sınırını geçince main'den
-   0.1.x çıkmaz. Uyarı ya sınırdan önce bir 0.1.x sürümünde
-   yayımlanır ya da K2 0.3.0'a kayar (uyarı 0.2.x'te). Bakımcının
-   sürüm takvimine bağlıdır.
-2. **Kural (0.2.0, sınırı geçen PR'lardan biri).** `emit_arm_prec`'in
+   **Sıra şartı:** uyarı 0.2 sınırından önce bir 0.1.x sürümünde
+   çıkmazsa K2 v0.3.0'a kayar (ADR-0184: sınır geçilince main'den 0.1.x
+   çıkmaz; uyarı o zaman 0.2.x'te yayımlanır).
+2. **Kural (v0.2.0, sınırı geçen PR'lardan biri; 1. adım yayımlandıktan
+   sonra).** `emit_arm_prec`'in
    Trit çarpımı kolu kalkar (kol `emit_assigned` ile yazılır); geçiş
    uyarısı kalkar. Testler: üç dosyanın beklenen değerleri 3968 → 128
    (her birinde yorumda bu ADR ve elle hesap), `if_arm_push_tests.rs`'in
@@ -228,19 +230,22 @@ K2 kabul edilirse üç PR, bu sırayla:
    `regress.rs`'e sınırın iki yanı (0x080, 0xF80'in kol karşılığı)
    elle hesaplanmış değerlerle. CHANGELOG'da "**Davranış
    değişikliği.**" maddesi ve sürüm notunun "Behavior changes" bölümü.
+   K2'yi uygulayan PR, ADR-0145 ve ADR-0177'nin Statü'sünü "Kısmen
+   yerini aldı: ADR-0187" yapar (ADR-0145: "— Karar 8'in 'seçim'
+   maddesi", ADR-0177: "— Karar 2") ve bu ADR'ye iki `> Önceki karar:`
+   satırını ekler (tutarlılık denetimi, kontrol 11).
 3. **Metamorfik yeniden yazım (aynı ya da sonraki PR).** "Hedefe yazılan
    `if`/`match` ifadesi ↔ her kolda atama yapan `if`/`match` deyimi";
    kaynak cümle değiştirilmiş §3.7/§3.9 (spec yaması).
 
-**Spec:** `docs/spec/` bu PR'da değişmez. K2'nin yaması bakımcının
-notlar klasöründedir: `v020/karar/patches/0187-K2-type-inference.patch`
-(type-inference.md §3.3'ün Trit × iN paragrafı ve örnekleri, §3.7'ye
-eşdeğerlik cümlesi, §5'in itme notu). K1 seçilirse spec değişmez
-(bugünkü metin K1'i yazar); yalnız `book/src/limitations.md`'ye ifade ile
-deyim biçiminin ayrıldığı köşe eklenir.
+**Spec:** `docs/spec/` bu PR'da değişmez. K2'nin metni, ADR-0188'in
+kararlarıyla birlikte tek bir yamadadır, bakımcının notlar klasöründe:
+`v020/karar/patches/v020-ifade-kararlari.patch` (K2 için:
+type-inference.md §3.3'ün Trit × iN paragrafı ve örnekleri, §3.7'ye
+eşdeğerlik cümlesi, §5'in itme notu). Spec, kural PR'ından (2. adım)
+önce uygulanır; o güne dek spec bugünkü kuralı (K1) yazar.
 
-**İ3 geçiş uyarısı:** K2 için gerekir (1. adım). K1 için gerekmez. K4
-için gerekir ve daha geniştir (her `Trit × iN`).
+**İ3 geçiş uyarısı:** K2 için gerekir (1. adım, v0.1.24).
 
 ## Sınırlar
 
