@@ -6,6 +6,7 @@ members = [
     "crates/volt-syntax",
     "crates/volt-ast",
     "crates/volt-hir",
+    "crates/volt-ir",
     "crates/volt-lower",
     "crates/volt-sv-emit",
     "crates/volt-sw-emit",

@@ -42,10 +42,12 @@ mod trit;
 mod trit_shape;
 mod unfoldable;
 mod waves;
-// Yalnız testlerin açtığı gölgeler: sabit değer (ADR-0171) ve genişlik
-// (#407 Aşama 1, ADR-0136).
+// Yalnız testlerin açtığı gölgeler: sabit değer (ADR-0171), genişlik
+// (#407 Aşama 1, ADR-0136) ve IR'nin bildirimleri (ADR-0186).
 #[cfg(feature = "const-shadow")]
 pub mod const_shadow;
+#[cfg(feature = "ir-shadow")]
+pub mod ir_shadow;
 #[cfg(feature = "width-shadow")]
 pub mod width_shadow;
 
@@ -522,6 +524,8 @@ pub fn emit_unit(
                 multiclock_modules.push(module.name.text.clone());
             }
             let body = emitter.emit_module(module, item.doc.as_deref());
+            #[cfg(feature = "ir-shadow")]
+            emitter.note_ir_shadow(module);
             emitter.record_waves(module, &body);
             emitter.audit_emitted_text(module, &body);
             emitter.audit_duplicate_decls(module, &body);

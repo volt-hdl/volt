@@ -444,8 +444,10 @@ tags are the maintainer's work.
 
 - `crates/`: `volt-span` → `volt-diagnostics` → `volt-ast` →
   `volt-syntax` → `volt-hir` → `volt-lower`; the emitters `volt-sv-emit`,
-  `volt-sdc-emit`, `volt-sw-emit`; `volt-lsp`; `volt-tools`; and
-  `volt-driver` (the `volt` binary) on top.
+  `volt-sdc-emit`, `volt-sw-emit`; `volt-ir` (the RTL IR on top of
+  `volt-hir`, for now a dev-dependency of `volt-driver` that the tests
+  build, ADR-0186); `volt-lsp`; `volt-tools`; and `volt-driver` (the
+  `volt` binary) on top.
 - `tests/ui/{pass,fail}/`, `tests/fixtures/`, `tests/suggestions/`,
   `tests/quickfix/`, `tests/fuzz_regressions/` (see `tests/README.md`).
 - `demo/`: the README demo, recorded from a VHS script

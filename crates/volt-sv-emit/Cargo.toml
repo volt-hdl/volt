@@ -11,6 +11,9 @@ width-shadow = []
 # RTL IR Aşama 1 (#422, ADR-0171): üreticinin okuduğu sabit değerleri
 # kaydeder; yalnız volt-driver'ın testleri açar. Üretilen SV'yi değiştirmez.
 const-shadow = []
+# RTL IR Aşama 2 (ADR-0186): üreticinin modül başına sembol tablosunu
+# kaydeder; yalnız volt-driver'ın testleri açar. Üretilen SV'yi değiştirmez.
+ir-shadow = []
 
 [dependencies]
 volt-ast = { path = "../volt-ast" }

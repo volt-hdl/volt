@@ -159,7 +159,7 @@ const ALLOWED_CELLS: [Allowed; 3] = [
 /// `Trit`'in kodlamasını kodlama katmanından (`volt_ast::trit_code`)
 /// okuyanlar (#436). Bit sayısını `Scalar::bits`'ten okumak buraya girmez
 /// (ADR-0139 §2: genişliğin yeri orası).
-const ALLOWED_TRIT: [Allowed; 7] = [
+const ALLOWED_TRIT: [Allowed; 9] = [
     Allowed {
         file: "crates/volt-ast/src/struct_layout.rs",
         function: "leaf_or_nested",
@@ -173,6 +173,21 @@ const ALLOWED_TRIT: [Allowed; 7] = [
         reason: "tip denetiminin işaret kaynağı (ADR-0141): Trit'in işaretli oluşu değer \
                  kümesinin değil 2 bitlik kodun bilgisidir",
         until: "ADR-0139 Aşama 2: ara temsil kodlamayı değer kümesinden ayrı taşır",
+    },
+    Allowed {
+        file: "crates/volt-ir/src/build.rs",
+        function: "lower",
+        reason: "IR'nin Trit kodlaması (`Layout::TritCodes`) kodları katmandan alır: IR \
+                 kodlamayı değer kümesinden ayrı taşır (ADR-0139 §3, ADR-0186)",
+        until: "kalıcı: IR'nin kodlaması kodlama katmanından doldurulur (tasarım notu \
+                §10.13, karar A)",
+    },
+    Allowed {
+        file: "crates/volt-ir/src/verify.rs",
+        function: "agrees",
+        reason: "doğrulayıcının D1 kuralı Trit kodlamasını katmanın tablosuna karşı denetler \
+                 (ADR-0186); çıktı üretmez, yalnız reddeder",
+        until: "kalıcı: doğrulayıcı kodlamayı kodlama katmanına karşı denetler",
     },
     Allowed {
         file: "crates/volt-sv-emit/src/lib.rs",

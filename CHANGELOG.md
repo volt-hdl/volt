@@ -7,6 +7,28 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ## [Yayımlanmadı]
 
+### Geliştirici notu — `volt-ir` crate'i: RTL IR'nin bildirimleri, doğrulayıcı ve IR gölgesi yalnız testte (ADR-0186, 2026-12-20)
+
+- Kullanıcıya görünen hiçbir şey değişmez: `volt` ikilisinin
+  bağımlılıkları aynıdır (`volt-ir` yalnız `volt-driver`'ın
+  dev-dependency'sidir) ve main'in izlediği her `.volt` dosyasında
+  `volt check --format json` ve `volt build --emit sva` çıktısı bayt bayt
+  aynıdır.
+- Yeni crate `volt-ir` (`volt-hir`'in üstünde, döngü yok): RTL IR'nin
+  `Design`, `Module`, `Signal`, `ValueSet`, `Encoding`, `Origin` tipleri;
+  bildirimleri (port, `wire`, `reg`, `let`) tip denetiminin tablolarından
+  ve kodlama katmanından kuran kurucu; doğrulayıcının bu adımdaki
+  kuralları (V16'nın bildirim kısmı, V18, D1–D5), her kural için IR'yi
+  bozan bir testle.
+- `ir_shadow_tests` (YENİ): derlemin her biriminde her sinyalin IR
+  kodlamasındaki genişlik ve işaret üreticinin sembol tablosuyla
+  karşılaştırılır. Bilinen tek ayrışma #443 (dizi tipli register'ın
+  sembolü elemanın genişliğinde; 32 örnek, sayı kilitli); başka ayrışma
+  ve bir tarafta olmayan sinyal yok. Üreticinin kaydı yalnız testlerin
+  açtığı `ir-shadow` özelliğindedir.
+- Büyük bir tasarımda elle denetim, kaynaktan:
+  `cargo run -p volt-driver --example ir_check -- path/to/top.volt`.
+
 ### Geliştirici notu — dal düzeni ve güvenlik vanası (ADR-0184, 2026-12-20)
 
 - Kullanıcıya görünen hiçbir şey değişmez; yalnız sürüm süreci. ADR-0184
