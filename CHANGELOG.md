@@ -7,6 +7,26 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ## [Yayımlanmadı]
 
+### Geliştirici notu — ifade anlamının v0.2.0 kararları için iki öneri (ADR-0187, ADR-0188, 2026-12-20)
+
+- Kullanıcıya görünen hiçbir şey değişmez: yalnız belge. Kod, spec ve
+  testler aynıdır.
+- ADR-0187 (Önerildi, #668): geniş hedefe yazılan `if`/`match`
+  ifadesinin kolundaki Trit çarpımı bugün kendi iN'inde sarar (ADR-0177),
+  deyim biçimi hedefe iter; t = -1, w = -128, i12'de ifade 3968, deyim
+  128 verir (Verilator 5.054). Seçenekler ölçümle yazıldı; öneri K2
+  (her kol itilir), ADR-0119 İ3'ün geçiş uyarısıyla.
+- ADR-0188 (Önerildi, #122): #122'nin kapanmış ifade satırları tek
+  satırla, on açık karar ölçümle, seçeneklerle ve öneriyle (esnek
+  işlenen #150/#266, işaretsiz çıkarma, işaretli daraltma, `iN as
+  bits<N>` ve özdeş dönüşümler #464, karşılaştırmada işaret farkının
+  kodu, `bool`/`bits<N>` ve Trit sıralaması, sıfıra bölme, işaretli
+  bölmenin yönü, `iN::MIN / -1`).
+- Bakımcı onaylayana dek iki ADR de karar değildir; spec yamaları
+  bakımcıya ayrı verildi. ADR-0108'in "Spesifikasyon belirsizlikleri"
+  tablosundaki A8 satırı ("Kabul eder") bugün geçerli değil: derleyici
+  `iN as bits<N>`'e E2009 verir.
+
 ### Geliştirici notu — `volt-ir` crate'i: RTL IR'nin bildirimleri, doğrulayıcı ve IR gölgesi yalnız testte (ADR-0186, 2026-12-20)
 
 - Kullanıcıya görünen hiçbir şey değişmez: `volt` ikilisinin
