@@ -50,6 +50,20 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   aynı sürümün imzasını taşıyan enjeksiyonlu bir başlığa E9003 der.
   Kimi etkiler: doc yorumunda `*/` ya da `/*` geçen `@mmio` tasarımları.
   Yapılacak: başlığı yeniden üretin.
+- **Davranış değişikliği.** Generic bir `@mmio` modülü olan birimde
+  sürücü istenince (`--emit=c`, `rust`, `regmap`, `regmap-md`,
+  `--check-regmap`) `volt build` E0003 ile durur ve çıkış kodu 1 olur
+  (#516). 0.1.23 iki şekilde yanılıyordu:
+  - örneklenen generic `@mmio` modülü için (`Pwm<8>`) hiçbir sürücü
+    yazmıyor, "no @mmio module in the unit" diyordu ve çıkış kodu 0'dı;
+  - örneklenmemiş generic modülde ise SystemVerilog'u yazılmayan bir
+    donanımın sürücüsünü (`pwm.h`) yazıyordu.
+  İleti modülün adını ve #516'yı anar. `volt check`, `volt build` ve
+  `--emit=sva` değişmez: register bloğu her örneğin SystemVerilog'una
+  yazılır. Kimi etkiler: generic bir modüle `@mmio` yazıp sürücü isteyen
+  derlemeler; bunlar 0.1.23'te de sürücü almıyordu. Yapılacak: generic
+  mantığı generic bir modülde tutun ve `@mmio`'yu onu örnekleyen,
+  generic parametresi olmayan bir modüle yazın (`examples/pwm/` gibi).
 - **Davranış değişikliği.** Yeni uyarı W2017 (ADR-0187 K2'nin geçiş
   uyarısı, ADR-0119 İ3; ADR-0192, #746): geniş bir işaretli hedefe yazılan
   `if` ya da `match` ifadesinin kolu hedeften dar bir `Trit × iN`

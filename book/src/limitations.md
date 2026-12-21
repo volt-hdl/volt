@@ -65,7 +65,6 @@ bugs of this kind, each with its workaround.
 - [#474](https://github.com/volt-hdl/volt/issues/474): a variable index narrower or wider than the address of its base (`r[i] <= true` with `r : u8` and `i : u2`; `TABLE[i]` with `TABLE : [u8; 4]` and `i : u3`) passes `volt check`, and `volt test` stops with Verilator's `WIDTHEXPAND` or `WIDTHTRUNC`; declare the index at the address width of the base (`i : u3` for a `u8`, `i : u2` for a 4-element array) or convert it, `r[i as u3]` and `TABLE[i as u2]` (the `W2010` of `as u2` says that the upper bit is cut). The help of `E2003` for a `Trit` index writes `as u3`, the address width of a `u8`: on a 4-element array write `TABLE[(t as i3 + 1) as u2]`.
 - [#478](https://github.com/volt-hdl/volt/issues/478): a clock port that clocks nothing but the capture register of a `sync()` (`z = sync(e, b_clk)` with `in e : bool @A` and no `on a_clk` block) gets a false `W1001` ("unused input port: 'a_clk'"); the generated SystemVerilog uses the port, so ignore the warning and do not rename the port as its help says.
 - [#506](https://github.com/volt-hdl/volt/issues/506): using an instance as a value (`y = s` with `let s = Sub { clk: clk }`) gets an English `E2003` that names the type in Turkish ("expected 'u8', found 'modül örneği'"); the error is right: read an output of the instance, `y = s.q`.
-- [#516](https://github.com/volt-hdl/volt/issues/516): a generic `@mmio` module (`@mmio(...) pub module Pwm<const W : u32>`) gets its AXI4-Lite register block in the SystemVerilog, but `--emit=c,rust,regmap` writes nothing and says that the unit has no `@mmio` module, with exit code 0; keep the generic logic in a generic module and put `@mmio` on a module without generic parameters that instantiates it, as `examples/pwm/` does.
 - [#517](https://github.com/volt-hdl/volt/issues/517): a `[bool; 1]` port or signal (also a generic `[bool; CH]` with `CH = 1`) is declared without a range (`output logic q`) and selected as `q[0 +: 1]`, so `volt check` and `volt build` pass and Verilator stops `volt test` ("Illegal bit or array select"); declare one bit as `bool`, or use two or more elements.
 - [#518](https://github.com/volt-hdl/volt/issues/518): in a test block, an index into a DUT array output (`assert_true(dut.led[2])` with `out led : [bool; 4]`) gets `E8505` ("'assert_true' expects 1 argument(s), got 2"); read the whole output as one number, element i in bit i: `assert_eq(dut.led, 4)`.
 - [#534](https://github.com/volt-hdl/volt/issues/534): in a module with automatic resets in two clock domains, the `sync()` fix that `E3001` and `E3012` suggest adds a capture register on the source's clock (`sync_a_src`); when that clock drives no other flip-flop, the capture register and the synchronizer stages share the automatic reset, and the fixed module gets `W3010` (synchronous resets) or `E3003` (asynchronous resets); declare the reset as a raw input port, `in ext_rst : reset(sync, active_high)` (`reset(async, active_high)` in asynchronous domains): each clock then gets its own release chain.
@@ -676,6 +675,16 @@ Volt warns about it (`W1006`). Writing it as a parameterized module
 **Register maps use AXI4-Lite with 32-bit registers**, and reset values
 are 0. Register documentation is Markdown (`--emit=regmap-md`); there is
 no SVD, IP-XACT or UVM output.
+
+**A generic `@mmio` module gets no driver.** `volt check` and `volt
+build` accept `@mmio` on a generic module and write its register block
+into the SystemVerilog of each instance (`Pwm<8>` generates `Pwm_8`).
+A driver is not generated for it: `--emit=c`, `rust`, `regmap`,
+`regmap-md` and `--check-regmap` stop with `E0003`. Keep the generic
+logic in a generic module and put `@mmio` on a module without generic
+parameters that instantiates it, as `examples/pwm/` does. A driver for
+each instance is future work; the options are in
+[issue #516](https://github.com/volt-hdl/volt/issues/516).
 
 **Constraints, not projects.** `--emit=sdc,xdc` writes timing constraints.
 There are no Vivado or Quartus project files and no pin constraints.

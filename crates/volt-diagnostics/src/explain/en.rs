@@ -30,7 +30,7 @@ pub fn explanation(code: ErrorCode) -> Explanation {
         E0003 => Explanation::new(
             "Reserved keyword",
             "This keyword is part of the Volt language but is not supported in this version yet.",
-            "Volt reserves keywords for planned features so that code written today does not silently change meaning when the feature ships. Using a reserved keyword is an error until the corresponding language version supports it.",
+            "Volt reserves keywords for planned features so that code written today does not silently change meaning when the feature ships. Using a reserved keyword is an error until the corresponding language version supports it.\n\nThe same code reports an output that this version cannot write yet. A driver (--emit=c, rust, regmap, regmap-md, --check-regmap) for a generic @mmio module is one: each instance is a module of its own, and Volt does not yet write a driver per instance (#516). volt check and the SystemVerilog are not affected; put @mmio on a module without generic parameters that instantiates the generic logic.",
             "trait Resettable {      // ✗ E0003: 'trait' is reserved\n}",
             "// Use the features of the current language version;\n// track the roadmap for when the keyword becomes available.",
         )
