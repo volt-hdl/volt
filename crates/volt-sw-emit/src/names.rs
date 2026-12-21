@@ -66,6 +66,23 @@ pub fn doc_lines(out: &mut String, indent: &str, prefix: &str, doc: Option<&str>
     }
 }
 
+/// C blok yorumunun (`/* ... */`) içine yazılacak metin (ADR-0191, #220):
+/// `*/` yorumu bitiremez, `/*` iç içe yorum açmaz. İki karakterin arasına
+/// ters bölü girer: `*/` → `*\/`, `/*` → `/\*`. Ters bölünün ardından
+/// `/` ya da `*` gelir, satır sonu hiç gelmez: satır birleştirme olmaz.
+pub fn c_comment(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev = None;
+    for c in text.chars() {
+        if matches!((prev, c), (Some('*'), '/') | (Some('/'), '*')) {
+            out.push('\\');
+        }
+        out.push(c);
+        prev = Some(c);
+    }
+    out
+}
+
 /// Doc'un ilk satırı (tablo hücreleri için); `|` kaçırılır.
 pub fn doc_summary(doc: Option<&str>) -> String {
     doc.and_then(|d| d.lines().next())

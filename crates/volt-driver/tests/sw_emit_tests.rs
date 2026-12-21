@@ -673,3 +673,180 @@ fn rust_constants_match_regmap_json() {
         let _ = std::fs::remove_dir_all(&target);
     }
 }
+
+// ═══ Doc yorumu C yorumunun içinde kalır (#220, ADR-0191) ══════════════
+
+/// Doc yorumlarında C yorum işaretleri taşıyan bir `@mmio` tasarımı:
+/// modül, register ve alan düzeyinde `*/`, `/*` ve `1/*/16`.
+const COMMENT_MARKS: &str = "/// Timer block. */ int injected_mod; /*
+@mmio(base = 0x4000_0000, bus = AXI4Lite)
+pub module Tmr {
+    in  clk : clock
+    out en  : bool
+    out div : u8
+    /// Control word. */ extern int tmr_injected; /*
+    @reg(offset = 0x00, access = ReadWrite)
+    control : {
+        /// range 1/*/16 */ int fld_inj; /*
+        enable : bool,
+        /// a /* nested */ comment
+        divide : u8,
+        @reserved : bits<23>,
+    }
+    en  = regs.control.enable
+    div = regs.control.divide
+}
+";
+
+/// C99'un yorum kuralı (çeviri aşaması 3): `/*` ilk `*/`'da biter, iç içe
+/// geçmez; `//` satır sonunda biter; dize ve karakter sabitinin içi yorum
+/// değildir. Her yorum bir boşluk olur. Kural derleyiciden bağımsız,
+/// burada yazılıdır.
+fn c_code(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i..].starts_with(b"/*") {
+            let end = text[i + 2..].find("*/").map_or(b.len(), |e| i + 2 + e + 2);
+            out.push(' ');
+            i = end;
+        } else if b[i..].starts_with(b"//") {
+            i = text[i..].find('\n').map_or(b.len(), |e| i + e);
+            out.push(' ');
+        } else if b[i] == b'"' || b[i] == b'\'' {
+            let q = b[i];
+            let mut j = i + 1;
+            while j < b.len() && b[j] != q {
+                j += if b[j] == b'\\' { 2 } else { 1 };
+            }
+            let j = (j + 1).min(b.len());
+            out.push_str(&text[i..j]);
+            i = j;
+        } else {
+            let c = text[i..].chars().next().unwrap();
+            out.push(c);
+            i += c.len_utf8();
+        }
+    }
+    out
+}
+
+/// Bir doc yorumu C başlığında yalnız yorumdur: başlığın yorum dışı kodu,
+/// aynı tasarımın doc yorumsuz hâlinden üretilen başlığınkiyle belirteç
+/// belirteç aynıdır, ve doc metni başlıkta (yorumun içinde) durur. Hata:
+/// `/// ... */ extern int tmr_injected; /*` başlığa kod olarak giriyordu.
+#[test]
+fn a_doc_comment_cannot_end_the_c_comment() {
+    let work = temp_dir("c-comment-marks");
+    let with_docs = work.join("tmr.volt");
+    std::fs::write(&with_docs, COMMENT_MARKS).unwrap();
+    let plain_dir = work.join("plain");
+    std::fs::create_dir_all(&plain_dir).unwrap();
+    let plain = plain_dir.join("tmr.volt");
+    let no_docs: String = COMMENT_MARKS
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("///"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(&plain, no_docs).unwrap();
+    let a = build("c-marks-docs", &with_docs, "c");
+    let b = build("c-marks-plain", &plain, "c");
+    let header = read(&a.join("sw/tmr.h"));
+    let reference = read(&b.join("sw/tmr.h"));
+    let tokens = |t: &str| {
+        c_code(t)
+            .split_whitespace()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    // İmza satırının kaynak yolu iki derlemede farklıdır; `//` yorumudur,
+    // `c_code` onu atar.
+    assert_eq!(tokens(&header), tokens(&reference), "{header}");
+    for word in ["injected_mod", "tmr_injected", "fld_inj", "nested"] {
+        assert!(
+            header.contains(word),
+            "doc metni başlıkta olmalı: {word}\n{header}"
+        );
+    }
+    for dir in [&a, &b, &work] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Aynı başlık C derleyicisinden uyarısız geçer (`-std=c99 -Wall -Wextra
+/// -Werror`; `-Wall`'un `-Wcomment`'i yorum içindeki `/*`'yı da yakalar).
+/// Hata: `range 1/*/16` yorumu `1/` sonrasında bitiriyor, `16 */` kod
+/// olarak derleyiciyi durduruyordu. Derleyici yoksa test atlanır;
+/// `VOLT_REQUIRE_TOOLS=cc` ile düşer (ADR-0079 §3).
+#[test]
+fn a_header_with_comment_marks_in_its_docs_passes_the_c_compiler() {
+    let Some(cc) = find_cc() else {
+        return;
+    };
+    let work = temp_dir("c-comment-cc");
+    let source = work.join("tmr.volt");
+    std::fs::write(&source, COMMENT_MARKS).unwrap();
+    let target = build("c-comment-cc-build", &source, "c");
+    std::fs::copy(target.join("sw/tmr.h"), work.join("tmr.h")).unwrap();
+    std::fs::write(
+        work.join("main.c"),
+        "#include \"tmr.h\"\nint main(void) {\n    tmr_set_control_divide(3U);\n    \
+         return (int)tmr_get_control_divide();\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(&cc)
+        .args([
+            "-std=c99",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fsyntax-only",
+            "main.c",
+        ])
+        .current_dir(&work)
+        .output()
+        .expect("C derleyicisi çalışmalı");
+    eprintln!(
+        "--- {} -fsyntax-only (sw_emit_tests::a_header_with_comment_marks_in_its_docs_passes_the_c_compiler): {:?}",
+        cc.display(),
+        output.status
+    );
+    assert!(
+        output.status.success(),
+        "{} -fsyntax-only başarısız:\n{}\n{}",
+        cc.display(),
+        String::from_utf8_lossy(&output.stderr),
+        read(&work.join("tmr.h"))
+    );
+    let _ = std::fs::remove_dir_all(&target);
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+/// `volt check-regmap` yeni başlığı tasarımla eşleşmiş bulur: doc yorumu
+/// sürücü görünümüne girmez (ADR-0063 §4), kod karşılaştırması yorumları
+/// atar (`check::code`).
+#[test]
+fn check_regmap_matches_a_header_with_comment_marks_in_its_docs() {
+    let work = temp_dir("c-comment-regmap");
+    let source = work.join("tmr.volt");
+    std::fs::write(&source, COMMENT_MARKS).unwrap();
+    let target = build("c-comment-regmap-build", &source, "c");
+    let header = target.join("sw/tmr.h");
+    let output = volt()
+        .args(["--lang", "en", "check-regmap"])
+        .arg(&source)
+        .arg("--against")
+        .arg(&header)
+        .output()
+        .expect("volt çalışmalı");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&target);
+    let _ = std::fs::remove_dir_all(&work);
+}

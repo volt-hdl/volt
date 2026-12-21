@@ -681,7 +681,9 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #155: 1551 `@mmio` portlarının boş kalan adları.
     // #724: 7241 struct sabitiyle aynı adlı, struct olmayan yereller.
     // #229: 2291 struct tipli port kısıt uçları.
-    assert_eq!(checked, 201);
+    // #220, #244: 7320 bir birimde iki `@mmio` modülü, 7321 birimin
+    // bildirdiği AXI bundle'ı.
+    assert_eq!(checked, 203);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

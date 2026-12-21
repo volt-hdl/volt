@@ -37,7 +37,6 @@ says. "Suspected" marks a bug that was found by reading the code and has
 not been reproduced by running it yet. Each entry ends with its
 workaround; the paragraphs below give more detail.
 
-- [#220](https://github.com/volt-hdl/volt/issues/220): an `@mmio` module accepts an unaligned base address and a repeated argument, and a `*/` in a `///` comment ends the C comment of the generated header; use a base address that is a multiple of 4, each argument once, and no `*/` in the comments of an `@mmio` module.
 - [#231](https://github.com/volt-hdl/volt/issues/231): `@false_path` and `@multicycle` are written to the SDC file without a check, and the timing tool then leaves the path untimed; `volt explain E6003` and `E6004` say that Volt proves them ([#345](https://github.com/volt-hdl/volt/issues/345)). Treat both attributes as your own claim and check every path you mark.
 - [#311](https://github.com/volt-hdl/volt/issues/311): in `volt test` with Verilator 5.054, a signed `>>` of a sum wider than 64 bits, whose width is one more than a multiple of 32, by a port that an instance ties to a constant gives `...0001` instead of all ones for a negative value; this is a Verilator bug ([verilator#9256](https://github.com/verilator/verilator/issues/9256)), and synthesis and `volt verify` give all ones. Make the amount a `const` or a generic parameter of the module that shifts; the details are under [Simulation and tests](#simulation-and-tests).
 - [#567](https://github.com/volt-hdl/volt/issues/567): in the SystemVerilog body of an `extern`, a variable whose initial value is not a constant (`logic [7:0] snap = a;`, or `initial snap = a;`) gets that value once, at time 0, and `volt test` follows SystemVerilog, but `volt verify` reads it as a continuous assignment that follows `a`, so a contract that `volt test` breaks can be reported verified (measured with Yosys 0.66, the tool that `volt verify` runs); write `assign snap = a;` for a value that follows `a`, and a constant (`logic [7:0] snap = 8'd5;`) for a value at time 0. The details are under [Formal verification](#formal-verification).
@@ -109,13 +108,6 @@ parameter (runtime value)"), also in a file loaded with `use`. Instantiate
 the module once, for example `Fir<8> { ... }`. Tracked in
 [issue #172](https://github.com/volt-hdl/volt/issues/172).
 
-**An `@mmio` module next to a declared AXI bundle name does not
-compile.** When the file declares `AxiWriteAddr` or another of the five
-AXI bundle names itself, the generated module reports `E1001` for names
-such as `aw_valid` that you did not write. Do not declare these names
-next to an `@mmio` module. Tracked in
-[issue #244](https://github.com/volt-hdl/volt/issues/244).
-
 **`frequency = 100mhz` gets errors that do not say what is wrong.** The
 domain key gets `W0020` "unknown domain key: 'mhz'" followed by `E0001`.
 Write `100.mhz`. Tracked in
@@ -155,16 +147,6 @@ address (`const K : u3 = 2` for an 8-bit value). Tracked in
 index narrower or wider than the address stops `volt test` the same way;
 the list above gives its workaround
 ([issue #474](https://github.com/volt-hdl/volt/issues/474)).
-
-**Two `@mmio` modules in one design do not compile, and some `@mmio`
-arguments are not checked.** The second `@mmio` module gets `E1001` for
-the AXI bundle names, also in another file. A base address that is not a
-multiple of 4 is accepted, a repeated argument takes the last value, and
-a `///` comment is copied into the generated C header as it is, so a `*/`
-in it ends the C comment. Use one `@mmio` module per design, a base
-address that is a multiple of 4, each argument once, and no `*/` in the
-comments of an `@mmio` module. Tracked in
-[issue #220](https://github.com/volt-hdl/volt/issues/220).
 
 **A struct port whose field has a private struct type of its own file is
 rejected** with `E1001` where the port is used. Make the field's struct

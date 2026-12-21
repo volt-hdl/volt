@@ -1,7 +1,7 @@
 # ADR-0053: HW-SW Köprüsü — `@mmio` Haritasından Sürücü, Başlık, `regmap.json` ve Belge Üretimi
 
 > Statü: Uygulandı
-> İlgili: ADR-0063 (regmap tutarlılığı), ADR-0079 (E1014 sürücü ad çarpışması).
+> İlgili: ADR-0063 (regmap tutarlılığı), ADR-0079 (E1014 sürücü ad çarpışması), ADR-0191 (C başlığında yorum içindeki `*/` ve `/*` kaçırılır).
 > Tarih: 2026-09-15
 > Etkilenen: volt-ast (`mmio.rs` YENİ: `RegMap`/`RegDesc`/`FieldDesc`;
 > `MmioFieldDecl.doc`), volt-syntax (item.rs alan doc yorumu; mmio.rs

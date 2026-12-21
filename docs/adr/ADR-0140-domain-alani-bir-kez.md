@@ -1,7 +1,7 @@
 # ADR-0140: Domain Bildiriminde Her Alan Bir Kez — İkinci Yazım E1003, Alanlar Tek Okuyucudan
 
 > Statü: Uygulandı — 2026-11-25
-> İlgili: ADR-0137 (§1'in kuralının `domain` bildirimine uygulanışı; §5'in ayıklamasındaki 8. satırı kapatır), ADR-0190 (aynı kapsam kuralı bir örneğin port bağlamalarına: aynı porta ikinci bağlama E1003)
+> İlgili: ADR-0137 (§1'in kuralının `domain` bildirimine uygulanışı; §5'in ayıklamasındaki 8. satırı kapatır), ADR-0190 (aynı kapsam kuralı bir örneğin port bağlamalarına: aynı porta ikinci bağlama E1003), ADR-0191 (aynı kural `@mmio`/`@reg` argümanlarına ve niteliklerine)
 > Issue: #420
 > Tarih: 2026-11-25
 > Etkilenen: `crates/volt-ast/src/domain_fields.rs` (YENİ, ortak okuyucu), `crates/volt-syntax/src/parser/item.rs` (E1003), `crates/volt-hir/src/domain/tables.rs`, `crates/volt-hir/src/domain/rdc/facts.rs`, `crates/volt-hir/src/constraints/walk.rs`, `crates/volt-sv-emit/src/lib.rs`, `crates/volt-diagnostics/src/explain/en.rs` ve `tr.rs` (E1003 açıklaması), `crates/volt-driver/tests/domain_field_once_tests.rs` (YENİ), `docs/design/tek-yerde-bilgi-envanteri.md`, `CHANGELOG.md`

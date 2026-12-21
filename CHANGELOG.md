@@ -5,6 +5,51 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+- **Davranış değişikliği.** Bir birimde iki ya da daha çok `@mmio` modülü
+  derlenir; AXI4-Lite bundle'ları (AxiWriteAddr, AxiWriteData,
+  AxiWriteResp, AxiReadAddr, AxiReadData) birimde bir kez üretilir ve
+  bütün modüller onları kullanır (#220; ADR-0191, ADR-0044 §3). 0.1.23
+  ikinci modülde 42 hata (E1001) veriyordu. Birim bu adlardan birini
+  bundle'ın kendisi olarak bildirirse (aynı alan, yön ve tipte generic
+  olmayan bir `struct port`) modül onu kullanır. O adda başka bir öğe
+  (enum, modül, tip takma adı, alanları farklı struct, `const`, `fn`,
+  `extern`, `domain`) kendi satırında tek bir E1003 alır (#244). 0.1.23
+  burada üretilen kodda 8 E1001 ya da birincil etiketi üretilen kaynakta
+  bir E1003 veriyordu. Kimi etkiler: AXI bundle adını kullanan ve
+  `@mmio` modülü içeren birimler; bunlar 0.1.23'te de derlenmiyordu.
+  Yapılacak: yardımın söylediği gibi öğeyi yeniden adlandırın ya da onu
+  bundle olarak bildirin.
+- **Davranış değişikliği.** `@mmio` ve `@reg` argümanları ve bu iki
+  nitelik bir kez yazılır; ikinci yazım E1003'tür ve iki yeri gösterir
+  (#220; sessiz yanlış düzeltmesi, ADR-0100; ADR-0191, ADR-0140'ın
+  kuralı). 0.1.23 `@mmio(base = 0x4000_0000, …, base = 0x5000_0000)` ve
+  `@reg(offset = 0x00, …, offset = 0x04)` için sonuncuyu, iki `@mmio` ya
+  da iki `@reg` niteliği için birincisini tanısız alıyordu: register
+  haritası kaynağın açıkça söylemediği bir adrese gidiyordu. Kimi
+  etkiler: bir argümanı ya da niteliği iki kez yazan tasarımlar.
+  Yapılacak: kastettiğiniz yazımı bırakıp ötekini silin.
+- **Davranış değişikliği.** `@mmio` modülünün `base`'i 4'ün katı değilse
+  E0015 (#220; sessiz yanlış düzeltmesi, ADR-0100; ADR-0191, ADR-0044
+  §1). 0.1.23 `base = 0x4000_0002`'yi tanısız kabul ediyordu: register'lar
+  `base + offset` adresinde 32 bitlik sözcüklerdir ve hiçbir hizalı
+  32 bitlik erişim onlara ulaşmıyordu. Kimi etkiler: hizasız tabanlı
+  `@mmio` modülleri. Yapılacak: 4'ün katı bir taban yazın.
+- **Davranış değişikliği.** C başlığında yorum metnine yazılan `*/` ve
+  `/*` kaçırılır (`*\/`, `/\*`): bir `///` doc yorumu C yorumunu
+  bitiremez ve başlığa kod ekleyemez (#220; ADR-0191, ADR-0053). 0.1.23
+  `/// Control. */ extern int x; /*` için başlığa `extern int x;`
+  bildirimini yazıyordu; `/// range 1/*/16` başlığı derlenmez
+  kılıyordu. Değişen yalnız bu iki işareti taşıyan doc'ların ve kaynak
+  yolunun yorum metnidir; regmap-hash, Rust sürücüsü, `regmap.json` ve
+  Markdown belge değişmez. `volt check-regmap` yeni başlığa "Match" der;
+  aynı sürümün imzasını taşıyan enjeksiyonlu bir başlığa E9003 der.
+  Kimi etkiler: doc yorumunda `*/` ya da `/*` geçen `@mmio` tasarımları.
+  Yapılacak: başlığı yeniden üretin.
+
 ## [0.1.23] - 2026-12-21
 
 ### Behavior changes

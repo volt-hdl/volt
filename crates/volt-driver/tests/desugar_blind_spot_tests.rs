@@ -141,18 +141,19 @@ fn a_positional_reg_argument_other_than_volatile_is_e0009() {
 /// `offset` 4 bayta hizalıdır; register `base + offset` 32 bite sığdığı
 /// sürece yerleşir (E0015 yalnız hizasız ya da aralık dışı offset için).
 /// 0xFFFF_FFFF son adrestir, aralık içindedir. Kör nokta: sınır `>=`
-/// olunca bu adres "aralık dışı" sayılıp E0015 alıyordu.
+/// olunca bu adres "aralık dışı" sayılıp `@reg`'in satırında E0015
+/// alıyordu.
 ///
-/// ADR-0044 bugün `base`'in hizalanmasını istemiyor; #220 hizasız tabanı
-/// reddetmeyi öneriyor. Bu yüzden test yalnız E0015'in olmadığını sınar,
-/// tanısız derlemeyi değil: hizalı tabanla `base + offset` 4'ün katıdır ve
-/// 0xFFFF_FFFF'e hiç eşit olmaz. #220 hizasız tabanı reddedince `>=`
-/// mutantı ulaşılamaz olur ve yeniden sınıflandırılır (ADR-0109 §4, A2).
+/// 0xFFFF_FFFF tabanı hizasızdır: kendi E0015'ini `@mmio`'nun satırında
+/// alır (ADR-0191, #220), açılım sürer ve register'ın yerleşimi yine
+/// denetlenir. Bu yüzden `>=` mutantı ulaşılabilir kalır: tanılar tam
+/// olarak tabanınkidir, `@reg`'in satırında E0015 yoktur. (Hizalı tabanla
+/// `base + offset` 4'ün katıdır ve 0xFFFF_FFFF'e hiç eşit olmaz.)
 #[test]
 fn a_register_at_the_last_32_bit_address_is_not_out_of_range() {
     let src = one_reg("0xFFFF_FFFF", "offset = 0x00, access = ReadWrite");
     let got = check("last-address", &src);
-    assert!(got.iter().all(|d| d.code != "E0015"), "{got:?}");
+    assert_eq!(errors(&got), vec![("E0015".to_string(), 1)], "{got:?}");
 }
 
 /// `base` 32 bitlik bir tam sayıdır (ADR-0044 §2): 0x1_0000_0000 E0009,
@@ -183,8 +184,9 @@ fn an_offset_past_the_32_bit_address_space_is_e0015() {
 
 /// Birimde tanımlı olmayan AXI bundle'ları üretilir. Başka adlı bir tip
 /// takma adı onları tanımlamaz: tasarım tanısız derlenir. Kör nokta:
-/// `unit_has_item`'ın takma ad karşılaştırması `!=` olunca her takma ad
-/// bütün bundle'ları "tanımlı" yapıyor, üretilen modül 42 E1001 alıyordu.
+/// birimdeki öğeyi bundle adıyla karşılaştıran `==` `!=` olunca her takma
+/// ad bütün bundle'ları "tanımlı" yapıyor, üretilen modül 42 E1001
+/// alıyordu (bugün: `mmio_bundles::unit_bundles`, ADR-0191).
 #[test]
 fn a_type_alias_in_the_unit_does_not_hide_the_axi_bundles() {
     let src = format!(
@@ -287,27 +289,32 @@ fn rendered_unit_spans(
 /// ayrılırsa (ya da metin diske yazılırsa) bu test düşer ve A2 girdisi
 /// yeniden incelenir.
 ///
-/// Tetikleyici: birimde tanımlı `AxiReadAddr` bundle'ı. Bugün bu girdi
-/// üretilen kodda `ar_*` adları için E1001 alıyor (#244). Bu tanılar hem
-/// yorumdan önceki kontratlarda hem sonraki `cover`'da ve mantık
-/// satırlarındadır. #244 düzelince bu girdi derlenir ve test düşer: yeni
-/// bir tetikleyici gerekir. İkinci tetikleyici yazılabilir register'ı
-/// olmayan bir haritadır. Orada `w.data` W1001 alır (ADR-0044 §2) ve
-/// gösterilen satır `in w : AxiWriteData` port bildirimidir. Düzleştirilmiş
-/// alanın sütunu bugün keyfidir (#246); bu yüzden yalnız satır sınanır.
+/// Tetikleyici: üretilen adları (`mmio_` önekli, ADR-0044 §3) taşıyan
+/// kullanıcı portları. Üretilen modülün adres çözümleme `let`'leri ikinci
+/// tanımdır: her biri E1003 alır, birincil etiketi üretilen kaynakta,
+/// yorumdan SONRAKİ satırlardadır (port önce bildirilir; ikincil etiket
+/// case.volt'ta, ayrı bir blok). İlk tetikleyici, birimde tanımlı bir
+/// `AxiReadAddr` bundle'ının üretilen koddaki E1001'leriydi; #244'ün
+/// düzeltmesi (ADR-0191) onları kaldırdı ve üretilen kodda E1001
+/// bırakmadı. O tanılar yorumdan sonraki `cover` satırına da düşüyordu;
+/// `cover` satırı yalnız bus portlarını okur ve bugün ona tanı düşüren bir
+/// girdi yok: kaymayı yorumdan sonraki `let` satırları gösterir. İkinci
+/// tetikleyici yazılabilir register'ı olmayan bir haritadır. Orada `w.data`
+/// W1001 alır (ADR-0044 §2) ve gösterilen satır `in w : AxiWriteData` port
+/// bildirimidir. Düzleştirilmiş alanın sütunu bugün keyfidir (#246); bu
+/// yüzden yalnız satır sınanır.
 #[test]
 fn a_diagnostic_in_the_generated_mmio_source_shows_the_name_it_reports() {
-    let src = "pub struct port AxiReadAddr {
-    out addr  : u32
-    out prot  : u3
-    out valid : bool
-    in  ready : bool
-}
-
-@mmio(base = 0x0, bus = AXI4Lite)
+    let src = "@mmio(base = 0x0, bus = AXI4Lite)
 module G {
-    in  clk : clock
-    out en  : bool
+    in  clk          : clock
+    in  mmio_wr_fire : bool
+    in  mmio_rd_fire : bool
+    in  mmio_whit    : bool
+    in  mmio_rhit    : bool
+    in  mmio_we      : bool
+    in  mmio_wmask   : u32
+    out en           : bool
     @reg(offset = 0x00, access = ReadWrite)
     control : {
         enable : bool,
@@ -317,26 +324,20 @@ module G {
 }
 ";
     let spans = rendered_spans(src, "<mmio:G>:");
-    let e1001: Vec<_> = spans
+    let e1003: Vec<_> = spans
         .iter()
-        .filter(|(h, ..)| h.starts_with("error[E1001]"))
+        .filter(|(h, ..)| h.starts_with("error[E1003]"))
         .collect();
-    assert!(e1001.len() >= 5, "{spans:#?}");
-    for (header, loc, _, code, under) in &e1001 {
+    assert!(e1003.len() >= 5, "{spans:#?}");
+    for (header, loc, _, code, under) in &e1003 {
         let name = header.split('\'').nth(1).unwrap_or_default();
         assert_eq!(under, name, "{loc}: {code}");
     }
-    // Yorumdan sonraki satırlar da sınandı: bir `cover` ve bir `let`.
+    // Hepsi yorumdan sonraki satırlarda: adres çözümlemenin `let`'leri.
     assert!(
-        e1001
+        e1003
             .iter()
-            .any(|(.., code, _)| code.trim_start().starts_with("cover:")),
-        "{spans:#?}"
-    );
-    assert!(
-        e1001
-            .iter()
-            .any(|(.., code, _)| code.trim_start().starts_with("let ")),
+            .all(|(.., code, _)| code.trim_start().starts_with("let mmio_")),
         "{spans:#?}"
     );
 
@@ -394,10 +395,10 @@ fn assert_shows_its_name(spans: &[(String, String, u64, String, String)]) {
 /// GpioRegs'in `w.data` uyarısı `<mmio:TimerRegs>:7:3`'te `out prot : u3`
 /// satırını gösteriyordu.
 ///
-/// Birim bugün #220 yüzünden derlenmiyor (ikinci modül AXI bundle'larını
-/// bulamıyor, E1001). Test tanıların sayısını değil yalnız gösterdikleri
-/// yeri sınar; #220 düzelince iki modülde de `w.data`/`w.strb` W1001'i
-/// (yazılabilir register yok, ADR-0044 §2) kalır ve özellik onlarla sınanır.
+/// İki modülün yazılabilir register'ı yoktur: tanıları `w.data`/`w.strb`
+/// W1001'idir (ADR-0044 §2), her biri kendi üretilen kaynağında. #220'nin
+/// düzeltmesinden (ADR-0191) önce ikinci modül AXI bundle'larını bulamıyor,
+/// E1001 alıyordu; test tanıların sayısını değil gösterdikleri yeri sınar.
 #[test]
 fn each_mmio_module_of_a_unit_has_its_own_generated_source() {
     let timer = "@mmio(base = 0x100, bus = AXI4Lite)
@@ -672,7 +673,8 @@ module T {
 /// register'ları aynı sürücü adlarına inerse E1014, fikstürün `//~^ ERROR`
 /// işaretinin bir üstündeki satırda ve tek tanı olarak. Bu dört fikstürü
 /// hiçbir test koşmuyordu. Kör nokta: `check_driver_stem` hiç çalışmayınca
-/// 141'de E1014 kayboluyor, yerine #220'nin 42 E1001'i çıkıyordu.
+/// 141'de E1014 kayboluyordu (o gün yerine #220'nin 42 E1001'i çıkıyordu;
+/// ADR-0191'den sonra birim E1014 dışında tanısız derlenir).
 #[test]
 fn ui_fail_138_to_141_mmio_driver_name_collisions_are_e1014() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui/fail");
