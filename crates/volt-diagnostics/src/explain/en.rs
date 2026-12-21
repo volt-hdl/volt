@@ -1260,6 +1260,17 @@ p = a * b - a == -1048576   // ⚠ W2016: 'a * b' cut to 33 bits",
             "let d : i64 = a * b - a    // ✓ computed at 64 bits
 p = d == -1048576",
         ),
+        W2017 => Explanation::new(
+            "Trit product arm will be computed at the target width",
+            "An arm of an 'if' or 'match' expression written to a wider signed target is a Trit product narrower than the target. Today it is computed at its own width and wraps in one case; from v0.2.0 it is computed at the width of the target, and that case gives another value.",
+            "An arm of an 'if' or 'match' expression that is written to a target is computed at the target's width, as an assignment of that arm would be. Today a Trit product is the one exception: 't * w' with w : i8 is computed in i8 even when the target is i12. The two rules differ in one case: when the Trit is -1 and w is the most negative i8 value, -128: +128 does not fit i8 and wraps to -128, while at 12 bits the product is +128. So today 'y = if sel { t * w } else { 0 }' gives -128 and the statement form 'if sel { y = t * w } else { y = 0 }' gives +128. From v0.2.0 the expression gives the value of the statement form (issue #668); until then Volt warns wherever the value can change. Convert the product to the target type to keep today's value, '(t * w) as i12'. Convert the other operand to get the v0.2.0 value now, 't * (w as i12)'. Either way the value no longer depends on the rule, and the warning goes away. An arm whose product is already as wide as the target, or whose Trit or other operand is a constant that rules the case out, gets no warning.",
+            "in  t : Trit
+in  w : i8
+out y : i12
+y = if sel { t * w } else { 0 }   // ⚠ W2017: -128 today, 128 from v0.2.0",
+            "y = if sel { (t * w) as i12 } else { 0 }   // ✓ today's value, -128
+y = if sel { t * (w as i12) } else { 0 }   // ✓ the v0.2.0 value, 128",
+        ),
         W2020 => Explanation::new(
             "Constant condition",
             "This condition always evaluates to the same value, so the branch never changes.",

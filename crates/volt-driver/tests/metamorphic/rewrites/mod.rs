@@ -272,7 +272,10 @@ pub const ALL: &[Rewrite] = &[
         source: "sv-mapping.md §19.1 (ADR-0083): a match expression that is the whole right-hand \
                  side of an assignment inside on/comb is lowered to the statement form with the \
                  target repeated in every arm; grammar-full.ebnf MatchExpr: the expression match \
-                 follows the same rules as the statement",
+                 follows the same rules as the statement. Not rewritten: a match with a possible \
+                 Trit product arm, which wraps in its own iN in the expression form and is pushed \
+                 in the statement form (type-inference.md §3.3, ADR-0145 Decision 8, ADR-0177 \
+                 Decision 2, ADR-0187)",
         issue: 216,
         extra_codes: &[],
         sites: match_form::stmt_to_expr,
@@ -284,7 +287,10 @@ pub const ALL: &[Rewrite] = &[
         source: "sv-mapping.md §19.1 (ADR-0083): a match expression that is the whole right-hand \
                  side of an assignment inside on/comb is lowered to the statement form with the \
                  target repeated in every arm; grammar-full.ebnf MatchExpr: the expression match \
-                 follows the same rules as the statement",
+                 follows the same rules as the statement. Not rewritten: a match with a possible \
+                 Trit product arm, which wraps in its own iN in the expression form and is pushed \
+                 in the statement form (type-inference.md §3.3, ADR-0145 Decision 8, ADR-0177 \
+                 Decision 2, ADR-0187)",
         issue: 216,
         extra_codes: &[],
         sites: match_form::expr_to_stmt,

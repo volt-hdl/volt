@@ -15,9 +15,23 @@
 //! are one design. Only whole statements are rewritten: a target that is
 //! a name with field or index suffixes, every arm one assignment to that
 //! same target with the same operator, on one line.
+//!
+//! Exception (type-inference.md §3.3, ADR-0145 Decision 8, ADR-0177
+//! Decision 2): a `Trit` product that is an arm of the expression wraps in
+//! its own `iN`, while the statement form assigns it to the target and
+//! pushes it; at t = -1, x = iN::MIN the two forms differ (ADR-0187, "K1",
+//! measured: 3968 and 128). The rewrite cannot see types, so a match with
+//! an arm whose value holds a `*` outside brackets (an ordinary product,
+//! too) is not rewritten, in either direction, like `arm-to-typed-let`.
+//! ADR-0187 K2 (v0.2.0) makes the two forms one design; the pull request
+//! that applies it lifts this exception. W2017 marks such an arm of the
+//! expression form and not of the statement form (ADR-0192): the codes of
+//! the two forms differ there too.
 
 use crate::metamorphic::edit::{Builder, Edit};
 use crate::metamorphic::lex::{self, Kind, Tok};
+
+use super::typed_let::may_be_product;
 
 /// For every token: is it inside an `on` or `comb` block?
 fn in_process(src: &str, toks: &[Tok]) -> Vec<bool> {
@@ -150,7 +164,12 @@ pub fn stmt_to_expr(src: &str) -> Vec<Edit> {
             };
             let op = t(lv_end);
             let rest_has_stmt = (lv_end + 1..end).any(|m| matches!(t(m), ";" | "=" | "{" | "}"));
-            if !matches!(op, "=" | "<=") || rest_has_stmt {
+            // A possible Trit product (ADR-0177 Decision 2): see the
+            // module comment.
+            if !matches!(op, "=" | "<=")
+                || rest_has_stmt
+                || may_be_product(src, &toks, (lv_end + 1, end))
+            {
                 ok = false;
                 break;
             }
@@ -270,6 +289,18 @@ pub fn expr_to_stmt(src: &str) -> Vec<Edit> {
                 }
             }
             let arms = expr_arms(src, &toks, open, close)?;
+            // A possible Trit product (ADR-0177 Decision 2): see the
+            // module comment.
+            let product = arms.iter().any(|&(_, (from, to))| {
+                let first = toks.iter().position(|x| x.start == from);
+                let last = toks.iter().position(|x| x.end == to);
+                first
+                    .zip(last)
+                    .is_none_or(|(f, l)| may_be_product(src, &toks, (f, l + 1)))
+            });
+            if product {
+                return None;
+            }
             Some((lv_end, m, open, close, arms))
         })();
         let Some((lv_end, m, open, close, arms)) = site else {
@@ -378,6 +409,22 @@ mod tests {
             assert!(stmt_to_expr(src).is_empty(), "{src}");
             assert!(expr_to_stmt(src).is_empty(), "{src}");
         }
+    }
+
+    /// ADR-0177 Decision 2: an arm that may be a `Trit` product is not
+    /// rewritten in either direction; a `*` inside brackets is an operand.
+    #[test]
+    fn a_possible_trit_product_arm_is_not_a_site() {
+        for src in [
+            "comb {\n    y = match sel { true => t * w, _ => 0 }\n}\n",
+            "on clk {\n    r <= match sel { true => (t * w), _ => 0 }\n}\n",
+            "comb {\n    match sel {\n        true => { y = t * w }\n        _ => { y = 0 }\n    }\n}\n",
+        ] {
+            assert!(stmt_to_expr(src).is_empty(), "{src}");
+            assert!(expr_to_stmt(src).is_empty(), "{src}");
+        }
+        let src = "comb {\n    y = match sel { true => f(t * w), _ => a[k * 2] }\n}\n";
+        assert_eq!(expr_to_stmt(src).len(), 1, "{src}");
     }
 
     #[test]

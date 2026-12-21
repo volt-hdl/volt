@@ -1260,6 +1260,17 @@ p = a * b - a == -1048576   // ⚠ W2016: 'a * b' 33 bite kesiliyor",
             "let d : i64 = a * b - a    // ✓ 64 bitte hesaplanır
 p = d == -1048576",
         ),
+        W2017 => Explanation::new(
+            "Trit çarpımı kolu hedef genişliğinde hesaplanacak",
+            "Daha geniş işaretli bir hedefe yazılan 'if' ya da 'match' ifadesinin bir kolu, hedeften dar bir Trit çarpımı. Bugün kendi genişliğinde hesaplanıyor ve bir durumda sarıyor; v0.2.0'dan başlayarak hedefin genişliğinde hesaplanacak ve o durumda başka bir değer verecek.",
+            "Hedefe yazılan bir 'if' ya da 'match' ifadesinin kolu, o kolun ataması gibi hedefin genişliğinde hesaplanır. Bugün Trit çarpımı tek istisnadır: w : i8 iken 't * w' hedef i12 olsa da i8'de hesaplanır. İki kural yalnız Trit -1 ve w en küçük i8 değeri -128 olduğunda ayrılır: +128 i8'e sığmaz ve -128'e sarar, 12 bitte ise çarpım +128'dir. Bu yüzden bugün 'y = if sel { t * w } else { 0 }' -128, deyim biçimi 'if sel { y = t * w } else { y = 0 }' ise +128 verir. v0.2.0'dan başlayarak ifade deyim biçiminin değerini verecek (issue #668); o zamana kadar Volt değerin değişebileceği her yerde uyarır. Bugünkü değeri korumak için çarpımı hedef tipe dönüştürün, '(t * w) as i12'. v0.2.0'ın değerini bugünden almak için öteki işleneni dönüştürün, 't * (w as i12)'. İki yolda da değer kurala bağlı olmaz ve uyarı gider. Çarpımı zaten hedef kadar geniş olan, ya da Trit'i veya öteki işleneni bu durumu dışlayan bir sabit olan kol uyarı almaz.",
+            "in  t : Trit
+in  w : i8
+out y : i12
+y = if sel { t * w } else { 0 }   // ⚠ W2017: bugün -128, v0.2.0'dan başlayarak 128",
+            "y = if sel { (t * w) as i12 } else { 0 }   // ✓ bugünkü değer, -128
+y = if sel { t * (w as i12) } else { 0 }   // ✓ v0.2.0'ın değeri, 128",
+        ),
         W2020 => Explanation::new(
             "Sabit koşul",
             "Bu koşul her zaman aynı değeri veriyor; dal hiç değişmiyor.",

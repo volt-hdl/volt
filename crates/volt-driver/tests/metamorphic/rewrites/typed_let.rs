@@ -217,7 +217,7 @@ fn unwrap_parens(src: &str, toks: &[Tok], (mut first, mut end): (usize, usize)) 
 /// Does the arm hold a `*` outside brackets? Its top operation may then
 /// be a `Trit` product (ADR-0177 Decision 2), which the rewrite does not
 /// move.
-fn may_be_product(src: &str, toks: &[Tok], arm: (usize, usize)) -> bool {
+pub(super) fn may_be_product(src: &str, toks: &[Tok], arm: (usize, usize)) -> bool {
     let (first, end) = unwrap_parens(src, toks, arm);
     lex::top_level(src, toks, first, end)
         .into_iter()

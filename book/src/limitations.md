@@ -298,6 +298,22 @@ not depend on the rule. A product of two `i64` or `u64` values has no
 wider integer type yet, so before v0.2.0 there is no way around the cut.
 Tracked in [issue #266](https://github.com/volt-hdl/volt/issues/266).
 
+**The value of a Trit product as an arm of an `if` or `match` expression
+will change.** An arm of an `if` or `match` expression that is written to
+a wider target is computed at the target's width, except a Trit product,
+which is computed at its own width: in `y = if sel { t * w } else { 0 }`
+with `w : i8` and `y : i12`, `t * w` is computed in `i8`. With t = -1 and
+w = -128 the product +128 does not fit `i8` and wraps to -128, while the
+statement form `if sel { y = t * w } else { y = 0 }` computes it at 12
+bits and gives +128. From v0.2.0 the expression gives the value of the
+statement form. Until then Volt warns (`W2017`) at each such arm whose
+value can change; an arm whose product is as wide as the target gets no
+warning. Convert the product to keep today's value,
+`(t * w) as i12`, or convert the other operand to get the v0.2.0 value
+now, `t * (w as i12)`: the warning goes away and the value does not
+depend on the rule. Tracked in
+[issue #668](https://github.com/volt-hdl/volt/issues/668).
+
 **A `const` and the same expression in the design can give different
 results.** A `const` is computed exactly, while the same expression
 written in the design follows the type rules of signals. With

@@ -1,7 +1,7 @@
 # ADR-0187: `if` ve `match` İfadesinin Kolu Deyim Biçimiyle Aynı Değeri Verir mi — v0.2.0 İçin Koldaki Trit Çarpımının Kuralı (#668)
 
 > Statü: Kabul edildi — 2026-12-20 (bakımcı kararı)
-> İlgili: ADR-0177 (bugünkü kural K1; bu ADR v0.2.0 için K2'yi seçer, K2'yi uygulayan PR'da ADR-0177 Karar 2'nin yerini alır), ADR-0145 (Karar 8'in "seçim" maddesi K2 ile değişir; `t * x`'in tipinin i(N+1) olup olmaması v0.2'ye bırakılmıştı: seçenek K4, seçilmedi), ADR-0188 (aynı karar oturumu: #122'nin açık ifade okumaları)
+> İlgili: ADR-0177 (bugünkü kural K1; bu ADR v0.2.0 için K2'yi seçer, K2'yi uygulayan PR'da ADR-0177 Karar 2'nin yerini alır), ADR-0145 (Karar 8'in "seçim" maddesi K2 ile değişir; `t * x`'in tipinin i(N+1) olup olmaması v0.2'ye bırakılmıştı: seçenek K4, seçilmedi), ADR-0188 (aynı karar oturumu: #122'nin açık ifade okumaları), ADR-0192 ("Uygulama" 1. adımı: geçiş uyarısı W2017, v0.1.24)
 > Issue: #668; geçiş uyarısı #746 (v0.1.24)
 > Tarih: 2026-12-20 (karar oturumu); bakımcının kararı 2026-12-20: K2, takvim A (geçiş uyarısı v0.1.24, kural v0.2.0)
 > Etkilenen (K2): `crates/volt-sv-emit/src/expr.rs` (`emit_arm_prec`'in Trit çarpımı kolu), `tests/real_bugs/463_trit_product_width.volt` (o6), `tests/real_bugs/662_trit_product_match_arm.volt`, `tests/ui/pass/667_if_arm_push_forms.volt` (`trit`), `crates/volt-driver/tests/if_arm_push_tests.rs` (yorum), fark testinin modeli ve `regress.rs` (kol biçimi üretilirse), `crates/volt-driver/tests/metamorphic/` (yeni yeniden yazım), `book/src/limitations.md`, `CHANGELOG.md`, ADR-0145 ve ADR-0177'nin Statü satırları (K2'yi uygulayan PR'da); spec yaması bakımcıya ayrı verilir
