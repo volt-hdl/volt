@@ -24,8 +24,8 @@ görünümü → `...` → *Install from VSIX...*).
 ```sh
 cd editors/vscode
 npm ci
-npx vsce package         # derler (vscode:prepublish) ve volt-hdl-0.1.22.vsix üretir
-code --install-extension volt-hdl-0.1.22.vsix
+npx vsce package         # derler (vscode:prepublish) ve volt-hdl-0.1.23.vsix üretir
+code --install-extension volt-hdl-0.1.23.vsix
 ```
 
 Geliştirme için alternatif: VS Code'da `editors/vscode` klasörünü açıp
