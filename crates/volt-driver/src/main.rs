@@ -11,6 +11,7 @@
 mod color;
 mod doctor;
 mod extern_stage;
+mod generic_mmio;
 mod interrupt;
 mod manifest_gate;
 mod new;
@@ -1135,6 +1136,16 @@ fn build(
         Ok(c) => c,
         Err(code) => return code,
     };
+    // #516: generic `@mmio` modülünün sürücüsü henüz yok. Sürücü istenince
+    // birim E0003 ile durur ve hiçbir çıktı yazılmaz; süzgeçten önce,
+    // çünkü süzgeç örneklenen şablonun haritasını atar.
+    if (!sw.kinds.is_empty() || sw.check_regmap) && compiled.sv.is_some() {
+        let errors = generic_mmio::driver_errors(&compiled);
+        if !errors.is_empty() {
+            compiled.diagnostics.extend(errors);
+            compiled.sv = None;
+        }
+    }
     // ADR-0042 ek: çıktı = ana dosyanın modülleri + örnekleme kapanışı.
     compiled.retain_reachable();
     // ADR-0054: W0022 yalnız kısıt dosyası istendiğinde — SDC istemeyen

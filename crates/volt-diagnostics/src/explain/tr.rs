@@ -30,7 +30,7 @@ pub fn explanation(code: ErrorCode) -> Explanation {
         E0003 => Explanation::new(
             "Ayrılmış anahtar kelime",
             "Bu anahtar kelime Volt diline ait ama bu sürümde henüz desteklenmiyor.",
-            "Volt, planlanan özellikler için anahtar kelimeleri önceden ayırır; böylece bugün yazılan kod, özellik geldiğinde sessizce anlam değiştirmez. Ayrılmış kelimeyi kullanmak, ilgili dil sürümü destekleyene kadar hatadır.",
+            "Volt, planlanan özellikler için anahtar kelimeleri önceden ayırır; böylece bugün yazılan kod, özellik geldiğinde sessizce anlam değiştirmez. Ayrılmış kelimeyi kullanmak, ilgili dil sürümü destekleyene kadar hatadır.\n\nAynı kod bu sürümün henüz yazamadığı bir çıktıyı da raporlar. Generic bir @mmio modülünün sürücüsü (--emit=c, rust, regmap, regmap-md, --check-regmap) bunlardan biridir: her örnek ayrı bir modüldür ve Volt henüz örnek başına sürücü yazmıyor (#516). volt check ve SystemVerilog bundan etkilenmez; @mmio'yu generic parametresi olmayan ve generic mantığı örnekleyen bir modüle yazın.",
             "trait Resettable {      // ✗ E0003: 'trait' ayrılmış\n}",
             "// Geçerli dil sürümünün özelliklerini kullanın;\n// kelimenin ne zaman geleceği için yol haritasına bakın.",
         )
