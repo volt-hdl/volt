@@ -161,7 +161,8 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // #155: 1551 `@mmio` portlarının boş kalan adları.
     // #724: 7241 struct sabitiyle aynı adlı, struct olmayan yereller.
     // #229 (ADR-0190): 2291 struct tipli port kısıt uçları.
-    assert_eq!((built, check_only), (201, 0));
+    // #746 (ADR-0192): 746 W2017'nin iki yolu ve değeri değişmeyen kollar.
+    assert_eq!((built, check_only), (202, 0));
 }
 
 #[test]

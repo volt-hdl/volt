@@ -1,4 +1,4 @@
-//~ PASS
+//~ W2017
 // #662: an arm of a match expression written into a wider target computed
 // a Trit product at the target width, while the same product as an arm of
 // an if expression wraps in its own iN. `match sel { true => t * w, _ => 0 }`

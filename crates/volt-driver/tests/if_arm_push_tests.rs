@@ -78,11 +78,14 @@ fn volt_test(src_dir: &str, name: &str) -> (bool, String) {
     (out.status.success(), text)
 }
 
+/// Hata yok; tek tanı, Trit çarpımı kolunun (`fm`, satır 53) W2017'si:
+/// ADR-0187'nin ölçtüğü yerlerden biri, değeri v0.2.0'da değişir
+/// (ADR-0192, #746).
 #[test]
 fn ui_pass_667_checks_clean() {
     let src =
         std::fs::read_to_string(root().join("tests/ui/pass").join(UI_PASS)).expect("okunmalı");
-    assert_eq!(check_codes(&src), (Some(0), Vec::new()));
+    assert_eq!(check_codes(&src), (Some(0), vec!["W2017".to_string()]));
 }
 
 /// Kolun her konumu tanısız derlenir: modül düzeyi, tipli `let`, `comb`,

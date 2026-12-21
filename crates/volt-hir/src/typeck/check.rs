@@ -60,6 +60,8 @@ impl TypeChecker<'_, '_> {
                 self.check(cond, bool_ty);
                 self.check(then_expr, expected);
                 self.check(else_expr, expected);
+                self.warn_trit_arm(then_expr, expected);
+                self.warn_trit_arm(else_expr, expected);
                 self.expr_types.insert(expr, expected);
             }
             // ADR-0083 Karar 2: beklenen tip her kola itilir (`if` gibi).
@@ -67,6 +69,7 @@ impl TypeChecker<'_, '_> {
                 let bodies = self.match_expr_head(*scrutinee, arms, span);
                 for b in bodies {
                     self.check(b, expected);
+                    self.warn_trit_arm(b, expected);
                 }
                 self.expr_types.insert(expr, expected);
             }

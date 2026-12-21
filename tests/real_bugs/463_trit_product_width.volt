@@ -1,4 +1,4 @@
-//~ PASS
+//~ W2017
 // #463: the SV emitter's width range of an expression (volt-sv-emit
 // let_width.rs `int_range`) treats a Trit as a two-bit integer: `-t` gets
 // the range of i3 and a Trit product gets a wrong range or none. Two

@@ -681,7 +681,8 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #155: 1551 `@mmio` portlarının boş kalan adları.
     // #724: 7241 struct sabitiyle aynı adlı, struct olmayan yereller.
     // #229: 2291 struct tipli port kısıt uçları.
-    assert_eq!(checked, 201);
+    // #746: 746 W2017'nin iki yolu ve değeri değişmeyen Trit çarpımı kolları.
+    assert_eq!(checked, 202);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

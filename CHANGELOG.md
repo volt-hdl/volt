@@ -5,6 +5,45 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+- **Davranış değişikliği.** Yeni uyarı W2017 (ADR-0187 K2'nin geçiş
+  uyarısı, ADR-0119 İ3; ADR-0192, #746): geniş bir işaretli hedefe yazılan
+  `if` ya da `match` ifadesinin kolu hedeften dar bir `Trit × iN`
+  çarpımıysa, ör. `y = if sel { t * w } else { 0 }` (w : i8, y : i12)
+  içinde `t * w`: "this Trit product arm is computed in i8 and gives -128
+  when the Trit is -1 and the other operand is -128; from v0.2.0 it is
+  computed at the 12 bits of the target and gives +128". 0.1.23 bu kolu
+  tanısız derliyordu; kural ve üretilen SV değişmez, uyarı reddetmez:
+  t = -1, w = -128'de ifade bugün de 3968 (i12'de -128) verir, deyim
+  biçimi `if sel { y = t * w } else { y = 0 }` 128. v0.2.0'da kol hedefe
+  itilir ve ifade de 128 verir (ADR-0187). Yardım iki yolu gösterir:
+  bugünkü değeri korumak için `(t * w) as i12` (makine önerisi), v0.2.0'ın
+  değerini bugünden almak için `t * (w as i12)`. Uyarı almayanlar: çarpımı
+  hedef kadar geniş kol, köşesi (Trit -1, öteki işlenen iN::MIN) bir
+  sabitle dışlanan kol (`const`, generic parametre, `for` yinelemesi),
+  işlenen ya da tipsiz `let` olan `if` ifadesi ve `const` öğesi (tam
+  değerle hesaplanır). Depodaki 1220 `.volt` dosyasında ve kitabın
+  bloklarında W2017 ADR-0187'nin ölçtüğü üç test dosyasındaki 13 kolda
+  çıkar, başka yerde çıkmaz (`trit_arm_warning_tests` kilitler). Kimi
+  etkiler: uyarıları hata sayan derlemeler (CI betikleri) böyle bir kol
+  içeren tasarımda düşer. Yapılacak: yardımın iki yolundan birini seçin.
+  Kitabın "Limitations" sayfası değişikliği anlatır.
+
+### Tests
+
+- W2017 (ADR-0192, #746): `trit_arm_warning_tests` uyarının çıktığı ve
+  çıkmadığı biçimleri, iletiyi, derlemdeki yerleri ve Verilator'da
+  değerleri (uyarılı kol ve önerinin uygulanmış biçimi 3968, öteki yol ve
+  deyim biçimi 128) sınar; öneri `tests/suggestions/w2017_trit_arm.volt`
+  ile gidiş-dönüş testli. `tests/real_bugs/463` ve `662` `//~ W2017`
+  bekler; ui/pass 667'nin denetim testi W2017'yi bekler. Metamorfik
+  testin `match-expr-to-stmt` ve `match-stmt-to-expr` yeniden yazımları,
+  `arm-to-typed-let` gibi, kolu `*` taşıyan `match`'i yeniden yazmaz: iki
+  biçim Trit çarpımında bugün eşdeğer değildir (ADR-0177 Karar 2).
+
 ## [0.1.23] - 2026-12-21
 
 ### Behavior changes
