@@ -685,6 +685,7 @@ pub module Tmr {
     out en  : bool
     out div : u8
     /// Control word. */ extern int tmr_injected; /*
+    /// splice *\\\r/ extern int crinj; //
     @reg(offset = 0x00, access = ReadWrite)
     control : {
         /// range 1/*/16 */ int fld_inj; /*
@@ -698,11 +699,16 @@ pub module Tmr {
 }
 ";
 
-/// C99'un yorum kuralı (çeviri aşaması 3): `/*` ilk `*/`'da biter, iç içe
-/// geçmez; `//` satır sonunda biter; dize ve karakter sabitinin içi yorum
-/// değildir. Her yorum bir boşluk olur. Kural derleyiciden bağımsız,
+/// C99'un yorum kuralı. Çeviri aşaması 1-2: satır sonu `\r\n`, `\n` ya
+/// da tek `\r`'dır (GCC tek CR'ı da satır sonu sayar), ters bölü ve satır
+/// sonu silinir (satır birleştirme). Aşama 3: `/*` ilk `*/`'da biter, iç
+/// içe geçmez; `//` satır sonunda biter; dize ve karakter sabitinin içi
+/// yorum değildir. Her yorum bir boşluk olur. Kural derleyiciden bağımsız,
 /// burada yazılıdır.
 fn c_code(text: &str) -> String {
+    let lines = text.replace("\r\n", "\n").replace('\r', "\n");
+    let spliced = lines.replace("\\\n", "");
+    let text = spliced.as_str();
     let b = text.as_bytes();
     let mut out = String::new();
     let mut i = 0;
@@ -763,7 +769,7 @@ fn a_doc_comment_cannot_end_the_c_comment() {
     // İmza satırının kaynak yolu iki derlemede farklıdır; `//` yorumudur,
     // `c_code` onu atar.
     assert_eq!(tokens(&header), tokens(&reference), "{header}");
-    for word in ["injected_mod", "tmr_injected", "fld_inj", "nested"] {
+    for word in ["injected_mod", "tmr_injected", "crinj", "fld_inj", "nested"] {
         assert!(
             header.contains(word),
             "doc metni başlıkta olmalı: {word}\n{header}"

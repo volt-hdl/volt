@@ -39,8 +39,8 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   32 bitlik erişim onlara ulaşmıyordu. Kimi etkiler: hizasız tabanlı
   `@mmio` modülleri. Yapılacak: 4'ün katı bir taban yazın.
 - **Davranış değişikliği.** C başlığında yorum metnine yazılan `*/` ve
-  `/*` kaçırılır (`*\/`, `/\*`): bir `///` doc yorumu C yorumunu
-  bitiremez ve başlığa kod ekleyemez (#220; ADR-0191, ADR-0053). 0.1.23
+  `/*` kaçırılır (`*\/`, `/\*`), tek bir CR boşluk olur: bir `///` doc
+  yorumu C yorumunu bitiremez ve başlığa kod ekleyemez (#220; ADR-0191, ADR-0053). 0.1.23
   `/// Control. */ extern int x; /*` için başlığa `extern int x;`
   bildirimini yazıyordu; `/// range 1/*/16` başlığı derlenmez
   kılıyordu. Değişen yalnız bu iki işareti taşıyan doc'ların ve kaynak

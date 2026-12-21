@@ -110,6 +110,14 @@ alan doc'ları ile imza satırındaki kaynak yoludur.
 - `-Wcomment` yorum içindeki `/*`'yı da yakalar; `/\*` yakalanmaz.
 - Ters bölünün ardından hep `/` ya da `*` gelir, satır sonu hiç gelmez.
   Böylece satır birleştirme olmaz.
+- Metindeki tek `\r` boşluk olur. Volt lexer'ı satır ortasındaki CR'ı
+  doc metninde bırakır, GCC ise onu satır sonu sayar. Bu yüzden
+  `*\<CR>/` (çeviri aşaması 1-2) satır birleştirmeyle `*/` olur ve yorumu
+  bitirirdi; ölçüldü: `extern int crinj;` başlığa kod olarak giriyordu.
+  CRLF kaynakların doc metninde CR kalmaz, başlıkları değişmez.
+- Modül doc'unun satırları arasındaki `\n` kalır. Her satır ` *` ile
+  başlar, bu yüzden bir satır sonundaki ters bölünün yaptığı birleştirme
+  `*/` kuramaz.
 - Doc metni okunur kalır ve başlıkta durur.
 - Satır yorumuna geçilmedi: başlığın biçimi (ADR-0053) değişmez, kaçış
   yalnız bu iki işareti içeren yorumları değiştirir.
