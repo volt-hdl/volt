@@ -933,6 +933,36 @@ pub const SPECIALS: &[Special] = &[
         near_miss: false,
         spec: "ADR-0044 §2 (ReadOnly, not volatile: a constant field; RTL may not write it: E4006)",
     },
+    // #220, #244: the register map of an @mmio module read the last of two
+    // `base` arguments, accepted a base off the word boundary, and took an
+    // item named like an AXI bundle for the bundle.
+    Special {
+        kind: "mmio.base-written-twice",
+        design: UI57,
+        site: "@mmio(base = 0x4000_0000, bus = AXI4Lite, base = 0x4000_1000)",
+        edits: &[("@mmio(base = 0x4000_0000, bus = AXI4Lite)\n", "@mmio(base = 0x4000_0000, bus = AXI4Lite, base = 0x4000_1000)\n")],
+        codes: &["E1003"],
+        near_miss: false,
+        spec: "ADR-0191 (an argument of @mmio is written once; the second one is E1003, the rule of ADR-0140)",
+    },
+    Special {
+        kind: "mmio.unaligned-base",
+        design: UI57,
+        site: "@mmio(base = 0x4000_0002, ...)",
+        edits: &[("@mmio(base = 0x4000_0000, bus = AXI4Lite)\n", "@mmio(base = 0x4000_0002, bus = AXI4Lite)\n")],
+        codes: &["E0015"],
+        near_miss: false,
+        spec: "ADR-0044 §1 + ADR-0191 (registers are 32-bit words at base + offset: a base that is not a multiple of 4 is E0015)",
+    },
+    Special {
+        kind: "mmio.bundle-name-taken",
+        design: UI57,
+        site: "enum AxiWriteAddr { A, B } next to the @mmio module",
+        edits: &[("@mmio(base = 0x4000_0000, bus = AXI4Lite)\n", "enum AxiWriteAddr { A, B }\n\n@mmio(base = 0x4000_0000, bus = AXI4Lite)\n")],
+        codes: &["E1003"],
+        near_miss: false,
+        spec: "ADR-0191 (an item with the name of an AXI4-Lite bundle that is not the bundle itself is E1003 at the item)",
+    },
     // ── timing: stages combined through a function call ──────────────
     Special {
         kind: "timing.combine-via-fn",

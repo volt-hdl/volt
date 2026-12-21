@@ -38,6 +38,7 @@ use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::{FileId, Span};
 
 use super::desugar::{collect_arm_idxs, expr_children, lvalue_suffix_exprs};
+use super::mmio_bundles::{render_bundles, render_ports, Bundle};
 use super::mono::scope::{duplicate_definition, Roots, Scopes};
 use super::mono::unroll::decl_name;
 use super::{GeneratedSource, Parser};
@@ -55,31 +56,6 @@ const PREFIX: &str = "mmio_";
 const BUS_AXI4LITE: &str = "AXI4Lite";
 /// Tanınan `@reg` erişim türleri.
 const ACCESS_NAMES: &[&str] = &["ReadWrite", "ReadOnly", "WriteOnly"];
-/// AXI4-Lite kanal bundle'ları (examples/axi4lite_slave.volt ile aynı
-/// tanım; birimde zaten varsa üretilmez).
-const AXI_BUNDLES: &[(&str, &str)] = &[
-    (
-        "AxiWriteAddr",
-        "    out addr  : u32\n    out prot  : u3\n    out valid : bool\n    in  ready : bool\n",
-    ),
-    (
-        "AxiWriteData",
-        "    out data  : u32\n    out strb  : u4\n    out valid : bool\n    in  ready : bool\n",
-    ),
-    (
-        "AxiWriteResp",
-        "    in  resp  : u2\n    in  valid : bool\n    out ready : bool\n",
-    ),
-    (
-        "AxiReadAddr",
-        "    out addr  : u32\n    out prot  : u3\n    out valid : bool\n    in  ready : bool\n",
-    ),
-    (
-        "AxiReadData",
-        "    in  data  : u32\n    in  resp  : u2\n    in  valid : bool\n    out ready : bool\n",
-    ),
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Access {
     ReadWrite,
@@ -96,9 +72,10 @@ impl Access {
     }
 }
 
-/// Alan tipi (genişliğiyle).
+/// Alan tipi (genişliğiyle); AXI bundle alanları da bununla yazılır
+/// (`mmio_bundles`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FieldTy {
+pub(super) enum FieldTy {
     Bool,
     Bits(u32),
     UInt(u32),
@@ -113,7 +90,7 @@ impl FieldTy {
     }
 
     /// Volt tip yazımı (`bool`, `bits<8>`, `u8`).
-    fn volt(self) -> String {
+    pub(super) fn volt(self) -> String {
         match self {
             FieldTy::Bool => "bool".to_string(),
             FieldTy::Bits(w) => format!("bits<{w}>"),
@@ -304,6 +281,13 @@ enum SwName {
     Field,
 }
 
+/// Yinelenen niteliğin sahibi (E1003 iletisi).
+#[derive(Clone, Copy)]
+enum AttrOwner {
+    Module,
+    Register,
+}
+
 impl Parser<'_> {
     /// ADR-0078: `@mmio` adı üretilen Rust/C sürücüsünde işlev, parametre
     /// ya da tip adı olur; Rust, C ya da C++ anahtar sözcüğüyse E1013.
@@ -407,6 +391,8 @@ impl Parser<'_> {
         // ADR-0079 §2: birimdeki sürücü dosya kökleri (`build/sw/<kök>.*`).
         let mut stems: Vec<(String, String)> = Vec::new();
         let roots = Roots::default();
+        // AXI bundle'ları birimde bir kez (ADR-0191, #220, #244).
+        let mut bundles = self.unit_bundles();
         for item in items {
             let regs = match &mut self.ast.items_arena[item].kind {
                 ItemKind::Module(m) => std::mem::take(&mut m.mmio_regs),
@@ -416,6 +402,7 @@ impl Parser<'_> {
                 .attrs
                 .iter()
                 .position(|a| a.name.text == "mmio");
+            self.report_repeated_mmio(item, mmio);
             let Some(attr_idx) = mmio else {
                 for r in &regs {
                     self.push_diag(err(
@@ -438,10 +425,12 @@ impl Parser<'_> {
             let infos = self.collect_regs(regs, base);
             self.check_overlap(&infos);
             let clock = self.module_clock(item);
-            let text = self.render(&module_name, base, &infos, clock.as_deref());
+            let from = self.ast.items_arena[item].attrs[attr_idx].span;
+            self.report_bundle_clashes(&mut bundles, &module_name, from);
+            let text = self.render(&module_name, base, &infos, clock.as_deref(), &bundles);
             let file = FileId(self.next_synthetic);
             self.next_synthetic += 1;
-            let from = self.ast.items_arena[item].attrs[attr_idx].span;
+            self.place_bundles(&mut bundles, file);
             let Some(gen) = self.parse_generated(file, &module_name, text, from) else {
                 continue;
             };
@@ -464,11 +453,18 @@ impl Parser<'_> {
         let args = attr_args(&self.ast.items_arena[item].attrs[attr_idx].args);
         let mut base = 0u64;
         let mut ok = true;
+        let mut written: Vec<(Name, Span)> = Vec::new();
         for (arg_name, value) in args {
             let vspan = self.ast.exprs[value].span;
-            match arg_name.as_deref() {
+            if self.repeated_arg(&mut written, arg_name.as_ref(), vspan, "@mmio") {
+                continue;
+            }
+            match arg_name.as_ref().map(|n| n.text.as_str()) {
                 Some("base") => match self.int_lit(value) {
-                    Some(v) if v <= u64::from(u32::MAX) => base = v,
+                    Some(v) if v <= u64::from(u32::MAX) => {
+                        base = v;
+                        self.check_base_alignment(v, vspan, &name);
+                    }
                     _ => {
                         ok = false;
                         self.push_diag(err(
@@ -510,6 +506,113 @@ impl Parser<'_> {
         ok.then_some((base, name))
     }
 
+    /// ADR-0140'ın kuralı nitelik argümanlarına (ADR-0191): adlı bir
+    /// argüman bir kez yazılır; ikinci yazım, değeri ne olursa olsun, E1003
+    /// alır ve okunmaz (ilk yazım geçerlidir). Konumsal argüman (`volatile`
+    /// bayrağı) değer taşımaz, kurala girmez.
+    fn repeated_arg(
+        &mut self,
+        written: &mut Vec<(Name, Span)>,
+        name: Option<&Name>,
+        value: Span,
+        attr: &str,
+    ) -> bool {
+        let Some(name) = name else {
+            return false;
+        };
+        let whole = Span::new(name.span.file, name.span.start, value.end).with_ctx(name.span.ctx);
+        let Some((_, first)) = written.iter().find(|(n, _)| n.text == name.text) else {
+            written.push((name.clone(), whole));
+            return false;
+        };
+        let (key, first) = (name.text.as_str(), *first);
+        self.push_diag(
+            err(
+                ErrorCode::E1003,
+                whole,
+                lstr!(en: "argument '{key}' is written twice in '{attr}'"; tr: "'{key}' argümanı '{attr}' içinde iki kez yazılmış"),
+                lstr!(en: "second '{key}' argument"; tr: "ikinci '{key}' argümanı"),
+                lstr!(en: "an argument has one value: keep one of the two '{key}' arguments and remove the other";
+                      tr: "bir argümanın tek değeri vardır: iki '{key}' argümanından birini bırakıp ötekini silin"),
+            )
+            .with_secondary(first, lstr!(en: "'{key}' first written here"; tr: "'{key}' ilk burada yazıldı")),
+        );
+        true
+    }
+
+    /// `@{attr}` niteliğinin ikinci ve sonraki yazımları E1003 (ADR-0191):
+    /// ilk nitelik geçerlidir, ötekiler okunmaz.
+    fn report_repeated_attr(
+        &mut self,
+        attrs: &[volt_ast::Attribute],
+        attr: &str,
+        owner: &str,
+        kind: AttrOwner,
+    ) {
+        let mut found = attrs.iter().filter(|a| a.name.text == attr);
+        let Some(first) = found.next().map(|a| a.span) else {
+            return;
+        };
+        let repeats: Vec<Span> = found.map(|a| a.span).collect();
+        for span in repeats {
+            let (msg, help) = match kind {
+                AttrOwner::Module => (
+                    lstr!(en: "'@{attr}' is written twice on module '{owner}'"; tr: "'@{attr}' '{owner}' modülünde iki kez yazılmış"),
+                    lstr!(en: "a module has one register map: keep one of the two '@{attr}' attributes and remove the other";
+                          tr: "bir modülün tek register haritası vardır: iki '@{attr}' niteliğinden birini bırakıp ötekini silin"),
+                ),
+                AttrOwner::Register => (
+                    lstr!(en: "'@{attr}' is written twice on register '{owner}'"; tr: "'@{attr}' '{owner}' register'ında iki kez yazılmış"),
+                    lstr!(en: "a register has one place in the map: keep one of the two '@{attr}' attributes and remove the other";
+                          tr: "bir register'ın haritada tek yeri vardır: iki '@{attr}' niteliğinden birini bırakıp ötekini silin"),
+                ),
+            };
+            self.push_diag(
+                err(
+                    ErrorCode::E1003,
+                    span,
+                    msg,
+                    lstr!(en: "second '@{attr}'"; tr: "ikinci '@{attr}'"),
+                    help,
+                )
+                .with_secondary(
+                    first,
+                    lstr!(en: "'@{attr}' first written here"; tr: "'@{attr}' ilk burada yazıldı"),
+                ),
+            );
+        }
+    }
+
+    /// Modülün ikinci `@mmio` niteliği E1003 (`mmio`: ilkinin yeri).
+    fn report_repeated_mmio(&mut self, item: Idx<volt_ast::Item>, mmio: Option<usize>) {
+        if mmio.is_none() {
+            return;
+        }
+        let ItemKind::Module(m) = &self.ast.items_arena[item].kind else {
+            return;
+        };
+        let name = m.name.text.clone();
+        let attrs = self.ast.items_arena[item].attrs.clone();
+        self.report_repeated_attr(&attrs, "mmio", &name, AttrOwner::Module);
+    }
+
+    /// Register'lar `base + offset`'teki 32 bitlik sözcüklerdir (ADR-0044
+    /// §1): `base` 4'ün katıdır, değilse E0015 (offset'in kuralı, ADR-0191).
+    /// Açılım sürer: register'ların kendi tanıları da görünür.
+    fn check_base_alignment(&mut self, base: u64, span: Span, module: &str) {
+        if base.is_multiple_of(4) {
+            return;
+        }
+        self.push_diag(err(
+            ErrorCode::E0015,
+            span,
+            lstr!(en: "base {base:#x} of the @mmio module '{module}' is not 4-byte aligned"; tr: "'{module}' @mmio modülünün base'i {base:#x} 4 bayta hizalı değil"),
+            lstr!(en: "not a multiple of 4"; tr: "4'ün katı değil"),
+            lstr!(en: "registers are 32-bit words at base + offset: use a base that is a multiple of 4, for example 0x4000_0000";
+                  tr: "register'lar base + offset'teki 32 bitlik sözcüklerdir: 4'ün katı bir base kullanın, örneğin 0x4000_0000"),
+        ));
+    }
+
     fn int_lit(&self, e: Idx<Expr>) -> Option<u64> {
         match &self.ast.exprs[e].kind {
             ExprKind::IntLit { value, .. } => u64::try_from(*value).ok(),
@@ -525,7 +628,7 @@ impl Parser<'_> {
     }
 
     /// Alan tipini sınıflandırır (bool / bits<N> / uN; N literal).
-    fn field_ty(&self, ty: Idx<TypeRef>) -> Option<FieldTy> {
+    pub(super) fn field_ty(&self, ty: Idx<TypeRef>) -> Option<FieldTy> {
         let lit_width = |e: Idx<Expr>| {
             self.int_lit(e)
                 .and_then(|w| u32::try_from(w).ok())
@@ -572,6 +675,7 @@ impl Parser<'_> {
 
     fn collect_reg(&mut self, r: &MmioRegDecl, base: u64) -> Option<RegInfo> {
         let reg_attr = r.attrs.iter().find(|a| a.name.text == "reg")?;
+        self.report_repeated_attr(&r.attrs, "reg", &r.name.text, AttrOwner::Register);
         self.check_sw_name(&r.name, SwName::Register);
         let attr_span = reg_attr.span;
         let args = attr_args(&reg_attr.args);
@@ -579,9 +683,13 @@ impl Parser<'_> {
         let mut access = Access::ReadWrite;
         let mut volatile = false;
         let mut ok = true;
+        let mut written: Vec<(Name, Span)> = Vec::new();
         for (arg_name, value) in args {
             let vspan = self.ast.exprs[value].span;
-            match arg_name.as_deref() {
+            if self.repeated_arg(&mut written, arg_name.as_ref(), vspan, "@reg") {
+                continue;
+            }
+            match arg_name.as_ref().map(|n| n.text.as_str()) {
                 Some("offset") => match self.int_lit(value) {
                     Some(v) => offset = Some(v),
                     None => {
@@ -839,23 +947,18 @@ impl Parser<'_> {
             .map(|p| p.name.text.clone())
     }
 
-    fn unit_has_item(&self, name: &str) -> bool {
-        self.ast
-            .items
-            .iter()
-            .any(|&i| match &self.ast.items_arena[i].kind {
-                ItemKind::Struct(s) => s.name.text == name,
-                ItemKind::Module(m) => m.name.text == name,
-                ItemKind::Enum(e) => e.name.text == name,
-                ItemKind::TypeAlias(t) => t.name.text == name,
-                _ => false,
-            })
-    }
-
     // ═══ Metin üretimi ════════════════════════════════════════════
 
-    /// Sentetik Volt kaynağı: eksik AXI bundle'ları + `__VoltMmio` modülü.
-    fn render(&self, module: &str, base: u64, regs: &[RegInfo], clock: Option<&str>) -> String {
+    /// Sentetik Volt kaynağı: birimde henüz olmayan AXI bundle'ları +
+    /// `__VoltMmio` modülü.
+    fn render(
+        &self,
+        module: &str,
+        base: u64,
+        regs: &[RegInfo],
+        clock: Option<&str>,
+        bundles: &[Bundle],
+    ) -> String {
         let mut s = String::new();
         let _ = writeln!(
             s,
@@ -869,20 +972,14 @@ impl Parser<'_> {
             s,
             "// the text is not a file on disk, it is shown only in diagnostics."
         );
-        for (name, body) in AXI_BUNDLES {
-            if !self.unit_has_item(name) {
-                let _ = write!(s, "\npub struct port {name} {{\n{body}}}\n");
-            }
-        }
+        render_bundles(&mut s, bundles);
         let clk = clock.unwrap_or("clk");
         let _ = write!(s, "\nmodule {SYNTH_MODULE} {{\n");
         if clock.is_none() {
             let _ = writeln!(s, "    in  clk : clock");
         }
-        s.push_str(
-            "    in  aw : AxiWriteAddr\n    in  w  : AxiWriteData\n    in  b  : AxiWriteResp\n",
-        );
-        s.push_str("    in  ar : AxiReadAddr\n    in  r  : AxiReadData\n\n");
+        render_ports(&mut s, bundles);
+        s.push('\n');
         render_contracts(&mut s, regs);
         render_decls(&mut s, regs);
         render_logic(&mut s, regs, clk);
@@ -1459,10 +1556,10 @@ impl Parser<'_> {
 }
 
 /// Nitelik argümanları: (ad, değer) — konumsal argümanda ad None.
-fn attr_args(args: &[AttrArg]) -> Vec<(Option<String>, Idx<Expr>)> {
+fn attr_args(args: &[AttrArg]) -> Vec<(Option<Name>, Idx<Expr>)> {
     args.iter()
         .map(|a| match a {
-            AttrArg::Named { name, value } => (Some(name.text.clone()), *value),
+            AttrArg::Named { name, value } => (Some(name.clone()), *value),
             AttrArg::Positional(e) => (None, *e),
         })
         .collect()

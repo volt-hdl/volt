@@ -682,7 +682,9 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #724: 7241 struct sabitiyle aynı adlı, struct olmayan yereller.
     // #229: 2291 struct tipli port kısıt uçları.
     // #746: 746 W2017'nin iki yolu ve değeri değişmeyen Trit çarpımı kolları.
-    assert_eq!(checked, 202);
+    // #220, #244: 7320 bir birimde iki `@mmio` modülü, 7321 birimin
+    // bildirdiği AXI bundle'ı.
+    assert_eq!(checked, 204);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
