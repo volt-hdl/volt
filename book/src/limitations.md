@@ -31,7 +31,7 @@ the cut operand of `+`, `-` and `*`
 ([#266](https://github.com/volt-hdl/volt/issues/266)) are under
 [Language](#language) below.
 
-**Wrong results without a diagnostic.** These open bugs of Volt 0.1.22
+**Wrong results without a diagnostic.** These open bugs of Volt 0.1.23
 compile without an error and give a result other than the one the source
 says. "Suspected" marks a bug that was found by reading the code and has
 not been reproduced by running it yet. Each entry ends with its
@@ -41,8 +41,9 @@ workaround; the paragraphs below give more detail.
 - [#231](https://github.com/volt-hdl/volt/issues/231): `@false_path` and `@multicycle` are written to the SDC file without a check, and the timing tool then leaves the path untimed; `volt explain E6003` and `E6004` say that Volt proves them ([#345](https://github.com/volt-hdl/volt/issues/345)). Treat both attributes as your own claim and check every path you mark.
 - [#311](https://github.com/volt-hdl/volt/issues/311): in `volt test` with Verilator 5.054, a signed `>>` of a sum wider than 64 bits, whose width is one more than a multiple of 32, by a port that an instance ties to a constant gives `...0001` instead of all ones for a negative value; this is a Verilator bug ([verilator#9256](https://github.com/verilator/verilator/issues/9256)), and synthesis and `volt verify` give all ones. Make the amount a `const` or a generic parameter of the module that shifts; the details are under [Simulation and tests](#simulation-and-tests).
 - [#567](https://github.com/volt-hdl/volt/issues/567): in the SystemVerilog body of an `extern`, a variable whose initial value is not a constant (`logic [7:0] snap = a;`, or `initial snap = a;`) gets that value once, at time 0, and `volt test` follows SystemVerilog, but `volt verify` reads it as a continuous assignment that follows `a`, so a contract that `volt test` breaks can be reported verified (measured with Yosys 0.66, the tool that `volt verify` runs); write `assign snap = a;` for a value that follows `a`, and a constant (`logic [7:0] snap = 8'd5;`) for a value at time 0. The details are under [Formal verification](#formal-verification).
+- [#738](https://github.com/volt-hdl/volt/issues/738): a signed `>>` by a constant amount written with `~` (`~K`) is written to the SystemVerilog as it is, not in the form that Volt writes for other constant amounts at least the width; in `volt test` with Verilator 5.054, a signed sum wider than 64 bits, whose width is one more than a multiple of 32, shifted that way gives a wrong value for a negative sum: `(e + f) >> ~K` with `e, f : i64` and `const K : u8 = 125` (an amount of 130) gives 0 in the upper 64 bits instead of all ones (measured with Volt 0.1.23; the same Verilator bug as [#311](https://github.com/volt-hdl/volt/issues/311)), while `a >> ~K` on an `i8` gives the right value. Write the amount as a constant without `~` (`const S : u8 = 130`, then `(e + f) >> S`): `volt test` then gives all ones.
 
-**Errors, false warnings and failures.** These open bugs of Volt 0.1.22
+**Errors, false warnings and failures.** These open bugs of Volt 0.1.23
 do not give a wrong result: Volt stops with an error or warns where
 nothing is wrong, a step fails, or a command uses something other than
 what you gave it without saying so. The paragraphs below describe more
@@ -50,6 +51,7 @@ bugs of this kind, each with its workaround.
 
 - [#124](https://github.com/volt-hdl/volt/issues/124): a variable part-select whose start always folds to a constant out of range (`s[(p | 31) +: 20]` on a 20-bit `s`) compiles, and `volt test` stops with Verilator's `SELRANGE` warning; such a select reads nothing inside the value, so remove it or write the start you mean.
 - [#133](https://github.com/volt-hdl/volt/issues/133): a chain of more than 65 constants, each naming the next (`const A0 : u32 = A1`, …, `const A65 : u32 = 7`), passes the type checker, but a design that uses `A0` stops `volt check` and `volt build` with `E0003` ("constant 'A0' whose value the SystemVerilog emitter cannot fold"), as the emitter follows 64 links; a chain of 65 constants compiles. Write the value in a constant nearer the end of the chain (`const A0 : u32 = 7`), so that no chain the design uses has more than 64 links.
+- [#140](https://github.com/volt-hdl/volt/issues/140): two mistakes in a `for` loop get a misleading diagnostic. An assignment to a loop variable that has the name of a register (`for r in 0..2 { r = 1 }` in a `comb` block of a module with `reg r`) gets `E0019` ("register 'r' cannot be assigned with '=' outside an 'on' block"), as if it assigned the register, and one to a loop variable with a name of its own (`for i in 0..2 { i = 1 }`) gets `E2003` ("expected 'integer literal', found 'integer literal'"); a use before its `let` in a module-level `for` (`y = a`, then `let a = s`) gets `E1002` with the name of the iteration ("'a_0' is not yet defined at this point"). Each source is wrong, and the error is right to stop it: a loop variable cannot be assigned, so assign the signal you mean (`y = k` with `for k in 0..2`), and move the `let` above its use (`let a = s`, then `y = a`); `a_0` is the `a` of the iteration `i = 0`.
 - [#141](https://github.com/volt-hdl/volt/issues/141): a struct of your own named `Counter` is taken for the built-in counter, and `Counter { a: x, b: true }` gets `E0003` ("'Counter' without its generic arguments"); give the struct another name.
 - [#306](https://github.com/volt-hdl/volt/issues/306): the one-line install failed on Ubuntu 26.04 in the project's tests, because of a dangling symbolic link; if it fails for you, use the [manual install](tour/install.md#manual-install).
 - [#342](https://github.com/volt-hdl/volt/issues/342): binding a reset port with a spec to a child's `in rst : reset` (no spec) gets a false `E2003` ("expected 'reset', found 'reset'"); write the same spec on the child's port, `reset(sync, active_high)`.
@@ -479,7 +481,9 @@ bits, or the width rounded up to 32 bits). Volt writes a constant amount
 in a form those releases compute correctly, but it cannot do that when
 the amount is a port that a module instance ties to a constant, as
 `G { a: a, k: 64 }` with `y = a >> k` in `G`
-([#309](https://github.com/volt-hdl/volt/issues/309)). If `volt doctor`
+([#309](https://github.com/volt-hdl/volt/issues/309)), and when the
+constant amount is written with `~`, as `a >> ~K`
+([#738](https://github.com/volt-hdl/volt/issues/738)). If `volt doctor`
 shows a local Verilator 5.050 to 5.052, update it, or set
 `VOLT_TOOL_BACKEND=docker`.
 

@@ -366,6 +366,11 @@ The number appears in these files:
 | `fuzz/Cargo.lock` | the version of the four crates the fuzzer uses: `volt-span`, `volt-diagnostics`, `volt-ast`, `volt-syntax` |
 | `fuzz-libafl/Cargo.lock` | the version of the same four crates, for the LibAFL trial (ADR-0168) |
 
+The `Cargo.toml` of each crate under `crates/` takes its version from
+`[workspace.package]` (`version.workspace = true`), and so does a new
+crate (`volt-ir` since 0.1.23): no crate's own `Cargo.toml` changes, and
+its version appears in `Cargo.lock`.
+
 `release.yml` checks that the Cargo version, the VS Code extension's
 version and the tag agree; a `cli_tests` test checks that
 `volt --version` prints the Cargo version. Without the two `// Version:`
@@ -396,10 +401,10 @@ git diff --stat
 ```
 
 No `not found` line, and `git diff --stat` shows ten files with one line
-per occurrence. With 13 workspace crates:
+per occurrence. With 14 workspace crates:
 
 ```text
- Cargo.lock                               | 26 +++++++++++++-------------
+ Cargo.lock                               | 28 ++++++++++++++--------------
  Cargo.toml                               |  2 +-
  crates/volt-driver/tests/golden/Table.sv |  2 +-
  crates/volt-sv-emit/src/lib.rs           |  2 +-
@@ -409,7 +414,7 @@ per occurrence. With 13 workspace crates:
  fuzz-libafl/Cargo.lock                   |  8 ++++----
  fuzz/Cargo.lock                          |  8 ++++----
  tests/fixtures/counter.expected.sv       |  2 +-
- 10 files changed, 30 insertions(+), 30 deletions(-)
+ 10 files changed, 31 insertions(+), 31 deletions(-)
 ```
 
 `fuzz-libafl-nightly.yml` reads `fuzz-libafl/Cargo.lock` with
