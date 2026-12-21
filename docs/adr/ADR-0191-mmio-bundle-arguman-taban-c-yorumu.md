@@ -1,6 +1,6 @@
 # ADR-0191: `@mmio` Bundle'ları Birimde Bir Kez, Bundle Adındaki Başka Öğe E1003; `@mmio`/`@reg` Argümanı ve Niteliği Bir Kez (E1003); Hizasız Taban E0015; C Yorumunda `*/` Kaçırılır
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-21
 > İlgili: ADR-0044 (§2-3: bundle'lar birimde tanımlı değilse üretilir; bu ADR "tanımlı"nın ne olduğunu ve birimde birden çok `@mmio` modülünü belirler; §1: register 32 bitlik sözcük, offset 4'ün katı), ADR-0053 (C başlığı: doc yorumu `/* ... */` içinde), ADR-0063 (check-regmap: regmap-hash doc'u dışlar, kod karşılaştırması yorumları atar), ADR-0140 (E1003'ün kapsam kuralı: bir bildirimin alanı bir kez yazılır; ikinci yazım iki yeri gösterir), ADR-0039 (bundle düzleştirmesi port tipini yazıldığı dosyanın kapsamında çözer), ADR-0069 (generic `struct port` E0003), ADR-0100 (sessiz yanlış düzeltmesi son hanede: yeni kod, yazım ve seçenek yok; v0.1.24), ADR-0117 (gerçek hata derlemi: `220_mmio_unaligned_base_and_repeated_argument.volt`), ADR-0125 (tanı ne oldu, neden, ne yapılmalı)
 > Issue: #220 (üç madde), #244
 > Tarih: 2026-12-21

@@ -658,6 +658,9 @@ Bildirimden önce kullanım               ✗ E1002
 Aynı kapsamda çift tanım                ✗ E1003
 Domain bildiriminde aynı alan iki kez   ✗ E1003 (ADR-0140)
 Örnekte aynı porta iki bağlama          ✗ E1003 (ADR-0190)
+@mmio/@reg argümanı/niteliği iki kez    ✗ E1003 (ADR-0191)
+AXI bundle adında bundle olmayan öğe    ✗ E1003 (ADR-0191)
+Hizasız @mmio tabanı                    ✗ E0015 (ADR-0191)
 Tanımsız enum varyantı                  ✗ E1007
 Tanımsız port: uart.nonexistent         ✗ E1009
 Kullanılmayan register                  ⚠ W1004
