@@ -135,6 +135,8 @@ error_codes! {
     W2015,
     // Aritmetik işlenen işlemden önce kesiliyor; geçici (ADR-0116, #266)
     W2016,
+    // Trit çarpımı kolu v0.2.0'da hedefe itilecek; geçici (ADR-0192, #746)
+    W2017,
 }
 
 impl ErrorCode {

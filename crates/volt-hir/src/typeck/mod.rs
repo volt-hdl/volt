@@ -53,6 +53,7 @@ mod select;
 mod stmt;
 mod structs;
 mod synth;
+mod trit_arm;
 mod type_ref;
 mod width;
 

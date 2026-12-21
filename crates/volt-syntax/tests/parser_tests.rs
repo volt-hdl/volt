@@ -2499,7 +2499,8 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #154, #714: 1541-1542 aynı adlı yerel; #155: 1551 boş `@mmio` adları.
     // #724: 7241 struct sabitiyle aynı adlı, struct olmayan yereller.
     // #229: 2291 struct tipli port kısıt uçları.
-    assert_eq!(total, 201, "ui/pass 201 dosya içermeli");
+    // #746: 746 W2017'nin iki yolu ve değeri değişmeyen Trit çarpımı kolları.
+    assert_eq!(total, 202, "ui/pass 202 dosya içermeli");
     // F1b öncesi 02 ve 19 'out out : u8' yazıyordu (port adı olarak
     // 'out' anahtar kelimesi); fixture'lar 'result' olarak düzeltildi,
     // artık tamamı temiz ayrışmalı. F4b 23_provable_invariant'ı ekledi;
@@ -2598,10 +2599,11 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // (aşama sınırını geçen `bits<K>` değerleri), #484 4841'i ve #697 6971'i
     // (takma adla bildirilen ve modül düzeyi `for` gövdesindeki generic Trit
     // parametresi), #724 7241'i (struct sabitiyle aynı adlı, struct
-    // olmayan yereller), #229 2291'i (struct tipli port kısıt uçları).
+    // olmayan yereller), #229 2291'i (struct tipli port kısıt uçları),
+    // #746 746'yı (W2017'nin iki yolu).
     assert_eq!(
-        clean, 201,
-        "201/201 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
+        clean, 202,
+        "202/202 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
     );
 }
 
