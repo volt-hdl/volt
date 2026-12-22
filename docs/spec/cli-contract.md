@@ -309,6 +309,11 @@ Kurallar:
 - Derleme hatası varsa yazılım çıktısı da üretilmez (RTL ile aynı kural).
 - Birimde `@mmio` modülü yoksa dosya üretilmez; çıkış kodu 0, insan
   biçiminde `Note: no @mmio module in the unit; --emit=... produced nothing`.
+- Birimde generic bir `@mmio` modülü varsa (örneklenmiş ya da değil)
+  `--emit=rust,c,regmap,regmap-md` ve `--check-regmap` **E0003** ile durur
+  (#516): hiçbir çıktı yazılmaz, çıkış kodu 1'dir (§2), yukarıdaki not
+  çıkmaz. İleti modülün adını ve #516'yı anar. `volt check`, `volt build`
+  ve `--emit=sva` etkilenmez: register bloğu her örneğin SV'sine yazılır.
 - Doc yorumları (`///`) modül, register ve alan seviyesinde dört çıktıya
   aktarılır.
 - ADR-0063: `.h` ve `.rs` ilk iki satırı imzadır —
