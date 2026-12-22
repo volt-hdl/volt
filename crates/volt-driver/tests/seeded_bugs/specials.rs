@@ -954,6 +954,16 @@ pub const SPECIALS: &[Special] = &[
         near_miss: false,
         spec: "ADR-0044 §1 + ADR-0191 (registers are 32-bit words at base + offset: a base that is not a multiple of 4 is E0015)",
     },
+    // #759: base + offset was summed in 64 bits and wrapped around.
+    Special {
+        kind: "mmio.offset-wraps",
+        design: UI57,
+        site: "@reg(offset = 0xFFFF_FFFF_FFFF_FFFC, ...) at base 0x4000_0000",
+        edits: &[("@reg(offset = 0x0C, access = ReadWrite)", "@reg(offset = 0xFFFF_FFFF_FFFF_FFFC, access = ReadWrite)")],
+        codes: &["E0015"],
+        near_miss: false,
+        spec: "ADR-0044 §1, §6 (a register sits at the 32-bit address base + offset; an offset out of range is E0015)",
+    },
     Special {
         kind: "mmio.bundle-name-taken",
         design: UI57,

@@ -57,6 +57,9 @@ pub struct RegDesc {
     pub name: String,
     /// `@reg(offset = ...)` — taban adrese göre bayt offset'i.
     pub offset: u64,
+    /// `base + offset` — sürücünün eriştiği mutlak adres. Açılımın
+    /// denetlediği 32 bitlik adresin kendisidir, yeniden toplanmaz (#759).
+    pub address: u64,
     pub access: RegAccess,
     /// `volatile`: donanım günceller; yalnız `ReadOnly` ile geçerli.
     pub volatile: bool,
@@ -66,11 +69,6 @@ pub struct RegDesc {
 }
 
 impl RegDesc {
-    /// `base + offset` — sürücünün eriştiği mutlak adres.
-    pub fn address(&self, base: u64) -> u64 {
-        base + self.offset
-    }
-
     /// Adlandırılmış (rezerve olmayan) alanlar.
     pub fn named(&self) -> impl Iterator<Item = &FieldDesc> {
         self.fields.iter().filter(|f| !f.reserved)

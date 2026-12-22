@@ -32,7 +32,7 @@ pub fn value(map: &RegMap, opts: &EmitOpts) -> Value {
         "registers": map.registers.iter().map(|r| json!({
             "name": r.name,
             "offset": r.offset,
-            "address": r.address(map.base),
+            "address": r.address,
             "access": r.access.short(),
             "reset": crate::check::reset_value(r),
             "volatile": r.volatile,
