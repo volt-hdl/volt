@@ -1,7 +1,7 @@
 # ADR-0186: `volt-ir` Crate'i Katmana Girer — RTL IR'nin Bildirimleri, Doğrulayıcı ve IR Gölgesi Yalnız Testte
 
 > Statü: Önerildi
-> İlgili: ADR-0005 (crate katmanları: `volt-ir` `volt-hir`'in üstüne, arka uçların yanına girer; ADR-0005'in katman maddesi değişmez), ADR-0136 (§4: kurucu kullanıcı ikilisine girmez; gölgenin üç sınıfı), ADR-0139 (§3: değer kümesi ve kodlama ayrı alanlar; kodlama katmanı taşınmaz, IR ondan doldurulur), ADR-0171 (RTL IR'nin yeri yeni crate; tasarım notunun Aşama 2'si başlar)
+> İlgili: ADR-0005 (crate katmanları: `volt-ir` `volt-hir`'in üstüne, arka uçların yanına girer; ADR-0005'in katman maddesi değişmez), ADR-0136 (§4: kurucu kullanıcı ikilisine girmez; gölgenin üç sınıfı), ADR-0139 (§3: değer kümesi ve kodlama ayrı alanlar; kodlama katmanı taşınmaz, IR ondan doldurulur), ADR-0171 (RTL IR'nin yeri yeni crate; tasarım notunun Aşama 2'si başlar), ADR-0194 (IR doğrulayıcısı ve gölgesi fuzz'da kâhin olarak önerilir)
 > Issue: #443 (IR gölgesinde bilinen (a) olarak görünür; bu PR kapatmaz)
 > Tarih: 2026-12-20 (bakımcı kararları 2026-12-19, "IR: sıradaki kararlar": §10.10 A, §10.13 A)
 > Etkilenen: `Cargo.toml` (workspace üyesi), `crates/volt-ir/` (YENİ: `lib.rs`, `build.rs`, `verify.rs`, `tests/build_tests.rs`, `tests/verify_tests.rs`), `crates/volt-sv-emit/Cargo.toml` (`ir-shadow` özelliği), `crates/volt-sv-emit/src/ir_shadow.rs` (YENİ, yalnız özellikte), `crates/volt-sv-emit/src/lib.rs` (özellik açıkken modül başına bir kayıt çağrısı), `crates/volt-driver/Cargo.toml` (dev-dependency), `crates/volt-driver/tests/ir_shadow_tests.rs` ve `tests/ir_shadow/mod.rs` (YENİ), `crates/volt-driver/examples/ir_check.rs` (YENİ, elle denetim), `crates/volt-driver/tests/signal_class_callers_tests.rs` (`ALLOWED_TRIT`'e iki satır)
