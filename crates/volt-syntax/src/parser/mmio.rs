@@ -189,6 +189,7 @@ fn regmap(module: &str, base: u64, doc: Option<String>, regs: &[RegInfo]) -> Reg
         .map(|r| RegDesc {
             name: r.name.clone(),
             offset: r.offset,
+            address: r.addr,
             access: match r.access {
                 Access::ReadWrite => RegAccess::ReadWrite,
                 Access::ReadOnly => RegAccess::ReadOnly,
@@ -757,7 +758,12 @@ impl Parser<'_> {
             ));
             return None;
         }
-        if offset % 4 != 0 || base + offset > u64::from(u32::MAX) {
+        // Toplam 64 bitte de taşabilir (#759): taşan adres, sığmayan adres
+        // gibi aralık dışıdır.
+        let Some(addr) = base
+            .checked_add(offset)
+            .filter(|&a| offset % 4 == 0 && a <= u64::from(u32::MAX))
+        else {
             self.push_diag(err(
                 ErrorCode::E0015,
                 attr_span,
@@ -766,7 +772,7 @@ impl Parser<'_> {
                 lstr!(en: "registers are 32-bit words: use offsets 0x00, 0x04, 0x08, ..."; tr: "register'lar 32 bitlik sözcüktür: 0x00, 0x04, 0x08, ... offset'lerini kullanın"),
             ));
             return None;
-        }
+        };
         let owner = if volatile {
             Owner::Hardware
         } else if access.writable() {
@@ -777,7 +783,7 @@ impl Parser<'_> {
         let fields = self.collect_fields(r, owner)?;
         Some(RegInfo {
             name: r.name.text.clone(),
-            addr: base + offset,
+            addr,
             offset,
             access,
             fields,

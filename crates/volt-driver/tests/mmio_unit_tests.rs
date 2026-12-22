@@ -622,11 +622,59 @@ test "B takes the write at its own base and reads it back" {
     assert!(text.contains("2 passed; 0 failed"), "{text}");
 }
 
+// ═══ Register adresi 32 bite sığar (#759) ══════════════════════════════
+
+/// Register `base + offset`'te durur ve bu 32 bitlik bir adrestir (ADR-0044
+/// §1, §6): sığmayan ya da 4'ün katı olmayan offset `@reg`'in satırında tek
+/// E0015'tir. Hata: toplam 64 bitte taşınca sarıyordu; register tabanın
+/// altına (ilk satır: 0x3FFF_FFFC) ya da başka bir modülün adresine
+/// tanısız yerleşiyordu (hata ayıklama derlemesi panikliyordu).
+#[test]
+fn an_offset_that_leaves_the_32_bit_address_space_is_e0015() {
+    for (base, offset) in [
+        ("0x4000_0000", "0xFFFF_FFFF_FFFF_FFFC"), // 2^64'ü aşar, sarar: 0x3FFF_FFFC
+        ("0x4000_0000", "0xFFFF_FFFF_C000_0000"), // tam 2^64, sarar: 0
+        ("0x4", "0xFFFF_FFFF_FFFF_FFFC"),         // tam 2^64, sarar: 0
+        ("0x0", "0xFFFF_FFFF_FFFF_FFFC"),         // taşmaz, 32 bite sığmaz
+        ("0x4000_0000", "0xC000_0000"),           // 2^32: 32 bite bir sözcük fazla
+        ("0x4000_0000", "0x02"),                  // sığar, 4'ün katı değil
+    ] {
+        let src =
+            regs_module("R", base, "en").replace("offset = 0x00", &format!("offset = {offset}"));
+        let got = check(&format!("range-{base}-{offset}"), &src);
+        assert_eq!(
+            where_(&got),
+            vec![(
+                "E0015".to_string(),
+                "case.volt".to_string(),
+                line_with(&src, "@reg(")
+            )],
+            "{base} + {offset}: {got:#?}"
+        );
+    }
+}
+
+/// Son hizalı 32 bitlik sözcük (0xFFFF_FFFC) geçerli bir adrestir; tabandan
+/// ya da offset'ten gelir.
+#[test]
+fn the_last_aligned_32_bit_word_is_accepted() {
+    for (base, offset) in [
+        ("0xFFFF_FFFC", "0x00"),
+        ("0x4000_0000", "0xBFFF_FFFC"),
+        ("0x0", "0xFFFF_FFFC"),
+    ] {
+        let src =
+            regs_module("R", base, "en").replace("offset = 0x00", &format!("offset = {offset}"));
+        let got = check(&format!("last-{base}-{offset}"), &src);
+        assert_eq!(got, vec![], "{base} + {offset}: {got:#?}");
+    }
+}
+
 // ═══ tests/ui fikstürleri ══════════════════════════════════════════════
 
 /// `tests/ui/fail/7320`–`7324`: her dosya ilk satırındaki kodu, `//~^
 /// ERROR` işaretinin bir üstündeki satırda ve tek tanı olarak verir;
-/// ileti işaretteki metni taşır.
+/// ileti işaretteki metni taşır. `759` ve `7591` de (#759).
 #[test]
 fn ui_fail_7320_to_7324_report_their_code_on_the_marked_line() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui/fail");
@@ -636,6 +684,8 @@ fn ui_fail_7320_to_7324_report_their_code_on_the_marked_line() {
         "7322_mmio_reg_attribute_twice.volt",
         "7323_mmio_unaligned_base.volt",
         "7324_mmio_bundle_name_taken.volt",
+        "759_mmio_offset_wraps_below_base.volt",
+        "7591_mmio_offset_wraps_into_another_module.volt",
     ] {
         let src = std::fs::read_to_string(root.join(name)).expect("fikstür");
         let code = src

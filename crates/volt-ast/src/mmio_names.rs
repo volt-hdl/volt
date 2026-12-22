@@ -337,6 +337,7 @@ mod tests {
         RegDesc {
             name: name.into(),
             offset,
+            address: offset, // taban 0
             access: RegAccess::ReadWrite,
             volatile: false,
             doc: None,

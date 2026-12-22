@@ -40,7 +40,7 @@ pub fn emit(map: &RegMap, opts: &EmitOpts) -> String {
     }
     s.push('\n');
     for r in &map.registers {
-        register(&mut s, map, r);
+        register(&mut s, r);
     }
     s
 }
@@ -58,13 +58,13 @@ fn access_cell(r: &RegDesc) -> String {
     }
 }
 
-fn register(s: &mut String, map: &RegMap, r: &RegDesc) {
+fn register(s: &mut String, r: &RegDesc) {
     let _ = writeln!(
         s,
         "### `{}` — offset `{}` (address `{}`), {}\n",
         r.name,
         hex_short(r.offset),
-        hex32_rust(r.address(map.base)),
+        hex32_rust(r.address),
         access_cell(r)
     );
     if let Some(doc) = &r.doc {

@@ -38,6 +38,16 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `base + offset` adresinde 32 bitlik sözcüklerdir ve hiçbir hizalı
   32 bitlik erişim onlara ulaşmıyordu. Kimi etkiler: hizasız tabanlı
   `@mmio` modülleri. Yapılacak: 4'ün katı bir taban yazın.
+- **Davranış değişikliği.** `base + offset` toplamı 2^64'ü aşan ya da ona
+  eşit olan `@reg` offset'i, 32 bite sığmayan öteki offset'ler gibi E0015
+  alır (#759; sessiz yanlış düzeltmesi, ADR-0100; ADR-0044 §1). 0.1.23
+  toplamı 64 bitte sarıyor ve register'ı tanısız kabul ediyordu:
+  `base = 0x4000_0000`, `offset = 0xFFFF_FFFF_FFFF_FFFC` için
+  SystemVerilog tabanın altındaki `32'h3FFFFFFC` adresini çözüyordu; sarma
+  başka bir `@mmio` modülünün register'ına da denk gelebiliyordu. Kimi
+  etkiler: 2^64'e yakın bir offset yazan `@mmio` tasarımları; daha küçük
+  offset'lerde tanı değişmez. Yapılacak: `base + offset` adresi 32 bite
+  sığan, 4'ün katı bir offset yazın.
 - **Davranış değişikliği.** C başlığında yorum metnine yazılan `*/` ve
   `/*` kaçırılır (`*\/`, `/\*`), tek bir CR boşluk olur: bir `///` doc
   yorumu C yorumunu bitiremez ve başlığa kod ekleyemez (#220; ADR-0191,

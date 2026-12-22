@@ -85,7 +85,7 @@ fn regmap_lists_registers_in_declaration_order_with_offsets() {
     );
     let offsets: Vec<u64> = map.registers.iter().map(|r| r.offset).collect();
     assert_eq!(offsets, [0x00, 0x08, 0x0C, 0x10, 0x14, 0x18]);
-    assert_eq!(map.registers[1].address(map.base), 0x4000_0008);
+    assert_eq!(map.registers[1].address, 0x4000_0008);
 }
 
 #[test]
