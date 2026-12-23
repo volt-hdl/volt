@@ -5,7 +5,7 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
-## [Yayımlanmadı]
+## [0.1.24] - 2026-12-22
 
 ### Behavior changes
 
@@ -74,6 +74,10 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   derlemeler; bunlar 0.1.23'te de sürücü almıyordu. Yapılacak: generic
   mantığı generic bir modülde tutun ve `@mmio`'yu onu örnekleyen,
   generic parametresi olmayan bir modüle yazın (`examples/pwm/` gibi).
+  Kural birim düzeyindedir: aynı birimde generic olmayan bir `@mmio`
+  modülü de varsa onun sürücüsü de yazılmaz (0.1.23 iki `@mmio` modüllü
+  bir birimi hiç derlemiyordu, #220). O sürücüyü almak için generic
+  `@mmio` modülünü ayrı bir birime taşıyın.
 - **Davranış değişikliği.** Yeni uyarı W2017 (ADR-0187 K2'nin geçiş
   uyarısı, ADR-0119 İ3; ADR-0192, #746): geniş bir işaretli hedefe yazılan
   `if` ya da `match` ifadesinin kolu hedeften dar bir `Trit × iN`

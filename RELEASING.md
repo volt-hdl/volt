@@ -478,6 +478,12 @@ GitHub Release (ADR-0105):
   whose machine suggestion was added, changed or removed are items there
   too; diagnostic text fixes are one line (ADR-0125 §7). When nothing
   changed, the section says "None."; it is never left out (ADR-0100 §3).
+- What 0.1.2 did is measured with the published 0.1.2 (`volt --version`
+  of the installed one), not with an earlier commit of `main` and not
+  taken from a pull request's table: `main` may already hold another
+  change of the same release. In v0.1.24, #757 described a unit with two
+  `@mmio` modules on a `main` that had #751; the published 0.1.23 did not
+  compile such a unit.
 - Bugs that the release still has go under a "Known issues" section, as
   in `docs/release-notes/v0.1.2.md`.
 - The summary ends with a trend line (maintainer's decision,
