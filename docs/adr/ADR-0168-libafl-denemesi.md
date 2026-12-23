@@ -1,7 +1,7 @@
 # ADR-0168: LibAFL Denemesi — Aynı Hedef İkinci Bir Motorla Yedi Gece Fuzz Edilir, Ölçütlerle Karar Verilir
 
 > Statü: Önerildi
-> İlgili: ADR-0080 (§6: fuzz hedefi ve `-max_len=4096`; hedef dosyası değişmez, PR işi değişmez), ADR-0123 (gecelik saatler: deneme işi 19:23 UTC), ADR-0143 (başarısızlıkta kapalı: kurallar LibAFL'ın loguna uyarlanır; libFuzzer işleri değişmez)
+> İlgili: ADR-0080 (§6: fuzz hedefi ve `-max_len=4096`; hedef dosyası değişmez, PR işi değişmez), ADR-0123 (gecelik saatler: deneme işi 19:23 UTC), ADR-0143 (başarısızlıkta kapalı: kurallar LibAFL'ın loguna uyarlanır; libFuzzer işleri değişmez), ADR-0194 (kalite hattının planı: LibAFL'ın hedefi yeni hedeflerin ölçümünden sonra seçilir), ADR-0195 (karar 9 uygulanır: LibAFL'ın kalıcı gece işi önerisi)
 > Issue: #457
 > Tarih: 2026-12-07
 > Etkilenen: `.github/workflows/fuzz-libafl-nightly.yml` (YENİ), `fuzz-libafl/Cargo.toml` ve `fuzz-libafl/Cargo.lock` (YENİ), `scripts/ci/fuzz_health.py` (`check --engine libafl`, `--replay-log`, `compare`), `.gitignore`, `.github/workflows/README.md`, `CHANGELOG.md`
