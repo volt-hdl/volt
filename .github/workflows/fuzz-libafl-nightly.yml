@@ -1,10 +1,21 @@
-name: Fuzz LibAFL trial (nightly)
+name: Fuzz LibAFL (nightly)
 
-# The LibAFL trial (ADR-0168, #457): the fuzz target of fuzz-nightly.yml,
-# unchanged, built against the LibAFL runtime (libafl_libfuzzer, package
-# fuzz-libafl/) and fuzzed every night for seven nights with the libFuzzer
-# night's budget. Not a required check; it removes nothing and changes
-# neither ci.yml's fuzz job nor fuzz-nightly.yml.
+# The second fuzzing engine (ADR-0195, #457): the fuzz target of
+# fuzz-nightly.yml, unchanged, built against the LibAFL runtime
+# (libafl_libfuzzer, package fuzz-libafl/) and fuzzed every night with the
+# libFuzzer night's budget. Not a required check; it changes neither
+# ci.yml's fuzz job nor fuzz-nightly.yml. ADR-0168 has the measurements and
+# the reasons of the flags.
+#
+# Once a week the two engines are compared: the night of Monday and a run by
+# hand replay both corpora, merge them and write "C − N" to the job summary
+# (what LibAFL adds, minus the noise). Exit criterion (ADR-0195, decision 7):
+# four weekly comparisons in a row with C − N < 50 and no new bug found by
+# LibAFL in that time, and the job is removed.
+#
+# A red night opens an issue with a fixed title, or adds its report as a
+# comment to the open one (scripts/ci/nightly_issue.py --kind fuzz-libafl);
+# a green night writes nothing.
 #
 # Its own corpus chain (fuzz-libafl-corpus-parse_never_panics-*). The first
 # night, with no LibAFL corpus yet, starts from the libFuzzer chain's newest
@@ -20,29 +31,42 @@ name: Fuzz LibAFL trial (nightly)
 # libafl): red when LibAFL did not start, its import of the corpus did not
 # end ("We imported N inputs from disk."), it stopped before the budget (a
 # crash, a timeout, an error, a killed step), it reports an objective, or it
-# fuzzed for less than half the budget. The comparison step is red when one
-# of its pieces is missing: a night without its comparison is no data.
+# fuzzed for less than half the budget. On a comparison night the job is
+# also red when the comparison was skipped, failed or lacks a piece; on the
+# other nights a skipped comparison is the normal outcome.
 #
 # 19:23 UTC (ADR-0123, ADR-0168): 43 minutes after fuzz-nightly.yml (18:40),
 # whose steady-state night takes ~35 minutes, so the libFuzzer corpus of the
 # same evening is usually saved when this job restores it (the job summary
 # names the key it compared with). GitHub delays scheduled runs set on the
 # same day by about the same time (ADR-0123). Not :00 or :30.
+#
+# Two cron lines, one time of day. GitHub starts scheduled runs hours late,
+# often on the next day, so the clock at the start does not say which night
+# it is. `github.event.schedule` is the line that started the run, whatever
+# the delay: the Monday line compares, the other one does not
+# (scripts/ci/fuzz_health.py night; its self-test checks these two lines).
 on:
   schedule:
-    - cron: "23 19 * * *" # every day, 19:23 UTC
+    - cron: "23 19 * * 1" # Mondays, 19:23 UTC: with the engine comparison
+    - cron: "23 19 * * 0,2-6" # the other days, 19:23 UTC: without it
   workflow_dispatch:
     inputs:
       seconds:
         description: "Fuzz duration in seconds"
         required: false
         default: "1800"
+      issue:
+        description: "on: a red run opens or updates the nightly issue, as a scheduled night does"
+        type: choice
+        options: ["off", "on"]
+        default: "off"
 
 permissions:
   contents: read
   actions: read # gh run view --log of the libFuzzer night the comparison reads
 
-# One trial night at a time: two runs would save two corpora of one chain.
+# One night at a time: two runs would save two corpora of one chain.
 concurrency:
   group: fuzz-libafl-nightly
   cancel-in-progress: false
@@ -52,13 +76,16 @@ env:
 
 jobs:
   fuzz:
-    name: Fuzz parse_never_panics with LibAFL (trial, nightly)
+    name: Fuzz parse_never_panics with LibAFL (nightly)
     runs-on: ubuntu-24.04
     # Measured in Docker on ubuntu:24.04 with 2 build jobs (ADR-0168): the
     # libFuzzer build 45 s, the LibAFL build 198 s. Merge at most 35 min,
     # fuzz at most 45 (the budget, the import and the kill margin), the
-    # replay at most 30, the comparison at most 75.
+    # replay at most 30, the weekly comparison at most 75.
     timeout-minutes: 195
+    outputs:
+      # The report job may run in a later attempt than this one.
+      logs: fuzz-libafl-logs-${{ github.run_id }}-${{ github.run_attempt }}
     defaults:
       run:
         # bash -eo pipefail: a failing fuzzer is not hidden by the pipe into
@@ -80,19 +107,15 @@ jobs:
       LF_FLAGS: -max_len=4096 -timeout=10 -report_slow_units=2
       LA_FLAGS: -timeout=10
     steps:
-      # The trial has an end (ADR-0168): after TRIAL_END the job fuzzes
-      # nothing and is red, so a forgotten trial does not run on unnoticed.
-      - name: Trial window (ADR-0168)
-        env:
-          TRIAL_END: "2026-12-31"
-        run: |
-          today=$(date -u +%F)
-          if [[ "$today" > "$TRIAL_END" ]]; then
-            echo "::error::the LibAFL trial ended on $TRIAL_END (ADR-0168): record the decision in #457, then remove this workflow or make it permanent with a new ADR"
-            exit 1
-          fi
-          echo "LibAFL trial: the night of $today; the trial ends after $TRIAL_END (UTC)"
       - uses: actions/checkout@v7
+      # compare=true on the Monday line and in a run by hand, false on the
+      # other line; an unknown line or event fails the job here.
+      - name: Is the engine comparison due? (ADR-0195)
+        id: night
+        env:
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: python3 scripts/ci/fuzz_health.py night --event "$EVENT" --schedule "$SCHEDULE"
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.TOOLCHAIN }}
@@ -253,22 +276,24 @@ jobs:
             --log "$RUNNER_TEMP/fuzz.log" --budget "$FUZZ_SECONDS" "${merge[@]}" \
             --replay-log "$RUNNER_TEMP/replay-libafl.log" \
             --corpus "$CORPUS" --artifacts "$ARTIFACTS" \
-            --title "Fuzz parse_never_panics with LibAFL (trial, nightly, ${FUZZ_SECONDS} s; $SOURCE)"
+            --title "Fuzz parse_never_panics with LibAFL (nightly, ${FUZZ_SECONDS} s; $SOURCE)" \
+            | tee "$RUNNER_TEMP/health.log"
       - name: Save the LibAFL corpus
         if: ${{ !cancelled() && steps.health.outputs.corpus_ok == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CORPUS }}
           key: fuzz-libafl-corpus-parse_never_panics-${{ github.run_id }}-${{ github.run_attempt }}
-      # The comparison (ADR-0168): both corpora replayed by the same libFuzzer
-      # binary with the seeds (the libFuzzer night does not copy the seeds
-      # into its corpus, LibAFL does), and LibAFL's corpus merged into a copy
-      # of libFuzzer's corpus and the seeds: what LibAFL adds. libFuzzer's
-      # corpus merged the same way into a copy of itself gives the floor: the
-      # target's coverage is not quite deterministic, and that merge "adds"
-      # files too (in Docker 33 edges for a 2273-file corpus).
+      # The weekly comparison (ADR-0168, ADR-0195): both corpora replayed by
+      # the same libFuzzer binary with the seeds (the libFuzzer night does not
+      # copy the seeds into its corpus, LibAFL does), and LibAFL's corpus
+      # merged into a copy of libFuzzer's corpus and the seeds: what LibAFL
+      # adds. libFuzzer's corpus merged the same way into a copy of itself
+      # gives the floor: the target's coverage is not quite deterministic, and
+      # that merge "adds" files too (in Docker 33 edges for a 2273-file corpus).
       - name: Replay libFuzzer's corpus, merge LibAFL's into it
-        if: ${{ !cancelled() }}
+        id: merges
+        if: ${{ !cancelled() && steps.night.outputs.compare == 'true' }}
         timeout-minutes: 75
         env:
           GH_TOKEN: ${{ github.token }}
@@ -303,7 +328,8 @@ jobs:
           [[ "$LF_RUN" =~ ^[0-9]+$ ]] || { echo "::error::the libFuzzer corpus' key names no run: $LF_KEY"; exit 1; }
           gh run view "$LF_RUN" --repo "$GITHUB_REPOSITORY" --log > "$RUNNER_TEMP/libfuzzer-night.log"
       - name: Engine comparison (ADR-0168)
-        if: ${{ !cancelled() }}
+        id: compare
+        if: ${{ !cancelled() && steps.night.outputs.compare == 'true' }}
         env:
           LF_KEY: ${{ steps.restored.outputs.lf_key }}
           LF_RUN: ${{ steps.restored.outputs.lf_run }}
@@ -317,7 +343,20 @@ jobs:
             --libafl-log "$RUNNER_TEMP/fuzz.log" --libafl-artifacts "$ARTIFACTS" \
             --libafl-source "this run ($SOURCE)" \
             --union-log "$RUNNER_TEMP/union.log" --noise-log "$RUNNER_TEMP/noise.log" \
-            --title "libFuzzer and LibAFL on parse_never_panics, $(date -u +%Y-%m-%d) (ADR-0168)"
+            --title "libFuzzer and LibAFL on parse_never_panics, $(date -u +%Y-%m-%d) (ADR-0168)" \
+            | tee "$RUNNER_TEMP/comparison.log"
+      # Every night, fail closed (ADR-0143): on a comparison night both steps
+      # above must have succeeded, on the other nights both must have been
+      # skipped, and without a decision the job is red.
+      - name: Comparison verdict (fail closed)
+        if: ${{ !cancelled() }}
+        env:
+          DUE: ${{ steps.night.outputs.compare }}
+          MERGES: ${{ steps.merges.outcome }}
+          COMPARE: ${{ steps.compare.outcome }}
+        run: |
+          python3 scripts/ci/fuzz_health.py comparison --due "$DUE" --merges "$MERGES" --compare "$COMPARE" \
+            | tee -a "$RUNNER_TEMP/comparison.log"
       # Every run, green or red. An empty directory uploads nothing.
       - name: Upload fuzz artifacts
         if: ${{ !cancelled() }}
@@ -327,7 +366,8 @@ jobs:
           path: ${{ env.ARTIFACTS }}/
           if-no-files-found: ignore
           retention-days: 30
-      # The stamped logs: the data of the seven-night table (ADR-0168).
+      # The stamped logs, and the two reports of the issue of a red night
+      # (health.log, comparison.log).
       - name: Upload the logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -337,3 +377,38 @@ jobs:
             ${{ runner.temp }}/*.log
           if-no-files-found: ignore
           retention-days: 30
+
+  # A red night (or a dispatched run with issue=on): open the issue, or
+  # comment on the open one. A red dispatched run without it writes
+  # nothing: its author is watching the run (as difftest.yml).
+  report:
+    name: Open or update the issue of a red night
+    needs: fuzz
+    if: failure() && (github.event_name == 'schedule' || inputs.issue == 'on')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      # The last step is scripts/ci/nightly_issue.py; its self-test (a fake
+      # gh) runs on every pull request in known-failures.yml and here.
+      - name: Script self-test
+        run: python3 scripts/ci/nightly_issue.py --self-test
+      - name: Download the reports
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ needs.fuzz.outputs.logs }}
+          path: reports
+      # Runs without the artifact too (the job died before the upload): the
+      # issue then names the missing reports.
+      - name: Open or update the issue
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 scripts/ci/nightly_issue.py report --kind fuzz-libafl --run-url "$RUN_URL" \
+            --report reports/health.log --report reports/comparison.log

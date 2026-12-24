@@ -26,12 +26,19 @@ the merge measured on the restored corpus with the same binary, within
     cargo +nightly fuzz run T DIR -- ARGS 2>&1 | python3 scripts/ci/fuzz_health.py stamp --out fuzz.log
     python3 scripts/ci/fuzz_health.py check --log fuzz.log --budget 1800 [--merge-log merge.log ...]
     python3 scripts/ci/fuzz_health.py check --log run.log --budget 60      # a `gh run view --log` file
+    python3 scripts/ci/fuzz_health.py night --event schedule --schedule "23 19 * * 1"
+    python3 scripts/ci/fuzz_health.py comparison --due true --merges success --compare success
     python3 scripts/ci/fuzz_health.py --self-test
 
 `stamp` echoes its input and writes each line to --out after the Unix time
 it arrived (`1764122296.681 #116192 INITED cov: ...`). `check` also reads
 the logs GitHub keeps (`gh run view <id> --log`), whose lines carry the
 runner's ISO time.
+
+`night` and `comparison` belong to the LibAFL night (ADR-0195), which
+compares the two engines once a week: `night` decides from the cron line
+that started the run whether the comparison is due, `comparison` fails when
+it was due and did not succeed.
 """
 
 from __future__ import annotations
@@ -44,7 +51,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import BinaryIO, Callable, TextIO
 
@@ -77,7 +84,7 @@ MERGE_END_RE = re.compile(
 )
 ARTIFACT_LINE_RE = re.compile(r"Test unit written to \S*?(crash|timeout|oom|leak|slow-unit)-")
 
-# LibAFL (libafl_libfuzzer, the trial of ADR-0168). It has no -max_total_time
+# LibAFL (libafl_libfuzzer, ADR-0168, ADR-0195). It has no -max_total_time
 # and prints no INITED or Done line, so the step writes FUZZ-START before it
 # starts the fuzzer and FUZZ-END with the exit code of GNU timeout after it,
 # both through `stamp`. Exit 124 is timeout's "the command ran until the
@@ -92,6 +99,15 @@ LIBAFL_EDGES_RE = re.compile(r"\(CLIENT\).*?(?<![\w])edges: (\d+)/\d+")
 LIBAFL_TIMEOUT_RE = re.compile(r"Timeout in fuzz run")
 BUDGET_REACHED = 124  # GNU timeout's exit code when the command ran until the budget
 FOUND_KINDS = ("crash", "timeout", "oom", "slow-unit")
+
+# The two cron lines of the LibAFL night: Mondays with the engine comparison,
+# the other days without it (ADR-0195). GitHub hands a run the line that
+# started it (`github.event.schedule`), so the night keeps its day however
+# late it starts; the clock at the start does not say it (the night of Monday
+# 2026-12-14 started on Tuesday at 14:43 UTC, 19 h 20 min late).
+LIBAFL_WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "fuzz-libafl-nightly.yml"
+COMPARISON_CRON = "23 19 * * 1"
+PLAIN_CRON = "23 19 * * 0,2-6"
 
 
 def parse_lines(text: str) -> list[tuple[float, str]]:
@@ -557,12 +573,20 @@ def compare(
     def added(m: MergeLog | None) -> str:
         return "—" if m is None or m.end is None else f"{m.files} files, {m.ft} features, {m.cov} coverage edges"
 
+    def margin() -> str:
+        # The exit criterion's figure (ADR-0195, decision 7).
+        if union is None or union.end is None or noise is None or noise.end is None:
+            return "—"
+        c, n = union.cov or 0, noise.cov or 0
+        return f"{c} − {n} = {c - n} coverage edges"
+
     rows = [
         ("Corpus", *both(corpus)),
         ("Replay with the libFuzzer binary: cov / ft", *both(cov)),
         ("Slow inputs in the corpus (replay, -report_slow_units=2)", *both(slow)),
         ("LibAFL's corpus adds to libFuzzer's (-merge=1)", "—", added(union)),
         ("Noise: libFuzzer's corpus merged into a copy of itself (-merge=1)", added(noise), "—"),
+        ("C − N: LibAFL's added edges minus the noise (exit criterion, ADR-0195)", "—", margin()),
         ("exec/s after the replay (the engine's own count)", *both(eps)),
         ("Gained in the night's run (INITED → end)", *both(gained)),
         ("Real fuzz time of the night", *both(fuzz_time)),
@@ -575,7 +599,7 @@ def compare_markdown(title: str, rows: list[tuple[str, str, str]], failures: lis
     out = [f"### {title}", "", "| | libFuzzer | LibAFL |", "|---|---|---|"]
     out += [f"| {k} | {a} | {b} |" for k, a, b in rows]
     if failures:
-        out += ["", "**Incomplete** (ADR-0168: a night without its comparison is red):", ""]
+        out += ["", "**Incomplete** (ADR-0168: a comparison with a missing piece is red):", ""]
         out += [f"- {f}" for f in failures]
     return "\n".join(out) + "\n"
 
@@ -592,6 +616,30 @@ def markdown(title: str, v: Verdict) -> str:
             "`cargo +nightly fuzz run parse_never_panics <file>` (Linux or WSL, nightly).",
         ]
     return "\n".join(out) + "\n"
+
+
+def comparison_due(event: str, schedule: str) -> bool:
+    """Does this run compare the engines? A run by hand and Monday's cron
+    line do. Any other trigger or line is an error, never a silent "no"."""
+    if event == "workflow_dispatch":
+        return True
+    if event == "schedule" and schedule in (COMPARISON_CRON, PLAIN_CRON):
+        return schedule == COMPARISON_CRON
+    raise ValueError(
+        f"event {event!r} with schedule {schedule!r}: expected a run by hand, {COMPARISON_CRON!r} or {PLAIN_CRON!r}"
+    )
+
+
+def comparison_problems(due: str, merges: str, compared: str) -> list[str]:
+    """`merges` and `compared` are the outcomes of the comparison's two steps.
+    Due: both succeeded. Not due: both were skipped. An empty or unknown
+    `due` (the deciding step did not run) is a failure."""
+    steps = (("the replays and merges", merges), ("the comparison table", compared))
+    if due not in ("true", "false"):
+        return [f"no decision whether this run compares the engines (got {due!r})"]
+    want = "success" if due == "true" else "skipped"
+    night = "a comparison night" if due == "true" else "a night without a comparison"
+    return [f"{name}: outcome {got!r} on {night}, expected {want!r}" for name, got in steps if got != want]
 
 
 def stamp(inp: BinaryIO, log: TextIO, echo: BinaryIO, clock: Callable[[], float] = time.time) -> int:
@@ -901,6 +949,81 @@ def self_test() -> int:
                    "no merge of libFuzzer's corpus into a copy of itself"):
         expect(f"compare: missing piece {needle!r}", any(needle in f for f in cfail), cfail)
 
+    # The exit criterion's figure (ADR-0195, decision 7): 9 edges added, 2 of
+    # noise; negative when the noise is larger; none when a merge is missing.
+    expect("compare: C - N", "| — | 9 − 2 = 7 coverage edges |" in table, table)
+    rows, _ = compare(lf_side, la_side, noise, union)
+    expect("compare: C - N negative", "| 2 − 9 = -7 coverage edges |" in compare_markdown("t", rows, []), rows)
+    for name, u, n in (("union", None, noise), ("noise", union, None),
+                       ("noise end", union, merge_log(28000, 5, 40, 2, end=False))):
+        rows, cfail = compare(lf_side, la_side, u, n)
+        row = [r for r in rows if r[0].startswith("C − N")]
+        expect(f"compare: no C - N without {name}", bool(cfail) and [r[2] for r in row] == ["—"], (row, cfail))
+
+    # 14. The weekly comparison (ADR-0195): the workflow has these two cron
+    #     lines and no other, at one time of day, and together they start
+    #     every day of the week once.
+    crons = re.findall(r'^\s*- cron: "([^"]*)"', LIBAFL_WORKFLOW.read_text(encoding="utf-8"), re.M)
+    expect("night: the workflow's cron lines", sorted(crons) == sorted((COMPARISON_CRON, PLAIN_CRON)), crons)
+
+    def cron_days(line: str) -> list[int]:
+        days: list[int] = []
+        for part in line.split()[4].replace("*", "0-6").split(","):
+            low, _, high = part.partition("-")
+            days += range(int(low), int(high or low) + 1)
+        return days
+
+    expect("night: every day once", sorted(cron_days(COMPARISON_CRON) + cron_days(PLAIN_CRON)) == list(range(7)))
+    expect("night: one time of day", COMPARISON_CRON.split()[:4] == PLAIN_CRON.split()[:4])
+    #     Real starts of the job, up to 19 h 20 min late: the cron line of the
+    #     day each was set for (the latest 19:23 UTC before the start) decides,
+    #     so a Monday night that starts on Tuesday compares, and a Tuesday
+    #     night does not.
+    minute, hour = (int(x) for x in COMPARISON_CRON.split()[:2])
+    for start, set_for, due in (
+        ("2026-12-14T08:39", "2026-12-13", False),  # Sunday's night, started on Monday
+        ("2026-12-15T14:43", "2026-12-14", True),  # Monday's, started on Tuesday
+        ("2026-12-16T08:57", "2026-12-15", False),  # Tuesday's, on Wednesday
+        ("2026-12-17T22:54", "2026-12-17", False),
+        ("2026-12-20T22:34", "2026-12-20", False),
+        ("2026-12-21T19:23", "2026-12-21", True),  # Monday's, on time (not a real start)
+        ("2026-12-22T01:39", "2026-12-21", True),  # Monday's, on Tuesday
+        ("2026-12-22T23:54", "2026-12-22", False),  # Tuesday's, on Tuesday
+    ):
+        at = datetime.fromisoformat(start)
+        day = at.date() - timedelta(days=(at.hour, at.minute) < (hour, minute))
+        expect(f"night {start}: set for", day.isoformat() == set_for, day)
+        weekday = day.isoweekday() % 7  # cron's: 0 is Sunday
+        lines = [c for c in crons if weekday in cron_days(c)]
+        expect(f"night {start}: comparison", [comparison_due("schedule", c) for c in lines] == [due], lines)
+    expect("night: by hand", comparison_due("workflow_dispatch", ""))
+    for event, line in (("schedule", ""), ("schedule", "23 19 * * *"), ("push", ""), ("", "")):
+        try:
+            comparison_due(event, line)
+            failures.append(f"night: event {event!r}, schedule {line!r} accepted")
+        except ValueError:
+            pass
+
+    # 15. The comparison's verdict, fail closed: skipped is green on a night
+    #     without it alone; on a comparison night every outcome but success is
+    #     red, and so is a missing decision.
+    expect("comparison: not due, skipped", comparison_problems("false", "skipped", "skipped") == [])
+    expect("comparison: due, done", comparison_problems("true", "success", "success") == [])
+    for due, merges, compared, count in (
+        ("true", "skipped", "skipped", 2),
+        ("true", "failure", "success", 1),
+        ("true", "success", "failure", 1),
+        ("true", "success", "skipped", 1),
+        ("true", "success", "cancelled", 1),
+        ("true", "", "", 2),
+        ("false", "success", "skipped", 1),
+        ("false", "skipped", "failure", 1),
+        ("", "skipped", "skipped", 1),
+        ("True", "success", "success", 1),
+    ):
+        got = comparison_problems(due, merges, compared)
+        expect(f"comparison: due={due!r} {merges!r} {compared!r} is red", len(got) == count, got)
+
     if failures:
         for f in failures:
             print(f"fuzz_health self-test FAIL {f}")
@@ -910,7 +1033,8 @@ def self_test() -> int:
         "half the budget; log cut before INITED and before Done, timeout, empty log red; "
         "merge kept, broken merges not saved; stamp round trip; LibAFL: healthy night green, "
         "timeout exit, objective, killed step, unfinished or late import, no FUZZ-START red, "
-        "corpus saved on the libFuzzer replay; comparison table complete with its noise row, missing pieces named)"
+        "corpus saved on the libFuzzer replay; comparison table complete with its noise row and C − N, "
+        "missing pieces named; weekly comparison: Monday's cron line at every sampled delay, skipped is red when due)"
     )
     return 0
 
@@ -960,6 +1084,34 @@ def compare_cmd(a: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
+def night_cmd(a: argparse.Namespace) -> int:
+    try:
+        due = comparison_due(a.event, a.schedule)
+    except ValueError as err:
+        print(f"::error title=Engine comparison::{err}")
+        return 1
+    print(f"engine comparison due: {due} (event {a.event}, schedule {a.schedule or '(none)'})")
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output:
+        with open(output, "a", encoding="utf-8") as f:
+            f.write(f"compare={'true' if due else 'false'}\n")
+    return 0
+
+
+def comparison_cmd(a: argparse.Namespace) -> int:
+    problems = comparison_problems(a.due, a.merges, a.compare)
+    if problems:
+        text = "**Engine comparison: red** (ADR-0195)\n\n" + "\n".join(f"- {p}" for p in problems)
+    elif a.due == "true":
+        text = "Engine comparison: done (table above)."
+    else:
+        text = "Engine comparison: not due tonight; it runs on Monday nights and in runs by hand (ADR-0195)."
+    write_summary(text, a.summary)
+    for p in problems:
+        print(f"::error title=Engine comparison::{p}")
+    return 1 if problems else 0
+
+
 def main() -> int:
     # The summary has arrows; a Windows console's code page lacks them.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
@@ -1004,7 +1156,19 @@ def main() -> int:
     k.add_argument("--max-len", type=int, default=4096)
     k.add_argument("--title", default="libFuzzer and LibAFL")
     k.add_argument("--summary", help="markdown file to append to (default: $GITHUB_STEP_SUMMARY)")
+    n = sub.add_parser("night", help="does this run compare the engines? writes compare=true|false (ADR-0195)")
+    n.add_argument("--event", required=True, help="github.event_name")
+    n.add_argument("--schedule", default="", help="github.event.schedule, the cron line that started the run")
+    w = sub.add_parser("comparison", help="fail when a due comparison did not succeed (ADR-0195)")
+    w.add_argument("--due", required=True, help="the compare output of `night`; empty is a failure")
+    w.add_argument("--merges", required=True, help="outcome of the replay and merge step")
+    w.add_argument("--compare", required=True, help="outcome of the comparison table's step")
+    w.add_argument("--summary", help="markdown file to append to (default: $GITHUB_STEP_SUMMARY)")
     a = ap.parse_args()
+    if a.cmd == "night":
+        return night_cmd(a)
+    if a.cmd == "comparison":
+        return comparison_cmd(a)
     if a.cmd == "stamp":
         with open(a.out, "w", encoding="utf-8") as log:
             stamp(sys.stdin.buffer, log, sys.stdout.buffer)

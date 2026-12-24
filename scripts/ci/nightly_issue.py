@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Open or update the issue of a red nightly run (ADR-0117 section 5, #254;
-ADR-0108, #255).
+ADR-0108, #255; ADR-0195, #457).
 
-Two nightly workflows run this when they are red, each with its kind:
-`metamorphic-nightly.yml` (`--kind metamorphic`) and the nightly run of
-`difftest.yml` (`--kind difftest`). It looks for the open issue with the
+Three nightly workflows run this when they are red, each with its kind:
+`metamorphic-nightly.yml` (`--kind metamorphic`), the nightly run of
+`difftest.yml` (`--kind difftest`) and `fuzz-libafl-nightly.yml` (`--kind
+fuzz-libafl`, which has no seed: LibAFL seeds itself from the clock, the
+artifact holds the input it found). It looks for the open issue with the
 kind's fixed title (an exact title match, not GitHub's fuzzy search): when
 there is one it adds the report as a comment, otherwise it opens the
 issue. The body names the run, the night's seed with the commands that
@@ -18,9 +20,11 @@ silently.
     python3 scripts/ci/nightly_issue.py report --kind difftest \\
         --run-url URL --seed 2026111800 --count 12500 --shards 4 \\
         --report reports/volt-difftest-shard-0.txt ...
+    python3 scripts/ci/nightly_issue.py report --kind fuzz-libafl \\
+        --run-url URL --report reports/health.log --report reports/comparison.log
     python3 scripts/ci/nightly_issue.py --self-test
 
-The self-test runs the `report` path of both kinds against a fake `gh` (a
+The self-test runs the `report` path of every kind against a fake `gh` (a
 Python script that records its arguments and answers `issue list` from a
 file).
 """
@@ -40,8 +44,13 @@ sys.dont_write_bytecode = True  # no __pycache__ in the checkout
 TITLES = {
     "metamorphic": "Nightly metamorphic test is red (ADR-0117)",
     "difftest": "Nightly differential test is red (ADR-0108)",
+    "fuzz-libafl": "Nightly LibAFL fuzzing is red (ADR-0195)",
 }
-LABELS = {"metamorphic": "Metamorphic nightly", "difftest": "Differential nightly"}
+LABELS = {
+    "metamorphic": "Metamorphic nightly",
+    "difftest": "Differential nightly",
+    "fuzz-libafl": "LibAFL nightly",
+}
 TITLE = TITLES["metamorphic"]
 REPORT_LIMIT = 30000  # bytes of each report in the body
 
@@ -100,10 +109,27 @@ def difftest_head(run_url: str, seed: str, count: str, shards: int) -> list[str]
     return out
 
 
+def fuzz_libafl_head(run_url: str) -> list[str]:
+    return [
+        f"The nightly LibAFL run failed: {run_url}\n",
+        "An input it found is a `crash-*`, `timeout-*` or `oom-*` file in the run's artifact "
+        "`fuzz-libafl-artifacts-parse_never_panics-*` (kept for 30 days). Repeat it with the "
+        "libFuzzer binary (Linux or WSL, nightly):\n",
+        "```text",
+        "cargo +nightly fuzz run parse_never_panics <file> -- -timeout=10 -report_slow_units=2",
+        "```\n",
+        "A new root cause gets its own issue with the minimized input, and the input goes to "
+        "`tests/fuzz_regressions/` in the pull request that fixes it. Without such a file the "
+        "reports below say what stopped the night (setup, build, budget, corpus or comparison).\n",
+    ]
+
+
 def body(kind: str, run_url: str, seed: str, reports: list[Path], count: str = "", shards: int = 0) -> str:
     seed = seed.strip() or "unknown"
     if kind == "difftest":
         out = difftest_head(run_url, seed, count, shards)
+    elif kind == "fuzz-libafl":
+        out = fuzz_libafl_head(run_url)
     else:
         out = metamorphic_head(run_url, seed)
     for r in reports:
@@ -289,13 +315,47 @@ def self_test() -> int:
         b = bodies[0] if bodies else ""
         check("difftest no shards", "no repeat command" in b and "# shard" not in b, b)
 
+        # 9. The LibAFL night's kind: its own title (the open issues of the
+        #    other kinds are not touched), the artifact, the command that
+        #    repeats an input and both reports; no seed.
+        lt = TITLES["fuzz-libafl"]
+        health = tmp / "health.log"
+        health.write_text("| Result | FAIL |\n- fuzz: LibAFL stopped before its budget with exit 134\n", encoding="utf-8")
+        comparison = tmp / "comparison.log"
+        comparison.write_text("Engine comparison: not due tonight\n", encoding="utf-8")
+        others = [{"number": 12, "title": TITLE}, {"number": 14, "title": dt}]
+        did, calls = run(others + [{"number": 15, "title": lt + " (old)"}],
+                         reports=(health, comparison), seed="", kind="fuzz-libafl")
+        check("libafl open", did == "opened https://github.com/o/r/issues/400", did)
+        check("libafl: no comment", not any(c["args"][:2] == ["issue", "comment"] for c in calls), str(calls))
+        create = [c for c in calls if c["args"][:2] == ["issue", "create"]]
+        check("libafl: one create", len(create) == 1, str(calls))
+        if create:
+            a, b = create[0]["args"], create[0]["body"]
+            check("libafl: title", a[a.index("--title") + 1] == "Nightly LibAFL fuzzing is red (ADR-0195)", str(a))
+            check("libafl: run url", "https://run/1" in b, b)
+            check("libafl: artifact", "`fuzz-libafl-artifacts-parse_never_panics-*`" in b, b)
+            check("libafl: repeat command", "\ncargo +nightly fuzz run parse_never_panics <file> -- " in b, b)
+            check("libafl: reports", "exit 134" in b and "not due tonight" in b, b)
+            check("libafl: no seed, no other kind's command", "Seed:" not in b and "VOLT_" not in b, b)
+
+        # 10. The LibAFL night's open issue: a comment on it. The job died
+        #     before its reports: the comment names both.
+        did, calls = run(others + [{"number": 16, "title": lt}],
+                         reports=(tmp / "no-health.log", tmp / "no-comparison.log"), seed="", kind="fuzz-libafl")
+        check("libafl comment", did == "commented on #16", did)
+        check("libafl comment: no create", not any(c["args"][:2] == ["issue", "create"] for c in calls), str(calls))
+        bodies = [c.get("body", "") for c in calls if "body" in c]
+        b = bodies[0] if bodies else ""
+        check("libafl missing reports", "no-health.log: missing" in b and "no-comparison.log: missing" in b, b)
+
     for k in ("FAKE_GH_LOG", "FAKE_GH_LIST", "FAKE_GH_FAIL"):
         os.environ.pop(k, None)
     if failures:
         for f in failures:
             print(f"nightly_issue self-test FAIL {f}")
         return 1
-    print("nightly_issue self-test: ok (8 cases against a fake gh)")
+    print("nightly_issue self-test: ok (10 cases against a fake gh)")
     return 0
 
 
