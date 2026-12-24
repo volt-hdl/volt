@@ -423,12 +423,23 @@ impl TypeChecker<'_, '_> {
 
     /// Sınır/genişlik denetimi için SESSİZ sabit değerlendirme:
     /// çalışma zamanı değeri sabit değilse tanı üretmeden vazgeçilir
-    /// (örn. `x[i]` döngü değişkeniyle — E2021 kaskadı istenmez).
+    /// (örn. `x[i]` döngü değişkeniyle — E2021 kaskadı istenmez). Enum
+    /// değerleri burada ilk kez hesaplanır: döngülerinin E2020'si kalır
+    /// (#766).
     fn try_const_eval(&mut self, expr: Idx<Expr>) -> Option<i128> {
+        self.const_eval_keeping(expr, &[ErrorCode::E2020])
+    }
+
+    /// `expr`'in tamsayı değeri; değerlendirmenin tanılarından yalnız
+    /// kodu `kept`'te olanlar kalır.
+    fn const_eval_keeping(&mut self, expr: Idx<Expr>, kept: &[ErrorCode]) -> Option<i128> {
         self.publish_bit_not_operand_types(expr);
         let before = self.ev.diagnostics.len();
         let value = self.ev.const_eval(expr);
-        self.ev.diagnostics.truncate(before);
+        let produced: Vec<Diagnostic> = self.ev.diagnostics.drain(before..).collect();
+        self.ev
+            .diagnostics
+            .extend(produced.into_iter().filter(|d| kept.contains(&d.code)));
         if let ConstValue::Int(n) = value {
             Some(n)
         } else {
@@ -441,18 +452,7 @@ impl TypeChecker<'_, '_> {
     /// sığmayan ifade, sabit olmayan bir ifade gibi sessizce geçmez
     /// (ADR-0167 Karar 4). Öteki tanılar (`E2021` kaskadı) geri alınır.
     fn const_eval_keeping_overflow(&mut self, expr: Idx<Expr>) -> Option<i128> {
-        self.publish_bit_not_operand_types(expr);
-        let before = self.ev.diagnostics.len();
-        let value = self.ev.const_eval(expr);
-        let produced: Vec<Diagnostic> = self.ev.diagnostics.drain(before..).collect();
-        self.ev
-            .diagnostics
-            .extend(produced.into_iter().filter(|d| d.code == ErrorCode::E2022));
-        if let ConstValue::Int(n) = value {
-            Some(n)
-        } else {
-            None
-        }
+        self.const_eval_keeping(expr, &[ErrorCode::E2020, ErrorCode::E2022])
     }
 
     /// `root`'taki her `~`'nin işleneninin tamsayı tipini sabit
