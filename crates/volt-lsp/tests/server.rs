@@ -446,3 +446,23 @@ async fn hint_refresh_is_requested_only_from_supporting_clients() {
         .await;
     assert!(!server.hint_config().latency);
 }
+
+/// Kullanıcı yazarken oluşan enum değer döngüsü (#766) sunucuyu düşürmez:
+/// yığın taşması panik değildir, süreci sonlandırırdı. E2020 yayımlanır ve
+/// sunucu düzeltilen belgeye cevap vermeyi sürdürür.
+#[tokio::test]
+async fn an_enum_value_cycle_is_a_diagnostic_and_the_server_goes_on() {
+    let (service, _socket) = volt_lsp::service();
+    let server = service.inner();
+    let clean = SRC.replace("c = s", "c <= s");
+    let codes = |ds: Vec<Diagnostic>| -> Vec<Option<NumberOrString>> {
+        ds.into_iter().map(|d| d.code).collect()
+    };
+    let e2020 = [Some(NumberOrString::String("E2020".into()))];
+    for decl in ["enum E { A = E::A }", "enum E { A = E::B, B = E::A }"] {
+        open(server, &format!("{decl}\n\n{clean}")).await;
+        assert_eq!(codes(pull(server).await), e2020, "{decl}");
+    }
+    open(server, &clean).await;
+    assert!(pull(server).await.is_empty());
+}
