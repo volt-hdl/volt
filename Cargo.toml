@@ -73,3 +73,8 @@ strip = true
 inherits = "release"
 lto = "fat"
 codegen-units = 1
+# ADR-0194 K3: an arithmetic overflow inside the compiler stops it instead of
+# wrapping into a wrong address or width in the generated hardware (#759).
+# Measured: +4.7% build time, no change in the run time or the output.
+# `[profile.release]` keeps Rust's default (off): it is for development.
+overflow-checks = true

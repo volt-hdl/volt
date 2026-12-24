@@ -1,6 +1,6 @@
 # ADR-0194: Kalite Hattının Planı — Bütün Boru Hattını Koşan Fuzz, Dilbilgisinden Türetim, Fark Testine Bağlanan Üreteç
 
-> Statü: Önerildi
+> Statü: Kabul edildi — 2026-12-24
 > İlgili: ADR-0080 (§6: PR'daki fuzz işi), ADR-0093 (`dist` profili), ADR-0108 (fark testi: üretecin baytla sürülmesi), ADR-0117 (metamorfik test: üretilen tasarımların gece katmanı), ADR-0123 (gecelik saatler ve havuz), ADR-0143 (başarısızlıkta kapalı kuralları yeni hedeflere de uygulanır), ADR-0171 (sabit gölgesi fuzz'da kâhin olur), ADR-0186 (IR doğrulayıcısı ve IR gölgesi fuzz'da kâhin olur), ADR-0195 (LibAFL gece işi)
 > Issue: #459 (ana iş), #387, #458, #255, #187, #694; #759 ve #220 (yöntem boşluğunu gösteren hatalar)
 > Tarih: 2026-12-22
@@ -166,8 +166,7 @@ ikili taşmayı geçip öteki hataları yazar (çıkış 1); açık ikili
 
 ## Karar
 
-**Bu bölüm öneridir; bakımcının onayını bekler. Her madde ayrı
-onaylanabilir.**
+**Bakımcı 2026-12-24'te kabul etti.**
 
 ### K1. İki yol da, iki ayrı iş için; B′ önce
 

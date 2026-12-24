@@ -137,7 +137,7 @@ impl TypeChecker<'_, '_> {
             } => self.synth_if(*cond, *then_expr, *else_expr, span),
             ExprKind::Match { scrutinee, arms } => self.synth_match(*scrutinee, arms, span),
             ExprKind::StructLit { fields, .. } => self.synth_struct_lit(expr, fields, span),
-            ExprKind::ArrayLit(kind) => self.synth_array_lit(kind),
+            ExprKind::ArrayLit(kind) => self.synth_array_lit(kind, span),
             ExprKind::TupleLit(items) => {
                 let tys: Vec<TypeId> = items.iter().map(|&i| self.synth(i)).collect();
                 self.types.intern(Ty::Tuple(tys))
@@ -310,10 +310,34 @@ impl TypeChecker<'_, '_> {
         );
     }
 
-    fn synth_array_lit(&mut self, kind: &ArrayLitKind) -> TypeId {
+    /// E2005 (#765): `[]`'in eleman tipini verecek elemanı yok ve beklenen
+    /// tip dizi değil (dizi hedefinde `check_array_lit` çalışır).
+    fn empty_array_literal(&mut self, span: Span) {
+        self.diagnostics.push(
+            Diagnostic::error(
+                ErrorCode::E2005,
+                lstr!(en: "cannot determine the element type of an empty array literal";
+                      tr: "boş dizi literalinin eleman tipi belirlenemiyor"),
+                LabeledSpan::primary(
+                    span,
+                    lstr!(en: "no element to take a type from"; tr: "tipi verecek eleman yok"),
+                ),
+                lstr!(en: "write the value itself instead of '[]' (and of a selection from it, such as '[][0]'), for example 0 for a number or false for a bool";
+                      tr: "'[]' (ve ondan yapılan seçim, ör. '[][0]') yerine değerin kendisini yazın, ör. sayı için 0, bool için false"),
+            )
+            .with_note(
+                NoteKind::Reason,
+                lstr!(en: "an array literal takes its element type from its elements; without one it has no width in hardware";
+                      tr: "dizi literali eleman tipini elemanlarından alır; eleman yoksa donanımda genişliği yoktur"),
+            ),
+        );
+    }
+
+    fn synth_array_lit(&mut self, kind: &ArrayLitKind, span: Span) -> TypeId {
         match kind {
             ArrayLitKind::List(items) => {
                 let Some((&first, rest)) = items.split_first() else {
+                    self.empty_array_literal(span);
                     return self.types.error();
                 };
                 let elem = self.synth(first);

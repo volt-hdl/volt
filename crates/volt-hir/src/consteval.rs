@@ -48,8 +48,11 @@ pub struct ConstEvaluator<'a> {
     expr_cache: HashMap<Idx<Expr>, ConstValue>,
     /// Const tanımı önbelleği.
     def_cache: HashMap<DefId, ConstValue>,
-    /// Şu an değerlendirilmekte olan sabitler (E2020 döngü tespiti).
+    /// Şu an değerlendirilmekte olan sabitler ve enum varyantları (E2020
+    /// döngü tespiti).
     in_progress: Vec<DefId>,
+    /// E2020'si yazılmış bir döngünün tanımları ([`Self::reads_cycle`]).
+    cyclic: HashSet<DefId>,
     /// E2025 raporlanmış genişlik ifadeleri: aynı ifade hem tip konumu
     /// denetiminden hem tip denetiminden geçer, tanı bir kez yazılır.
     invalid_widths: HashSet<Idx<Expr>>,
@@ -95,6 +98,7 @@ impl<'a> ConstEvaluator<'a> {
             expr_cache: HashMap::new(),
             def_cache: HashMap::new(),
             in_progress: Vec::new(),
+            cyclic: HashSet::new(),
             invalid_widths: HashSet::new(),
             operand_types: HashMap::new(),
             selects: None,
@@ -484,11 +488,40 @@ impl<'a> ConstEvaluator<'a> {
             return cached.clone();
         }
 
-        // Döngü kontrolü.
+        if self.closes_cycle(def) {
+            return ConstValue::Error;
+        }
+
+        let Some(&init) = self.res.const_inits.get(&def) else {
+            return ConstValue::Error;
+        };
+
+        let result = self.eval_def(def, init);
+        self.def_cache.insert(def, result.clone());
+        result
+    }
+
+    /// Bir tanımın (sabit ya da enum varyantı) değer ifadesi. Tanım bir
+    /// indeksin değerlendirmesinin içinde de olağan yoldan değerlendirilir:
+    /// seçimi değerlendirilmez (ADR-0167 Karar 6), sonucu önbelleğe girer.
+    fn eval_def(&mut self, def: DefId, value: Idx<Expr>) -> ConstValue {
+        let selects = self.selects.take();
+        self.in_progress.push(def);
+        let result = self.const_eval(value);
+        self.in_progress.pop();
+        self.selects = selects;
+        result
+    }
+
+    /// `def` şu an değerlendiriliyorsa değeri kendisine bağlıdır: E2020
+    /// (§5). Döngü sabitlerden, enum varyantlarından (#766) ya da ikisinden
+    /// geçebilir.
+    fn closes_cycle(&mut self, def: DefId) -> bool {
         if let Some(pos) = self.in_progress.iter().position(|d| *d == def) {
+            self.cyclic.extend(&self.in_progress[pos..]);
             let cycle: Vec<String> = self.in_progress[pos..]
                 .iter()
-                .map(|d| self.res.defs[d.0 as usize].name.clone())
+                .map(|&d| self.def_path(d))
                 .collect();
             let span = self.res.defs[def.0 as usize].span;
             let first = cycle.first().cloned().unwrap_or_default();
@@ -516,24 +549,42 @@ impl<'a> ConstEvaluator<'a> {
                     ),
                 ),
             );
-            return ConstValue::Error;
+            return true;
         }
+        false
+    }
 
-        let Some(&init) = self.res.const_inits.get(&def) else {
-            return ConstValue::Error;
-        };
+    /// Tanımın döngü notundaki adı: varyant enum'uyla (`E::A`).
+    fn def_path(&self, def: DefId) -> String {
+        let name = &self.res.defs[def.0 as usize].name;
+        if let DefKind::EnumVariant { parent } = self.res.def_kind(def) {
+            format!("{}::{name}", self.res.defs[parent.0 as usize].name)
+        } else {
+            name.clone()
+        }
+    }
 
-        // Const tanımı bir indeksin değerlendirmesinin içinde de olağan
-        // yoldan değerlendirilir: seçimi değerlendirilmez (ADR-0167 Karar
-        // 6), sonucu önbelleğe girer.
-        let selects = self.selects.take();
-        self.in_progress.push(def);
-        let result = self.const_eval(init);
-        self.in_progress.pop();
-        self.selects = selects;
-
-        self.def_cache.insert(def, result.clone());
-        result
+    /// `root`'un değeri, E2020'si yazılmış bir döngüyü (doğrudan ya da
+    /// andığı sabitler ve varyantlar üzerinden) okuyor mu: değerin neden
+    /// olmadığını o tanı söyler.
+    pub(crate) fn reads_cycle(&self, root: Idx<Expr>) -> bool {
+        if self.cyclic.is_empty() {
+            return false;
+        }
+        let mut seen = HashSet::new();
+        let mut work = vec![root];
+        while let Some(expr) = work.pop() {
+            volt_ast::visit::walk_expr(self.ast, expr, |e| {
+                let Some(&def) = self.res.resolutions.get(&e) else {
+                    return;
+                };
+                if seen.insert(def) {
+                    work.extend(self.res.const_inits.get(&def));
+                    work.extend(self.res.variant_info.get(&def).and_then(|&(_, v)| v));
+                }
+            });
+        }
+        !seen.is_disjoint(&self.cyclic)
     }
 
     // ═══ İfade değerlendirme (§3) ═════════════════════════════════
@@ -915,7 +966,10 @@ impl<'a> ConstEvaluator<'a> {
         };
         let discriminant = match disc {
             Some(expr) => {
-                let ConstValue::Int(n) = self.const_eval(expr) else {
+                if self.closes_cycle(def) {
+                    return ConstValue::Error;
+                }
+                let ConstValue::Int(n) = self.eval_def(def, expr) else {
                     return ConstValue::Error;
                 };
                 n
