@@ -97,6 +97,9 @@ pub struct TypeckResult {
     /// Kodlaması geçerli enum'ların varyant kodları (enum adının konumu;
     /// ADR-0074 Karar 2, ADR-0171).
     pub enum_codes: HashMap<volt_span::Span, Vec<i128>>,
+    /// Aynı enum'ların kodlama genişliği: arka uç yazacağı genişliği
+    /// bununla karşılaştırır (#772).
+    pub enum_decl_widths: HashMap<volt_span::Span, u32>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -162,6 +165,9 @@ pub fn typecheck<'a>(
         arith_cuts: Vec::new(),
         width_target: None,
         enum_codes: HashMap::new(),
+        enum_decl_widths: HashMap::new(),
+        unknown_enum_widths: HashMap::new(),
+        unknown_width_diagnostics: HashMap::new(),
         literal_values: HashMap::new(),
         trit_params_used: HashSet::new(),
     };
@@ -195,6 +201,7 @@ pub fn typecheck<'a>(
         consts,
         loop_consts,
         enum_codes: checker.enum_codes,
+        enum_decl_widths: checker.enum_decl_widths,
         diagnostics: checker.diagnostics,
     }
 }
@@ -282,6 +289,14 @@ struct TypeChecker<'a, 'ev> {
     width_target: Option<WidthTarget>,
     /// Geçerli enum kodlamaları ([`TypeckResult::enum_codes`]).
     enum_codes: HashMap<volt_span::Span, Vec<i128>>,
+    /// Geçerli enum'ların genişliği ([`TypeckResult::enum_decl_widths`]).
+    enum_decl_widths: HashMap<volt_span::Span, u32>,
+    /// Taban genişliği hesaplanamayan, henüz kullanılmamış enum'lar ve
+    /// genişlik ifadeleri; tanı kullanımda verilir (`enum_used`, #772).
+    unknown_enum_widths: HashMap<EnumId, Idx<Expr>>,
+    /// O genişlik ifadelerinin saklanan tanıları. Anahtar ifadedir: takma ad
+    /// üzerinden iki enum aynı ifadeyi paylaşabilir ve tanı bir kez çıkar.
+    unknown_width_diagnostics: HashMap<Idx<Expr>, Vec<Diagnostic>>,
     /// Sabit değerlendiricinin dışında hesaplanan değerler: döngü
     /// değişkensiz literal aritmetiği (`literal_fold`) ve yerleşik
     /// primitifin sabit argümanı ([`TypeckResult::consts`]).
@@ -393,7 +408,7 @@ impl TypeChecker<'_, '_> {
                 }
                 None => self.types.error(),
             },
-            DefKind::EnumVariant { parent } => self.types.intern(Ty::Enum(EnumId(parent.0))),
+            DefKind::EnumVariant { parent } => self.enum_used(EnumId(parent.0)),
             DefKind::Instance => match self.res.instance_module.get(&def) {
                 Some(target) => self.types.intern(Ty::Instance(ModuleId(target.0))),
                 None => self.types.error(),

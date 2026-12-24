@@ -137,6 +137,17 @@ pub fn repr_of(
     }
 }
 
+/// Taban tipinin (takma adlar izlenir) genişlik ifadesi: `bits<N>` ya da
+/// `uint<N>`'deki `N`, taban tipinin kendi düğümüyle. Genişliği yazımında
+/// olan (`u8`) ya da genişliği olmayan taban tipinde `None`.
+pub fn repr_width_expr(ast: &SourceFile, decl: &EnumDecl) -> Option<(Idx<TypeRef>, Idx<Expr>)> {
+    let target = follow_aliases(ast, decl.repr?)?;
+    match &ast.types[target].kind {
+        TypeRefKind::Bits(e) | TypeRefKind::UIntN(e) => Some((target, *e)),
+        _ => None,
+    }
+}
+
 /// `name` enum'unun taban tipi zinciri `target` enum'una varıyor mu
 /// (E4009 döngüsü; ADR-0069 tanıyı verir).
 fn reaches_enum(ast: &SourceFile, name: &str, target: &str) -> bool {

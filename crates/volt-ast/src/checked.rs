@@ -332,6 +332,8 @@ pub struct CheckedTypes {
     /// Kodlaması geçerli enum'ların varyant kodları, bildirim sırasıyla;
     /// anahtar enum adının konumu.
     enum_codes: HashMap<Span, Vec<i128>>,
+    /// Aynı enum'ların kodlama genişliği (taban tipi varsa onunki).
+    enum_widths: HashMap<Span, u32>,
 }
 
 impl CheckedTypes {
@@ -379,6 +381,16 @@ impl CheckedTypes {
     /// Kodlaması geçerli enum'un varyant kodları, bildirim sırasıyla.
     pub fn enum_codes(&self, name: Span) -> Option<&[i128]> {
         self.enum_codes.get(&name).map(Vec::as_slice)
+    }
+
+    /// Enum'un kodlama genişliği (`name` enum adının konumu).
+    pub fn insert_enum_width(&mut self, name: Span, width: u32) {
+        self.enum_widths.insert(name, width);
+    }
+
+    /// Kodlaması geçerli enum'un tip denetimindeki genişliği.
+    pub fn enum_width(&self, name: Span) -> Option<u32> {
+        self.enum_widths.get(&name).copied()
     }
 
     /// Kök AST ifadesinin değeri.
@@ -492,6 +504,9 @@ mod tests {
         t.insert_enum_codes(a[x].span, vec![5, 9]);
         assert_eq!(t.enum_codes(a[x].span), Some(&[5, 9][..]));
         assert_eq!(t.enum_codes(a[y].span), None);
+        t.insert_enum_width(a[x].span, 4);
+        assert_eq!(t.enum_width(a[x].span), Some(4));
+        assert_eq!(t.enum_width(a[y].span), None);
     }
 
     #[test]

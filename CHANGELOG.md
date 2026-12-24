@@ -7,6 +7,30 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ## [Yayımlanmadı]
 
+### Behavior changes
+
+- **Davranış değişikliği.** Taban genişliği SystemVerilog'a yanlış inen
+  enum artık hatadır (#772; ADR-0074, ADR-0160).
+  - *0.1.24:* `enum E : bits<clog2(16)> { X = 1, Y = 2 }` tanısız
+    derleniyor, `E` tipli port 4 yerine 2 bit yazılıyordu. Üretici `clog2`,
+    `as` ve `~` içeren bir genişliği henüz katlayamaz ve varyantların
+    sığdığı en küçük genişliği kullanıyordu. `bits<1 / 0>`, `bits<true>` ve
+    `bits<F::A as u8>` taban tipleri de aynı biçimde kabul ediliyordu.
+  - *Şimdi:* yazılacak genişlik bildirilenden farklıysa ve enum
+    kullanılıyorsa taban tipinde bir kez `E2005`; ileti iki genişliği de
+    söyler. Genişliği tip denetiminin de bilmediği üç biçim, aynı tipli
+    portun kodunu alır (`E2023`, `E2021`). Bu biçimlerde bildirilen genişlik
+    bilinmez; bu yüzden çıktısı rastlantıyla doğru olan bir tasarım da
+    reddedilir.
+  - *Kimi etkiler:* taban genişliğini `clog2`, `as` ya da `~` ile, doğrudan,
+    bir `const` ya da takma ad üzerinden yazanları. İki genişlik eşitse
+    (`bits<clog2(4)>` ve en büyük değeri 2 olan varyantlar) tanı yoktur ve
+    çıktı aynıdır; kullanılmayan enum da tanı almaz. Bu yüzden bir varyant
+    eklemek ya da çıkarmak tanıyı değiştirebilir; kalıcı çözüm #422'dir
+    (0.2).
+  - *Ne yapmalı:* genişliği sayı olarak yazın: `enum E : bits<4>`. Üretilen
+    port genişler; ona bağlanan Volt dışı devreyi de denetleyin.
+
 ### Geliştirici notu — LibAFL kalıcı gece işi oldu (#457, ADR-0195, 2026-12-24)
 
 - Kullanıcıya görünen hiçbir şey değişmez; yalnız CI.

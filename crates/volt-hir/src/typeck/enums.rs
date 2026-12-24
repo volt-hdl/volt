@@ -11,12 +11,13 @@
 //! yasaldır, sinyal tipi olarak kullanımları E0003'tür (Karar 1).
 
 use volt_ast::enum_layout::{self, LayoutIssue, Repr};
-use volt_ast::{EnumDecl, ItemKind};
+use volt_ast::{EnumDecl, Expr, Idx, ItemKind};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 
 use super::TypeChecker;
+use crate::consteval::ConstValue;
 use crate::resolve::{DefId, DefKind};
-use crate::ty::EnumId;
+use crate::ty::{EnumId, Ty, TypeId};
 
 impl TypeChecker<'_, '_> {
     /// Birimdeki her enum bildirimini denetler, geçerli kodlamaları kaydeder.
@@ -33,6 +34,9 @@ impl TypeChecker<'_, '_> {
             let Some(&def) = self.res.decl_spans.get(&decl.name.span) else {
                 continue;
             };
+            if let Some((_, width)) = enum_layout::repr_width_expr(ast, decl) {
+                self.hold_unknown_width(EnumId(def.0), width);
+            }
             let repr = enum_layout::repr_of(ast, decl, &mut |e| self.try_const_eval(e));
             match enum_layout::layout(decl, repr, &mut |e| self.try_const_eval(e)) {
                 Ok(layout) => {
@@ -42,6 +46,7 @@ impl TypeChecker<'_, '_> {
                     // sıradan gelir (`layout`), `i128`'e sığar.
                     let codes = layout.values.iter().map(|&v| v as i128).collect();
                     self.enum_codes.insert(decl.name.span, codes);
+                    self.enum_decl_widths.insert(decl.name.span, layout.width);
                 }
                 Err(issues) => {
                     for issue in issues {
@@ -50,6 +55,51 @@ impl TypeChecker<'_, '_> {
                 }
             }
         }
+    }
+
+    /// Kullanılan enum'un tipi (tip konumu ya da varyant yolu). Taban
+    /// genişliği hesaplanamıyorsa `bits<N>` portunun tanısı ilk kullanımda,
+    /// genişlik ifadesinde bir kez verilir (#772): bildirilen genişlik
+    /// bilinmeden varyantların sığdığı genişliğe inmek sessiz yanlıştır
+    /// (ADR-0160). Kullanılmayan enum, kullanılmayan takma ad gibi, tanı
+    /// almaz.
+    pub(super) fn enum_used(&mut self, id: EnumId) -> TypeId {
+        if let Some(held) = self
+            .unknown_enum_widths
+            .remove(&id)
+            .and_then(|width| self.unknown_width_diagnostics.remove(&width))
+        {
+            self.ev.diagnostics.extend(held);
+        }
+        self.types.intern(Ty::Enum(id))
+    }
+
+    /// Taban genişliği hesaplanamayan enum'un tanısını kullanıma kadar
+    /// saklar. Değerlendirici hatalı sonucu önbelleğe alır ve tanısını bir
+    /// kez verir; bu yüzden ifade burada, sessiz değerlendirmeden
+    /// (`try_const_eval`) önce değerlendirilir.
+    fn hold_unknown_width(&mut self, id: EnumId, width: Idx<Expr>) {
+        self.publish_bit_not_operand_types(width);
+        let before = self.ev.diagnostics.len();
+        match self.ev.const_eval(width) {
+            // Aralık dışı değer E2030'dur (`InvalidRepr`).
+            ConstValue::Int(_) => {
+                self.ev.diagnostics.truncate(before);
+                return;
+            }
+            ConstValue::Error => {}
+            ConstValue::Bool(_)
+            | ConstValue::Array(_)
+            | ConstValue::Tuple(_)
+            | ConstValue::EnumVariant { .. }
+            | ConstValue::Struct { .. } => {
+                self.ev.diagnostics.truncate(before);
+                let _ = self.ev.eval_type_arg(width);
+            }
+        }
+        let held: Vec<Diagnostic> = self.ev.diagnostics.drain(before..).collect();
+        self.unknown_enum_widths.insert(id, width);
+        self.unknown_width_diagnostics.entry(width).or_insert(held);
     }
 
     /// E1003 — aynı adlı iki varyant (`enum E { A, A }`).
