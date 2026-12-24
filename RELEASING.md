@@ -364,7 +364,7 @@ The number appears in these files:
 | `crates/volt-driver/tests/golden/Table.sv` | the `// Version:` line |
 | `Cargo.lock` | the version of every workspace crate |
 | `fuzz/Cargo.lock` | the version of the four crates the fuzzer uses: `volt-span`, `volt-diagnostics`, `volt-ast`, `volt-syntax` |
-| `fuzz-libafl/Cargo.lock` | the version of the same four crates, for the LibAFL trial (ADR-0168) |
+| `fuzz-libafl/Cargo.lock` | the version of the same four crates, for the LibAFL night (ADR-0168, ADR-0195) |
 
 The `Cargo.toml` of each crate under `crates/` takes its version from
 `[workspace.package]` (`version.workspace = true`), and so does a new

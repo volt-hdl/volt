@@ -1,6 +1,7 @@
 # ADR-0195: LibAFL Kalıcı Gece İşi Olur — Her Gece Fuzz, Haftada Bir Karşılaştırma
 
-> Statü: Önerildi
+> Statü: Uygulandı — 2026-12-24
+> Önceki karar: ADR-0168 — denemenin kendisi (süre, karar 8-11); ADR-0168 karar 11'e göre
 > İlgili: ADR-0168 (deneme: karar 9'un ölçütleri burada uygulanır; bu ADR onaylanınca uygulama PR'ı ADR-0168'in durumunu karar 11'e göre günceller), ADR-0143 (başarısızlıkta kapalı kuralları aynen), ADR-0123 (gecelik saatler), ADR-0194 (kalite hattının planı: yeni fuzz hedefi ve gece bütçesi)
 > Issue: #457
 > Tarih: 2026-12-22
@@ -71,7 +72,7 @@ karar 10'un 90 dakikalık eşiğini aşar. Dağılım (49246148711, 50405618622,
 
 ## Karar
 
-**Bu bölüm öneridir; bakımcının onayını bekler.**
+**Bakımcı 2026-12-22'de kabul etti (#457).**
 
 1. **LibAFL kalır** (ADR-0168 karar 9, ölçüt 2). libFuzzer'ın gece işi ve
    PR işi değişmez; libFuzzer'ın yerine geçmesi bu kararda yoktur.

@@ -5,6 +5,21 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Geliştirici notu — LibAFL kalıcı gece işi oldu (#457, ADR-0195, 2026-12-24)
+
+- Kullanıcıya görünen hiçbir şey değişmez; yalnız CI.
+  `fuzz-libafl-nightly.yml` her gece fuzz etmeyi sürdürür; `TRIAL_END`
+  kalktı.
+- libFuzzer ile karşılaştırma yalnız pazartesi gecesinde ve elle
+  başlatmada koşar; gün, koşuyu başlatan cron satırından okunur, geç
+  başlayan koşu gününü kaybetmez. Tabloya `C − N` satırı eklendi.
+  Karşılaştırma gecesinde atlanan adım işi kırmızı yapar.
+- Kırmızı gece "Nightly LibAFL fuzzing is red (ADR-0195)" başlıklı
+  issue'yu açar ya da açık olanına yazar; kırmızı elle koşu yalnız
+  `-f issue=on` ile yazar.
+
 ## [0.1.24] - 2026-12-22
 
 ### Behavior changes

@@ -1,4 +1,4 @@
-# The LibAFL trial (ADR-0168, #457): the fuzz target of fuzz/ built against
+# The LibAFL night (ADR-0168, ADR-0195, #457): the fuzz target of fuzz/ built against
 # the LibAFL runtime instead of libFuzzer. The target file is the same file
 # (fuzz/fuzz_targets/parse_never_panics.rs); only the runtime differs:
 # libafl_libfuzzer is a drop-in replacement for libfuzzer-sys, renamed to
