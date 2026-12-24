@@ -15,6 +15,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use volt_ast::bit_width::Scalar;
+use volt_ast::generated_text::one_line;
 use volt_ast::trit_code;
 use volt_ast::{ItemKind, ModuleDecl, PortDir, StmtKind, TypeRefKind};
 
@@ -197,9 +198,11 @@ pub fn trit_table() -> WaveTable {
 
 /// Oturum dosyası metni. `filters` her tablonun dosya yolu (tablo adı
 /// sırasıyla `session.tables`'a karşılık gelir). Yollar olduğu gibi
-/// yazılır; GTKWave göreli yolu `.gtkw`'nin dizinine göre değil çalışma
+/// yazılır, yalnız satır sonu gibi karakterler satırı bölemez (#755);
+/// GTKWave göreli yolu `.gtkw`'nin dizinine göre değil çalışma
 /// dizinine göre açar (ölçüm ADR-0092).
 pub fn gtkw_text(session: &WaveSession<'_>, dumpfile: &str, filters: &[String]) -> String {
+    let dumpfile = one_line(dumpfile);
     let mut out = format!("{GTKW_MARKER}\n[dumpfile] \"{dumpfile}\"\n");
     for trace in &session.traces {
         let Some(idx) = session.tables.iter().position(|t| t.name == trace.table) else {
@@ -210,7 +213,13 @@ pub fn gtkw_text(session: &WaveSession<'_>, dumpfile: &str, filters: &[String]) 
         };
         // ^N: N numaralı çeviri dosyası; @2028 = ikili + sağa yaslı +
         // dosya çevirisi (TR_BIN | TR_RJUSTIFY | TR_FTRANSLATED).
-        let _ = write!(out, "^{} {path}\n@2028\n{}\n", idx + 1, trace.path);
+        let _ = write!(
+            out,
+            "^{} {}\n@2028\n{}\n",
+            idx + 1,
+            one_line(path),
+            trace.path
+        );
     }
     out
 }

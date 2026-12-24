@@ -1,6 +1,8 @@
 //! Testbench iz (VCD) parçaları: `volt run --vcd` ve `volt test` dalga
 //! formu (ADR-0092, ADR-0095 §3).
 
+use crate::sim_script::cpp_string;
+
 /// İz (VCD) dökümü nereden yapılır.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Trace {
@@ -30,7 +32,7 @@ pub(crate) fn model_lines(vcd: Option<&str>) -> String {
     let Some(vcd) = vcd else {
         return "    TOP dut(ctx);\n".to_string();
     };
-    let path = vcd.replace('\\', "/").replace('"', "\\\"");
+    let path = cpp_string(&vcd.replace('\\', "/"));
     format!(
         "    uctx.traceEverOn(true);\n\
          \x20   TOP dut(ctx);\n\

@@ -34,6 +34,11 @@ ADR-0117).
   `volt test` in Verilator (`VOLT_TOOL_BACKEND=local`; the tool job
   requires Verilator, so they never skip there).
 
+An issue whose cause is not in the design's text has no file here. #755
+(a line break in the name of the source file) needs a name that Windows
+cannot check out; its reproduction is
+`crates/volt-driver/tests/source_name_tests.rs`.
+
 ## Open issues
 
 The reproduction of a silent-wrong issue that is still open may be added

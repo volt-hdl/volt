@@ -7,6 +7,24 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ## [Yayımlanmadı]
 
+### Behavior changes
+
+- **Davranış değişikliği.** Kaynak dosyanın adı üretilen dosyalara artık
+  satırından ve yorumundan çıkamayacak biçimde yazılır (#755). 0.1.24'te
+  adında satır sonu olan bir dosyada (Linux ve macOS izin verir) adın
+  kalanı `.sv`, `.sva`, `.h`, `.rs`, `.sdc` ve `.xdc` dosyalarına tanı
+  verilmeden kod olarak giriyordu: C başlığı GCC'den geçiyor ve adın
+  içindeki `int injected;` bildirimini taşıyordu. Şimdi satır sonu `\n`
+  diye, diğer denetim karakterleri, satır ayırıcılar ve yazı yönü
+  denetimleri `\u{...}` diye, sondaki `\` `\u{5c}` diye yazılır; `*/`,
+  `/*` ve `??/` bölünür. Aynı kaçış Markdown belgesinde, `volt test`'in
+  konum satırlarında, `.sby`'deki `extern` dosya adlarında ve `.gtkw`'deki
+  yollarda da vardır; `volt run --vcd` yolundaki `"` testbench'i bozmaz.
+  `regmap.json` özgün adı veri olarak vermeye devam eder. Kimi etkiler:
+  adında böyle bir karakter olan dosyalar; boşluklu, Türkçe harfli ya da
+  `\` ayraçlı adların çıktısı bayt bayt aynıdır. Yapılacak: yok; üretilen
+  dosyalar saklanıyorsa yeniden üretin.
+
 ### Geliştirici notu — LibAFL kalıcı gece işi oldu (#457, ADR-0195, 2026-12-24)
 
 - Kullanıcıya görünen hiçbir şey değişmez; yalnız CI.

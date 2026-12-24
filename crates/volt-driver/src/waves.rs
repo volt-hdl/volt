@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use volt_diagnostics::lstr;
-use volt_sv_emit::{filter_text, gtkw_text, WaveInfo, GTKW_MARKER};
+use volt_sv_emit::{filter_text, gtkw_text, WaveInfo, WaveSession, GTKW_MARKER};
 
 use crate::output::{OutputError, OutputRoot};
 
@@ -112,7 +112,13 @@ pub(crate) fn write_session_with(
     let dumpfile = viewer_path(vcd);
     let text = match &session {
         Some(session) => gtkw_text(session, &dumpfile, &filters),
-        None => format!("{GTKW_MARKER}\n[dumpfile] \"{dumpfile}\"\n"),
+        None => {
+            let empty = WaveSession {
+                traces: Vec::new(),
+                tables: Vec::new(),
+            };
+            gtkw_text(&empty, &dumpfile, &[])
+        }
     };
     let enum_paths: Vec<&str> = session
         .as_ref()

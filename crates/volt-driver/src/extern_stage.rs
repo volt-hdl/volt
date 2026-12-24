@@ -10,6 +10,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use volt_ast::generated_text::one_line;
 use volt_hir::SourceKind;
 use volt_sv_emit::SvaMode;
 
@@ -149,7 +150,10 @@ pub(crate) fn stage_extern_sources(
     }
     if !placed.is_empty() {
         let list = dir.join(PLACED_LIST);
-        let text: String = placed.iter().map(|p| format!("{p}\n")).collect();
+        let text: String = placed
+            .iter()
+            .map(|p| format!("{}\n", one_line(p)))
+            .collect();
         if let Err(err) = out.write(&list, text) {
             return Err(err.report(Action::Write, &list));
         }
@@ -354,6 +358,26 @@ mod tests {
         assert!(!out.join("rom.hex").exists(), "eski kopya kaldı");
         assert!(!list.exists(), "liste kaldı");
         assert!(dir.join("keep.txt").is_file(), "liste dışı dosya silindi");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #755: yerleşen dosyanın adındaki satır sonu listeye ikinci bir ad
+    /// yazmaz; sonraki koşu aynı dizindeki başka bir dosyayı silmez.
+    #[cfg(unix)]
+    #[test]
+    fn a_line_break_in_a_placed_name_does_not_list_another_file() {
+        let dir = std::env::temp_dir().join(format!("volt-stage-lf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).expect("dizin");
+        let name = "a\nM.sv";
+        std::fs::write(dir.join(name), "11\n").expect("hex");
+        std::fs::write(dir.join("out/M.sv"), "module M; endmodule\n").expect("sv");
+        let out = dir.join("out");
+        let root = OutputRoot::new(&out, Origin::TargetDir);
+        let files = [placed("Rom", dir.join(name), name)];
+        stage_extern_sources(&root, &files, &out, &[]).expect("ilk koşu");
+        stage_extern_sources(&root, &[], &out, &[]).expect("ikinci koşu");
+        assert!(out.join("M.sv").is_file(), "başka dosya silindi");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
