@@ -31,7 +31,7 @@ the cut operand of `+`, `-` and `*`
 ([#266](https://github.com/volt-hdl/volt/issues/266)) are under
 [Language](#language) below.
 
-**Wrong results without a diagnostic.** These open bugs of Volt 0.1.24
+**Wrong results without a diagnostic.** These open bugs of Volt 0.1.25
 compile without an error and give a result other than the one the source
 says. "Suspected" marks a bug that was found by reading the code and has
 not been reproduced by running it yet. Each entry ends with its
@@ -42,7 +42,7 @@ workaround; the paragraphs below give more detail.
 - [#567](https://github.com/volt-hdl/volt/issues/567): in the SystemVerilog body of an `extern`, a variable whose initial value is not a constant (`logic [7:0] snap = a;`, or `initial snap = a;`) gets that value once, at time 0, and `volt test` follows SystemVerilog, but `volt verify` reads it as a continuous assignment that follows `a`, so a contract that `volt test` breaks can be reported verified (measured with Yosys 0.66, the tool that `volt verify` runs); write `assign snap = a;` for a value that follows `a`, and a constant (`logic [7:0] snap = 8'd5;`) for a value at time 0. The details are under [Formal verification](#formal-verification).
 - [#738](https://github.com/volt-hdl/volt/issues/738): a signed `>>` by a constant amount written with `~` (`~K`) is written to the SystemVerilog as it is, not in the form that Volt writes for other constant amounts at least the width; in `volt test` with Verilator 5.054, a signed sum wider than 64 bits, whose width is one more than a multiple of 32, shifted that way gives a wrong value for a negative sum: `(e + f) >> ~K` with `e, f : i64` and `const K : u8 = 125` (an amount of 130) gives 0 in the upper 64 bits instead of all ones (measured with Volt 0.1.23; the same Verilator bug as [#311](https://github.com/volt-hdl/volt/issues/311)), while `a >> ~K` on an `i8` gives the right value. Write the amount as a constant without `~` (`const S : u8 = 130`, then `(e + f) >> S`): `volt test` then gives all ones.
 
-**Errors, false warnings and failures.** These open bugs of Volt 0.1.24
+**Errors, false warnings and failures.** These open bugs of Volt 0.1.25
 do not give a wrong result: Volt stops with an error or warns where
 nothing is wrong, a step fails, or a command uses something other than
 what you gave it without saying so. The paragraphs below describe more
