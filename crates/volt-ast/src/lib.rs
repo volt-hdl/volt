@@ -14,6 +14,7 @@ pub mod checked;
 pub mod const_eval;
 pub mod domain_fields;
 pub mod enum_layout;
+pub mod generated_text;
 pub mod graph;
 pub mod local_names;
 pub mod match_cover;

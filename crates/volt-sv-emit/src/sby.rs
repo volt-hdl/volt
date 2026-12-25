@@ -12,6 +12,8 @@
 
 use std::fmt;
 
+use volt_ast::generated_text::one_line;
+
 /// cli-contract.md §2'ye giden doğrulama kipi (`volt verify --mode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SbyMode {
@@ -201,9 +203,9 @@ pub fn sby_config_tasks(
     let includes: String = externs
         .include_dirs
         .iter()
-        .map(|d| format!("-I{d} "))
+        .map(|d| format!("-I{} ", one_line(d)))
         .collect();
-    for f in &externs.sources {
+    for f in externs.sources.iter().map(|f| one_line(f)) {
         out.push_str(&format!(
             "read_verilog -sv -noassert -noassume {includes}{f}\n"
         ));
@@ -222,12 +224,12 @@ pub fn sby_config_tasks(
         out.push_str(&format!("{}: prep -top {}\n", task.name, task.top));
     }
     out.push_str("\n[files]\n");
-    for f in &externs.sources {
+    for f in externs.sources.iter().map(|f| one_line(f)) {
         out.push_str(&format!("{f}\n"));
     }
     // Alt dizindeki dosya iki adlı satırla (`<hedef> <kaynak>`): tek adlı
     // satır dosyayı `src/`'ye yalnız son adıyla kopyalardı.
-    for f in &externs.files {
+    for f in externs.files.iter().map(|f| one_line(f)) {
         if f.contains('/') {
             out.push_str(&format!("{f} {f}\n"));
         } else {

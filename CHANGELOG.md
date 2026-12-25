@@ -9,6 +9,47 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
+- **Davranış değişikliği.** Bir enum varyantının değeri kendisini okursa,
+  doğrudan (`enum E { A = E::A }`), başka varyantlar üzerinden
+  (`A = E::B, B = E::A`) ya da iki enum arasında, E2020 alır (#766).
+  0.1.24'te derleyici burada tanı vermeden yığın taşmasıyla ölüyordu;
+  editörde dil sunucusu da kapanıyordu. Sabitten geçen döngüde
+  (`const K : u8 = E::A as u8`, `enum E { A = K }`) not varyantı da
+  gösterir (`K → E::A → K`; 0.1.24 `K → K` yazıyordu) ve varyant ayrıca
+  E2021 almaz. Kimi etkiler: değeri kendine bağlı enum'lar; bunlar
+  0.1.24'te de derlenmiyordu. Yapılacak: varyantlardan birine tamsayı bir
+  değer yazın.
+- **Davranış değişikliği.** Dizi tipi beklenmeyen yerde boş dizi literali
+  `[]`, literalin yerinde E2005 alır (#765): `o = []`, `[] + 1`, `[][0]`,
+  `a + [][0 +: 8]`, `[][true -: true]`, `a == []`. 0.1.24 altısını da
+  tanısız kabul edip SystemVerilog'a `'{}` yazıyordu; Verilator bu çıktıyı
+  reddeder. Kimi etkiler: `[]` yazan tasarımlar; kullanılmayan bir
+  `const K : u8 = []` de artık hatadır. Yapılacak: değerin kendisini yazın
+  (sayı için `0`, bool için `false`). Dizi hedefinde (`[u8; 4]`) uzunluk
+  uyuşmazlığının E2003'ü aynıdır.
+- **Davranış değişikliği.** Yayımlanan ikili tamsayı taşması denetimiyle
+  derlenir (`[profile.dist]`, `overflow-checks`; ADR-0194 K3). 0.1.24'te
+  derleyicinin kendi hesabındaki bir taşma sessizce sarabiliyor ve üretilen
+  donanıma yanlış bir adres ya da genişlik olarak geçebiliyordu (#759'un
+  sınıfı); şimdi derleyici `attempt to add with overflow` gibi bir iletiyle
+  durur (çıkış kodu 101). Kimi etkiler: bilinen bir tasarım yok;
+  `examples/` ve `tests/ui/pass` aynı çıktıyı verir. Yapılacak: böyle bir
+  durma derleyicinin hatasıdır, kaynağıyla birlikte bildirin.
+- **Davranış değişikliği.** Kaynak dosyanın adı üretilen dosyalara artık
+  satırından ve yorumundan çıkamayacak biçimde yazılır (#755). 0.1.24'te
+  adında satır sonu olan bir dosyada (Linux ve macOS izin verir) adın
+  kalanı `.sv`, `.sva`, `.h`, `.rs`, `.sdc` ve `.xdc` dosyalarına tanı
+  verilmeden kod olarak giriyordu: C başlığı GCC'den geçiyor ve adın
+  içindeki `int injected;` bildirimini taşıyordu. Şimdi satır sonu `\n`
+  diye, diğer denetim karakterleri, satır ayırıcılar ve yazı yönü
+  denetimleri `\u{...}` diye, sondaki `\` `\u{5c}` diye yazılır; `*/`,
+  `/*` ve `??/` bölünür. Aynı kaçış Markdown belgesinde, `volt test`'in
+  konum satırlarında, `.sby`'deki `extern` dosya adlarında ve `.gtkw`'deki
+  yollarda da vardır; `volt run --vcd` yolundaki `"` testbench'i bozmaz.
+  `regmap.json` özgün adı veri olarak vermeye devam eder. Kimi etkiler:
+  adında böyle bir karakter olan dosyalar; boşluklu, Türkçe harfli ya da
+  `\` ayraçlı adların çıktısı bayt bayt aynıdır. Yapılacak: yok; üretilen
+  dosyalar saklanıyorsa yeniden üretin.
 - **Davranış değişikliği.** Taban genişliği SystemVerilog'a yanlış inen
   enum artık hatadır (#772; ADR-0074, ADR-0160).
   - *0.1.24:* `enum E : bits<clog2(16)> { X = 1, Y = 2 }` tanısız

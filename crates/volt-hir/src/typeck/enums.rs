@@ -147,6 +147,10 @@ impl TypeChecker<'_, '_> {
             }
             LayoutIssue::NonConst(i) => {
                 let v = variant(i);
+                // Değer bir döngü yüzünden yok: E2020 nedeni söyledi (#766).
+                if v.discriminant.is_some_and(|e| self.ev.reads_cycle(e)) {
+                    return;
+                }
                 let name = v.name.text.clone();
                 // Değer, tipi bilinmeyen bir `~` yüzünden yok (ADR-0167
                 // Karar 3): enum düzeni tip denetiminden önce hesaplar.

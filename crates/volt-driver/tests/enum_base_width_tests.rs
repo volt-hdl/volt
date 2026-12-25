@@ -296,6 +296,53 @@ fn an_unknown_base_width_gets_the_code_of_a_port_once() {
     }
 }
 
+/// Taban genişliği bir döngüden gelen enum (#766 ile #772 birlikte): enum
+/// kullanılsa da kullanılmasa da döngünün E2020'si tek tanıdır. Döngü bir
+/// enum değerinden geçince 0.1.24 burada yığın taşmasıyla ölüyordu.
+/// Sabitin adı `L`: `USES` içindeki bir gövde `K`'yi bildirir.
+#[test]
+fn a_base_width_from_a_cycle_is_one_e2020_and_nothing_else() {
+    let unused = "module M {\n    in  a : bool\n    out o : bool\n    o = a\n}\n";
+    let variants = "{ X = 1, Y = 2 }";
+    for (tag, src, at) in [
+        (
+            "const",
+            format!("const L : u32 = L\nenum E : bits<L> {variants}\n"),
+            "L",
+        ),
+        (
+            "const-below",
+            format!("enum E : bits<L> {variants}\nconst L : u32 = L\n"),
+            "L",
+        ),
+        (
+            "const-of-enum-value",
+            format!(
+                "enum F {{ A = F::A }}\nconst L : u32 = F::A as u32\nenum E : bits<L> {variants}\n"
+            ),
+            "A",
+        ),
+        (
+            "enum-value",
+            format!("enum F {{ A = F::A }}\nenum E : bits<F::A as u8> {variants}\n"),
+            "A",
+        ),
+    ] {
+        for (use_name, body) in USES.into_iter().chain([("unused", unused)]) {
+            let (code, diags) = check(&format!("cyc-{tag}-{use_name}"), &format!("{src}{body}"));
+            assert_eq!(code, Some(1), "{tag}, {use_name}: {diags:?}");
+            assert_eq!(diags.len(), 1, "{tag}, {use_name}: {diags:?}");
+            assert_eq!(
+                (diags[0].code.as_str(), diags[0].text.as_str()),
+                ("E2020", at),
+                "{tag}, {use_name}"
+            );
+        }
+        let (code, sv) = build(&format!("cyc-{tag}"), &format!("{src}{}", USES[0].1));
+        assert_eq!((code, sv.as_str()), (Some(1), ""), "{tag}");
+    }
+}
+
 /// İki enum aynı takma adı paylaşır, yalnız ikincisi kullanılır: tanı yine
 /// çıkar; ikisi de kullanılınca bir kez.
 #[test]
