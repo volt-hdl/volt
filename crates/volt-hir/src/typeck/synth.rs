@@ -115,7 +115,10 @@ impl TypeChecker<'_, '_> {
             ExprKind::IntLit { value, suffix, .. } => self.synth_int_lit(*value, *suffix, span),
             ExprKind::BoolLit(_) => self.types.bool_ty(),
             ExprKind::Path(_) => match self.res.resolutions.get(&expr) {
-                Some(&def) => self.def_type(def),
+                Some(&def) => {
+                    self.check_names_a_value(expr, def);
+                    self.def_type(def)
+                }
                 // Çözülemeyen isim E1001'i zaten aldı.
                 None => self.types.error(),
             },

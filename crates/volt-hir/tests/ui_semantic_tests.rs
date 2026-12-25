@@ -684,7 +684,8 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #746: 746 W2017'nin iki yolu ve değeri değişmeyen Trit çarpımı kolları.
     // #220, #244: 7320 bir birimde iki `@mmio` modülü, 7321 birimin
     // bildirdiği AXI bundle'ı.
-    assert_eq!(checked, 204);
+    // #778: 778 tip, modül, fonksiyon ve alan adlarının yasal yerleri.
+    assert_eq!(checked, 205);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

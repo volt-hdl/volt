@@ -51,6 +51,8 @@ const UI174_CHILD_RAW: [(&str, &str); 3] = [
         "    let c = CoreCnt { clk: p.c0 }",
     ),
 ];
+const UI778: &str = "tests/ui/pass/778_type_names_in_their_places.volt";
+const NOT_A_VALUE: &str = "type-inference.md 3.2 (an expression that is a name has the type of the value the name stands for), #778: the name of a type or a module stands for no value; the mismatch is E2003";
 const LAST130: &str = "    reg last : bool @Fast = false";
 const RESET_VALUE: &str = "ADR-0151 (ADR-0077 Decision 4 for every register): the reset value of a register is a compile-time constant; a signal there is E2021";
 const PLL_C0: &str = "    out c0     : clock @Fast";
@@ -218,6 +220,25 @@ pub const SPECIALS: &[Special] = &[
         codes: &["E2021"],
         near_miss: false,
         spec: RESET_VALUE,
+    },
+    // ── the name of a type or a module where a value belongs (#778) ────
+    Special {
+        kind: "names.type-as-value",
+        design: UI778,
+        site: "M: the last arm of z's match gives E, the enum itself",
+        edits: &[("_ => 0 }", "_ => E }")],
+        codes: &["E2003"],
+        near_miss: false,
+        spec: NOT_A_VALUE,
+    },
+    Special {
+        kind: "names.type-as-value",
+        design: UI778,
+        site: "M: r.lo takes Echo, the module, for its instance's output d.b",
+        edits: &[("lo: d.b,", "lo: Echo.b,")],
+        codes: &["E2003"],
+        near_miss: false,
+        spec: NOT_A_VALUE,
     },
     // ── clock domains ────────────────────────────────────────────────
     // A PLL's clock output loses its declared domain (#208): the value
