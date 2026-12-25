@@ -7,6 +7,7 @@
 //! `VOLT-ASSERT-FAIL` satırına çevrilir — test çökmez, düşer.
 //! Üretilen kod İngilizcedir (ADR-0026).
 
+use volt_ast::generated_text::one_line;
 use volt_ast::TestBinOp;
 
 use super::sim::{cpp_port, TbAssertKind, TbPortCheck, TbStep, TbValue};
@@ -178,11 +179,27 @@ fn cpp_binary(op: TestBinOp, l: &str, r: &str) -> String {
 }
 
 /// Metni printf biçim dizgesine + C++ string literaline gömülebilir
-/// kılar: dosya ya da test adındaki `%`, `"` ve `\` yorumlanmamalı.
+/// kılar: dosya ya da test adındaki `%`, `"` ve `\` yorumlanmamalı, satır
+/// sonu literali (ve rapor satırını) bölmemeli (#755).
 pub(crate) fn printf_literal(text: &str) -> String {
-    text.replace('%', "%%")
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
+    cpp_string(&one_line(text).replace('%', "%%"))
+}
+
+/// Metnin C++ string literali içindeki yazılışı; değeri aynı kalır. ASCII
+/// denetim karakteri üç haneli sekizlik kaçıştır.
+pub(crate) fn cpp_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if c.is_ascii_control() => out.push_str(&format!("\\{:03o}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// Değer çalışma zamanı hatası üretebilir mi (indeks, bölme)?

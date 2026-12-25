@@ -10,8 +10,8 @@ use volt_ast::{ItemKind, ModuleDecl, PortDir, ResetPolarity, SourceFile, TestBin
 
 use crate::sim_contract::{CONTRACT_INCLUDES, CONTRACT_PRELUDE};
 use crate::sim_script::{
-    printf_literal, uses_load, uses_port_check, uses_script_runtime, ScriptEmitter, LOAD_PRELUDE,
-    PORT_PRELUDE, SCRIPT_PRELUDE,
+    cpp_string, printf_literal, uses_load, uses_port_check, uses_script_runtime, ScriptEmitter,
+    LOAD_PRELUDE, PORT_PRELUDE, SCRIPT_PRELUDE,
 };
 use crate::sim_trace::{model_lines, Trace, TRACE_PRELUDE};
 use crate::sim_width::{drive, may_be_wide, show_width, WIDE_PRELUDE};
@@ -472,7 +472,7 @@ pub fn run_testbench_cpp_with(
         out.push_str("    Verilated::traceEverOn(true);\n");
         out.push_str("    VerilatedVcdC vcd;\n");
         out.push_str("    dut.trace(&vcd, 99);\n");
-        out.push_str(&format!("    vcd.open(\"{vcd}\");\n"));
+        out.push_str(&format!("    vcd.open(\"{}\");\n", cpp_string(vcd)));
     }
     let tfp_arg = if trace { ", &vcd" } else { "" };
     // Girişler resetten önce sıfırlanır (belirsiz başlangıç yok).

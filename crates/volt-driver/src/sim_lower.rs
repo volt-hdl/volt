@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use volt_ast::generated_text::one_line;
 use volt_ast::{Name, SourceFile, TestDecl, TestExpr, TestExprKind, TestStmt, TestUnOp};
 use volt_hir::{TestConsts, TestFileError, TestFileLoader};
 use volt_span::SourceMap;
@@ -225,7 +226,10 @@ impl Lowering<'_> {
     }
 
     fn loc(&self, span: volt_span::Span) -> String {
-        format!("{}:{}", self.ctx.file_label, self.ctx.map.line_col(span).0)
+        // Rapor satırındaki yazılışla aynı (`printf_literal`): düşen
+        // `assert_*`ın etiketleri konumla eşlenir.
+        let file = one_line(self.ctx.file_label);
+        format!("{file}:{}", self.ctx.map.line_col(span).0)
     }
 
     fn stmt(&mut self, stmt: &TestStmt, steps: &mut Vec<TbStep>) -> Option<()> {
@@ -1010,6 +1014,44 @@ mod tests {
             files: &FakeFiles(""),
         };
         assert!(lower_test(&ctx, test).is_none());
+    }
+
+    /// #755: testin konumu, dosya adında satır sonu olsa da tek satırdır.
+    #[test]
+    fn an_assert_location_keeps_the_file_name_on_one_line() {
+        let src = format!(
+            "{PORTS}test \"t\" {{\n    let dut = Ports {{ }};\n    assert_eq(dut.addr, 1);\n}}\n"
+        );
+        let mut map = SourceMap::new();
+        let fid = map.add_file("t.volt", src.clone());
+        let parsed = volt_syntax::parser::parse(fid, &src);
+        let test = parsed
+            .ast
+            .items
+            .iter()
+            .find_map(|i| match &parsed.ast.items_arena[*i].kind {
+                ItemKind::Test(t) => Some(t),
+                _ => None,
+            })
+            .expect("test bloğu");
+        let ctx = LowerCtx {
+            map: &map,
+            file_label: "a\nb.volt",
+            sources: &[&parsed.ast],
+            files: &FakeFiles(""),
+        };
+        let lowered = lower_test(&ctx, test).expect("indirgeme");
+        let locs: Vec<_> = lowered
+            .tb
+            .steps
+            .iter()
+            .filter_map(|s| match s {
+                TbStep::Assert { loc, .. } => Some(loc.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(locs.len(), 1);
+        assert!(locs[0].starts_with("a\\nb.volt:"), "{locs:?}");
     }
 
     #[test]

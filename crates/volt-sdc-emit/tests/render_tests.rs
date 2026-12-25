@@ -641,3 +641,37 @@ fn clock_groups_style_counts_only_clocks_with_a_create_clock() {
     assert!(!two.contains("get_clocks {p.c0}"), "{two}");
     syntax_check(&two).unwrap();
 }
+
+/// #755: kaynak adı Tcl yorumundan çıkamaz. Satır sonu yeni bir komut
+/// başlatır, sondaki `\` yorumu sonraki satıra sürdürür (Tcl kuralı 9).
+#[test]
+fn a_source_name_stays_inside_its_tcl_comment() {
+    let parsed = parse(FileId(0), MULTI);
+    let a = volt_hir::analyze(&parsed.ast);
+    let r = collect_constraints(&parsed.ast, &a.resolve, &a.typeck, &a.domain);
+    let render = |source: &str, dialect: Dialect| {
+        let opts = EmitOpts {
+            source: source.into(),
+            ..opts(SdcStyle::Targeted)
+        };
+        dialect.render(&r.modules[0], &opts)
+    };
+    let commands = |text: &str| {
+        text.replace("\\\n", " ")
+            .split(['\n', '\r'])
+            .filter(|l| !l.starts_with('#'))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    for dialect in [Dialect::Sdc, Dialect::Xdc] {
+        let plain = render("t.volt", dialect);
+        for name in ["a\nexec injected\n#.volt", "a\rexec injected", "a\\"] {
+            let hostile = render(name, dialect);
+            assert_eq!(commands(&plain), commands(&hostile), "{name:?}\n{hostile}");
+            assert_eq!(plain.lines().count(), hostile.lines().count(), "{name:?}");
+        }
+        for name in ["ölçüm dosyası.volt", "src\\a.volt"] {
+            assert_eq!(render(name, dialect), plain.replace("t.volt", name));
+        }
+    }
+}

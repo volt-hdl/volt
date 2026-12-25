@@ -18,6 +18,7 @@
 
 use std::collections::HashMap;
 
+use volt_ast::generated_text::source_comment;
 use volt_ast::{
     BinOp, ClockEdge, Contract, ContractKind, Expr, ExprKind, Idx, ItemKind, ModuleDecl, UnOp,
 };
@@ -835,10 +836,11 @@ impl<'a> Emitter<'a> {
         self.source_of(file).name
     }
 
-    /// SVA yorumları için `dosya:satır` (ADR-0042: dosya span'e göre).
-    pub(crate) fn location_of(&self, span: Span) -> (&'a str, usize) {
+    /// Yorumlar için `dosya:satır` (ADR-0042: dosya span'e göre); ad
+    /// yorumdan çıkamayacak biçimde yazılır (#755).
+    pub(crate) fn location_of(&self, span: Span) -> (String, usize) {
         let src = self.source_of(span.file);
-        (src.name, line_of(src.text, span.start))
+        (source_comment(src.name), line_of(src.text, span.start))
     }
 }
 
