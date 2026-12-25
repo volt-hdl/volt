@@ -5,6 +5,25 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+- **Davranış değişikliği.** Değeri olmayan bir ad değer yerinde yazılırsa
+  adın yerinde E2003 alır (#778): enum, struct, `type`, modül, extern
+  modül, fonksiyon, saat alanı ve `clog2` gibi yerleşik fonksiyon adları
+  (`z = X_A`: "'X_A' is an enum, not a value"). 0.1.25 bu adları tanısız,
+  çıkış kodu 0 ile kabul edip SystemVerilog'a olduğu gibi yazıyordu. Ad
+  üretilen bir ada eşitse sonuç sessizce yanlıştı: `enum X { A = 5 }`
+  yanında `enum X_A { .. }` varsa `z = X_A` her girdide 5 veriyordu ve
+  Verilator uyarmıyordu; öteki adlarda Verilator "Can't find definition of
+  variable" ile duruyordu. Tipsiz `let`, `match`'in sınananı ve `as`
+  içindeki böyle bir ad E2005 yerine, blok içi `for`'un sınırındaki E2021
+  yerine E2003 alır; register'ın başlangıç değerindeki modül, extern modül,
+  saat alanı ya da `sync` adı da E2021 yerine E2003 alır. Kimi etkiler: bu
+  adları değer gibi yazan tasarımlar. Yapılacak: yardım metnindeki biçimi
+  yazın (`X_A::P`, `f(x)`, bir örneğin çıkışı).
+
 ## [0.1.25] - 2026-12-25
 
 ### Behavior changes

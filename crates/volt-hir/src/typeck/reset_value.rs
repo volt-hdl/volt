@@ -15,6 +15,7 @@
 use volt_ast::{ArrayLitKind, Expr, ExprKind, Idx, MatchArmBody, RegDecl};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 
+use super::not_a_value::has_no_value;
 use super::TypeChecker;
 use crate::resolve::{BuiltinKind, DefKind};
 use crate::ty::{Ty, TypeId};
@@ -62,11 +63,16 @@ impl TypeChecker<'_, '_> {
     fn reads_runtime_value(&self, e: Idx<Expr>) -> bool {
         let any = |es: &[Idx<Expr>]| es.iter().any(|&x| self.reads_runtime_value(x));
         match &self.ast.exprs[e].kind {
-            ExprKind::Path(_) => self
-                .res
-                .resolutions
-                .get(&e)
-                .is_none_or(|&def| !names_a_compile_time_value(self.res.def_kind(def))),
+            // Değeri olmayan ad (`reg r : u8 = C`, C bir modül) çalışma
+            // zamanı değeri okumaz: tanısı adın yerinde E2003 (#778).
+            ExprKind::Path(_) => {
+                self.reads_runtime_name(e)
+                    && !self
+                        .res
+                        .resolutions
+                        .get(&e)
+                        .is_some_and(|&def| has_no_value(self.res.def_kind(def)))
+            }
             ExprKind::Binary { lhs, rhs, .. } => any(&[*lhs, *rhs]),
             ExprKind::Unary { operand, .. } => self.reads_runtime_value(*operand),
             ExprKind::Index { base, index } => any(&[*base, *index]),
@@ -76,7 +82,7 @@ impl TypeChecker<'_, '_> {
             } => any(&[*base, *start, *width]),
             ExprKind::Field { base, .. } => self.reads_runtime_value(*base),
             ExprKind::Call { callee, args } => {
-                self.reads_runtime_value(*callee)
+                self.reads_runtime_name(*callee)
                     || args.iter().any(|&a| self.reads_runtime_value(a))
             }
             // Hedef tip (genişlik) derleme zamanıdır; E2005 denetler.
@@ -112,6 +118,14 @@ impl TypeChecker<'_, '_> {
             | ExprKind::Todo { .. }
             | ExprKind::Error => false,
         }
+    }
+
+    /// Ad (yol ya da çağrılan fonksiyonun adı) derleme zamanı adı değil mi?
+    fn reads_runtime_name(&self, e: Idx<Expr>) -> bool {
+        self.res
+            .resolutions
+            .get(&e)
+            .is_none_or(|&def| !names_a_compile_time_value(self.res.def_kind(def)))
     }
 }
 

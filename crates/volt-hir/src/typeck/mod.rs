@@ -46,6 +46,7 @@ mod generic_arg;
 mod instance;
 mod literal_fold;
 mod matching;
+mod not_a_value;
 mod output_register;
 mod reset_binding;
 mod reset_value;
@@ -416,6 +417,7 @@ impl TypeChecker<'_, '_> {
             DefKind::LoopVar => self.types.int_lit(),
             // Portlar/register'lar modül gezilirken kaydedilir; buraya
             // düşen her şey F2a'da tiplenmez (fn, builtin, generic...).
+            // Değeri olmayan ad bir ifadede E2003 alır (`not_a_value`).
             DefKind::Module
             | DefKind::Domain
             | DefKind::Function
