@@ -176,7 +176,7 @@ impl TypeChecker<'_, '_> {
         };
         match self.res.def_kind(def) {
             DefKind::Struct => self.types.intern(Ty::Struct(StructId(def.0))),
-            DefKind::Enum => self.types.intern(Ty::Enum(EnumId(def.0))),
+            DefKind::Enum => self.enum_used(EnumId(def.0)),
             DefKind::TypeAlias => {
                 if self.alias_stack.contains(&def) {
                     return self.types.error();

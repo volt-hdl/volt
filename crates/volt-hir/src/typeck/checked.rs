@@ -43,6 +43,9 @@ impl TypeckResult {
         for (&name, codes) in &self.enum_codes {
             out.insert_enum_codes(name, codes.clone());
         }
+        for (&name, &width) in &self.enum_decl_widths {
+            out.insert_enum_width(name, width);
+        }
         out
     }
 }
@@ -337,6 +340,7 @@ module M {
         let table = result.checked_types(&ast);
         let name = enum_name(&ast);
         assert_eq!(table.enum_codes(name), Some(&[5, 9][..]));
+        assert_eq!(table.enum_width(name), Some(8), "taban tipi u8");
         let (ast, result) = check(
             "enum F { P, Q, R }
 module M {

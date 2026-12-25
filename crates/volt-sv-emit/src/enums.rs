@@ -13,12 +13,12 @@
 //! değerdir: E0003 (#498, [`Emitter::refuse_unfoldable_enum`]).
 
 use volt_ast::enum_layout::{self, EnumLayout};
-use volt_ast::{EnumDecl, Expr, ExprKind, Idx, ItemKind, Path, TypeRef};
+use volt_ast::{EnumDecl, Expr, ExprKind, Idx, ItemKind, Path, TypeRef, TypeRefKind};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 use volt_span::Span;
 
 use crate::scope::Res;
-use crate::{Emitter, Sig};
+use crate::{unfoldable, Emitter, Sig};
 
 impl<'a> Emitter<'a> {
     /// Geçerli kodlama tablosu (generic/payload'lı/geçersiz enum'da `None`).
@@ -66,6 +66,7 @@ impl<'a> Emitter<'a> {
             // (cast, match deseni) ikinci, yanıltıcı bir tanı vermesin.
             return self.refuse_unfoldable_enum(decl).then_some(Sig::BIT);
         };
+        self.refuse_narrowed_enum(decl, layout.width);
         Some(Sig {
             width: layout.width,
             signed: false,
@@ -119,6 +120,58 @@ impl<'a> Emitter<'a> {
         true
     }
 
+    /// Kullanılan enum'un yazılacak genişliği (`width`) tip denetiminin
+    /// genişliğinden farklıysa E2005, taban tipinde, enum başına bir kez
+    /// (#772). Taban tipinin genişliğini üretici katlayamadığında tablo
+    /// varyantların sığdığı en küçük genişliğe iner; o genişlik bildirilene
+    /// eşitse çıktı doğrudur ve tanı yoktur, değilse hataya kapalı
+    /// (ADR-0160).
+    fn refuse_narrowed_enum(&mut self, decl: &EnumDecl, width: u32) {
+        let Some(declared) = self.checked.enum_width(decl.name.span) else {
+            return;
+        };
+        let (Some(repr), Some((base, n))) =
+            (decl.repr, enum_layout::repr_width_expr(self.ast, decl))
+        else {
+            return;
+        };
+        if declared == width {
+            return;
+        }
+        let enum_name = &decl.name.text;
+        let family = if matches!(self.ast.types[base].kind, TypeRefKind::UIntN(_)) {
+            "uint"
+        } else {
+            "bits"
+        };
+        let what = unfoldable::find(self.ast, &*self, n, None).map_or_else(
+            || lstr!(en: "this expression"; tr: "bu ifade"),
+            |found| found.what(),
+        );
+        let diag = Diagnostic::error(
+            ErrorCode::E2005,
+            lstr!(
+                en: "enum '{enum_name}' declares the width {declared}, but the SystemVerilog emitter would write the width {width}";
+                tr: "'{enum_name}' enum'u {declared} genişliğini bildiriyor, ama SystemVerilog üreticisi {width} genişliğini yazardı"
+            ),
+            LabeledSpan::primary(self.ast.types[repr].span, ""),
+            lstr!(
+                en: "write the width as a number: enum {enum_name} : {family}<{declared}> (see volt explain E2005)";
+                tr: "genişliği sayı olarak yazın: enum {enum_name} : {family}<{declared}> (bkz. volt explain E2005)"
+            ),
+        )
+        .with_note(
+            NoteKind::Reason,
+            lstr!(
+                en: "the type checker computes the declared width, but the SystemVerilog emitter folds constants on its own and cannot fold {what} yet; it would use the smallest width that holds the variants";
+                tr: "tip denetimi bildirilen genişliği hesaplıyor, ama SystemVerilog üreticisi sabitleri kendisi katlar ve {what} içeren bir sabiti henüz katlayamaz; varyantların sığdığı en küçük genişliği kullanırdı"
+            ),
+        );
+        if !self.diagnostics.contains(&diag) {
+            self.diagnostics.push(diag);
+        }
+    }
+
     /// Tipin adlandırdığı enum (takma adlar izlenir).
     pub(crate) fn enum_of_type(&self, ty: Idx<TypeRef>) -> Option<&'a EnumDecl> {
         enum_layout::enum_of_type(self.ast, ty)
@@ -160,6 +213,9 @@ impl<'a> Emitter<'a> {
     pub(crate) fn emit_enum_variant(&mut self, path: &Path) -> Option<String> {
         let (decl, idx) = self.enum_variant_of_path(path)?;
         self.refuse_unfoldable_enum(decl);
+        if let Some(layout) = self.enum_layout(decl) {
+            self.refuse_narrowed_enum(decl, layout.width);
+        }
         let key = (decl.name.text.clone(), decl.variants[idx].name.text.clone());
         let name = format!("{}_{}", key.0, key.1);
         if !self.enum_used.contains(&key) {
