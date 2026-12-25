@@ -305,6 +305,9 @@ impl TypeChecker<'_, '_> {
     // ═══ Atama ve sürücü kaydı (§6, §11) ══════════════════════════
 
     fn check_assign(&mut self, lhs: &LValue, rhs: Idx<Expr>) {
+        if self.reject_target_without_signal(lhs, rhs) {
+            return;
+        }
         let (target, lhs_ty, bits) = self.lvalue_type(lhs);
         self.check(rhs, lhs_ty);
         let Some(def) = target else { return };

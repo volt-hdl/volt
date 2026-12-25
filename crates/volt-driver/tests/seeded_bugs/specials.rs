@@ -52,6 +52,7 @@ const UI174_CHILD_RAW: [(&str, &str); 3] = [
     ),
 ];
 const UI778: &str = "tests/ui/pass/778_type_names_in_their_places.volt";
+const UI119: &str = "tests/ui/pass/119_match_expr_module.volt";
 const NOT_A_VALUE: &str = "type-inference.md 3.2 (an expression that is a name has the type of the value the name stands for), #778: the name of a type or a module stands for no value; the mismatch is E2003";
 const LAST130: &str = "    reg last : bool @Fast = false";
 const RESET_VALUE: &str = "ADR-0151 (ADR-0077 Decision 4 for every register): the reset value of a register is a compile-time constant; a signal there is E2021";
@@ -239,6 +240,16 @@ pub const SPECIALS: &[Special] = &[
         codes: &["E2003"],
         near_miss: false,
         spec: NOT_A_VALUE,
+    },
+    // ── a name that is no signal as an assignment target (#781) ───────
+    Special {
+        kind: "names.assign-to-constant",
+        design: UI119,
+        site: "MatchExprModule: K, a constant, is assigned beside r4",
+        edits: &[("    r4 = K\n", "    r4 = K\n    K = a\n")],
+        codes: &["E2003"],
+        near_miss: false,
+        spec: "type-inference.md 11 (an assignment is a driver of a signal), #781: a constant is no signal; the mismatch is E2003",
     },
     // ── clock domains ────────────────────────────────────────────────
     // A PLL's clock output loses its declared domain (#208): the value

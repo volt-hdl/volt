@@ -23,6 +23,19 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   saat alanı ya da `sync` adı da E2021 yerine E2003 alır. Kimi etkiler: bu
   adları değer gibi yazan tasarımlar. Yapılacak: yardım metnindeki biçimi
   yazın (`X_A::P`, `f(x)`, bir örneğin çıkışı).
+- **Davranış değişikliği.** Sinyal olmayan bir ada atama, adın yerinde
+  E2003 alır (#781): sabit, enum, struct, `type`, modül, extern modül,
+  fonksiyon, saat alanı, yerleşik fonksiyon ve generic parametre adları
+  (`K = a`: "'K' is a constant, not a signal"). 0.1.25 bunu tanısız kabul
+  edip `assign K = a;` yazıyordu. Ad üretilen bir telin adına eşitse o tel
+  **iki sürücü** alıyordu: `const c_b` varken `c_b = d`, `c` örneğinin
+  `b` çıkışının teline ikinci bir sürücü bağlıyordu; modül `b`'yi bir
+  sabitle sürüyorsa Verilator da uyarmıyordu. Öteki adlarda Verilator
+  "Signal definition not found" ile duruyordu. Böyle bir hedefe literal
+  atama E2005 yerine, `on` içindeki `K <= a` E0020 yerine E2003 alır;
+  döngü değişkenine atamanın E2003'ü artık adı gösterir. Kimi etkiler: bu
+  adlara atama yazan tasarımlar. Yapılacak: bir wire, register ya da çıkış
+  portu bildirip ona atayın; örneğin girişini örneklemede bağlayın.
 
 ## [0.1.25] - 2026-12-25
 
