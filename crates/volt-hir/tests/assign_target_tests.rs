@@ -132,6 +132,29 @@ fn the_help_says_what_to_write() {
     }
 }
 
+/// Yardım modülün bir girişini gösterir: önce gelen çıkışı ya da
+/// kaynakta düz adı yazılmayan bundle alanını değil. Böyle bir giriş yoksa
+/// atanabilecek sinyalleri söyler.
+#[test]
+fn the_module_help_shows_an_input_the_source_can_name() {
+    let general = "assign to a wire, a register or an output port";
+    let bind = "to drive an input of an instance, bind it where the instance is made: 'let u = P { a: ... }'";
+    for (ports, help) in [
+        ("    out b : u8\n    in  a : u8\n", bind),
+        ("    in  g : G\n    out b : u8\n    in  a : u8\n", bind),
+        ("    in  g : G\n    out b : u8\n", general),
+        ("    out b : u8\n", general),
+    ] {
+        let src = format!(
+            "struct port G {{\n    out x : u8\n}}\nmodule P {{\n{ports}    b = 1\n}}\n\
+             module M {{\n    in  a : u8\n    out z : u8\n    z = a\n    P = a\n}}\n"
+        );
+        let found = errors(&src);
+        assert_eq!(found.len(), 1, "{ports}: {found:?}");
+        assert_eq!(found[0].3, help, "{ports}");
+    }
+}
+
 /// Sinyaller ve kendi kodu olan hedefler değişmez.
 #[test]
 fn signals_and_targets_with_their_own_code_are_unchanged() {
