@@ -169,6 +169,7 @@ pub fn typecheck<'a>(
         arith_cuts: Vec::new(),
         width_target: None,
         adapting_operand: false,
+        checking_arm: false,
         natural_types: HashMap::new(),
         enum_codes: HashMap::new(),
         enum_decl_widths: HashMap::new(),
@@ -295,6 +296,8 @@ struct TypeChecker<'a, 'ev> {
     width_target: Option<WidthTarget>,
     /// Bir işlemin literal işleneni uyarlanıyor (`check_operand`, #786).
     adapting_operand: bool,
+    /// Sıradaki `check` bir `if`/`match` kolunu denetliyor (`check_value_arm`).
+    checking_arm: bool,
     /// İtilen (ADR-0041) işlenenlerin itmeden önceki tipi: işlenenin içindeki
     /// işlemin genişliği doğal aralığından gelir (#786, `division_literal`).
     natural_types: HashMap<Idx<Expr>, TypeId>,

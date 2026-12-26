@@ -83,8 +83,8 @@ impl Context {
 impl TypeChecker<'_, '_> {
     /// Beklenen tipi `expected` olan ifade tiplendi: somut `uN`/`iN` hedef
     /// bölgenin bağlamıdır. `if` ve `match`'in kolları kendi `check`'lerinde
-    /// denetlendi.
-    pub(super) fn check_division_literals(&mut self, expr: Idx<Expr>, expected: TypeId) {
+    /// denetlendi; `arm`: `expr` böyle bir kol.
+    pub(super) fn check_division_literals(&mut self, expr: Idx<Expr>, expected: TypeId, arm: bool) {
         if matches!(
             self.ast.exprs[expr].kind,
             ExprKind::If { .. } | ExprKind::Match { .. }
@@ -104,7 +104,40 @@ impl TypeChecker<'_, '_> {
         } else {
             return;
         };
-        self.division_region(expr, ctx);
+        // Hedefin kökündeki Trit çarpımı hedefin genişliğindedir, doğal
+        // genişliğinden dar değil (ADR-0145 Karar 8).
+        match self.trit_product(expr) {
+            Some((side, own)) if !arm => {
+                let width = own.width.max(ctx.width);
+                self.division_region(side, Context { width, ..own });
+            }
+            _ => self.division_region(expr, ctx),
+        }
+    }
+
+    /// `Trit * iN`'in iN yanı ve doğal genişliği.
+    fn trit_product(&self, expr: Idx<Expr>) -> Option<(Idx<Expr>, Context)> {
+        let ExprKind::Binary {
+            op: BinOp::Mul,
+            lhs,
+            rhs,
+        } = self.ast.exprs[expr].kind
+        else {
+            return None;
+        };
+        let side = match (self.is_trit(lhs), self.is_trit(rhs)) {
+            (true, false) => rhs,
+            (false, true) => lhs,
+            _ => return None,
+        };
+        let (signed, _, width) = self.natural_range(side)?;
+        Some((side, Context { signed, width }))
+    }
+
+    fn is_trit(&self, expr: Idx<Expr>) -> bool {
+        self.expr_types
+            .get(&expr)
+            .is_some_and(|&t| matches!(self.types.ty(t), Ty::Trit))
     }
 
     /// `expr` doğal genişliğinde yeni bir bölgedir.
@@ -188,6 +221,10 @@ impl TypeChecker<'_, '_> {
         if self.in_const_item {
             return;
         }
+        if let Some((side, own)) = self.trit_product(expr) {
+            self.division_region(side, own);
+            return;
+        }
         let ast = self.ast;
         let own = self.natural_range(expr);
         let ctx = match own {
@@ -235,7 +272,7 @@ impl TypeChecker<'_, '_> {
     }
 
     /// Daha geniş bir bağlamda hesaplanınca başka değer veren işlem doğal
-    /// genişliğinde kalır (#117): işaretsiz `-`, Trit çarpımı, doğal
+    /// genişliğinde kalır (#117): Trit çarpımı, işaretsiz `-`, doğal
     /// genişlikleri farklı iki değişkenin işlemi.
     fn depends_on_width(&self, expr: Idx<Expr>) -> bool {
         let kind = &self.ast.exprs[expr].kind;
@@ -248,6 +285,9 @@ impl TypeChecker<'_, '_> {
         if !matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) && !is_bitwise(*op) {
             return false;
         }
+        if self.trit_product(expr).is_some() {
+            return true;
+        }
         let constant = (self.is_constant_tree(*lhs), self.is_constant_tree(*rhs));
         let unsigned = self.natural_range(expr).is_some_and(|(s, ..)| !s);
         if *op == BinOp::Sub && unsigned && !self.is_folded_value(expr) {
@@ -258,9 +298,7 @@ impl TypeChecker<'_, '_> {
         }
         match (self.natural_range(*lhs), self.natural_range(*rhs)) {
             (Some(l), Some(r)) => l.2 != r.2,
-            // Trit çarpımı iN'de sarar (ADR-0145 Karar 8).
-            (Some(_), None) | (None, Some(_)) => *op == BinOp::Mul,
-            (None, None) => false,
+            _ => false,
         }
     }
 

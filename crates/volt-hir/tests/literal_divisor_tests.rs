@@ -114,6 +114,25 @@ const CUT: &[(&str, &str, &str, u32)] = &[
     ("u16", "b + (600 / (~1 & 3) - a)", "600", 9),
     ("u16", "(K - ~1 / 600) + a", "600", 9),
     ("u16", "a + (K - (K + ~1 / 600))", "600", 9),
+    ("i16", "(t * (x + 300 / (~1 & 7))) + z", "300", 9),
+    ("i16", "-((x + 300 / (~1 & 7)) * t)", "300", 9),
+    ("i16", "(t * (x + 300 / (~1 & 7))) & z", "300", 9),
+    // Literal ağacıyla çarpım Trit çarpımı değildir: hedefin genişliğinde.
+    ("u8", "(456 % ~0) * b", "456", 8),
+    ("u8", "b * (1 + 300 / ~0)", "300", 8),
+    // Kolunda Trit çarpımı olan `if` de doğal genişliğinde kalır.
+    (
+        "i16",
+        "(if s { t * x } else { x - 300 / (~1 & 7) }) + z",
+        "300",
+        8,
+    ),
+    (
+        "i16",
+        "if s { t * (x + 300 / (~1 & 7)) } else { 0 }",
+        "300",
+        9,
+    ),
     // Karşılaştırma: geniş yan sabitse dar yanın genişliği.
     ("bool", "(c & ((a + b) / 256)) == K + 1", "256", 8),
     ("bool", "K + 1 == (c & ((a + b) / 256))", "256", 8),
@@ -198,6 +217,13 @@ const KEPT: &[(&str, &str)] = &[
     ("u16", "(a + ~1 / 600) + K"),
     ("u16", "(a + ~1 / 600) + (a + b)"),
     ("i16", "x - ~1 / 300"),
+    // Yazılı hedefin kökündeki Trit çarpımı hedefin genişliğindedir
+    // (ADR-0145 Karar 8).
+    ("i16", "t * (x + 300 / (~1 & 7))"),
+    ("i16", "(x + 300 / (~1 & 7)) * t"),
+    // Dar hedefte de doğal genişliğinden (9 bit) dar değildir.
+    ("i8", "t * (x + 200 / (4 ^ 1))"),
+    ("i8", "z - (t * (x - 200 / (4 ^ 1)))"),
     // Kesilen bölenle de değer aynı: 1 / 2 = 1 / 10 = 0.
     ("u3", "(1 & 3) / 10"),
     ("u8", "(K + 1) / 511"),

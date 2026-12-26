@@ -24,11 +24,18 @@ impl TypeChecker<'_, '_> {
             None
         };
         let outer = std::mem::replace(&mut self.width_target, target);
+        let arm = std::mem::take(&mut self.checking_arm);
         self.check_inner(expr, expected);
         self.width_target = outer;
         if !self.adapting_operand {
-            self.check_division_literals(expr, expected);
+            self.check_division_literals(expr, expected, arm);
         }
+    }
+
+    /// `if` ya da `match` ifadesinin kolu beklenen tipe göre (#786).
+    fn check_value_arm(&mut self, arm: Idx<Expr>, expected: TypeId) {
+        self.checking_arm = true;
+        self.check(arm, expected);
     }
 
     /// Bir işlemin literal işleneni öteki işlenenin tipine uyarlanıyor (§4).
@@ -70,8 +77,8 @@ impl TypeChecker<'_, '_> {
                 let (cond, then_expr, else_expr) = (*cond, *then_expr, *else_expr);
                 let bool_ty = self.types.bool_ty();
                 self.check(cond, bool_ty);
-                self.check(then_expr, expected);
-                self.check(else_expr, expected);
+                self.check_value_arm(then_expr, expected);
+                self.check_value_arm(else_expr, expected);
                 self.warn_trit_arm(then_expr, expected);
                 self.warn_trit_arm(else_expr, expected);
                 self.expr_types.insert(expr, expected);
@@ -80,7 +87,7 @@ impl TypeChecker<'_, '_> {
             ExprKind::Match { scrutinee, arms } => {
                 let bodies = self.match_expr_head(*scrutinee, arms, span);
                 for b in bodies {
-                    self.check(b, expected);
+                    self.check_value_arm(b, expected);
                     self.warn_trit_arm(b, expected);
                 }
                 self.expr_types.insert(expr, expected);
