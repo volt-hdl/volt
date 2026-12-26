@@ -104,6 +104,19 @@ const CUT: &[(&str, &str, &str, u32)] = &[
     // Değeri bilinen `const` işlenen: 201 / 456 = 0, 201 / 200 = 1.
     ("u8", "(K + 1) / 456", "456", 8),
     ("u8", "456 % (K + 1)", "456", 8),
+    ("u8", "(a + b) / (257 | 256)", "257 | 256", 8),
+    // Değeri genişliğe bağlı işlem (işaretsiz `-`, `~`, doğal genişlikleri
+    // farklı iki değişken, Trit çarpımı) doğal genişliğinde kalır.
+    ("u16", "~(a + ~1 / 600)", "600", 9),
+    ("u16", "(a - ~1 / 600) + b", "600", 9),
+    ("u16", "b - (a - (1 + ~1 / 600))", "600", 9),
+    ("u16", "b + (a - (if s { 1 } else { 200 }) / 600)", "600", 9),
+    ("u16", "b + (600 / (~1 & 3) - a)", "600", 9),
+    ("u16", "(K - ~1 / 600) + a", "600", 9),
+    ("u16", "a + (K - (K + ~1 / 600))", "600", 9),
+    // Karşılaştırma: geniş yan sabitse dar yanın genişliği.
+    ("bool", "(c & ((a + b) / 256)) == K + 1", "256", 8),
+    ("bool", "K + 1 == (c & ((a + b) / 256))", "256", 8),
     ("u8", "half((a + b) / 256)", "256", 8),
     // Yalnız literaller.
     ("u3", "~1 / 10", "10", 3),
@@ -164,6 +177,27 @@ const KEPT: &[(&str, &str)] = &[
     // Literal bölmesi kesin değerle katlanır (const-eval.md §4).
     ("u3", "1 / 10"),
     ("u3", "20 / 10"),
+    ("u3", "7 / 10"),
+    ("u8", "(a + b) / (257 ^ 256)"),
+    // Sonekli literalin ve `const`'ın kendi genişliği var.
+    ("u16", "a - (1u8 & 3) / 200"),
+    ("u16", "a - (K * 2) / 600"),
+    ("u16", "a - (a + b + ~1 / 600)"),
+    ("u16", "a - (b + ~1 / 600)"),
+    // Değeri bilinen `-` sarmaz, hedefin genişliğindedir.
+    ("u16", "K - (64 | 63) / 600"),
+    ("u16", "(K - (64 | 63) / 600) + a"),
+    // Kesme sonucu değiştirmiyor: 1 / 600 = 1 / 88 = 0.
+    ("u16", "a - (1 & 3) / 600"),
+    ("u16", "(1 & 3) / 600 - (a + b)"),
+    ("u16", "a - (K & 3) / 200"),
+    // Genişliğe bağlı olmayan işlem hedefin genişliğindedir.
+    ("u16", "a + ~1 / 600"),
+    ("u16", "(a + b + ~1 / 600) + (K & a)"),
+    ("i16", "t * -(x + ~1 / 600)"),
+    ("u16", "(a + ~1 / 600) + K"),
+    ("u16", "(a + ~1 / 600) + (a + b)"),
+    ("i16", "x - ~1 / 300"),
     // Kesilen bölenle de değer aynı: 1 / 2 = 1 / 10 = 0.
     ("u3", "(1 & 3) / 10"),
     ("u8", "(K + 1) / 511"),
@@ -185,6 +219,17 @@ fn a_form_whose_value_is_right_is_accepted() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Geniş yan sabit değilse karşılaştırma onun genişliğindedir (u9): 256
+/// sığar, tek hata iki yanın genişlik farkıdır.
+#[test]
+fn a_division_on_the_wide_side_of_a_comparison_holds_the_literal() {
+    for expr in ["(a + b) / 256 == c", "c == (a + b) / 256"] {
+        let found = errors(&design(&format!("    out y : bool\n    y = {expr}")));
+        let codes: Vec<_> = found.iter().map(|f| f.0.as_str()).collect();
+        assert_eq!(codes, ["E2031"], "{expr}: {found:?}");
+    }
 }
 
 /// Tipsiz `let` doğal genişliğindedir (u9); `let` adının işleneni
@@ -263,4 +308,114 @@ fn the_help_text_shows_a_form_that_compiles() {
     assert!(found[0].3.contains("'let v : u8 = …'"), "{}", found[0].3);
     let typed = design("    out y : u3\n    let v : u8 = ~1 / 10\n    y = v as u3");
     assert_eq!(errors(&typed), []);
+}
+
+/// Etiket, literalin kesilince aldığı değeri söyler.
+#[test]
+fn the_label_names_the_value_after_the_cut() {
+    for (ty, expr, cut) in [
+        ("u8", "(a + b) / 256", "0"),
+        ("u8", "(a + b) / 300", "44"),
+        ("u8", "(a + b) / 511", "255"),
+        ("i8", "(x + z) / 200", "-56"),
+        ("i8", "(x + z) / -200", "56"),
+        ("i8", "(x + z) / 128", "-128"),
+        // ~200 = -201; -201 & 511 = 311 = 256 + 55.
+        ("i8", "(x + z) / (~200 & 511)", "55"),
+    ] {
+        let src = design(&format!("    out y : {ty}\n    y = {expr}"));
+        let result = volt_hir::analyze(&parse(FileId(0), &src).ast);
+        let d = result
+            .diagnostics
+            .iter()
+            .find(|d| d.code.as_str() == "E2010")
+            .unwrap_or_else(|| panic!("{expr}: E2010 yok"));
+        let label = &d.primary_span().expect("birincil konum").label;
+        assert_eq!(
+            label.to_string(),
+            format!("cut to 8 bits, this would be {cut}"),
+            "{expr}"
+        );
+    }
+}
+
+/// 64 bitten geniş bölme de denetlenir; 127 bitten genişinde i128'in
+/// tuttuğu her literal sığar.
+#[test]
+fn a_wide_division_holds_the_literals_that_fit_it() {
+    let wide = |n: u32, literal: &str| {
+        errors(&format!(
+            "module M {{\n    in  a : u{n}\n    in  b : u{n}\n    out y : u{n}\n    y = (a + b) / {literal}\n}}\n"
+        ))
+    };
+    let at_126 = "85070591730234615865843651857942052864";
+    let found = wide(126, at_126);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        (found[0].0.as_str(), found[0].1.as_str()),
+        ("E2010", at_126)
+    );
+    assert!(
+        found[0].3.contains("the widest is 64 bits"),
+        "{}",
+        found[0].3
+    );
+    assert_eq!(wide(126, "85070591730234615865843651857942052863"), []);
+    assert_eq!(wide(127, at_126), []);
+    assert_eq!(wide(130, at_126), []);
+}
+
+/// Çok kollu literallerin bileşimi sınırlıdır: 17 x 17 farklı toplam
+/// değerlendirilmez, 2 x 2 değerlendirilir.
+#[test]
+fn a_literal_with_too_many_values_is_not_evaluated() {
+    let arms = |n: u32, step: u32| {
+        let body: String = (0..n)
+            .map(|i| format!("{i} => {}, ", 3 + i * step))
+            .collect();
+        format!("(match a {{ {body}_ => 256 }})")
+    };
+    let design = |n: u32| {
+        design(&format!(
+            "    out y : u8\n    y = (a + b) / ({} + {})",
+            arms(n, 1),
+            arms(n, 1000)
+        ))
+    };
+    assert_eq!(errors(&design(1)).len(), 1);
+    assert_eq!(errors(&design(16)), []);
+    // Tek `match`: 256 değer değerlendirilir, 257 değerlendirilmez.
+    let single = |n: u32| {
+        let body: String = (0..n - 1).map(|i| format!("{i} => {i}, ")).collect();
+        let src = format!(
+            "module M {{\n    in  a : u8\n    in  k : u16\n    out y : u8\n    y = (a + a) / (match k {{ {body}_ => 256 }})\n}}\n"
+        );
+        volt_hir::analyze(&parse(FileId(0), &src).ast)
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_str() == "E2010")
+            .count()
+    };
+    assert_eq!((single(256), single(257)), (1, 0));
+}
+
+/// 2^127 dolayındaki literal, işaretli bölmede de taşmadan tanı alır.
+#[test]
+fn a_literal_at_the_edge_of_i128_is_reported() {
+    for literal in [
+        "170141183460469231731687303715884105727",
+        "170141183460469231731687303715884105728",
+        "-170141183460469231731687303715884105727",
+    ] {
+        for expr in [
+            format!("(x + z) / {literal}"),
+            format!("{literal} / (x + z)"),
+            format!("x + ~1 / {literal}"),
+            format!("(a + b) / {literal}"),
+        ] {
+            let ty = if expr.contains('a') { "u8" } else { "i8" };
+            let found = errors(&design(&format!("    out y : {ty}\n    y = {expr}")));
+            assert!(found.iter().any(|f| f.0 == "E2010"), "{expr}: {found:?}");
+        }
+    }
 }

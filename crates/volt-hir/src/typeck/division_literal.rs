@@ -21,6 +21,7 @@
 //! bölmede kesme ancak sonucu değiştiriyorsa hatadır (`(1 & 3) / 10`, u3:
 //! 1 / 2 = 1 / 10 = 0).
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use volt_ast::{BinOp, Expr, ExprKind, Idx, MatchArmBody, UnOp};
@@ -68,7 +69,14 @@ impl Context {
         let Some((min, max)) = self.range() else {
             return value;
         };
-        (value - min).rem_euclid(max - min + 1) + min
+        // Önce kalan: `value` i128'in ucunda olabilir, `value - min` taşardı.
+        let count = max - min + 1;
+        let low = value.rem_euclid(count);
+        if low > max {
+            low - count
+        } else {
+            low
+        }
     }
 }
 
@@ -149,17 +157,15 @@ impl TypeChecker<'_, '_> {
     fn check_comparison_regions(&mut self, lhs: Idx<Expr>, rhs: Idx<Expr>) {
         let sides = (self.natural_range(lhs), self.natural_range(rhs));
         let (signed, width) = match sides {
-            (Some(l), Some(r)) if l.2 == r.2 => (l.0, l.2),
-            (Some(l), Some(r)) => {
-                let (wide, wide_range, narrow_range) =
-                    if l.2 > r.2 { (lhs, l, r) } else { (rhs, r, l) };
-                if self.is_constant_tree(wide) {
-                    (narrow_range.0, narrow_range.2)
-                } else {
-                    (wide_range.0, wide_range.2)
-                }
+            (Some((signed, _, l)), Some((_, _, r))) => {
+                let width = match l.cmp(&r) {
+                    Ordering::Greater if self.is_constant_tree(lhs) => r,
+                    Ordering::Less if self.is_constant_tree(rhs) => l,
+                    Ordering::Less | Ordering::Equal | Ordering::Greater => l.max(r),
+                };
+                (signed, width)
             }
-            (Some(x), None) | (None, Some(x)) => (x.0, x.2),
+            (Some((signed, _, width)), None) | (None, Some((signed, _, width))) => (signed, width),
             (None, None) => return,
         };
         let ctx = Context { signed, width };
@@ -185,9 +191,10 @@ impl TypeChecker<'_, '_> {
         let ast = self.ast;
         let own = self.natural_range(expr);
         let ctx = match own {
-            Some((signed, _, width)) if width < outer.width && self.depends_on_width(expr) => {
-                Context { signed, width }
-            }
+            Some((signed, _, width)) if self.depends_on_width(expr) => Context {
+                signed,
+                width: width.min(outer.width),
+            },
             _ => outer,
         };
         let kind = &ast.exprs[expr].kind;
@@ -213,9 +220,10 @@ impl TypeChecker<'_, '_> {
             let inner = match (op, self.natural_range(*operand)) {
                 (UnOp::Not, _) => return,
                 // `~x` x'in genişliğindedir.
-                (UnOp::BitNot, Some((signed, _, width))) if width < ctx.width => {
-                    Context { signed, width }
-                }
+                (UnOp::BitNot, Some((signed, _, width))) => Context {
+                    signed,
+                    width: width.min(ctx.width),
+                },
                 (UnOp::BitNot | UnOp::Neg, _) => ctx,
             };
             self.division_region(*operand, inner);
@@ -242,7 +250,7 @@ impl TypeChecker<'_, '_> {
         }
         let constant = (self.is_constant_tree(*lhs), self.is_constant_tree(*rhs));
         let unsigned = self.natural_range(expr).is_some_and(|(s, ..)| !s);
-        if *op == BinOp::Sub && unsigned && constant != (true, true) {
+        if *op == BinOp::Sub && unsigned && !self.is_folded_value(expr) {
             return true;
         }
         if constant.0 || constant.1 {
@@ -324,6 +332,24 @@ impl TypeChecker<'_, '_> {
             .map(|v| BTreeSet::from([v]))
     }
 
+    /// Üretici `expr`'i derleme zamanında hesaplıyor mu: `~`'nin değeri
+    /// genişliğe bağlıdır, hesaplanmaz. Yalnız biçime bakar: burada
+    /// hesaplanan değer sabit tablosuna yazılırdı (ADR-0171).
+    fn is_folded_value(&self, expr: Idx<Expr>) -> bool {
+        let ast = self.ast;
+        let mut inverts = false;
+        volt_ast::visit::walk_expr(ast, expr, |e| {
+            inverts |= matches!(
+                ast.exprs[e].kind,
+                ExprKind::Unary {
+                    op: UnOp::BitNot,
+                    ..
+                }
+            );
+        });
+        !inverts && self.is_constant_tree(expr)
+    }
+
     /// Soneksiz literallerden kurulan ağacın `at`'ta alabileceği değerler:
     /// işlemler kesin, `~` bağlamın genişliğinde (§3.4), `if`/`match`'in her
     /// kolu. Literal ağacı değilse ya da değer hesaplanamıyorsa `None`.
@@ -350,14 +376,12 @@ impl TypeChecker<'_, '_> {
         if let ExprKind::Binary { op, lhs, rhs } = kind {
             let l = self.literal_values(*lhs, at)?;
             let r = self.literal_values(*rhs, at)?;
-            if l.len() * r.len() > MAX_VALUES {
-                return None;
-            }
             return l
                 .iter()
                 .flat_map(|&a| r.iter().map(move |&b| (a, b)))
                 .map(|(a, b)| literal_tree_op(*op, a, b))
-                .collect();
+                .collect::<Option<BTreeSet<i128>>>()
+                .filter(|v| v.len() <= MAX_VALUES);
         }
         let arms = self.value_arms(expr);
         if arms.is_empty() {
@@ -367,7 +391,7 @@ impl TypeChecker<'_, '_> {
         for arm in arms {
             values.extend(self.literal_values(arm, at)?);
         }
-        (values.len() <= MAX_VALUES).then_some(values)
+        Some(values).filter(|v| v.len() <= MAX_VALUES)
     }
 
     /// Sığmayan literalin tanısı; `if`/`match`'te sığmayan kolun yerinde.
@@ -407,13 +431,13 @@ impl TypeChecker<'_, '_> {
         };
         let (width, sym, p) = (at.width, op.symbol(), sign_prefix(at.signed));
         let cut = at.cut(value);
+        // `width` bite sığmayan değer daha dar olana da sığmaz.
         let wider = [8, 16, 32, 64].into_iter().find(|&w| {
-            w > width
-                && Context {
-                    signed: at.signed,
-                    width: w,
-                }
-                .holds(value)
+            let wide = Context {
+                signed: at.signed,
+                width: w,
+            };
+            wide.holds(value)
         });
         let help = match wider {
             None => {
@@ -460,8 +484,8 @@ fn cut_changes(op: BinOp, l: &BTreeSet<i128>, r: &BTreeSet<i128>, at: Context) -
         r.iter().any(|&b| {
             let exact = literal_op(op, a, b).map(|v| at.cut(v));
             let written = literal_op(op, at.cut(a), at.cut(b)).map(|v| at.cut(v));
-            // Bölen kaynakta 0 ise kesme değil, sıfıra bölmedir.
-            b != 0 && exact != written
+            // Bölen kaynakta 0 ise ikisi de `None`: kesme değil, sıfıra bölme.
+            exact != written
         })
     })
 }
