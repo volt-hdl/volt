@@ -41,6 +41,7 @@ mod compare_width;
 mod const_fit;
 mod contract;
 mod diag;
+mod division_cut;
 mod enums;
 mod func;
 mod gated;
@@ -166,6 +167,7 @@ pub fn typecheck<'a>(
         arith_demand: None,
         arith_chain: None,
         arith_cuts: Vec::new(),
+        literal_divisions: Vec::new(),
         width_target: None,
         enum_codes: HashMap::new(),
         enum_decl_widths: HashMap::new(),
@@ -284,6 +286,9 @@ struct TypeChecker<'a, 'ev> {
     /// Verilen W2016'lar: zincirin kökünün yalnız alt bitlerini okuyan bir
     /// ebeveyn (W2015'li bölme, daraltan `as`) onları geri alabilir.
     arith_cuts: Vec<arith_cut::ArithCut>,
+    /// W2015: literal işlenenli bölmeler; genişliklerini saran ifade
+    /// belirler (#787).
+    literal_divisions: Vec<division_cut::DivisionOperand>,
     /// E2001 operand uyumsuzluğunun önerisi (#170): sentezlenen ifadenin
     /// değerinin, aradaki her işlem işlenenin genişliğini sonuca taşıyarak
     /// girdiği bağlam (`WidthTarget`); `None`: değer bağlamdan bağımsız
