@@ -136,6 +136,8 @@ const CUT: &[(&str, &str, &str, u32)] = &[
     // Karşılaştırma: geniş yan sabitse dar yanın genişliği.
     ("bool", "(c & ((a + b) / 256)) == K + 1", "256", 8),
     ("bool", "K + 1 == (c & ((a + b) / 256))", "256", 8),
+    ("bool", "K + 1 == (a & 300 / (~1 & 3))", "300", 8),
+    ("bool", "(a & 300 / (~1 & 3)) == K + 1", "300", 8),
     ("u8", "half((a + b) / 256)", "256", 8),
     // Yalnız literaller.
     ("u3", "~1 / 10", "10", 3),
