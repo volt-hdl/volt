@@ -158,3 +158,36 @@ module Top {
     let (codes, _) = analyze(&[("lib", lib), ("main", main)]);
     assert!(codes.is_empty(), "{codes:?}");
 }
+
+/// A file reached under two spellings is one file of the unit (E1006 names
+/// the cycle). The main file is given as `src/sub/../main.volt`; `sub::b`
+/// imports it back, and the search through Volt.toml's `src` spells it
+/// `src/main.volt`. Its package is `app`, so that `use main::M` is looked up
+/// on the disk and not among the packages already loaded.
+#[test]
+fn a_file_reached_under_two_spellings_is_loaded_once() {
+    let root = std::env::temp_dir().join(format!("volt-two-spellings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let src = root.join("src");
+    std::fs::create_dir_all(src.join("sub")).unwrap();
+    std::fs::write(root.join("Volt.toml"), "[package]\nname = \"p\"\n").unwrap();
+    std::fs::write(
+        src.join("main.volt"),
+        "package app;\nuse sub::b::B;\npub module M {\n    out y : bool\n    y = true\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("sub").join("b.volt"),
+        "use main::M;\npub module B {\n    out y : bool\n    y = true\n}\n",
+    )
+    .unwrap();
+
+    let main = src.join("sub").join("..").join("main.volt");
+    let unit = volt_hir::unit_load::load_unit(&main);
+    std::fs::remove_dir_all(&root).unwrap();
+
+    let unit = unit.expect("both files are readable");
+    let codes: Vec<&str> = unit.diagnostics.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(codes, ["E1006"]);
+    assert_eq!(unit.files.len(), 2, "{:?}", unit.files);
+}
