@@ -33,6 +33,7 @@ use crate::ty::{EnumId, Ty, TypeId};
 impl TypeChecker<'_, '_> {
     pub(super) fn check_match_stmt(&mut self, m: &MatchStmt) {
         let scrut_ty = self.synth(m.scrutinee);
+        self.report_literal_divisions(0);
         let dead = self.check_match_patterns(m.span, m.scrutinee, scrut_ty, &m.arms, false);
         // Tasarıma yazılmayan kol (sv-mapping.md §19.1): kol tip denetimi
         // görür, atamaları sürücü sayılmaz (#328, #331). Ölü kolun içindeki

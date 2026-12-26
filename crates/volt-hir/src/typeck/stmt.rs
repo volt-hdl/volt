@@ -94,6 +94,7 @@ impl TypeChecker<'_, '_> {
             }
             None => {
                 let inferred = self.synth(r.init);
+                self.report_literal_divisions(0);
                 if self.types.is_int_lit(inferred) {
                     self.error(
                         ErrorCode::E2012,
@@ -125,6 +126,7 @@ impl TypeChecker<'_, '_> {
             }
             None => {
                 let ty = self.synth(l.value);
+                self.report_literal_divisions(0);
                 if self.types.is_int_lit(ty) {
                     let i32_ty = self.types.intern(Ty::SInt { width: 32 });
                     // Varsayılan i32'ye sığmayan literal, açık tipli `let`

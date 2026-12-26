@@ -35,7 +35,9 @@ impl TypeChecker<'_, '_> {
         // #170: işlenenlerin değerinin girdiği bağlam (`width_target_inside`).
         let outer_target = self.width_target;
         self.width_target = self.width_target_inside(expr);
+        let divisions = self.literal_divisions.len();
         let ty = self.synth_uncached(expr);
+        self.settle_literal_divisions(divisions, expr, ty);
         (self.arith_demand, self.arith_chain) = outer;
         self.width_target = outer_target;
         self.expr_types.insert(expr, ty);
@@ -88,7 +90,7 @@ impl TypeChecker<'_, '_> {
 
     /// Bağlamın okuduğu genişlik (`arith_demand`) bu ifadenin işlenenlerine
     /// geçer mi: sonucun alt k biti işlenenlerin alt k bitinden hesaplanıyor.
-    fn passes_arith_demand(&self, expr: Idx<Expr>) -> bool {
+    pub(super) fn passes_arith_demand(&self, expr: Idx<Expr>) -> bool {
         let kind = &self.ast.exprs[expr].kind;
         if let ExprKind::Binary { op, .. } = kind {
             return matches!(
@@ -695,7 +697,9 @@ impl TypeChecker<'_, '_> {
         arms: &[MatchArm],
         span: Span,
     ) -> Vec<Idx<Expr>> {
+        let divisions = self.literal_divisions.len();
         let scrut_ty = self.synth(scrutinee);
+        self.report_literal_divisions(divisions);
         self.check_match_patterns(span, scrutinee, scrut_ty, arms, true);
         let bool_ty = self.types.bool_ty();
         let mut bodies = Vec::with_capacity(arms.len());

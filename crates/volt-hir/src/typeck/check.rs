@@ -24,8 +24,15 @@ impl TypeChecker<'_, '_> {
             None
         };
         let outer = std::mem::replace(&mut self.width_target, target);
+        let divisions = self.literal_divisions.len();
         self.check_inner(expr, expected);
         self.width_target = outer;
+        // W2015: hedefin ve kökün kendi genişliği (`division_cut`).
+        self.narrow_literal_divisions(divisions, expected);
+        if let Some(&own) = self.expr_types.get(&expr) {
+            self.narrow_literal_divisions(divisions, own);
+        }
+        self.report_literal_divisions(divisions);
     }
 
     fn check_inner(&mut self, expr: Idx<Expr>, expected: TypeId) {

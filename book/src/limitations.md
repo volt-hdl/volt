@@ -282,7 +282,10 @@ SystemVerilog computes it at 9 bits, and with a = b = 16, c = 1 and d = 0
 `volt test` gives 256, not 0. Do not read the value from the warning.
 Write the width you mean on both operands, as in
 `(a * b) as u16 / (c as u16)`: the warning goes away and the value does
-not depend on the rule. Tracked in
+not depend on the rule. A literal divisor takes its width from the place
+the result goes to: `y = (a + b) / 2` with `y : u8` divides at 8 bits, so
+with a = 200 and b = 100 it gives 22, not 150, and `W2015` says so. With
+`y : u9` the sum keeps its carry and there is no warning. Tracked in
 [issue #150](https://github.com/volt-hdl/volt/issues/150).
 
 **The width of a sum, difference or product with a wider arithmetic
