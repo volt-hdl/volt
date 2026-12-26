@@ -219,6 +219,9 @@ const KEPT: &[(&str, &str)] = &[
     ("u16", "(a + ~1 / 600) + K"),
     ("u16", "(a + ~1 / 600) + (a + b)"),
     ("i16", "x - ~1 / 300"),
+    // Bir yanı adlı sabit olan işlem hedefin genişliğindedir.
+    ("u16", "K & ((a + b) + 600 / (1 | 2))"),
+    ("u16", "((a + b) + 600 / (1 | 2)) ^ K"),
     // Yazılı hedefin kökündeki Trit çarpımı hedefin genişliğindedir
     // (ADR-0145 Karar 8).
     ("i16", "t * (x + 300 / (~1 & 7))"),
