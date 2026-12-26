@@ -1,0 +1,245 @@
+name: Fuzz the whole compiler (nightly)
+
+# The whole compiler under libFuzzer (ADR-0194 K2, #387, #459): the target
+# compile_never_panics runs parse, names, types, clock domains, IR and
+# SystemVerilog on every input and checks the oracles of
+# crates/volt-driver/tests/compile_oracles. Not a required check.
+#
+# A workflow of its own, not a second job in fuzz-nightly.yml: a red night
+# here neither stops nor recolors the parser's night, a run by hand starts
+# one target, and the two never share a corpus chain. The steps are
+# fuzz-nightly.yml's: restore the newest corpus of this chain
+# (fuzz-corpus-compile_never_panics-*), shrink it with -merge=1, fuzz for 30
+# minutes, save it. It fails closed under the same rules (ADR-0143,
+# scripts/ci/fuzz_health.py).
+#
+# A red night opens an issue with a fixed title, or adds its report as a
+# comment to the open one (scripts/ci/nightly_issue.py --kind fuzz-compile);
+# a green night writes nothing.
+#
+# 20:17 UTC (ADR-0123): 54 minutes after fuzz-libafl-nightly.yml (19:23),
+# whose nights without the comparison take 45-53 minutes. GitHub delays
+# scheduled runs set on the same day by about the same time. Not :00 or :30.
+on:
+  schedule:
+    - cron: "17 20 * * *" # every day, 20:17 UTC
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Fuzz duration in seconds"
+        required: false
+        default: "1800"
+      issue:
+        description: "on: a red run opens or updates the nightly issue, as a scheduled night does"
+        type: choice
+        options: ["off", "on"]
+        default: "off"
+
+permissions:
+  contents: read
+
+# One night at a time: two runs would save two corpora of one chain.
+concurrency:
+  group: fuzz-compile-nightly
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz-compile:
+    name: Fuzz compile_never_panics (nightly)
+    runs-on: ubuntu-24.04
+    # Build and install ~3 min, merge at most 35, fuzz at most 45 (budget
+    # 30 min plus the replay of the merged corpus).
+    timeout-minutes: 90
+    outputs:
+      # The report job may run in a later attempt than this one.
+      logs: fuzz-compile-logs-${{ github.run_id }}-${{ github.run_attempt }}
+    defaults:
+      run:
+        # bash -eo pipefail: a failing libFuzzer is not hidden by the pipe
+        # into fuzz_health.py stamp.
+        shell: bash
+    env:
+      FUZZ_SECONDS: ${{ inputs.seconds || '1800' }}
+      CORPUS: fuzz/corpus/compile_never_panics
+      ARTIFACTS: fuzz/artifacts/compile_never_panics
+      # fuzz-nightly.yml's flags, with its reasons (ADR-0080 §6, ADR-0143).
+      # The build has no AddressSanitizer (-s none), unlike the parser's
+      # target: Volt's code is safe Rust, so what this night looks for is
+      # panics and the oracles' findings, not memory errors. ASAN also makes
+      # the replay of the seeds 42 s instead of 9 (measured in Docker), and
+      # its larger stack frames would overflow the 64 MB stack on inputs that
+      # volt itself compiles. Overflow checks stay on (debug assertions).
+      FUZZ_FLAGS: -max_len=4096 -timeout=10 -report_slow_units=2
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Cargo.toml's profiles are not in rust-cache's own key (it hashes
+          # the dependencies alone): a profile change starts a new cache.
+          key: ${{ hashFiles('Cargo.toml') }}
+          workspaces: |
+            .
+            fuzz
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          env-vars: ImageOS
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Fuzz health self-test (scripts/ci/fuzz_health.py)
+        run: python3 scripts/ci/fuzz_health.py --self-test
+      # A cache saved by a run on another branch is visible to that branch
+      # alone: a workflow_dispatch on a branch never feeds main's chain.
+      - name: Restore corpus
+        id: corpus
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CORPUS }}
+          key: fuzz-corpus-compile_never_panics-${{ github.run_id }}
+          restore-keys: fuzz-corpus-compile_never_panics-
+      # The restored corpus moves aside; the merge writes the new one where
+      # the cache path expects it. Inputs longer than -max_len are cut to
+      # it beforehand: libFuzzer reads just that prefix of them anyway, so the
+      # merge keeps exactly what the fuzzer saw and no corpus file is longer.
+      - name: Restored corpus
+        id: restored
+        run: |
+          [[ "$FUZZ_SECONDS" =~ ^[1-9][0-9]*$ ]] || { echo "::error::seconds must be a positive integer: $FUZZ_SECONDS"; exit 1; }
+          echo "restored key: ${{ steps.corpus.outputs.cache-matched-key || '(none)' }}"
+          mkdir -p "$CORPUS"
+          OLD="$RUNNER_TEMP/corpus-restored"
+          mv "$CORPUS" "$OLD"
+          mkdir -p "$CORPUS"
+          files=$(find "$OLD" -type f | wc -l)
+          bytes=$(find "$OLD" -type f -printf '%s\n' | awk '{ s += $1 } END { print s + 0 }')
+          over=$(find "$OLD" -type f -size +4096c | wc -l)
+          find "$OLD" -type f -size +4096c -exec truncate -s 4096 {} +
+          echo "restored corpus: $files files, $bytes bytes, $over longer than 4096 bytes (cut to 4096)"
+          { echo "files=$files"; echo "bytes=$bytes"; echo "over=$over"; echo "dir=$OLD"; } >> "$GITHUB_OUTPUT"
+      # -merge=1 into the empty corpus directory: libFuzzer keeps the inputs
+      # that add coverage. With nothing
+      # restored there is nothing to merge; the fuzz step starts from the
+      # seeds.
+      - name: Shrink the corpus (-merge=1)
+        id: merge
+        if: steps.restored.outputs.files != '0'
+        timeout-minutes: 35
+        env:
+          OLD: ${{ steps.restored.outputs.dir }}
+        run: |
+          set -o pipefail
+          read -ra flags <<< "$FUZZ_FLAGS"
+          start=$(date +%s)
+          cargo +nightly fuzz run -s none --features compile compile_never_panics \
+            "$GITHUB_WORKSPACE/$CORPUS" "$OLD" \
+            -- -merge=1 "${flags[@]}" \
+            2>&1 | python3 scripts/ci/fuzz_health.py stamp --out "$RUNNER_TEMP/merge.log"
+          echo "merge: $(( $(date +%s) - start )) s; corpus files after the merge: $(find "$CORPUS" -type f | wc -l)"
+      # The leading corpus dir receives new inputs; libFuzzer never writes to
+      # the seeds. compile_oracle_tests replays the same seed directories and
+      # reads this file for their names.
+      - name: compile_never_panics (${{ env.FUZZ_SECONDS }} s)
+        id: fuzz
+        timeout-minutes: 45
+        run: |
+          set -o pipefail
+          read -ra flags <<< "$FUZZ_FLAGS"
+          cargo +nightly fuzz run -s none --features compile compile_never_panics \
+            "$GITHUB_WORKSPACE/$CORPUS" \
+            "$GITHUB_WORKSPACE/tests/ui" "$GITHUB_WORKSPACE/tests/real_bugs" \
+            "$GITHUB_WORKSPACE/tests/fuzz_regressions" "$GITHUB_WORKSPACE/examples" \
+            -- -max_total_time="$FUZZ_SECONDS" "${flags[@]}" \
+            2>&1 | python3 scripts/ci/fuzz_health.py stamp --out "$RUNNER_TEMP/fuzz.log"
+      # Runs unless the run was cancelled, so a failed or skipped merge or
+      # fuzz step still gets its verdict: this step fails when either log is
+      # missing or incomplete (ADR-0143).
+      - name: Fuzz health (fail closed)
+        id: health
+        if: ${{ !cancelled() }}
+        run: |
+          merge=()
+          if [ "${{ steps.restored.outputs.files }}" != "" ]; then
+            merge=(--merge-log "$RUNNER_TEMP/merge.log"
+                   --restored-files "${{ steps.restored.outputs.files }}"
+                   --restored-bytes "${{ steps.restored.outputs.bytes }}"
+                   --restored-over "${{ steps.restored.outputs.over }}")
+          fi
+          python3 scripts/ci/fuzz_health.py check \
+            --log "$RUNNER_TEMP/fuzz.log" --budget "$FUZZ_SECONDS" "${merge[@]}" \
+            --corpus "$CORPUS" --artifacts "$ARTIFACTS" \
+            --title "Fuzz compile_never_panics (nightly, ${FUZZ_SECONDS} s)" \
+            2>&1 | tee "$RUNNER_TEMP/health.log"
+      # Saved when the merged corpus kept the restored corpus' coverage,
+      # even when the fuzzer found a crash (the next night keeps the
+      # coverage reached); "Fuzz health" above is red in that case.
+      - name: Save corpus
+        if: ${{ !cancelled() && steps.health.outputs.corpus_ok == 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CORPUS }}
+          key: fuzz-corpus-compile_never_panics-${{ github.run_id }}-${{ github.run_attempt }}
+      # The report job's text: the verdict, and what the target printed when
+      # it stopped (the oracle and its finding, or the panic). No "panicked"
+      # line is a normal outcome: the tail of the log is there either way.
+      - name: Finding of the run
+        if: ${{ !cancelled() }}
+        run: |
+          log="$RUNNER_TEMP/fuzz.log"
+          if [ -f "$log" ]; then
+            { grep -m 1 -A 12 'panicked at' "$log" || echo "no panic in the log"; echo "..."; tail -n 40 "$log"; } \
+              > "$RUNNER_TEMP/finding.log"
+          fi
+      - name: Upload the reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-compile-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/health.log
+            ${{ runner.temp }}/finding.log
+          if-no-files-found: ignore
+          retention-days: 30
+      # Every run, green or red: slow-unit files come from green runs too.
+      # An empty directory uploads nothing and does not fail.
+      - name: Upload fuzz artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-artifacts-compile_never_panics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.ARTIFACTS }}/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  report:
+    name: Open or update the issue of a red night
+    needs: fuzz-compile
+    if: failure() && (github.event_name == 'schedule' || inputs.issue == 'on')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      # The last step is scripts/ci/nightly_issue.py; its self-test (a fake
+      # gh) runs on every pull request in known-failures.yml and here.
+      - name: Script self-test
+        run: python3 scripts/ci/nightly_issue.py --self-test
+      - name: Download the reports
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ needs.fuzz-compile.outputs.logs }}
+          path: reports
+      # Runs without the artifact too (the job died before the upload): the
+      # issue then names the missing reports.
+      - name: Open or update the issue
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 scripts/ci/nightly_issue.py report --kind fuzz-compile --run-url "$RUN_URL" \
+            --report reports/health.log --report reports/finding.log

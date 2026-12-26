@@ -22,6 +22,7 @@ mod regmap_check;
 mod sim;
 mod sim_lower;
 mod sim_struct;
+mod stages;
 mod tool_backend;
 mod verify;
 mod verify_depth;
@@ -42,17 +43,14 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use volt_diagnostics::{
     explain, lstr, render_human, render_short, to_json_value, Diagnostic, ErrorCode, Lang, Severity,
 };
-use volt_hir::FileScope;
 use volt_sdc_emit::{Dialect, SdcStyle};
 use volt_span::FileId;
 use volt_span::SourceMap;
-use volt_sv_emit::{
-    ConstArrayStyle, SbyEngine, SbyMode, SbyOptions, SvModule, SvaFile, SvaMode, SvaProp,
-};
+use volt_sv_emit::{SbyEngine, SbyMode, SbyOptions, SvModule, SvaFile, SvaMode, SvaProp};
 use volt_sw_emit::{EmitOpts, SwKind};
-use volt_syntax::ParseResult;
 
 use output::Action;
+use stages::count_errors;
 
 #[derive(Parser)]
 #[command(name = "volt", version = volt_sv_emit::VOLT_VERSION_TEXT)]
@@ -843,13 +841,6 @@ impl Compiled {
     }
 }
 
-fn count_errors(diags: &[Diagnostic]) -> usize {
-    diags
-        .iter()
-        .filter(|d| d.severity == Severity::Error)
-        .count()
-}
-
 /// Ortak boru hattı — aşamalar sırayla, hatalı aşamadan sonrakiler
 /// atlanır: parse (E0xxx) → resolve (E1xxx) → const+typeck
 /// (E2xxx/E4xxx) → domain (E3xxx) → emit (yalnız `want_sv`).
@@ -897,9 +888,6 @@ fn compile_all(file: &Path, want_sv: bool, sva_mode: SvaMode) -> Result<Compiled
             return Err(ExitCode::from(3));
         }
     };
-    let names = unit.source_names();
-    let map = unit.map;
-    let parsed = unit.parsed;
     let file_count = unit.files.len();
     // Ana dosya ilk ziyaret edilir: FileId(0) (unit_load.rs).
     let library_files: Vec<FileId> = unit
@@ -912,84 +900,48 @@ fn compile_all(file: &Path, want_sv: bool, sva_mode: SvaMode) -> Result<Compiled
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| file.display().to_string());
-    let lint_unenforced = unit
-        .manifest
-        .as_ref()
-        .map_or_else(Default::default, |m| m.lint_unenforced);
-    let mut diagnostics = parsed.diagnostics.clone();
-    let fail = |map: SourceMap, diagnostics: Vec<Diagnostic>, ast: volt_ast::SourceFile| Compiled {
-        map,
-        // Açılmış `for` yinelemelerine düşen tanılara bağlam notu (ADR-0056).
-        diagnostics: volt_hir::annotate_generate(&ast, diagnostics),
-        ast,
-        sv: None,
-        modules: Vec::new(),
-        file_count,
-        library_files: library_files.clone(),
-        source_name: source_name.clone(),
-        sva_files: Vec::new(),
-        sva_props: Vec::new(),
-        unclocked_contracts: Vec::new(),
-        multiclock_modules: Vec::new(),
-        regmaps: Vec::new(),
-        constraints: Default::default(),
-        extern_sources: Vec::new(),
-        waves: Default::default(),
-    };
-    if count_errors(&diagnostics) > 0 {
-        return Ok(fail(map, diagnostics, parsed.ast));
-    }
 
-    // ── Aşama 1b: uygulanmayan nitelikler (ADR-0048, W0021) — Volt.toml
-    // `[lint] unenforced_attributes = "allow"` ile susturulabilir.
-    diagnostics.extend(volt_hir::pre_resolve_checks(&parsed.ast, lint_unenforced));
-
-    // ── Aşama 2a: import çözümlemesi — bulunamayan dosya (E1011),
-    // döngü (E1006), özel öğe (E1004), belirsizlik (E1010) ──
-    diagnostics.extend(unit.diagnostics);
-    let imports = volt_hir::check_imports(&parsed.ast, &unit.info);
-    diagnostics.extend(imports.diagnostics);
-    // ── Aşama 2b: extern SV kaynakları (ADR-0076) — `@source` yolu proje
-    // dışında ya da dosya yok: E1012 ──
+    // ── Aşama 1b-5 (`stages.rs`); diske bakan üç şey burada verilir ──
     let locator = volt_hir::FsSourceLocator::new(&unit.files);
-    let (extern_sources, extern_diags) = volt_hir::resolve_extern_sources(&parsed.ast, &locator);
-    diagnostics.extend(extern_diags);
-    if count_errors(&diagnostics) > 0 {
-        return Ok(fail(map, diagnostics, parsed.ast));
-    }
-
     // Test veri dosyaları (ADR-0058) ana dosyaya göre çözülür.
     let test_files = sim_lower::FsTestFiles::for_test_file(file);
     // `X_test.volt`: test blokları `volt test` ile aynı tam denetimden
     // geçer (kardeş tasarım varsa onunla, ADR-0101).
     let test_target = volt_hir::unit_load::TestTarget::for_unit(file);
-    let Some((constraints, checked)) = run_semantic_stages(
-        &parsed,
-        &imports.scopes,
-        &test_files,
-        &test_target,
-        &mut diagnostics,
-    ) else {
-        return Ok(fail(map, diagnostics, parsed.ast));
-    };
-    if count_errors(&diagnostics) > 0 {
-        return Ok(fail(map, diagnostics, parsed.ast));
-    }
-
-    // ── Aşama 5: emit (E2005 literal boyutlandırma; F4a SVA). `check`
-    // için de koşar, çıktısı atılır (ADR-0070) ──
-    let sources = volt_sv_emit::unit_source_texts(&names, &map);
-    let emitted = volt_sv_emit::emit_unit(
-        &parsed.ast,
-        &source_name,
-        &sources,
-        sva_mode,
-        ConstArrayStyle::default(),
-        &checked,
+    let outcome = stages::run(
+        &unit,
+        &stages::Env {
+            source_name: &source_name,
+            locator: &locator,
+            test_files: &test_files,
+            test_target: &test_target,
+            sva_mode,
+        },
     );
-    diagnostics.extend(emitted.diagnostics);
-    // Açılmış `for` yinelemelerine düşen tanılara bağlam notu (ADR-0056).
-    let diagnostics = volt_hir::annotate_generate(&parsed.ast, diagnostics);
+    let diagnostics = outcome.diagnostics;
+    let map = unit.map;
+    let parsed = unit.parsed;
+    let Some(products) = outcome.products else {
+        return Ok(Compiled {
+            map,
+            diagnostics,
+            ast: parsed.ast,
+            sv: None,
+            modules: Vec::new(),
+            file_count,
+            library_files,
+            source_name,
+            sva_files: Vec::new(),
+            sva_props: Vec::new(),
+            unclocked_contracts: Vec::new(),
+            multiclock_modules: Vec::new(),
+            regmaps: Vec::new(),
+            constraints: Default::default(),
+            extern_sources: Vec::new(),
+            waves: Default::default(),
+        });
+    };
+    let emitted = products.emitted;
     let (sv, modules, sva_files, sva_props, multiclock_modules, waves) =
         if want_sv && count_errors(&diagnostics) == 0 {
             (
@@ -1003,7 +955,6 @@ fn compile_all(file: &Path, want_sv: bool, sva_mode: SvaMode) -> Result<Compiled
         } else {
             Default::default()
         };
-    let unclocked_contracts = emitted.unclocked_contracts;
 
     Ok(Compiled {
         map,
@@ -1016,32 +967,13 @@ fn compile_all(file: &Path, want_sv: bool, sva_mode: SvaMode) -> Result<Compiled
         source_name,
         sva_files,
         sva_props,
-        unclocked_contracts,
+        unclocked_contracts: emitted.unclocked_contracts,
         multiclock_modules,
         regmaps: parsed.regmaps,
-        constraints,
-        extern_sources,
+        constraints: products.semantic.constraints.unwrap_or_default(),
+        extern_sources: products.extern_sources,
         waves,
     })
-}
-
-/// Aşama 2-4: birim modu çözümleme (ADR-0042) + paylaşılan kapılı
-/// boru hattı (ADR-0070, LSP ile aynı fonksiyon). Tanılar `out`'a
-/// eklenir; bir aşama hata üretirse `None`. Başarıda zamanlama kısıtı
-/// modeli (ADR-0054) ve tip denetiminin üreticiye cevabı (ADR-0141:
-/// `prev()`'in genişliği ve işareti, #413) döner.
-fn run_semantic_stages(
-    parsed: &ParseResult,
-    scopes: &std::collections::HashMap<FileId, FileScope>,
-    test_files: &dyn volt_hir::TestFileLoader,
-    tests: &volt_hir::unit_load::TestTarget,
-    out: &mut Vec<Diagnostic>,
-) -> Option<(volt_hir::ConstraintResult, volt_sv_emit::CheckedTypes)> {
-    let resolve = volt_hir::resolve_unit(&parsed.ast, scopes);
-    let stages = volt_hir::run_semantic_stages(&parsed.ast, resolve, Some(test_files), tests, out);
-    let constraints = stages.constraints?;
-    let checked = stages.typeck?.checked_types(&parsed.ast);
-    Some((constraints, checked))
 }
 
 /// Tanıları seçilen formatta stderr'e yazar (JSON zarfı hariç — o

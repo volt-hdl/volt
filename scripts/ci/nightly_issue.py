@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Open or update the issue of a red nightly run (ADR-0117 section 5, #254;
-ADR-0108, #255; ADR-0195, #457).
+ADR-0108, #255; ADR-0195, #457; ADR-0194, #459).
 
-Three nightly workflows run this when they are red, each with its kind:
+Four nightly workflows run this when they are red, each with its kind:
 `metamorphic-nightly.yml` (`--kind metamorphic`), the nightly run of
-`difftest.yml` (`--kind difftest`) and `fuzz-libafl-nightly.yml` (`--kind
-fuzz-libafl`, which has no seed: LibAFL seeds itself from the clock, the
-artifact holds the input it found). It looks for the open issue with the
+`difftest.yml` (`--kind difftest`), `fuzz-libafl-nightly.yml` (`--kind
+fuzz-libafl`) and `fuzz-compile-nightly.yml` (`--kind fuzz-compile`). The two
+fuzzing kinds have no seed: the artifact holds the input they found. It looks for the open issue with the
 kind's fixed title (an exact title match, not GitHub's fuzzy search): when
 there is one it adds the report as a comment, otherwise it opens the
 issue. The body names the run, the night's seed with the commands that
@@ -22,6 +22,8 @@ silently.
         --report reports/volt-difftest-shard-0.txt ...
     python3 scripts/ci/nightly_issue.py report --kind fuzz-libafl \\
         --run-url URL --report reports/health.log --report reports/comparison.log
+    python3 scripts/ci/nightly_issue.py report --kind fuzz-compile \\
+        --run-url URL --report reports/health.log --report reports/finding.log
     python3 scripts/ci/nightly_issue.py --self-test
 
 The self-test runs the `report` path of every kind against a fake `gh` (a
@@ -45,11 +47,13 @@ TITLES = {
     "metamorphic": "Nightly metamorphic test is red (ADR-0117)",
     "difftest": "Nightly differential test is red (ADR-0108)",
     "fuzz-libafl": "Nightly LibAFL fuzzing is red (ADR-0195)",
+    "fuzz-compile": "Nightly whole-compiler fuzzing is red (ADR-0194)",
 }
 LABELS = {
     "metamorphic": "Metamorphic nightly",
     "difftest": "Differential nightly",
     "fuzz-libafl": "LibAFL nightly",
+    "fuzz-compile": "Whole-compiler fuzz nightly",
 }
 TITLE = TITLES["metamorphic"]
 REPORT_LIMIT = 30000  # bytes of each report in the body
@@ -124,12 +128,32 @@ def fuzz_libafl_head(run_url: str) -> list[str]:
     ]
 
 
+def fuzz_compile_head(run_url: str) -> list[str]:
+    return [
+        f"The nightly run of the whole compiler under libFuzzer failed: {run_url}\n",
+        "An input it found is a `crash-*`, `timeout-*` or `oom-*` file in the run's artifact "
+        "`fuzz-artifacts-compile_never_panics-*` (kept for 30 days). Repeat it (Linux or WSL, "
+        "nightly):\n",
+        "```text",
+        "cargo +nightly fuzz run -s none --features compile compile_never_panics <file> -- -timeout=10",
+        "```\n",
+        "A line `[Oracle] ...` in the report names the oracle that spoke "
+        "(`crates/volt-driver/tests/compile_oracles/mod.rs`); without one it is a panic, an "
+        "overflow or a timeout of the compiler. Minimize the input, then open an issue for each "
+        "new root cause: `[ConstShadow]` and `[IrShadow]` can be a silent-wrong result. The input "
+        "goes to `tests/fuzz_regressions/` in the pull request that fixes it. Without such a "
+        "file the reports say what stopped the night (setup, build, budget or corpus).\n",
+    ]
+
+
 def body(kind: str, run_url: str, seed: str, reports: list[Path], count: str = "", shards: int = 0) -> str:
     seed = seed.strip() or "unknown"
     if kind == "difftest":
         out = difftest_head(run_url, seed, count, shards)
     elif kind == "fuzz-libafl":
         out = fuzz_libafl_head(run_url)
+    elif kind == "fuzz-compile":
+        out = fuzz_compile_head(run_url)
     else:
         out = metamorphic_head(run_url, seed)
     for r in reports:
@@ -349,13 +373,45 @@ def self_test() -> int:
         b = bodies[0] if bodies else ""
         check("libafl missing reports", "no-health.log: missing" in b and "no-comparison.log: missing" in b, b)
 
+        # 11. The whole-compiler night's kind: its own title (the open issues
+        #     of the other kinds, LibAFL's too, are not touched), the
+        #     artifact, the command that repeats an input with the target's
+        #     feature, and both reports; no seed.
+        ct = "Nightly whole-compiler fuzzing is red (ADR-0194)"
+        finding = tmp / "finding.log"
+        finding.write_text("1 finding(s):\n[ConstShadow] A farklı değer\n", encoding="utf-8")
+        others.append({"number": 16, "title": lt})
+        did, calls = run(others + [{"number": 17, "title": ct + " (old)"}],
+                         reports=(health, finding), seed="", kind="fuzz-compile")
+        check("compile open", did == "opened https://github.com/o/r/issues/400", did)
+        check("compile: no comment", not any(c["args"][:2] == ["issue", "comment"] for c in calls), str(calls))
+        create = [c for c in calls if c["args"][:2] == ["issue", "create"]]
+        check("compile: one create", len(create) == 1, str(calls))
+        if create:
+            a, b = create[0]["args"], create[0]["body"]
+            check("compile: title", a[a.index("--title") + 1] == ct, str(a))
+            check("compile: run url", "https://run/1" in b, b)
+            check("compile: artifact", "`fuzz-artifacts-compile_never_panics-*`" in b, b)
+            check("compile: repeat command",
+                  "\ncargo +nightly fuzz run -s none --features compile compile_never_panics <file> -- " in b, b)
+            check("compile: reports", "exit 134" in b and "[ConstShadow] A farklı değer" in b, b)
+            check("compile: no seed, no other kind's text", "Seed:" not in b and "VOLT_" not in b and "LibAFL run" not in b, b)
+
+        # 12. Its open issue: a comment on it, with the missing report named.
+        did, calls = run(others + [{"number": 18, "title": ct}],
+                         reports=(health, tmp / "no-finding.log"), seed="", kind="fuzz-compile")
+        check("compile comment", did == "commented on #18", did)
+        check("compile comment: no create", not any(c["args"][:2] == ["issue", "create"] for c in calls), str(calls))
+        bodies = [c.get("body", "") for c in calls if "body" in c]
+        check("compile missing report", bool(bodies) and "no-finding.log: missing" in bodies[0], str(bodies))
+
     for k in ("FAKE_GH_LOG", "FAKE_GH_LIST", "FAKE_GH_FAIL"):
         os.environ.pop(k, None)
     if failures:
         for f in failures:
             print(f"nightly_issue self-test FAIL {f}")
         return 1
-    print("nightly_issue self-test: ok (10 cases against a fake gh)")
+    print("nightly_issue self-test: ok (12 cases against a fake gh)")
     return 0
 
 
