@@ -73,7 +73,7 @@ impl TypeChecker<'_, '_> {
             }
             TypeRefKind::Path { path, .. } => {
                 if path.segments.len() == 1 {
-                    if let Some(ty) = self.widened_int(&path.segments[0].text) {
+                    if let Some(ty) = self.widened_int(ty_idx, &path.segments[0].text) {
                         return ty;
                     }
                 }
@@ -121,8 +121,10 @@ impl TypeChecker<'_, '_> {
     }
 
     /// `u9`, `i33` gibi genişletilmiş tam sayı aileleri (parser Path verir).
-    fn widened_int(&mut self, name: &str) -> Option<TypeId> {
+    /// Genişliği geçersiz ad (`u0`) E2025'tir (#780).
+    fn widened_int(&mut self, ty_idx: Idx<TypeRef>, name: &str) -> Option<TypeId> {
         let Some((width, signed)) = widened_int_width(name)? else {
+            self.ev.check_int_name(ty_idx);
             return Some(self.types.error());
         };
         let width = width as u16;

@@ -11,7 +11,7 @@
 //! yasaldır, sinyal tipi olarak kullanımları E0003'tür (Karar 1).
 
 use volt_ast::enum_layout::{self, LayoutIssue, Repr};
-use volt_ast::{EnumDecl, Expr, Idx, ItemKind};
+use volt_ast::{EnumDecl, Expr, Idx, ItemKind, TypeRef};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan, NoteKind};
 
 use super::TypeChecker;
@@ -121,6 +121,20 @@ impl TypeChecker<'_, '_> {
         }
     }
 
+    /// `ty` (takma ad zincirinin ucunda) E2025 almış bir genişlik mi.
+    fn has_invalid_width(&self, ty: Idx<TypeRef>) -> bool {
+        let end = volt_ast::alias::alias_chain_end(self.ast, ty).unwrap_or_else(|last| last);
+        let whole = self.ast.types[end].span;
+        self.ev.diagnostics.iter().any(|d| {
+            d.code == ErrorCode::E2025
+                && d.primary_span().is_some_and(|s| {
+                    s.span.file == whole.file
+                        && whole.start <= s.span.start
+                        && s.span.end <= whole.end
+                })
+        })
+    }
+
     fn report_layout_issue(&mut self, decl: &EnumDecl, repr: Repr, issue: LayoutIssue) {
         let ast = self.ast;
         let enum_name = decl.name.text.clone();
@@ -214,6 +228,10 @@ impl TypeChecker<'_, '_> {
                     let ty = self.resolve_type_ref(t);
                     self.show(ty)
                 });
+                // Genişliği geçersiz taban (`u0`, `uint<0>`) E2025 aldı (#780).
+                if decl.repr.is_some_and(|t| self.has_invalid_width(t)) {
+                    return;
+                }
                 self.error(
                     ErrorCode::E2030,
                     repr_span,
