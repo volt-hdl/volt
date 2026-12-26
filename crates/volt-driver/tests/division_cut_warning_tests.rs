@@ -232,13 +232,22 @@ fn same_width_atoms_do_not_warn() {
     assert!(warnings("atoms-rem", U8S, "u8", "a % c").is_empty());
 }
 
-/// Literal işlenen karşı yana uyarlanır (§4): `(a + b) / 3` 9 bitte,
-/// hiçbir şey kesilmez. Literal aritmetiği de (#144) literaldir.
+/// Literal işlenen karşı yana uyarlanır (§4): u9 hedefte `(a + b) / 3` 9
+/// bitte, hiçbir şey kesilmez. Literal aritmetiği de (#144) literaldir.
 #[test]
-fn literal_operands_do_not_warn() {
+fn literal_operands_do_not_warn_when_nothing_is_cut() {
     assert!(warnings("lit", U8S, "u9", "(a + b) / 3").is_empty());
     assert!(warnings("lit2", U8S, "u8", "a / 3").is_empty());
     assert!(warnings("litarith", U8S, "u8", "a / (6 / 2)").is_empty());
+}
+
+/// u8 hedefte 8 bitte: toplam kesilir (#787, ADR-0196).
+#[test]
+fn a_sum_divided_by_a_literal_at_eight_bits_warns() {
+    let w = warnings("lit-cut", U8S, "u8", "(a + b) / 2");
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!((w[0].0, w[0].1), (7, 10), "{w:?}");
+    assert_message(&w[0].2, "/", 8, 9);
 }
 
 /// Const işlenen somut tiplidir.
@@ -311,13 +320,29 @@ fn ui_fail_245_division_operand_cut_w2015() {
     assert_message(&w[0].2, "/", 8, 16);
 }
 
-/// ui/pass 140: genişliği açık bölmeler, W2015 yok.
+/// ui/fail 787: literalle bölünen toplam (#787).
 #[test]
-fn ui_pass_140_explicit_width_has_no_w2015() {
-    let file = root().join("tests/ui/pass/140_division_operand_explicit_width.volt");
+fn ui_fail_787_sum_divided_by_a_literal_w2015() {
+    let file = root().join("tests/ui/fail/787_sum_divided_by_a_literal.volt");
     let (code, env) = run_json("check", &file, None);
     assert_eq!(code, Some(0), "{env:#}");
-    assert!(w2015(&env).is_empty(), "{env:#}");
+    let w = w2015(&env);
+    assert_eq!(w.iter().map(|d| d.0).collect::<Vec<_>>(), [12], "{env:#}");
+    assert_message(&w[0].2, "/", 8, 9);
+}
+
+/// ui/pass 140, 787: genişliği açık ya da hiçbir şey kesmeyen bölmeler,
+/// W2015 yok.
+#[test]
+fn ui_pass_divisions_that_cut_nothing_have_no_w2015() {
+    for name in [
+        "140_division_operand_explicit_width.volt",
+        "787_division_by_a_literal_that_cuts_nothing.volt",
+    ] {
+        let (code, env) = run_json("check", &root().join("tests/ui/pass").join(name), None);
+        assert_eq!(code, Some(0), "{env:#}");
+        assert!(w2015(&env).is_empty(), "{env:#}");
+    }
 }
 
 // ═══ Depodaki .volt dosyaları ═══════════════════════════════════════════
@@ -342,7 +367,8 @@ fn volt_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// Etki analizi (ADR-0112): depodaki hiçbir `.volt` dosyası W2015 almaz
-/// (uyarıyı bilerek taşıyan ui/fail 245 dışında).
+/// (uyarıyı bilerek taşıyan ui/fail 245, 786 ve 787, real_bugs 786 ve 787
+/// dışında).
 /// Örnekler, kitap, şablonlar ve testlerin fikstürleri bölmeyi atom ya
 /// da literal işlenenle yazıyor.
 #[test]
@@ -356,9 +382,13 @@ fn no_volt_file_in_the_repository_gets_w2015() {
     let mut hits = Vec::new();
     let mut expected = 0;
     for f in &files {
-        // W2015'i bilerek taşıyan fikstür (ui/fail 245) kendi testinde.
+        // W2015'i bilerek taşıyan fikstürler kendi testlerinde.
         let text = std::fs::read_to_string(f).unwrap_or_default();
-        if text.starts_with("//~ W2015") {
+        if text
+            .lines()
+            .take_while(|l| l.starts_with("//~ "))
+            .any(|l| l == "//~ W2015")
+        {
             expected += 1;
             continue;
         }
@@ -375,6 +405,6 @@ fn no_volt_file_in_the_repository_gets_w2015() {
         files.len() - expected,
         hits.len()
     );
-    assert_eq!(expected, 1, "W2015 bekleyen fikstür sayısı");
+    assert_eq!(expected, 5, "W2015 bekleyen fikstür sayısı");
     assert!(hits.is_empty(), "{}", hits.join("\n"));
 }

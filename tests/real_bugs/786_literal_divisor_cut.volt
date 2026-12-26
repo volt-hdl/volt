@@ -1,4 +1,5 @@
 //~ E2010
+//~ W2015
 // #786: a literal operand of `/` or `%` that does not fit the width at
 // which the operation is done. `a + b` (u8) is a flexible u8..u9
 // (ADR-0025); 256 fits the u9, but the division into the u8 target is done

@@ -685,7 +685,8 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #220, #244: 7320 bir birimde iki `@mmio` modülü, 7321 birimin
     // bildirdiği AXI bundle'ı.
     // #778: 778 tip, modül, fonksiyon ve alan adlarının yasal yerleri.
-    assert_eq!(checked, 206);
+    // #787: 787 literalle bölmenin hiçbir şey kesmeyen biçimleri.
+    assert_eq!(checked, 207);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

@@ -157,7 +157,9 @@ pub mod tag {
     /// İşaret, varsayım değil (`ASSUMPTIONS`'ta yok; ADR-0112, #173): bir
     /// `/` ya da `%` işleneninin doğal genişliği bölmenin yapıldığı
     /// genişlikten (kesişimin üst ucu, §3.3) geniş; işlenen bölmeden önce
-    /// kesilir. Derleyicinin W2015'i aynı ifadelerde çıkmalı.
+    /// kesilir. Öteki işlenen literalse genişliği bağlam seçer
+    /// (`Model::literal_div_cut`, ADR-0196). Derleyicinin W2015'i aynı
+    /// ifadelerde çıkmalı.
     pub const DIV_CUT: u32 = 1 << 13;
     /// A14: soneksiz literalin `bits<N>`'e dönüşümü, literal N bite
     /// sığıyorsa literalin değerini taşır (§3.6 literalin dönüşümünü
@@ -1048,6 +1050,58 @@ impl Model<'_> {
     /// `target` tipine atanan `e` geçerli mi (§5, ADR-0041); varsayım
     /// etiketleri.
     pub fn check(&self, e: &Expr, target: PortTy) -> R<u32> {
+        let tags = self.check_tags(e, target)?;
+        let cut = match target {
+            PortTy::UInt(w) | PortTy::SInt(w) => self.literal_div_cut(e, w),
+            PortTy::Bool | PortTy::Bits(_) | PortTy::Trit => self.literal_div_cut(e, u32::MAX),
+        };
+        Ok(if cut { tags | tag::DIV_CUT } else { tags })
+    }
+
+    /// `e`'nin sonucunun yalnız `room` biti okunuyor: içinde literalle
+    /// yapılan, işleneni bölmenin genişliğinden geniş bir `/` ya da `%` var
+    /// mı? §4: literal karşı yanın tipini alır, bölmenin aralığı o yanın
+    /// aralığıdır; §3.3 ve ADR-0025: aralıktan genişliği, sonucun girdiği
+    /// yer seçer. Aritmetik ve bit işlemi, `-x` ve `~x` işlenenlerini kendi
+    /// genişliğinde okur; başka her biçim işleneninin tam değerini.
+    fn literal_div_cut(&self, e: &Expr, room: u32) -> bool {
+        let hi = |x: &Expr| match self.synth(x) {
+            Ok(Typed {
+                ty: Ty::Int { hi, .. },
+                ..
+            }) => Some(hi),
+            _ => None,
+        };
+        let is_lit = |x: &Expr| matches!(self.synth(x), Ok(Typed { ty: Ty::Lit(_), .. }));
+        let own = room.min(hi(e).unwrap_or(u32::MAX));
+        match e {
+            Expr::Port(_) | Expr::Lit(..) | Expr::WideLit(..) => false,
+            Expr::Name(_, b) => self.literal_div_cut(b, u32::MAX),
+            Expr::Un(op, x) => {
+                let inner = if *op == UnOp::Not { u32::MAX } else { own };
+                self.literal_div_cut(x, inner)
+            }
+            Expr::Bin(op, x, y) => {
+                let here = op.is_div()
+                    && [(x, y), (y, x)]
+                        .into_iter()
+                        .any(|(a, l)| is_lit(l) && hi(a).is_some_and(|n| n > own));
+                let passes = op.is_arith() || op.is_bitwise();
+                let inner = if passes { own } else { u32::MAX };
+                here || self.literal_div_cut(x, inner) || self.literal_div_cut(y, inner)
+            }
+            Expr::Index(b, i) => {
+                self.literal_div_cut(b, u32::MAX) || self.literal_div_cut(i, u32::MAX)
+            }
+            Expr::Part(b, s, ..) => {
+                self.literal_div_cut(b, u32::MAX) || self.literal_div_cut(s, u32::MAX)
+            }
+            Expr::Range(b, ..) | Expr::Cast(b, _) => self.literal_div_cut(b, u32::MAX),
+            Expr::Concat(parts) => parts.iter().any(|p| self.literal_div_cut(p, u32::MAX)),
+        }
+    }
+
+    fn check_tags(&self, e: &Expr, target: PortTy) -> R<u32> {
         match target {
             // §4: literal Trit'e uyarlanır, {-1, 0, +1} dışı E2011; §5
             // `(IntLit, ... | Trit)`.
@@ -1402,6 +1456,26 @@ mod tests {
         assert!(!cut(
             &E::bin(BinOp::Div, sum.clone(), lit(3)),
             PortTy::UInt(9)
+        ));
+        // ADR-0196: öteki işlenen literalse genişliği sonucun yeri seçer.
+        let third = E::bin(BinOp::Div, sum.clone(), lit(3));
+        assert!(cut(&third, PortTy::UInt(8)));
+        assert!(cut(
+            &E::bin(BinOp::Rem, lit(200), sum.clone()),
+            PortTy::UInt(8)
+        ));
+        assert!(cut(&E::bin(BinOp::Div, prod, lit(3)), PortTy::UInt(9)));
+        let masked = E::bin(BinOp::And, third.clone(), p(0));
+        assert!(cut(&masked, PortTy::UInt(16)));
+        assert!(cut(&E::bin(BinOp::Shr, masked, lit(1)), PortTy::UInt(8)));
+        // Kaydırma ve dönüşüm sol yanı doğal genişliğinde okur.
+        assert!(!cut(
+            &E::bin(BinOp::Shr, third.clone(), lit(1)),
+            PortTy::UInt(8)
+        ));
+        assert!(!cut(
+            &E::Cast(Box::new(third), PortTy::UInt(8)),
+            PortTy::UInt(8)
         ));
         // DIV_CUT bir varsayım değil: rapor listesinde yok.
         assert!(ASSUMPTIONS.iter().all(|(t, ..)| *t != tag::DIV_CUT));

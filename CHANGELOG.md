@@ -61,6 +61,16 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   geçersiz enum tabanı (`enum E : uint<0>`) artık ayrıca E2030 almaz.
   Kimi etkiler: bu adları yazan tasarımlar. Yapılacak: değeri tutan bir
   tip yazın (`u3`).
+- **Davranış değişikliği.** `/` ve `%`'nin aritmetik işleneni bölmeden önce
+  kesiliyorsa, öteki işlenen literalken de W2015 çıkar (#787, ADR-0196):
+  `u8` hedefe `(a + b) / 2`, `200 / (a + b)`, `u9` hedefe `a * b / 3`.
+  0.1.25 bunu yalnız iki yan da literal değilken söylüyordu;
+  `(a + b) / 2` için a = 200, b = 100 ile Verilator'da 150 yerine 22
+  çıkıyordu ve hiçbir tanı yoktu. Üretilen SystemVerilog değişmedi; değer
+  v0.2.0'da değişecek (#150). Hiçbir bit kesilmiyorsa (`u9` hedefe
+  `(a + b) / 2`) uyarı yok. Kimi etkiler: bu biçimi yazan tasarımlar yeni
+  bir uyarı görür. Yapılacak: genişliği yazın:
+  `((a as u16 + b as u16) / 2) as u8`.
 
 ## [0.1.25] - 2026-12-25
 

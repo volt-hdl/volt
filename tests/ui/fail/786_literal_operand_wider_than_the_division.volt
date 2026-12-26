@@ -1,4 +1,5 @@
 //~ E2010
+//~ W2015
 // #786: `/` and `%` read every bit of their operands, so an unsuffixed
 // literal operand must fit the width at which the operation is done.
 const K : u8 = 200
