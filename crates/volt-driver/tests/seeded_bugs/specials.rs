@@ -54,6 +54,7 @@ const UI174_CHILD_RAW: [(&str, &str); 3] = [
 const UI778: &str = "tests/ui/pass/778_type_names_in_their_places.volt";
 const UI119: &str = "tests/ui/pass/119_match_expr_module.volt";
 const NOT_A_VALUE: &str = "type-inference.md 3.2 (an expression that is a name has the type of the value the name stands for), #778: the name of a type or a module stands for no value; the mismatch is E2003";
+const LITERAL_OPERAND: &str = "type-inference.md 4 (an unsuffixed literal must fit the type its context gives it, E2010) and ADR-0025 (u8 + u8 into a u8 target is computed at 8 bits), #786";
 const LAST130: &str = "    reg last : bool @Fast = false";
 const RESET_VALUE: &str = "ADR-0151 (ADR-0077 Decision 4 for every register): the reset value of a register is a compile-time constant; a signal there is E2021";
 const PLL_C0: &str = "    out c0     : clock @Fast";
@@ -260,6 +261,25 @@ pub const SPECIALS: &[Special] = &[
         codes: &["E2025"],
         near_miss: false,
         spec: "grammar-full.ebnf (the uN / iN family starts at u1) and const-eval.md (E2025: a width of 0), #780",
+    },
+    // ── a literal operand cut to the width of a division (#786) ──────
+    Special {
+        kind: "types.literal-divisor-cut",
+        design: UI119,
+        site: "MatchExprModule: r2's Add arm divides the u8..u9 sum by 256 in a u8 context",
+        edits: &[("AluOp::Add => a + b,", "AluOp::Add => (a + b) / 256,")],
+        codes: &["E2010"],
+        near_miss: false,
+        spec: LITERAL_OPERAND,
+    },
+    Special {
+        kind: "types.literal-divisor-cut",
+        design: UI119,
+        site: "MatchExprModule: r2's Add arm divides the sum by 255, which fits 8 bits",
+        edits: &[("AluOp::Add => a + b,", "AluOp::Add => (a + b) / 255,")],
+        codes: &["W2015"],
+        near_miss: true,
+        spec: LITERAL_OPERAND,
     },
     // ── clock domains ────────────────────────────────────────────────
     // A PLL's clock output loses its declared domain (#208): the value

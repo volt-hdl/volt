@@ -26,6 +26,18 @@ impl TypeChecker<'_, '_> {
         let outer = std::mem::replace(&mut self.width_target, target);
         self.check_inner(expr, expected);
         self.width_target = outer;
+        if !self.adapting_operand {
+            self.check_division_literals(expr, expected);
+        }
+    }
+
+    /// Bir işlemin literal işleneni öteki işlenenin tipine uyarlanıyor (§4).
+    /// İşlemin genişliğini işlenen değil bağlam belirler: literal içindeki
+    /// bölmeyi kök denetler (`division_literal`).
+    pub(super) fn check_operand(&mut self, expr: Idx<Expr>, expected: TypeId) {
+        let outer = std::mem::replace(&mut self.adapting_operand, true);
+        self.check(expr, expected);
+        self.adapting_operand = outer;
     }
 
     fn check_inner(&mut self, expr: Idx<Expr>, expected: TypeId) {
@@ -242,8 +254,9 @@ impl TypeChecker<'_, '_> {
         }
         for (e, t) in operands {
             if self.types.is_int_lit(t) {
-                self.check(e, expected); // sınır denetimi + tip kaydı
+                self.check_operand(e, expected); // sınır denetimi + tip kaydı
             } else {
+                self.natural_types.insert(e, t);
                 self.expr_types.insert(e, expected);
             }
         }

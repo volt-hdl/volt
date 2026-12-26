@@ -247,7 +247,7 @@ impl TypeChecker<'_, '_> {
     }
 
     /// İfade bir `const` öğesinin adı mı.
-    fn is_const_path(&self, e: Idx<Expr>) -> bool {
+    pub(super) fn is_const_path(&self, e: Idx<Expr>) -> bool {
         self.res
             .resolutions
             .get(&e)

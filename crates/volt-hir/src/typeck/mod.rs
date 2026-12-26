@@ -41,6 +41,7 @@ mod compare_width;
 mod const_fit;
 mod contract;
 mod diag;
+mod division_literal;
 mod enums;
 mod func;
 mod gated;
@@ -167,6 +168,8 @@ pub fn typecheck<'a>(
         arith_chain: None,
         arith_cuts: Vec::new(),
         width_target: None,
+        adapting_operand: false,
+        natural_types: HashMap::new(),
         enum_codes: HashMap::new(),
         enum_decl_widths: HashMap::new(),
         unknown_enum_widths: HashMap::new(),
@@ -290,6 +293,11 @@ struct TypeChecker<'a, 'ev> {
     /// tiplenir. Önerinin verilip verilmeyeceğine `operand_width_mismatch`
     /// bu bağlamla karar verir.
     width_target: Option<WidthTarget>,
+    /// Bir işlemin literal işleneni uyarlanıyor (`check_operand`, #786).
+    adapting_operand: bool,
+    /// İtilen (ADR-0041) işlenenlerin itmeden önceki tipi: işlenenin içindeki
+    /// işlemin genişliği doğal aralığından gelir (#786, `division_literal`).
+    natural_types: HashMap<Idx<Expr>, TypeId>,
     /// Geçerli enum kodlamaları ([`TypeckResult::enum_codes`]).
     enum_codes: HashMap<volt_span::Span, Vec<i128>>,
     /// Geçerli enum'ların genişliği ([`TypeckResult::enum_decl_widths`]).
