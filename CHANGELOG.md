@@ -5,7 +5,7 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
-## [Yayımlanmadı]
+## [0.1.26] - 2026-12-26
 
 ### Behavior changes
 
@@ -20,7 +20,12 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   değeri veren literal bölmesi (`(1 & 3) / 10`) kabul edilmeye devam eder;
   onların SystemVerilog'u aynıdır. Bölmenin kendisi yanlışken sonraki
   işlem bunu gizliyorsa da (`((a + b) / 256) * (c - c)`) hata verilir;
-  böyle bir tasarımın 0.1.25'teki sonucu doğru çıkıyordu. Kimi etkiler: bu
+  böyle bir tasarımın 0.1.25'teki sonucu doğru çıkıyordu. 0.1.25'in doğru
+  hesapladığı dar bir biçim de reddedilir (#794): bir `Trit` çarpımının
+  yanında, içinde `^` gibi bir bit işleci olan literal bölmesi (`x : i8`,
+  `i8` hedefe `(t * (x + x)) + 200 / (4 ^ 1)`); bölmeyi tipli bir `let`'e
+  alın ve toplamı o genişlikte yazın (`let v : i16 = 200 / (4 ^ 1)`,
+  `((t * (x + x)) as i16 + v)[7:0] as i8`). Kimi etkiler: bu
   biçimi yazan tasarımlar. Yapılacak: yardım metnindeki gibi geniş hesaplayıp daraltın:
   `((a as u16 + b as u16) / 256) as u8`.
 - **Davranış değişikliği.** Değeri olmayan bir ad değer yerinde yazılırsa
@@ -84,7 +89,7 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   (`const K : u8 = E::A as u8`, `enum E { A = K }`) not varyantı da
   gösterir (`K → E::A → K`; 0.1.24 `K → K` yazıyordu) ve varyant ayrıca
   E2021 almaz. Kimi etkiler: değeri kendine bağlı enum'lar; bunlar
-  0.1.24'te de derlenmiyordu. Yapılacak: varyantlardan birine tamsayı bir
+  0.1.24'te de derlenmiyordu. Yapılacak: döngüdeki her varyanta tamsayı bir
   değer yazın.
 - **Davranış değişikliği.** Dizi tipi beklenmeyen yerde boş dizi literali
   `[]`, literalin yerinde E2005 alır (#765): `o = []`, `[] + 1`, `[][0]`,
