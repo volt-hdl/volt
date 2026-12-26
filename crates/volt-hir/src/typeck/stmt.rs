@@ -107,6 +107,7 @@ impl TypeChecker<'_, '_> {
                 } else {
                     // Register depolaması somut genişlik ister — esnek
                     // aritmetik sonucu doğal genişliğe sabitlenir.
+                    self.check_natural_region(r.init);
                     self.types.concrete(inferred)
                 }
             }
@@ -139,6 +140,7 @@ impl TypeChecker<'_, '_> {
                     }
                     i32_ty
                 } else {
+                    self.check_natural_region(l.value);
                     ty
                 }
             }

@@ -1,6 +1,6 @@
 # ADR-0196: Literalle Bölmede de W2015 — Bölmenin Genişliğini Bağlam Seçer (#787)
 
-> Statü: Önerildi
+> Statü: Uygulandı
 > İlgili: ADR-0112 (W2015; karar 3'ün "literal işlenende uyarı yok" maddesini değiştirir), ADR-0119 (İ3: anlamı değişecek yer önce geçiş uyarısı alır)
 > Issue: #787
 > Tarih: 2026-12-26

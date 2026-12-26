@@ -367,7 +367,8 @@ fn volt_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// Etki analizi (ADR-0112): depodaki hiçbir `.volt` dosyası W2015 almaz
-/// (uyarıyı bilerek taşıyan ui/fail 245 ve 787, real_bugs 787 dışında).
+/// (uyarıyı bilerek taşıyan ui/fail 245, 786 ve 787, real_bugs 786 ve 787
+/// dışında).
 /// Örnekler, kitap, şablonlar ve testlerin fikstürleri bölmeyi atom ya
 /// da literal işlenenle yazıyor.
 #[test]
@@ -383,7 +384,11 @@ fn no_volt_file_in_the_repository_gets_w2015() {
     for f in &files {
         // W2015'i bilerek taşıyan fikstürler kendi testlerinde.
         let text = std::fs::read_to_string(f).unwrap_or_default();
-        if text.starts_with("//~ W2015") {
+        if text
+            .lines()
+            .take_while(|l| l.starts_with("//~ "))
+            .any(|l| l == "//~ W2015")
+        {
             expected += 1;
             continue;
         }
@@ -400,6 +405,6 @@ fn no_volt_file_in_the_repository_gets_w2015() {
         files.len() - expected,
         hits.len()
     );
-    assert_eq!(expected, 3, "W2015 bekleyen fikstür sayısı");
+    assert_eq!(expected, 5, "W2015 bekleyen fikstür sayısı");
     assert!(hits.is_empty(), "{}", hits.join("\n"));
 }

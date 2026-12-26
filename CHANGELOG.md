@@ -9,6 +9,20 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
+- **Davranış değişikliği.** `/` ve `%`'nin sonek taşımayan literal işleneni,
+  işlemin yapıldığı genişliğe sığmıyorsa literalin yerinde E2010 alır
+  (#786): `u8` hedefe `(a + b) / 256`, `a * b % 1000`, `300 / (a + b)`,
+  `u3` hedefe `~1 / 10`. 0.1.25 bunu tanısız kabul edip literali
+  kesiyordu: `(a + b) / 8'h0`; `a = 200`, `b = 100` için Verilator'da 1
+  yerine 0, `a * b / 1000` için 20 yerine 0 çıkıyordu ve Verilator
+  uyarmıyordu. Üst bitleri sonucu değiştirmeyen literal (`(a + b) + 256`),
+  sığdığı geniş hedef (`u9` hedefe `(a + b) / 256`) ve kesmeyle de aynı
+  değeri veren literal bölmesi (`(1 & 3) / 10`) kabul edilmeye devam eder;
+  onların SystemVerilog'u aynıdır. Bölmenin kendisi yanlışken sonraki
+  işlem bunu gizliyorsa da (`((a + b) / 256) * (c - c)`) hata verilir;
+  böyle bir tasarımın 0.1.25'teki sonucu doğru çıkıyordu. Kimi etkiler: bu
+  biçimi yazan tasarımlar. Yapılacak: yardım metnindeki gibi geniş hesaplayıp daraltın:
+  `((a as u16 + b as u16) / 256) as u8`.
 - **Davranış değişikliği.** Değeri olmayan bir ad değer yerinde yazılırsa
   adın yerinde E2003 alır (#778): enum, struct, `type`, modül, extern
   modül, fonksiyon, saat alanı ve `clog2` gibi yerleşik fonksiyon adları

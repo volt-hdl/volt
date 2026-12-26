@@ -686,7 +686,7 @@ fn ui_pass_files_have_no_semantic_errors() {
     // bildirdiği AXI bundle'ı.
     // #778: 778 tip, modül, fonksiyon ve alan adlarının yasal yerleri.
     // #787: 787 literalle bölmenin hiçbir şey kesmeyen biçimleri.
-    assert_eq!(checked, 206);
+    assert_eq!(checked, 207);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
@@ -1539,4 +1539,10 @@ fn ui_pass_2171_comb_same_delay_and_feedback_is_clean() {
         "temiz geçmeli: {:?}",
         result.error_codes()
     );
+}
+
+/// #786: bölmenin genişliğine sığmayan literal işlenen.
+#[test]
+fn ui_fail_786_literal_operand_wider_than_the_division_e2010() {
+    assert_ui_fail("fail/786_literal_operand_wider_than_the_division.volt");
 }

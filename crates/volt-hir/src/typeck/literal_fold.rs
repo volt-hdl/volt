@@ -59,6 +59,11 @@ enum Finding {
 }
 
 impl TypeChecker<'_, '_> {
+    /// `expr` bir literal ifadesi mi (değeri tam hesaplanıp katlanır).
+    pub(super) fn is_literal_expr(&self, expr: Idx<Expr>) -> bool {
+        self.literal_vars(expr).is_some()
+    }
+
     /// `expr` literal ifadesiyse içindeki blok içi döngü değişkenleri.
     /// Sınırı bilinmeyen döngü değişkeni, sonekli literal ya da başka her
     /// biçim `None`.
@@ -450,7 +455,7 @@ impl TypeChecker<'_, '_> {
     /// Aynı ifade hem sentezlenip hem denetlenebilir (karşılaştırmanın ve
     /// aritmetiğin literal yanı önce sentezlenir, sonra karşı tipe göre
     /// denetlenir): aynı kod ve konumdaki tanı bir kez eklenir.
-    fn push_once(&mut self, diag: Diagnostic) {
+    pub(super) fn push_once(&mut self, diag: Diagnostic) {
         let span = diag.primary_span().map(|s| s.span);
         let seen = self
             .diagnostics
@@ -587,7 +592,7 @@ fn is_arith(op: BinOp) -> bool {
 
 /// İki literalin aritmetiği, `i128`'de (const-eval.md §4 `checked_*`);
 /// taşma ya da bölen 0 `None`. Yalnız aritmetik işleçle çağrılır.
-fn literal_op(op: BinOp, l: i128, r: i128) -> Option<i128> {
+pub(super) fn literal_op(op: BinOp, l: i128, r: i128) -> Option<i128> {
     match op {
         BinOp::Add => l.checked_add(r),
         BinOp::Sub => l.checked_sub(r),

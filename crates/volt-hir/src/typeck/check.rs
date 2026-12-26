@@ -25,6 +25,7 @@ impl TypeChecker<'_, '_> {
         };
         let outer = std::mem::replace(&mut self.width_target, target);
         let divisions = self.literal_divisions.len();
+        let arm = std::mem::take(&mut self.checking_arm);
         self.check_inner(expr, expected);
         self.width_target = outer;
         // W2015: hedefin ve kökün kendi genişliği (`division_cut`).
@@ -33,6 +34,24 @@ impl TypeChecker<'_, '_> {
             self.narrow_literal_divisions(divisions, own);
         }
         self.report_literal_divisions(divisions);
+        if !self.adapting_operand {
+            self.check_division_literals(expr, expected, arm);
+        }
+    }
+
+    /// `if` ya da `match` ifadesinin kolu beklenen tipe göre (#786).
+    fn check_value_arm(&mut self, arm: Idx<Expr>, expected: TypeId) {
+        self.checking_arm = true;
+        self.check(arm, expected);
+    }
+
+    /// Bir işlemin literal işleneni öteki işlenenin tipine uyarlanıyor (§4).
+    /// İşlemin genişliğini işlenen değil bağlam belirler: literal içindeki
+    /// bölmeyi kök denetler (`division_literal`).
+    pub(super) fn check_operand(&mut self, expr: Idx<Expr>, expected: TypeId) {
+        let outer = std::mem::replace(&mut self.adapting_operand, true);
+        self.check(expr, expected);
+        self.adapting_operand = outer;
     }
 
     fn check_inner(&mut self, expr: Idx<Expr>, expected: TypeId) {
@@ -65,8 +84,8 @@ impl TypeChecker<'_, '_> {
                 let (cond, then_expr, else_expr) = (*cond, *then_expr, *else_expr);
                 let bool_ty = self.types.bool_ty();
                 self.check(cond, bool_ty);
-                self.check(then_expr, expected);
-                self.check(else_expr, expected);
+                self.check_value_arm(then_expr, expected);
+                self.check_value_arm(else_expr, expected);
                 self.warn_trit_arm(then_expr, expected);
                 self.warn_trit_arm(else_expr, expected);
                 self.expr_types.insert(expr, expected);
@@ -75,7 +94,7 @@ impl TypeChecker<'_, '_> {
             ExprKind::Match { scrutinee, arms } => {
                 let bodies = self.match_expr_head(*scrutinee, arms, span);
                 for b in bodies {
-                    self.check(b, expected);
+                    self.check_value_arm(b, expected);
                     self.warn_trit_arm(b, expected);
                 }
                 self.expr_types.insert(expr, expected);
@@ -249,8 +268,9 @@ impl TypeChecker<'_, '_> {
         }
         for (e, t) in operands {
             if self.types.is_int_lit(t) {
-                self.check(e, expected); // sınır denetimi + tip kaydı
+                self.check_operand(e, expected); // sınır denetimi + tip kaydı
             } else {
+                self.natural_types.insert(e, t);
                 self.expr_types.insert(e, expected);
             }
         }

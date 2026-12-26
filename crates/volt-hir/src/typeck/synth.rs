@@ -41,6 +41,7 @@ impl TypeChecker<'_, '_> {
         (self.arith_demand, self.arith_chain) = outer;
         self.width_target = outer_target;
         self.expr_types.insert(expr, ty);
+        self.check_inner_regions(expr);
         ty
     }
 
@@ -620,11 +621,11 @@ impl TypeChecker<'_, '_> {
         ) {
             (true, true) => return then_ty,
             (true, false) => {
-                self.check(then_expr, else_ty);
+                self.check_operand(then_expr, else_ty);
                 return else_ty;
             }
             (false, true) => {
-                self.check(else_expr, then_ty);
+                self.check_operand(else_expr, then_ty);
                 return then_ty;
             }
             (false, false) => {}
@@ -682,7 +683,7 @@ impl TypeChecker<'_, '_> {
         }
         for (&b, &t) in bodies.iter().zip(&tys) {
             if self.types.is_int_lit(t) {
-                self.check(b, result);
+                self.check_operand(b, result);
             }
         }
         result
@@ -700,6 +701,7 @@ impl TypeChecker<'_, '_> {
         let divisions = self.literal_divisions.len();
         let scrut_ty = self.synth(scrutinee);
         self.report_literal_divisions(divisions);
+        self.check_natural_region(scrutinee);
         self.check_match_patterns(span, scrutinee, scrut_ty, arms, true);
         let bool_ty = self.types.bool_ty();
         let mut bodies = Vec::with_capacity(arms.len());

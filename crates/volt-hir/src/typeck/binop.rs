@@ -248,7 +248,7 @@ impl TypeChecker<'_, '_> {
         span: Span,
     ) -> TypeId {
         if self.types.int_range(target).is_some() {
-            self.check(literal, target);
+            self.check_operand(literal, target);
             target
         } else {
             self.err_bitwise_incompatible(lt, rt, span)
@@ -490,11 +490,11 @@ impl TypeChecker<'_, '_> {
         }
         // Literal karşı tarafın tipine uyarlanır.
         if self.types.is_int_lit(lt) && self.is_literal_adaptable(rt) {
-            self.check(lhs, rt);
+            self.check_operand(lhs, rt);
             return;
         }
         if self.types.is_int_lit(rt) && self.is_literal_adaptable(lt) {
-            self.check(rhs, lt);
+            self.check_operand(rhs, lt);
             return;
         }
         if let IntMeet::Common { signed, .. } = self.meet_int_ranges(lt, rt) {
@@ -525,7 +525,7 @@ impl TypeChecker<'_, '_> {
     fn adapt_literal_operand(&mut self, expr: Idx<Expr>, target: TypeId) -> bool {
         let ok = self.is_literal_adaptable(target);
         if ok {
-            self.check(expr, target);
+            self.check_operand(expr, target);
         }
         ok
     }

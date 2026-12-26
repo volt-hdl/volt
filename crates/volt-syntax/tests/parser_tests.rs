@@ -2503,7 +2503,8 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #220, #244: 7320-7321 iki `@mmio` modülü, birimin AXI bundle'ı.
     // #778: 778 tip, modül, fonksiyon ve alan adlarının yasal yerleri.
     // #787: 787 literalle bölmenin hiçbir şey kesmeyen biçimleri.
-    assert_eq!(total, 206, "ui/pass 206 dosya içermeli");
+    // #786: 786 bölmenin genişliğine sığan literal işlenen.
+    assert_eq!(total, 207, "ui/pass 207 dosya içermeli");
     // F1b öncesi 02 ve 19 'out out : u8' yazıyordu (port adı olarak
     // 'out' anahtar kelimesi); fixture'lar 'result' olarak düzeltildi,
     // artık tamamı temiz ayrışmalı. F4b 23_provable_invariant'ı ekledi;
@@ -2606,8 +2607,8 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #746 746'yı (W2017'nin iki yolu),
     // #220 ve #244 7320-7321'i (iki `@mmio` modülü, birimin AXI bundle'ı).
     assert_eq!(
-        clean, 206,
-        "206/206 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
+        clean, 207,
+        "207/207 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
     );
 }
 
