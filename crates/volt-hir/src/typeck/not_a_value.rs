@@ -157,7 +157,7 @@ fn instance_help(name: &str, ports: &[Port]) -> String {
 
 /// Bu türden bir adın değeri yoksa ne olduğu; değeri olan ya da tanısı
 /// başka yerde verilen türlerde `None`.
-fn describe_valueless(kind: DefKind) -> Option<String> {
+pub(super) fn describe_valueless(kind: DefKind) -> Option<String> {
     Some(match kind {
         DefKind::Enum => lstr!(en: "an enum"; tr: "bir enum"),
         DefKind::Struct => lstr!(en: "a struct"; tr: "bir struct"),

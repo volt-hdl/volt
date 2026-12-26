@@ -241,6 +241,16 @@ pub const SPECIALS: &[Special] = &[
         near_miss: false,
         spec: NOT_A_VALUE,
     },
+    // ── a name that is no signal as an assignment target (#781) ───────
+    Special {
+        kind: "names.assign-to-constant",
+        design: UI119,
+        site: "MatchExprModule: K, a constant, is assigned beside r4",
+        edits: &[("    r4 = K\n", "    r4 = K\n    K = a\n")],
+        codes: &["E2003"],
+        near_miss: false,
+        spec: "type-inference.md 11 (an assignment is a driver of a signal), #781: a constant is no signal; the mismatch is E2003",
+    },
     // ── an integer type name of an invalid width (#780) ──────────────
     Special {
         kind: "types.invalid-int-name",

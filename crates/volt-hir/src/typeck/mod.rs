@@ -18,6 +18,7 @@
 //! | `check`    | kontrol modu, literal çözümleme, atanabilirlik | §4, §5       |
 //! | `const_fit` | const öğesinin değeri tipine sığar (E2010)    | const-eval §4 |
 //! | `stmt`     | modül gövdesi, reg/let, bloklar, atama         | §6           |
+//! | `assign_target` | sinyal olmayan atama hedefi (E2003)  | §11          |
 //! | `instance` | modül ve yerleşik primitif örneklemesi         | §6           |
 //! | `output_register` | çıkış portuna `on` içinde `<=`, E0020   | ADR-0098 eki 2 |
 //! | `contract` | kontrat ifadesi ve kapsamı                     | F4a          |
@@ -29,6 +30,7 @@
 //! kaydeder, `run`/`check_module` denetimleri tetikler.
 
 mod arith_cut;
+mod assign_target;
 mod binop;
 mod block_for;
 mod cast;
