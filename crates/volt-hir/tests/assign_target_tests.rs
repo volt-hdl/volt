@@ -155,6 +155,17 @@ fn the_module_help_shows_an_input_the_source_can_name() {
     }
 }
 
+/// Tipi de geçersiz olan sabit (#780) iki ayrı hatadır: tip bildirimde,
+/// atama hedefte; biri ötekini saklamaz.
+#[test]
+fn a_constant_of_an_invalid_type_keeps_both_errors() {
+    let src =
+        "const K : u0 = 5\nmodule M {\n    in  a : u8\n    out z : u8\n    z = a\n    K = a\n}\n";
+    let found: Vec<(String, String)> = errors(src).into_iter().map(|e| (e.0, e.1)).collect();
+    let want = [("E2025", "u0"), ("E2003", "K")].map(|(c, at)| (c.to_string(), at.to_string()));
+    assert_eq!(found, want);
+}
+
 /// Sinyaller ve kendi kodu olan hedefler değişmez.
 #[test]
 fn signals_and_targets_with_their_own_code_are_unchanged() {

@@ -36,6 +36,17 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   döngü değişkenine atamanın E2003'ü artık adı gösterir. Kimi etkiler: bu
   adlara atama yazan tasarımlar. Yapılacak: bir wire, register ya da çıkış
   portu bildirip ona atayın; örneğin girişini örneklemede bağlayın.
+- **Davranış değişikliği.** Genişliği 0 ya da 65535'ten büyük olan tamsayı
+  tip adı (`u0`, `i0`, `u99999999`) adın yerinde E2025 alır, `uint<0>`
+  gibi (#780). 0.1.25 böyle bir tipteki sabiti, struct alanını ve extern
+  portunu tanısız kabul ediyordu. Sabit bir `match` deseninde sessizce
+  yanlıştı: `const L : u0 = 5` ile `s : u2` üzerinde `L => 1` deseni
+  5'in alt iki bitine kesiliyor, `s = 1` için 3 yerine 1 veriyordu ve
+  Verilator uyarmıyordu. Port, wire, register ve `as` yerindeki ad da
+  "user-defined type 'u0'" diyen E0003 yerine E2025 alır. Genişliği
+  geçersiz enum tabanı (`enum E : uint<0>`) artık ayrıca E2030 almaz.
+  Kimi etkiler: bu adları yazan tasarımlar. Yapılacak: değeri tutan bir
+  tip yazın (`u3`).
 
 ## [0.1.25] - 2026-12-25
 

@@ -251,6 +251,16 @@ pub const SPECIALS: &[Special] = &[
         near_miss: false,
         spec: "type-inference.md 11 (an assignment is a driver of a signal), #781: a constant is no signal; the mismatch is E2003",
     },
+    // ── an integer type name of an invalid width (#780) ──────────────
+    Special {
+        kind: "types.invalid-int-name",
+        design: UI119,
+        site: "SEL, a constant a match reads, declared as u0",
+        edits: &[("const SEL : u2 = 2", "const SEL : u0 = 2")],
+        codes: &["E2025"],
+        near_miss: false,
+        spec: "grammar-full.ebnf (the uN / iN family starts at u1) and const-eval.md (E2025: a width of 0), #780",
+    },
     // ── clock domains ────────────────────────────────────────────────
     // A PLL's clock output loses its declared domain (#208): the value
     // synchronized onto the PLL clock leaks into a @Fast output.

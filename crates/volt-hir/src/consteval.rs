@@ -56,6 +56,8 @@ pub struct ConstEvaluator<'a> {
     /// E2025 raporlanmış genişlik ifadeleri: aynı ifade hem tip konumu
     /// denetiminden hem tip denetiminden geçer, tanı bir kez yazılır.
     invalid_widths: HashSet<Idx<Expr>>,
+    /// E2025 raporlanmış `uN`/`iN` adları ([`Self::check_int_name`]).
+    invalid_names: HashSet<Idx<TypeRef>>,
     /// Tip denetiminin bildirdiği `~` işlenen tipleri (ADR-0167 Karar 3):
     /// kaynaktan okunamayan bileşik işlenenin (`~(K + 1)`) genişliği.
     operand_types: HashMap<Idx<Expr>, NotIn>,
@@ -100,6 +102,7 @@ impl<'a> ConstEvaluator<'a> {
             in_progress: Vec::new(),
             cyclic: HashSet::new(),
             invalid_widths: HashSet::new(),
+            invalid_names: HashSet::new(),
             operand_types: HashMap::new(),
             selects: None,
             withheld: HashSet::new(),
@@ -413,17 +416,63 @@ impl<'a> ConstEvaluator<'a> {
                     self.check_type(t);
                 }
             }
-            // Genişliği sabit ya da derleme zamanı ifadesi taşımayan tipler;
-            // yol tipinin generic argümanları burada gezilmez.
+            // Yol tipinin generic argümanları burada gezilmez.
+            TypeRefKind::Path { .. } => self.check_int_name(ty_idx),
+            // Genişliği sabit ya da derleme zamanı ifadesi taşımayan tipler.
             TypeRefKind::Bool
             | TypeRefKind::Clock
             | TypeRefKind::Reset(_)
             | TypeRefKind::UInt(_)
             | TypeRefKind::SInt(_)
             | TypeRefKind::Trit
-            | TypeRefKind::Path { .. }
             | TypeRefKind::Error => {}
         }
+    }
+
+    /// E2025 — `uN`/`iN` ailesinden bir ad, genişliği geçersiz (`u0`,
+    /// `u65536`; #780): `uint<0>` ile aynı tanı, adın yerinde ve bir kez.
+    /// Başka bir ad ve başka bir tip biçimi buraya girmez.
+    pub(crate) fn check_int_name(&mut self, ty: Idx<TypeRef>) {
+        let ast = self.ast;
+        let TypeRefKind::Path { path, .. } = &ast.types[ty].kind else {
+            return;
+        };
+        let [name] = path.segments.as_slice() else {
+            return;
+        };
+        if widened_int_width(&name.text) != Some(None) || !self.invalid_names.insert(ty) {
+            return;
+        }
+        let digits = name.text[1..].trim_start_matches('0');
+        let zero = digits.is_empty();
+        self.invalid_width(if zero { "0" } else { digits }, zero, name.span);
+    }
+
+    /// E2025 — `span`'daki genişlik `1..=MAX_WIDTH` dışında.
+    fn invalid_width(&mut self, n: &str, too_small: bool, span: Span) {
+        let reason = if too_small {
+            lstr!(en: "width must be positive"; tr: "genişlik pozitif olmalı")
+        } else {
+            lstr!(en: "width is too large"; tr: "genişlik çok büyük")
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                ErrorCode::E2025,
+                lstr!(en: "invalid width: {n}"; tr: "geçersiz genişlik: {n}"),
+                LabeledSpan::primary(span, reason),
+                lstr!(
+                    en: "width must be in the range 1..={MAX_WIDTH}";
+                    tr: "genişlik 1..={MAX_WIDTH} aralığında olmalı"
+                ),
+            )
+            .with_note(
+                NoteKind::Reason,
+                lstr!(
+                    en: "bits<0> or a huge width cannot be synthesized";
+                    tr: "bits<0> veya devasa genişlik sentezlenemez"
+                ),
+            ),
+        );
     }
 
     /// bits<N> / [T; N] genişlik hesabı (const-eval.md §7).
@@ -433,29 +482,7 @@ impl<'a> ConstEvaluator<'a> {
             ConstValue::Int(n) if n > 0 && n <= MAX_WIDTH as i128 => Some(n as u32),
             ConstValue::Int(_) if !self.invalid_widths.insert(expr) => None,
             ConstValue::Int(n) => {
-                let reason = if n <= 0 {
-                    lstr!(en: "width must be positive"; tr: "genişlik pozitif olmalı")
-                } else {
-                    lstr!(en: "width is too large"; tr: "genişlik çok büyük")
-                };
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        ErrorCode::E2025,
-                        lstr!(en: "invalid width: {n}"; tr: "geçersiz genişlik: {n}"),
-                        LabeledSpan::primary(span, reason),
-                        lstr!(
-                            en: "width must be in the range 1..={MAX_WIDTH}";
-                            tr: "genişlik 1..={MAX_WIDTH} aralığında olmalı"
-                        ),
-                    )
-                    .with_note(
-                        NoteKind::Reason,
-                        lstr!(
-                            en: "bits<0> or a huge width cannot be synthesized";
-                            tr: "bits<0> veya devasa genişlik sentezlenemez"
-                        ),
-                    ),
-                );
+                self.invalid_width(&n.to_string(), n <= 0, span);
                 None
             }
             ConstValue::Error => Some(1), // hata kurtarma — zaten raporlandı
