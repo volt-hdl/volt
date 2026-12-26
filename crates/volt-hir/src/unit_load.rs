@@ -129,6 +129,8 @@ fn use_targets(ast: &SourceFile) -> Vec<UseTarget> {
 }
 
 struct Loader {
+    /// `false`: dosya sistemine hiç bakılmaz ([`load_unit_in_memory`]).
+    disk: bool,
     map: SourceMap,
     manifest: Option<Manifest>,
     /// Manifest yoksa aramanın durduğu yer (E1011 notu).
@@ -161,7 +163,10 @@ impl Loader {
         out
     }
 
-    fn canonical(path: &Path) -> PathBuf {
+    fn canonical(&self, path: &Path) -> PathBuf {
+        if !self.disk {
+            return path.to_path_buf();
+        }
         std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
     }
 
@@ -173,7 +178,7 @@ impl Loader {
         reached_as: Option<PackagePath>,
         text: Option<String>,
     ) -> std::io::Result<FileId> {
-        let key = Self::canonical(path);
+        let key = self.canonical(path);
         if let Some(&fid) = self.seen.get(&key) {
             if let Some(p) = reached_as {
                 self.info.files.entry(p).or_insert(fid);
@@ -230,10 +235,10 @@ impl Loader {
             return Ok(());
         }
         let candidates = self.candidates(dir, &target.package);
-        match candidates.iter().find(|c| c.is_file()) {
+        match candidates.iter().find(|c| self.disk && c.is_file()) {
             Some(found) => {
                 let found = found.clone();
-                let key = Self::canonical(&found);
+                let key = self.canonical(&found);
                 if let Some(&fid) = self.seen.get(&key) {
                     if self.stack.contains(&fid) {
                         self.diagnostics
@@ -422,7 +427,26 @@ pub fn load_unit_with_text(
         Err(LookupError::NotFound(stop)) => (None, Some(stop)),
         Err(LookupError::Invalid(e)) => return Err(LoadError::Manifest(e)),
     };
+    load(main, main_text, manifest, search_stop, true)
+}
+
+/// [`load_unit_with_text`]'in dosya sistemi görmeyen biçimi: birim `text`
+/// ve ondan üretilenlerden ibarettir, Volt.toml aranmaz. `use` ile istenen
+/// `std` dışı her paket, diskte olmayan bir dosya gibi E1011 alır.
+/// `compile_never_panics` fuzz hedefi kullanır (ADR-0194 K2).
+pub fn load_unit_in_memory(name: &Path, text: String) -> Result<LoadedUnit, LoadError> {
+    load(name, Some(text), None, None, false)
+}
+
+fn load(
+    main: &Path,
+    main_text: Option<String>,
+    manifest: Option<Manifest>,
+    search_stop: Option<SearchStop>,
+    disk: bool,
+) -> Result<LoadedUnit, LoadError> {
     let mut loader = Loader {
+        disk,
         map: SourceMap::new(),
         manifest,
         search_stop,
@@ -563,6 +587,20 @@ mod tests {
         let text = format!("{:?}", unit.diagnostics[0]);
         assert!(text.contains("nowhere.volt"), "{text}");
         assert_eq!(unit.files.len(), 1);
+    }
+
+    /// Bellekten yükleme diske bakmaz: `basic/main.volt`'un import ettiği
+    /// dosya diskte olduğu hâlde (üstteki test onu yükler) E1011 alır ve
+    /// birimde tek dosya kalır.
+    #[test]
+    fn load_unit_in_memory_never_reads_an_imported_file() {
+        let path = ui("basic", "main.volt");
+        let text = std::fs::read_to_string(&path).expect("okunmalı");
+        let unit = load_unit_in_memory(&path, text).expect("bellekten");
+        let codes: Vec<&str> = unit.diagnostics.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(codes, ["E1011"]);
+        assert_eq!(unit.files.len(), 1);
+        assert!(unit.manifest.is_none());
     }
 
     #[test]

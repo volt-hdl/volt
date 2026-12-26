@@ -15,6 +15,14 @@ same GitHub client (`mutants_exclusions.GitHub`):
     keywords such as `Closes #216`, or linked by hand) while the entry
     still stands: the pull request that fixes the bug removes the entry.
 
+Two rules of the fuzz target compile_never_panics (ADR-0194 K2) wait for
+their issues in the same way, both in
+`crates/volt-driver/tests/compile_oracles/`: `SKIP_ISSUE` in `unrolled.rs`
+(inputs left after the parse) and `TABLE_GAP_ISSUE` in `table_gap.rs`
+(constants missing from the checked table, counted and not reported). A file
+without its line fails; the change that removes a rule removes its line from
+`FUZZ_RULES` here.
+
 The issue states are read with the workflow's token. Without a token or a
 network the check fails; it never passes without having read them.
 
@@ -28,6 +36,7 @@ import argparse
 import contextlib
 import io
 import json
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -37,6 +46,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mutants_exclusions import GitHub, GitHubError  # noqa: E402  (the #283 client)
 
 LIST = Path("crates/volt-driver/tests/metamorphic/known_failures.json")
+FUZZ_RULES_DIR = Path("crates/volt-driver/tests/compile_oracles")
+# File, what it is called in a message, the line that names its issue.
+FUZZ_RULES = [
+    ("unrolled.rs", "fuzz skip rule", re.compile(r"^pub const SKIP_ISSUE: u32 = (\d+);$", re.M)),
+    ("table_gap.rs", "fuzz counting rule", re.compile(r"^pub const TABLE_GAP_ISSUE: Option<u32> = Some\((\d+)\);$", re.M)),
+]
 RELATIONS = {"expect", "test", "codes", "safety", "location", "hardware"}
 
 
@@ -49,10 +64,10 @@ def parse(text: str) -> list[dict]:
     try:
         data = json.loads(text)
     except ValueError as err:
-        raise ListError(f"not JSON: {err}")
+        raise ListError(f"known failures list is not JSON: {err}")
     entries = data.get("known_failures") if isinstance(data, dict) else None
     if not isinstance(entries, list):
-        raise ListError("no `known_failures` array")
+        raise ListError("known failures list: no `known_failures` array")
     seen = set()
     for i, e in enumerate(entries):
         for k in ("check", "design", "relation", "reason"):
@@ -69,7 +84,20 @@ def parse(text: str) -> list[dict]:
     return entries
 
 
+def fuzz_rules(directory: Path) -> list[dict]:
+    """The fuzz target's rules as entries: each waits for one issue."""
+    out = []
+    for name, kind, line in FUZZ_RULES:
+        found = line.findall((directory / name).read_text(encoding="utf-8"))
+        if len(found) != 1:
+            raise ListError(f"{directory / name}: {len(found)} lines match `{line.pattern}`, expected one")
+        out.append({"fuzz_rule": f"{kind} `{name}`", "issue": int(found[0])})
+    return out
+
+
 def where(e: dict) -> str:
+    if "fuzz_rule" in e:
+        return e["fuzz_rule"]
     return f"known failure `{e['check']} {e['design']} [{e['relation']}]`"
 
 
@@ -99,7 +127,7 @@ def issue_errors(entries: list[dict], github, pr: int | None) -> list[str]:
             )
     for n, info in sorted(states.items()):
         if isinstance(info, dict) and info["state"] == "open" and not info["pull"]:
-            print(f"issue #{n} is open ({sum(e['issue'] == n for e in entries)} known failure(s))")
+            print(f"issue #{n} is open ({sum(e['issue'] == n for e in entries)} entries)")
     if pr is not None:
         try:
             closing = github.closing_issues(pr)
@@ -115,11 +143,11 @@ def issue_errors(entries: list[dict], github, pr: int | None) -> list[str]:
     return errors
 
 
-def run_check(path: Path, md: Path | None, pr: int | None = None, github=None) -> int:
+def run_check(path: Path, md: Path | None, pr: int | None = None, github=None, rules: Path = FUZZ_RULES_DIR) -> int:
     try:
-        entries = parse(path.read_text(encoding="utf-8"))
+        entries = parse(path.read_text(encoding="utf-8")) + fuzz_rules(rules)
     except (ListError, OSError) as err:
-        print(f"::error title=Known failures::{path}: {err}")
+        print(f"::error title=Known failures::{err}")
         return 1
     if github is None:
         github = GitHub.from_env()
@@ -128,7 +156,7 @@ def run_check(path: Path, md: Path | None, pr: int | None = None, github=None) -
         print(f"::error title=Known failures::{err}")
     issues = sorted({e["issue"] for e in entries})
     verdict = (
-        f"{len(entries)} known failure(s)"
+        f"{len(entries) - len(FUZZ_RULES)} known failure(s) and {len(FUZZ_RULES)} fuzz rule(s)"
         + (f", issues {', '.join(f'#{n}' for n in issues)}" if issues else "")
         + ": "
         + ("every issue is open and no pull request closes one" if not errors else f"{len(errors)} error(s)")
@@ -201,16 +229,44 @@ def self_test() -> int:
         assert "twice" in str(err), err
     # End to end.
     with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
-        p = Path(d, "k.json")
+        p, rule, gap = Path(d, "k.json"), Path(d, "unrolled.rs"), Path(d, "table_gap.rs")
         p.write_text(text, encoding="utf-8")
-        assert run_check(p, None, None, Fake(opened)) == 0
-        assert run_check(p, None, None, Fake({216: {"state": "closed", "pull": False}})) == 1
-        assert run_check(p, None, 400, Fake(opened, closing={216})) == 1
-        assert run_check(p, None, None, GitHub(token=None, repo="o/r")) == 1
-        p.write_text("{}", encoding="utf-8")
-        assert run_check(p, None, None, Fake(opened)) == 1
+        gap_line = "/// #790.\npub const TABLE_GAP_ISSUE: Option<u32> = Some(790);\n"
+        rule.write_text("/// #782.\npub const SKIP_ISSUE: u32 = 782;\n", encoding="utf-8")
+        gap.write_text(gap_line, encoding="utf-8")
+        fuzz = {n: {"state": "open", "pull": False} for n in (782, 790)}
+        both = opened | fuzz
+
+        def run(github, pr=None):
+            return run_check(p, None, pr, github, Path(d))
+
+        assert run(Fake(both)) == 0
+        assert run(Fake(both | {216: {"state": "closed", "pull": False}})) == 1
+        assert run(Fake(both), 400) == 0
+        assert run(Fake(both, closing={216}), 400) == 1
+        assert run(GitHub(token=None, repo="o/r")) == 1
+        # The fuzz rules alone: an issue closed, closed by the pull request.
         p.write_text(json.dumps({"known_failures": []}), encoding="utf-8")
-        assert run_check(p, None, 400, Fake(opened)) == 0
+        assert run(Fake(both), 400) == 0
+        for n in fuzz:
+            assert run(Fake(fuzz | {n: {"state": "closed", "pull": False}})) == 1
+            assert run(Fake(both, closing={n}), 400) == 1
+        assert issue_errors(fuzz_rules(Path(d)), Fake({}), None) == [
+            "fuzz skip rule `unrolled.rs`: issue #782 does not exist",
+            "fuzz counting rule `table_gap.rs`: issue #790 does not exist",
+        ]
+        # A rule whose issue cannot be read is an error, not no rule.
+        rule.write_text("pub const LIMIT: u32 = 782;\n", encoding="utf-8")
+        assert run(Fake(both)) == 1
+        rule.unlink()
+        assert run(Fake(both)) == 1
+        rule.write_text("pub const SKIP_ISSUE: u32 = 782;\n", encoding="utf-8")
+        assert run(Fake(both)) == 0
+        gap.write_text("pub const TABLE_GAP_ISSUE: Option<u32> = None;\n", encoding="utf-8")
+        assert run(Fake(both)) == 1
+        gap.write_text(gap_line, encoding="utf-8")
+        p.write_text("{}", encoding="utf-8")
+        assert run(Fake(both)) == 1
     print("known_failures self-test: ok")
     return 0
 
