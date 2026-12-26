@@ -7,6 +7,20 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ## [Yayımlanmadı]
 
+### Geliştirici notu — Bütün derleyiciyi koşan fuzz hedefi (ADR-0194 K2, #387, #459, 2026-12-25)
+
+- Kullanıcıya görünen hiçbir şey değişmez. Yeni `compile_never_panics`
+  hedefi metni `volt build`'in aşamalarından geçirir (ayrıştırmadan
+  SystemVerilog'a) ve her girdide derleyicinin kendi içindeki
+  tutarlılığını denetler: tanıların parçaları, hatasız tasarımda hata
+  tipi, iki üretimin eşitliği, IR doğrulayıcısı, IR ve sabit gölgesi.
+- `fuzz-compile-nightly.yml` onu her gece 30 dakika koşar; kırmızı gece
+  issue açar. PR'larda tohumlar ve 60 saniye koşar, zorunlu değildir.
+- Sürücünün yükleme sonrası aşamaları `volt-driver`'ın `stages.rs`
+  dosyasına ayrıldı; `volt` ve fuzz hedefi aynı kodu koşar.
+
+## [0.1.26] - 2026-12-26
+
 ### Behavior changes
 
 - **Davranış değişikliği.** `/` ve `%`'nin sonek taşımayan literal işleneni,
@@ -20,7 +34,12 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   değeri veren literal bölmesi (`(1 & 3) / 10`) kabul edilmeye devam eder;
   onların SystemVerilog'u aynıdır. Bölmenin kendisi yanlışken sonraki
   işlem bunu gizliyorsa da (`((a + b) / 256) * (c - c)`) hata verilir;
-  böyle bir tasarımın 0.1.25'teki sonucu doğru çıkıyordu. Kimi etkiler: bu
+  böyle bir tasarımın 0.1.25'teki sonucu doğru çıkıyordu. 0.1.25'in doğru
+  hesapladığı dar bir biçim de reddedilir (#794): bir `Trit` çarpımının
+  yanında, içinde `^` gibi bir bit işleci olan literal bölmesi (`x : i8`,
+  `i8` hedefe `(t * (x + x)) + 200 / (4 ^ 1)`); bölmeyi tipli bir `let`'e
+  alın ve toplamı o genişlikte yazın (`let v : i16 = 200 / (4 ^ 1)`,
+  `((t * (x + x)) as i16 + v)[7:0] as i8`). Kimi etkiler: bu
   biçimi yazan tasarımlar. Yapılacak: yardım metnindeki gibi geniş hesaplayıp daraltın:
   `((a as u16 + b as u16) / 256) as u8`.
 - **Davranış değişikliği.** Değeri olmayan bir ad değer yerinde yazılırsa
@@ -72,18 +91,6 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   bir uyarı görür. Yapılacak: genişliği yazın:
   `((a as u16 + b as u16) / 2) as u8`.
 
-### Geliştirici notu — Bütün derleyiciyi koşan fuzz hedefi (ADR-0194 K2, #387, #459, 2026-12-25)
-
-- Kullanıcıya görünen hiçbir şey değişmez. Yeni `compile_never_panics`
-  hedefi metni `volt build`'in aşamalarından geçirir (ayrıştırmadan
-  SystemVerilog'a) ve her girdide derleyicinin kendi içindeki
-  tutarlılığını denetler: tanıların parçaları, hatasız tasarımda hata
-  tipi, iki üretimin eşitliği, IR doğrulayıcısı, IR ve sabit gölgesi.
-- `fuzz-compile-nightly.yml` onu her gece 30 dakika koşar; kırmızı gece
-  issue açar. PR'larda tohumlar ve 60 saniye koşar, zorunlu değildir.
-- Sürücünün yükleme sonrası aşamaları `volt-driver`'ın `stages.rs`
-  dosyasına ayrıldı; `volt` ve fuzz hedefi aynı kodu koşar.
-
 ## [0.1.25] - 2026-12-25
 
 ### Behavior changes
@@ -96,7 +103,7 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   (`const K : u8 = E::A as u8`, `enum E { A = K }`) not varyantı da
   gösterir (`K → E::A → K`; 0.1.24 `K → K` yazıyordu) ve varyant ayrıca
   E2021 almaz. Kimi etkiler: değeri kendine bağlı enum'lar; bunlar
-  0.1.24'te de derlenmiyordu. Yapılacak: varyantlardan birine tamsayı bir
+  0.1.24'te de derlenmiyordu. Yapılacak: döngüdeki her varyanta tamsayı bir
   değer yazın.
 - **Davranış değişikliği.** Dizi tipi beklenmeyen yerde boş dizi literali
   `[]`, literalin yerinde E2005 alır (#765): `o = []`, `[] + 1`, `[][0]`,
