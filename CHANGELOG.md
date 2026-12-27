@@ -47,7 +47,6 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   genişliğine sığmıyorsa E2010 alır. 0.1.26 böyle bir işleneni denetlemeden
   kesiyordu. Kimi etkiler: böyle bir tabloya bölen tasarımlar. Yapılacak:
   yardım metnindeki gibi geniş hesaplayıp daraltın.
-
 - **Davranış değişikliği.** Geniş bir hedefe yazılan toplama, çıkarma ve
   çarpmada `1 | 2`, `~1` ya da `if c { 1 } else { 3 }` gibi bir literal
   ifadesi de `3` gibi davranır: işlem hedefin genişliğinde yapılır (#789).
