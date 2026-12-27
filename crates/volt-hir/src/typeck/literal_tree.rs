@@ -43,6 +43,21 @@ pub(super) enum TreeFault {
     TooMany,
 }
 
+/// Ağacın bir değeri: kesin olanı ve her `~`'nin sonucu bağlamında
+/// kesilseydi çıkacak olan (hesaplanamıyorsa `None`). İkisi ayrılıyorsa
+/// `~`'nin bağlama sığmayan bitleri ağacın sonucundadır.
+type TreeValue = (i128, Option<i128>);
+
+/// Kesilen bitlerinin okunup okunmadığı henüz bilinmeyen ağaç.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct WaitingTree {
+    /// Uyarlandığı tip.
+    expected: TypeId,
+    /// Değeri o tipe sığmıyor. Değilse yalnız içindeki bir `~`'nin kesilen
+    /// bitleri sonucundadır (`-(~300)`).
+    unfit: bool,
+}
+
 /// Bir sonucun okunan bitleri.
 #[derive(Debug, Clone, Copy)]
 struct Read {
@@ -100,38 +115,82 @@ impl TypeChecker<'_, '_> {
     /// Literal ağacının alabileceği değerler, i128'de kesin; `~` `at`
     /// bağlamında (Karar 4): işaretsizde `2^N - 1 - x`, işaretlide `-1 - x`.
     /// Döngü değişkeni bu yinelemenin değeridir.
-    ///
-    /// Biçim girişte bir kez sorulur: çok değerli ya da taşan bir parça,
-    /// yanındaki adın ağacı literal olmaktan çıkardığını gizleyemez.
     pub(super) fn literal_values(
         &self,
         expr: Idx<Expr>,
         at: Context,
     ) -> Result<BTreeSet<i128>, TreeFault> {
+        let values = self.listed_values(expr, at)?;
+        Ok(values.into_iter().map(|(exact, _)| exact).collect())
+    }
+
+    /// Biçim girişte bir kez sorulur: çok değerli ya da taşan bir parça,
+    /// yanındaki adın ağacı literal olmaktan çıkardığını gizleyemez.
+    fn listed_values(
+        &self,
+        expr: Idx<Expr>,
+        at: Context,
+    ) -> Result<BTreeSet<TreeValue>, TreeFault> {
         if !self.is_tree_of(expr, |op| is_arith(op) || is_bitwise(op)) {
             return Err(TreeFault::NotATree);
         }
         self.tree_values(expr, at)
     }
 
+    /// Ağaçtaki bir `~`'nin `at`'a sığmayan bitleri ağacın sonucunda mı:
+    /// `-(~300)`'de öyle, `~300 & 255`'te değil. Değerleri listelenemeyen
+    /// ağaçta sığmayan bir `~` olması yeter (Karar 7).
+    fn shows_cut_inversion(&self, expr: Idx<Expr>, at: Context) -> bool {
+        match self.listed_values(expr, at) {
+            Ok(values) => values.iter().any(|&(exact, cut)| cut != Some(exact)),
+            Err(TreeFault::NotATree) => false,
+            Err(TreeFault::Overflow | TreeFault::TooMany) => {
+                self.unfit_inversion(expr, at).is_some()
+            }
+        }
+    }
+
+    /// Ağacın değeri `at`'a sığmayan bir `~`'si.
+    fn unfit_inversion(&self, tree: Idx<Expr>, at: Context) -> Option<Idx<Expr>> {
+        let mut found = None;
+        volt_ast::visit::walk_expr(self.ast, tree, |e| {
+            let inverts = matches!(
+                self.ast.exprs[e].kind,
+                ExprKind::Unary {
+                    op: UnOp::BitNot,
+                    ..
+                }
+            );
+            if found.is_none() && inverts {
+                let held = self
+                    .value_range(e, at, Some(at))
+                    .is_some_and(|(min, max)| at.holds(min) && at.holds(max));
+                found = (!held).then_some(e);
+            }
+        });
+        found
+    }
+
     /// Biçimi sorulmuş ağacın değerleri.
-    fn tree_values(&self, expr: Idx<Expr>, at: Context) -> Result<BTreeSet<i128>, TreeFault> {
+    fn tree_values(&self, expr: Idx<Expr>, at: Context) -> Result<BTreeSet<TreeValue>, TreeFault> {
         if let Some((negative, magnitude)) = self.literal_sign_mag(expr) {
             // 2^127 ve üstü i128'in en büyük değeriyle temsil edilir: ikisi
             // de 126 bit ve altında sığmaz.
             let v = i128::try_from(magnitude).unwrap_or(i128::MAX);
-            return Ok(BTreeSet::from([if negative { -v } else { v }]));
+            let v = if negative { -v } else { v };
+            return Ok(BTreeSet::from([(v, Some(v))]));
         }
         let kind = &self.ast.exprs[expr].kind;
         if let ExprKind::Unary { op, operand } = kind {
             return self
                 .tree_values(*operand, at)?
                 .into_iter()
-                .map(|v| {
+                .map(|(exact, cut)| {
                     if *op == UnOp::Neg {
-                        v.checked_neg().ok_or(TreeFault::Overflow)
+                        let exact = exact.checked_neg().ok_or(TreeFault::Overflow)?;
+                        Ok((exact, cut.and_then(i128::checked_neg)))
                     } else {
-                        Ok(at.inverted(v))
+                        Ok((at.inverted(exact), cut.map(|v| at.cut(at.inverted(v)))))
                     }
                 })
                 .collect();
@@ -139,14 +198,18 @@ impl TypeChecker<'_, '_> {
         if let ExprKind::Binary { op, lhs, rhs } = kind {
             let l = self.tree_values(*lhs, at)?;
             let r = self.tree_values(*rhs, at)?;
-            if matches!(op, BinOp::Div | BinOp::Rem) && r.contains(&0) {
+            if matches!(op, BinOp::Div | BinOp::Rem) && r.iter().any(|v| v.0 == 0) {
                 return Err(TreeFault::NotATree);
             }
             let values = l
                 .iter()
                 .flat_map(|&a| r.iter().map(move |&b| (a, b)))
-                .map(|(a, b)| tree_op(*op, a, b).ok_or(TreeFault::Overflow))
-                .collect::<Result<BTreeSet<i128>, TreeFault>>()?;
+                .map(|(a, b)| {
+                    let exact = tree_op(*op, a.0, b.0).ok_or(TreeFault::Overflow)?;
+                    let cut = a.1.zip(b.1).and_then(|(a, b)| tree_op(*op, a, b));
+                    Ok((exact, cut))
+                })
+                .collect::<Result<BTreeSet<TreeValue>, TreeFault>>()?;
             return listed(values);
         }
         let arms = self.value_arms(expr);
@@ -244,13 +307,15 @@ impl TypeChecker<'_, '_> {
                 hi: at.width,
             },
         );
-        if !self.is_unfit_tree(expr, expected) {
+        if self.in_const_item {
             return;
         }
-        if matches!(self.types.ty(expected), Ty::Trit) {
+        let unfit = self.is_unfit_tree(expr, expected);
+        if unfit && matches!(self.types.ty(expected), Ty::Trit) {
             self.report_unfit_tree(expr, expected, None);
-        } else {
-            self.unfit_trees.insert(expr, expected);
+        } else if unfit || self.shows_cut_inversion(expr, at) {
+            self.waiting_trees
+                .insert(expr, WaitingTree { expected, unfit });
         }
     }
 
@@ -265,16 +330,16 @@ impl TypeChecker<'_, '_> {
     /// Gezilmeyen ağaçlar (Karar 7). Başka bir hata varsa söylenmez:
     /// derleme zaten durur ve hatalı ifadenin bölgesi gezilmemiştir.
     pub(super) fn report_unread_trees(&mut self) {
-        if self.unfit_trees.is_empty() {
+        if self.waiting_trees.is_empty() {
             return;
         }
-        let mut left: Vec<(Idx<Expr>, TypeId)> = self.unfit_trees.drain().collect();
+        let mut left: Vec<(Idx<Expr>, WaitingTree)> = self.waiting_trees.drain().collect();
         if self.diagnostics.iter().any(|d| !d.code.is_warning()) {
             return;
         }
         left.sort_by_key(|&(e, _)| self.ast.exprs[e].span.start);
-        for (tree, expected) in left {
-            self.report_unfit_tree(tree, expected, None);
+        for (tree, waiting) in left {
+            self.report_unfit_tree(tree, waiting.expected, None);
         }
     }
 
@@ -282,7 +347,7 @@ impl TypeChecker<'_, '_> {
 
     /// Hedefe yazılan ifade: hedefin genişliği kadar biti okunur.
     pub(super) fn read_target(&mut self, expr: Idx<Expr>, target: Context, arm: bool) {
-        if self.unfit_trees.is_empty() {
+        if self.waiting_trees.is_empty() {
             return;
         }
         let read = Read {
@@ -298,7 +363,7 @@ impl TypeChecker<'_, '_> {
 
     /// Kendi doğal genişliğinde tam değeriyle okunan ifade.
     pub(super) fn read_whole(&mut self, expr: Idx<Expr>, by: Idx<Expr>) {
-        if self.unfit_trees.is_empty() {
+        if self.waiting_trees.is_empty() {
             return;
         }
         if let Some(at) = self.natural_context(expr) {
@@ -309,7 +374,7 @@ impl TypeChecker<'_, '_> {
     /// Kendi doğal genişliğinin üstünde biti olmayan okuma: seçim ve
     /// `trunc`. Kesilen bit sonuca ulaşmaz (Karar 6).
     pub(super) fn read_within(&mut self, expr: Idx<Expr>) {
-        if self.unfit_trees.is_empty() {
+        if self.waiting_trees.is_empty() {
             return;
         }
         if let Some(at) = self.natural_context(expr) {
@@ -320,7 +385,7 @@ impl TypeChecker<'_, '_> {
 
     /// `inner as T`: T'nin genişliği kadar biti okunur.
     pub(super) fn read_cast(&mut self, cast: Idx<Expr>, inner: Idx<Expr>) {
-        if self.unfit_trees.is_empty() {
+        if self.waiting_trees.is_empty() {
             return;
         }
         let target = self
@@ -346,7 +411,7 @@ impl TypeChecker<'_, '_> {
     }
 
     pub(super) fn read_comparison(&mut self, expr: Idx<Expr>, lhs: Idx<Expr>, rhs: Idx<Expr>) {
-        if self.unfit_trees.is_empty() {
+        if self.waiting_trees.is_empty() {
             return;
         }
         if let Some(at) = self.comparison_context(lhs, rhs) {
@@ -366,8 +431,7 @@ impl TypeChecker<'_, '_> {
 
     /// `expr`'in işlemi `ctx` bağlamında yapılıyor (yalıtım uygulandı).
     fn read_operation(&mut self, expr: Idx<Expr>, ctx: Context, read: Read) {
-        if self.unfit_trees.contains_key(&expr) {
-            self.settle_tree(expr, ctx, read);
+        if self.settle_tree(expr, ctx, read) {
             return;
         }
         let ast = self.ast;
@@ -432,8 +496,8 @@ impl TypeChecker<'_, '_> {
             let mut trees = Vec::new();
             self.carried_trees(expr, at, &mut trees);
             for tree in trees {
-                if let Some(expected) = self.unfit_trees.remove(&tree) {
-                    self.report_unfit_tree(tree, expected, Some(read.by));
+                if let Some(waiting) = self.waiting_trees.remove(&tree) {
+                    self.report_unfit_tree(tree, waiting.expected, Some(read.by));
                 }
             }
         }
@@ -468,20 +532,27 @@ impl TypeChecker<'_, '_> {
         self.read_region(lhs, at, lhs_read);
     }
 
-    /// Sığmayan ağaç `at`'ta yazılıyor: kesilen biti okunuyorsa E2010.
-    fn settle_tree(&mut self, tree: Idx<Expr>, at: Context, read: Read) {
-        let Some(expected) = self.unfit_trees.remove(&tree) else {
-            return;
+    /// Bekleyen ağaç `at`'ta yazılıyor: kesilen biti okunuyorsa E2010.
+    /// Bekleyen bir ağaç mıydı.
+    fn settle_tree(&mut self, tree: Idx<Expr>, at: Context, read: Read) -> bool {
+        let Some(WaitingTree { expected, unfit }) = self.waiting_trees.remove(&tree) else {
+            return false;
         };
-        if read.bits > at.width && !self.holds_every_value(tree, at) {
+        let cut = unfit && read.bits > at.width && !self.holds_every_value(tree, at);
+        // `~x` ağacın kendi bağlamında tanımlıdır; ondan geniş bir işlemde
+        // de x oraya sığmalı (Karar 5).
+        let own = self.tree_written_at(tree, at).unwrap_or(at);
+        let widened = at.width.min(read.bits) > own.width && self.shows_cut_inversion(tree, own);
+        if cut || widened {
             self.report_unfit_tree(tree, expected, Some(read.by));
         }
+        true
     }
 
     /// `expr`'in sonucuna sığmayan değeriyle giren ağaçlar: işaretsiz
     /// `&`'nin dar yanı ötekinin üst bitlerini düşürür.
     fn carried_trees(&self, expr: Idx<Expr>, at: Context, out: &mut Vec<Idx<Expr>>) {
-        if self.unfit_trees.contains_key(&expr) {
+        if self.waits_unfit(expr) {
             out.push(expr);
             return;
         }
@@ -604,10 +675,14 @@ impl TypeChecker<'_, '_> {
             .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
     }
 
+    fn waits_unfit(&self, expr: Idx<Expr>) -> bool {
+        self.waiting_trees.get(&expr).is_some_and(|w| w.unfit)
+    }
+
     fn carries_unfit_tree(&self, expr: Idx<Expr>) -> bool {
         let mut carries = false;
         volt_ast::visit::walk_expr(self.ast, expr, |e| {
-            carries |= self.unfit_trees.contains_key(&e);
+            carries |= self.waits_unfit(e);
         });
         carries
     }
@@ -632,6 +707,7 @@ impl TypeChecker<'_, '_> {
             Ok(values) => {
                 let Some(&value) = values.iter().find(|&&v| !self.tree_fits(expected, at, v))
                 else {
+                    self.report_cut_inversion(tree, expected, at, by);
                     return;
                 };
                 let Some((min, max)) = self.literal_range(expected) else {
@@ -642,10 +718,11 @@ impl TypeChecker<'_, '_> {
             Err(TreeFault::NotATree) => return,
             Err(TreeFault::Overflow) => self.literal_overflow_128(span),
             Err(TreeFault::TooMany) => {
-                let (Some(bound), Some((min, max))) = (
-                    self.unfit_bound(tree, expected, at),
-                    self.literal_range(expected),
-                ) else {
+                let Some(bound) = self.unfit_bound(tree, expected, at) else {
+                    self.report_cut_inversion(tree, expected, at, by);
+                    return;
+                };
+                let Some((min, max)) = self.literal_range(expected) else {
                     return;
                 };
                 let shown = self.show(expected);
@@ -670,6 +747,19 @@ impl TypeChecker<'_, '_> {
         };
         self.push_once(diag);
     }
+
+    /// Sığan ağacın içindeki sığmayan `~`'nin tanısı, `~`'nin yerinde.
+    fn report_cut_inversion(
+        &mut self,
+        tree: Idx<Expr>,
+        expected: TypeId,
+        at: Context,
+        by: Option<Span>,
+    ) {
+        if let Some(inner) = self.unfit_inversion(tree, at) {
+            self.report_unfit_tree(inner, expected, by);
+        }
+    }
 }
 
 /// Literal ağacının işlemi; taşma `None`.
@@ -685,7 +775,7 @@ fn tree_op(op: BinOp, l: i128, r: i128) -> Option<i128> {
     }
 }
 
-fn listed(values: BTreeSet<i128>) -> Result<BTreeSet<i128>, TreeFault> {
+fn listed(values: BTreeSet<TreeValue>) -> Result<BTreeSet<TreeValue>, TreeFault> {
     if values.len() > MAX_VALUES {
         return Err(TreeFault::TooMany);
     }

@@ -11,14 +11,19 @@
 //   e  a == (300 | 1), a = 45       true, not false
 //   h  (a | (300 | 1)) >> 1, a = 0  22, not 150
 //   t  1 | 2                        2'sb11 = -1, not 3
+// `~300` beside a u8 is not a value of u8 either (ADR-0197 decision 5); in
+// a wider target 0.1.26 took it at the 16 bits of the target:
+//   w  a | ~300, a = 0              65235; `(a | ~300) as u16` gave 211
 module M {
     in  a : u8
     out q : u8
     out e : bool
     out h : u8
     out t : Trit
+    out w : u16
     q = 300 | 1
     e = a == (300 | 1)
     h = (a | (300 | 1)) >> 1
     t = 1 | 2
+    w = a | ~300
 }

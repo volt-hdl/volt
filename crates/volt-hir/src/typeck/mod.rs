@@ -176,7 +176,7 @@ pub fn typecheck<'a>(
         checking_arm: false,
         natural_types: HashMap::new(),
         literal_contexts: HashMap::new(),
-        unfit_trees: HashMap::new(),
+        waiting_trees: HashMap::new(),
         constant_operations: HashSet::new(),
         enum_codes: HashMap::new(),
         enum_decl_widths: HashMap::new(),
@@ -313,9 +313,8 @@ struct TypeChecker<'a, 'ev> {
     natural_types: HashMap<Idx<Expr>, TypeId>,
     /// Bir işlemin literal işleneni → uyarlandığı bağlam (ADR-0197 Karar 2).
     literal_contexts: HashMap<Idx<Expr>, volt_ast::op_width::WidthRange>,
-    /// Bağlamına sığmayan, bölgesinin gezisini bekleyen literal ağaçları ve
-    /// uyarlandıkları tip (`literal_tree`).
-    unfit_trees: HashMap<Idx<Expr>, TypeId>,
+    /// Bölgesinin gezisini bekleyen literal ağaçları (`literal_tree`).
+    waiting_trees: HashMap<Idx<Expr>, literal_tree::WaitingTree>,
     /// Bütün yaprakları sabit olan işlemler ([`Self::note_constant_operation`]).
     constant_operations: HashSet<Idx<Expr>>,
     /// Geçerli enum kodlamaları ([`TypeckResult::enum_codes`]).

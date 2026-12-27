@@ -283,7 +283,10 @@ impl TypeChecker<'_, '_> {
             r.unwrap_or_else(|| self.constant_value(rhs)),
         );
         if let (Some(l), Some(r)) = &known {
-            if !cut_changes(op, l, r, at) {
+            // Bölen `~255` (u8) gibi bağlamında 0 ise bölmenin sonucu yoktur:
+            // kesmenin zararsız olduğu gösterilemez.
+            let inverted_to_zero = r.contains(&0) && self.inverts(rhs);
+            if !inverted_to_zero && !cut_changes(op, l, r, at) {
                 return;
             }
         }
@@ -336,6 +339,11 @@ impl TypeChecker<'_, '_> {
     /// genişliğe bağlıdır, hesaplanmaz. Yalnız biçime bakar: burada
     /// hesaplanan değer sabit tablosuna yazılırdı (ADR-0171).
     pub(super) fn is_folded_value(&self, expr: Idx<Expr>) -> bool {
+        !self.inverts(expr) && self.is_constant_tree(expr)
+    }
+
+    /// `expr`'in içinde `~` var mı.
+    fn inverts(&self, expr: Idx<Expr>) -> bool {
         let ast = self.ast;
         let mut inverts = false;
         volt_ast::visit::walk_expr(ast, expr, |e| {
@@ -347,7 +355,7 @@ impl TypeChecker<'_, '_> {
                 }
             );
         });
-        !inverts && self.is_constant_tree(expr)
+        inverts
     }
 
     /// Sığmayan literalin tanısı; `if`/`match`'te sığmayan kolun yerinde.

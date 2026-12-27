@@ -78,6 +78,12 @@ const REFUSED: &[(&str, &str, &str)] = &[
     ("bool", "s < ~200", "~200"),
     ("bool", "a * b == (1 | 2) - 5", "(1 | 2) - 5"),
     ("bool", "a == if c { 300 | 1 } else { 1 }", "300 | 1"),
+    // 128 i8'e sığmaz; bölmenin işlenenleri sığar.
+    (
+        "bool",
+        "s == (-128 | 0) / (-1 | 0)",
+        "(-128 | 0) / (-1 | 0)",
+    ),
     // Üçüncü madde: ağacı taşıyan işlemin kesilen biti okunuyor.
     ("bool", "(a | (300 | 1)) == b", "300 | 1"),
     ("bool", "(a ^ (300 | 1)) == b", "300 | 1"),
@@ -119,6 +125,44 @@ const REFUSED: &[(&str, &str, &str)] = &[
     // `~` işleneninin 10 bitinde kalır, 16 biti okunur: a - 301 orada
     // sarmamış olmalı, a = 0'da sarar.
     ("u16", "(~((a - (300 | 1)) + 500)) as u16", "300 | 1"),
+    // İşlem 16 bitte yapılsa da `~` a'nın 8 bitinde tanımlıdır; 256 oraya
+    // sığmaz ve üstündeki bitler okunur (Karar 5'in son cümlesi).
+    ("u16", "a | ~256", "~256"),
+    ("u9", "a | ~256", "~256"),
+    ("u32", "a | ~256", "~256"),
+    ("u16", "~256 | a", "~256"),
+    ("u16", "a ^ ~256", "~256"),
+    ("u16", "(a + b) | ~600", "~600"),
+    ("u16", "(a | ~300) + w", "~300"),
+    ("u16", "a | (~300 | 1)", "~300 | 1"),
+    (
+        "u16",
+        "a | ~(if c { 300 } else { 1 })",
+        "~(if c { 300 } else { 1 })",
+    ),
+    ("u16", "(a - ~300) as u16", "~300"),
+    ("i16", "s | ~200", "~200"),
+    // Ağacın kendisi sığsa da (45, 5) `~300`'ün kesilen bitleri sonucundadır;
+    // suçlanan `~`'dir.
+    ("u16", "a | -(~300)", "~300"),
+    ("u16", "a | (~300 + 50)", "~300"),
+    ("u16", "a | (~300 + 50 + (~400 & 1))", "~300"),
+    ("u16", "a | if c { -(~300) } else { 1 }", "~300"),
+    ("u9", "(a + -(~300)) as u9", "~300"),
+    // Sığmayan başka bir düğüm (300) değil, `~`; iki ucundan biri sığmasa da.
+    ("u16", "a | ((1 | 2) * 100 + ~300)", "~300"),
+    (
+        "u16",
+        "a | (~(if c { 300 } else { 100 }) + 50)",
+        "~(if c { 300 } else { 100 })",
+    ),
+    (
+        "u16",
+        "a | (~(if c { 0 - 1 } else { 1 }) - 50)",
+        "~(if c { 0 - 1 } else { 1 })",
+    ),
+    // `~255` a'nın 8 bitinde 0'dır; bölen 0 olsa da 300 kesilmiş yazılmaz.
+    ("u8", "a & (300 / ~255)", "300"),
 ];
 
 /// Karar 6 ve kesilmeyen biçimler: `(hedef, ifade)`.
@@ -149,8 +193,7 @@ const ACCEPTED: &[(&str, &str)] = &[
     ("u16", "a + ~1"),
     ("u16", "(a + ~1) as u16"),
     ("u16", "a + ~300"),
-    // a + 45, 9 bite sığar.
-    ("u16", "(a - ~300) as u16"),
+    ("u16", "(a - ~200) as u16"),
     ("u16", "a + (300 | 1)"),
     ("u16", "(a + (300 | 1)) / 3"),
     ("u16", "(a | (300 | 1)) as u16"),
@@ -169,6 +212,23 @@ const ACCEPTED: &[(&str, &str)] = &[
     ("u8", "(a & (300 | 1)) / 3"),
     ("u8", "(a & (300 | 1)) >> 1"),
     ("u16", "(a & ~300) + b"),
+    // `~`'nin 8 bitinin üstü okunmaz ya da ağacın içinde düşer.
+    ("u16", "a & ~300"),
+    ("u16", "a | (~300 & 255)"),
+    ("u16", "a | ~300 * 0"),
+    ("u8", "a | -(~300)"),
+    // İşlem de 8 bitte: `-(~300)` 45'tir, üstünde bit yok.
+    ("bool", "a == -(~300)"),
+    ("u8", "a / -(~300)"),
+    ("u16", "(a | -(~300)) as u16"),
+    // Sıfıra bölmenin `~`'sizi bu kuralın konusu değildir.
+    ("u8", "a & (300 / (1 & 2))"),
+    ("u16", "a + -(~300)"),
+    ("u16", "a | ((~300 & 255) + 100)"),
+    ("u8", "a | ~300"),
+    ("u16", "a | ~1"),
+    ("u16", "a | ~255"),
+    ("u9", "(a + b) | ~300"),
     // `as u8` alt 8 biti okur: kesilen bit kaydırmaya ulaşmaz.
     ("u8", "(s & (200 | 1)) as u8 >> 1"),
     // 9 bitlik toplamın 1..8. bitleri.
@@ -207,6 +267,27 @@ fn a_literal_tree_whose_cut_bits_are_read_is_refused_where_it_is_written() {
     let at = |text: &str| ("E2010".to_string(), text.to_string());
     let found = errors(&module("u8", body));
     assert_eq!(found, [at("402 | 0"), at("400 | 1")]);
+}
+
+/// 1024 değerli ağaç u16'ya sığar (en çok 1023 + 65535 - 70000 + 4465 =
+/// 1023), içindeki `~70000` sığmaz; `~`'si olmayanı kabul edilir.
+#[test]
+fn a_cut_inversion_in_a_tree_of_many_values_is_refused() {
+    let digits: Vec<String> = [1, 4, 16, 64, 256]
+        .iter()
+        .map(|d| {
+            format!(
+                "(match k {{ 0 => 0, 1 => {d}, 2 => {}, _ => {} }})",
+                2 * d,
+                3 * d
+            )
+        })
+        .collect();
+    let many = digits.join(" + ");
+    let refused = format!("w | ({many} + (~70000 + 4465))");
+    assert_eq!(e2010("u32", &refused), ["~70000"]);
+    let accepted = format!("w | (({many}) | 0)");
+    assert_eq!(e2010("u32", &accepted), [""; 0]);
 }
 
 #[test]
@@ -327,7 +408,11 @@ fn the_range_of_each_operator_is_exact_at_its_edge() {
         ),
         // Literal kol genişlik vermez, çarpım 18 bittedir:
         // -256 * -511 = 130816, -256 * -512 = 131072 = 2^17.
-        ("let v = (s + r) * if c { T } else { 2 }", "~510", "~511"),
+        (
+            "let v = (s + r) * if c { T } else { 2 }",
+            "-(510 | 1)",
+            "-(512 | 0)",
+        ),
         // Trit çarpımı iki işareti de alır: -127..127.
         ("let v = t * (s & (T)) == r", "127 | 0", "200 | 1"),
     ];
@@ -579,6 +664,10 @@ fn a_const_item_keeps_its_own_evaluation() {
         format!("const Q : u8 = {value}\nmodule M {{\n    out y : u8\n    y = Q\n}}\n")
     };
     assert_eq!(errors(&src("~1 & 15")), []);
+    // Const öğesinde `~` genişliksiz, kesin hesaplanır: kesilen biti yoktur.
+    let compared = "const L : u8 = 5\nconst Q : bool = L == -(~300)\n\
+                    module M {\n    out y : bool\n    y = Q\n}\n";
+    assert_eq!(errors(compared), []);
     for value in ["300 | 1", "~1", "~0"] {
         let found = errors(&src(value));
         assert_eq!(found.len(), 1, "{value}: {found:?}");

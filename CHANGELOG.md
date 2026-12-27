@@ -38,6 +38,16 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   sayıyordu. `~1`, `~0` ve `~255` gibi sığanlar değişmez. Kimi etkiler:
   sarmaya dayanan `~`'li sabit ifadeler. Yapılacak: istenen değeri doğrudan
   yazın (`~0 + 1` yerine `0`).
+- **Davranış değişikliği.** `~`'nin işleneni öteki işlenenin tipine
+  sığmıyorsa geniş hedefte de E2010 alır (#793, #798): `u16` hedefe
+  `a | ~300`, `a ^ ~256`, `a | -(~300)` (`a : u8`). 0.1.26 `~300`'ü hedefin
+  16 bitinde hesaplıyordu (65235). İşaretli tarafta kural aynıdır: `i16`
+  hedefe `s | ~200` (`s : i8`) 0.1.26'da doğru sonuç (-201) verirdi, şimdi
+  `s | (-201)` gibi E2010 alır. Üst bitleri okunmayan ifade kabul edilir:
+  `a & ~300`, `a | (~300 & 255)`, `u8` hedefe `a | ~300`. Kimi etkiler: dar
+  bir sinyali geniş hedefte `~`'li bir maskeyle birleştiren tasarımlar.
+  Yapılacak: sinyali genişletin (`a as u16 | ~300`, `s as i16 | ~200`);
+  0.1.26'nın sonucunu verir.
 - **Davranış değişikliği.** `Trit` beklenen yerde değeri -1, 0 ya da 1
   olmayan literal ifadesi E2011 alır: `y : Trit = 1 | 2`, `t * (1 | 2)`.
   0.1.26 `1 | 2`'yi tanısız kabul edip 3 yerine -1 yazıyordu. Kimi etkiler:
@@ -75,6 +85,9 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 - Bir `Trit` çarpımının yanındaki, içinde bit işleci olan literal bölmesi
   yeniden kabul edilir (#794): `i8` hedefe `(t * (x + x)) + 200 / (4 ^ 1)`.
   0.1.26 bölmenin genişliğini 9 yerine 8 bit sayıp E2010 veriyordu.
+- `/` ve `%`'nin `~` içeren literal işleneni, değeri sığıyorsa kabul edilir
+  (#798): `a / -(~300)` (`a : u8`) `a / 45`'tir. 0.1.26 `~`'nin değerini
+  bölmenin genişliğinde kesiyor, -211 buluyor ve E2010 veriyordu.
 - Bölmenin sığmayan literalinde yardım metni kullanıcının kendi işlecini ve
   adlarını gösterir: `a * b / 1000` için
   `((a as u16 * b as u16) / 1000) as u8`; önce her zaman `a + b` yazıyordu.

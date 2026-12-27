@@ -52,6 +52,32 @@ fn a_cast_of_literal_arithmetic_gets_no_diagnostic() {
     }
 }
 
+/// Kaydırmalı literal ağacının genişliği bilinmez: içinde `~` olması onu
+/// değere katlatmaz (ADR-0197 Karar 1: E2005 alan biçim E2005 kalır).
+#[test]
+fn a_shift_in_an_inverted_literal_tree_keeps_its_e2005() {
+    for stmt in [
+        "y = a | ~(1 << 8)",
+        "y = a | (~0 << 9)",
+        "y = a | ~(1 << 3)",
+        "y = (a + b) | (~1 >> 3)",
+        "y = (a + b) | (~508 << 2)",
+        "y = (a + b) | ~(1 << 3)",
+        "y = (a + b) | (~1 >> 127)",
+        "y = (a + b) | (~1 ^ (1 << 3))",
+        "comb { y = 0  for i in 0..2 { y = a | ~(1 << i) } }",
+    ] {
+        let out = emitted(&format!(
+            "module M {{\n    in  a : u8\n    in  b : u8\n    out y : u16\n    {stmt}\n}}\n"
+        ));
+        let found = messages(&out);
+        assert!(
+            !found.is_empty() && found.iter().all(|m| m.starts_with("E2005 ")),
+            "{stmt}: {found:#?}"
+        );
+    }
+}
+
 #[test]
 fn a_cast_of_an_enum_variant_without_a_width_keeps_its_e2005() {
     let src = "enum P { A(u8), B }\nmodule M {\n    out y : u8\n    y = P::B as u8\n}\n";

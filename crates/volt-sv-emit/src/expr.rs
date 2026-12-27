@@ -187,7 +187,8 @@ fn literal_op(op: BinOp, l: i128, r: i128) -> Option<i128> {
     }
 }
 
-/// [`literal_op`], bit işlemleri ve kaydırmayla; taşma `None`.
+/// [`literal_op`], bit işlemleriyle; taşma `None`. Kaydırmalı ağaç
+/// katlanmaz, E2005 alır (ADR-0197 Karar 1).
 fn exact_op(op: BinOp, l: i128, r: i128) -> Option<i128> {
     if op == BinOp::BitAnd {
         Some(l & r)
@@ -195,13 +196,6 @@ fn exact_op(op: BinOp, l: i128, r: i128) -> Option<i128> {
         Some(l | r)
     } else if op == BinOp::BitXor {
         Some(l ^ r)
-    } else if is_shift(op) {
-        let by = u32::try_from(r).ok()?;
-        if op == BinOp::Shr {
-            l.checked_shr(by)
-        } else {
-            l.checked_mul(2i128.checked_pow(by)?)
-        }
     } else {
         literal_op(op, l, r)
     }

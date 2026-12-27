@@ -47,7 +47,9 @@ literal saymadığı için #789'u, tablo yazmadığı için #790'ı da doğurur.
 
    Kesilme, işlemin hesaplandığı genişliğe göredir (ADR-0196'nın bölgesi),
    ağacın bağlamına göre değil: `y : u16 = a | ((600 | 1) % 256)` 16 bitte
-   hesaplanır, 601 orada kesilmez ve ifade kabul edilir.
+   hesaplanır, 601 orada kesilmez ve ifade kabul edilir. `~` bunun dışındadır:
+   `~x` ağacın bağlamında tanımlıdır; x bağlama sığmıyorsa ve sonucun bağlamın
+   üstündeki bitleri okunuyorsa E2010 (a : u8 için `y : u16 = a | ~300`).
    İşlemin alabileceği bütün değerler hesaplandığı genişliğe sığıyorsa
    kesilen bit yoktur: `let v = (300 | 1) - a` (a : u8) 46..301'dir, 9 bite
    sığar ve kabul edilir. Aralık hesaplanamıyorsa Karar 7 uygulanır.

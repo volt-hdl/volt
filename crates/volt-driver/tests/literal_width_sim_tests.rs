@@ -37,6 +37,7 @@ fn a_division_anywhere_in_a_literal_tree_reads_its_whole_dividend() {
 
 /// `~` içeren literal ağacı 9 bitlik toplamın yanında kendi 9 bitinde
 /// hesaplanır, hedefin 16 bitinde değil; her işlecin değeri ayrı.
+/// Kaydırmalısı E2005 alır (volt-sv-emit, literal_arith_cast_emit_tests).
 #[test]
 fn an_inverted_literal_tree_keeps_its_own_width_under_every_operator() {
     runs_in_verilator("inverted", INVERTED);
@@ -72,22 +73,28 @@ fn runs_in_verilator(tag: &str, design: &str) {
 
 const NESTED: &str = r#"module M {
     in  a : u8
+    in  s : i8
     in  c : bool
     out left : u4
     out right : u4
     out inverted : u4
     out arm : u4
+    out negated : u4
     left = (a + ((300 | 1) / 256 + 4)) as u4
     right = (a + (4 + (300 | 1) / 256)) as u4
     inverted = (a + ~((300 | 1) / 256)) as u4
     arm = (a + if c { (300 | 1) / 256 } else { 2 }) as u4
+    negated = (s + (-(200 | 1)) / 100) as i4 as u4
 }
 
 test "the trees alone" {
     let dut = M { };
     dut.a = 0;
+    dut.s = 0;
     dut.c = true;
     step(1);
+    // -201 / 100, sıfıra doğru: -2 = 14 - 16.
+    assert_eq(dut.negated, 14);
     assert_eq(dut.left, 5);
     assert_eq(dut.right, 5);
     // 255 - 1 = 254 = 15 * 16 + 14.
@@ -98,8 +105,11 @@ test "the trees alone" {
 test "beside the largest value" {
     let dut = M { };
     dut.a = 255;
+    dut.s = 127;
     dut.c = false;
     step(1);
+    // 127 - 2 = 125 = 7 * 16 + 13.
+    assert_eq(dut.negated, 13);
     // 260 = 16 * 16 + 4.
     assert_eq(dut.left, 4);
     assert_eq(dut.right, 4);
@@ -115,19 +125,15 @@ const INVERTED: &str = r#"module M {
     out and_ : u16
     out or_ : u16
     out xor_ : u16
-    out right : u16
-    out left : u16
     out minus : u16
-    out under : u16
-    out far : u16
+    out masked : u16
+    out cleared : u16
     and_ = (a + b) | (~1 & 12)
     or_ = (a + b) & (~3 | 1)
     xor_ = (a + b) | (~1 ^ 3)
-    right = (a + b) | (~1 >> 3)
-    left = (a + b) | (~508 << 2)
     minus = (a + b) | (~1 - 9)
-    under = (a + b) | ~(1 << 3)
-    far = (a + b) | (~1 >> 127)
+    masked = a | (~300 & 255)
+    cleared = (a & ~300) + b
 }
 
 test "the trees alone" {
@@ -140,14 +146,10 @@ test "the trees alone" {
     assert_eq(dut.or_, 0);
     // 510 ^ 3 = 509.
     assert_eq(dut.xor_, 509);
-    // 510 / 8 = 63.
-    assert_eq(dut.right, 63);
-    // ~508 = 3; 3 * 4.
-    assert_eq(dut.left, 12);
     assert_eq(dut.minus, 501);
-    // 511 - 8.
-    assert_eq(dut.under, 503);
-    assert_eq(dut.far, 0);
+    // 255 - 300 = -45, alt 8 biti 211.
+    assert_eq(dut.masked, 211);
+    assert_eq(dut.cleared, 0);
 }
 
 test "beside the largest sum" {
@@ -159,7 +161,9 @@ test "beside the largest sum" {
     assert_eq(dut.or_, 508);
     // 510 | 509.
     assert_eq(dut.xor_, 511);
-    assert_eq(dut.far, 510);
+    assert_eq(dut.masked, 255);
+    // 211 + 255.
+    assert_eq(dut.cleared, 466);
 }
 "#;
 
@@ -303,7 +307,7 @@ module M {
     matched = matched_let
     argument = argument_let
     typed = typed_let
-    held = (a - ~300) as u16
+    held = (a - ~200) as u16
     compared = a + ~1 < b + b
     minus_arms = a - match k { 0 => 1 | 2, _ => 7 }
     remainder = ((a + b) % 300) as u4
@@ -343,8 +347,8 @@ test "a = 0, b = 128, r = 1, the literal arms" {
     // Yazılmış hedef: u16'da 65535 - 1, u9'da 511 - 1.
     assert_eq(dut.argument, 65534);
     assert_eq(dut.typed, 510);
-    // ~300 (u8) = 255 - 300 = -45: 0 + 45.
-    assert_eq(dut.held, 45);
+    // ~200 (u8) = 55: 0 - 55 + 512.
+    assert_eq(dut.held, 457);
     // 254 < 256.
     assert_eq(dut.compared, true);
     // 0 - 3 + 65536.
@@ -389,7 +393,7 @@ test "a = 255, b = 100, r = 128, the other arms" {
     // 255 + 65534 - 65536; 255 + 510 - 512.
     assert_eq(dut.argument, 253);
     assert_eq(dut.typed, 253);
-    assert_eq(dut.held, 300);
+    assert_eq(dut.held, 200);
     // 509 < 200 değil.
     assert_eq(dut.compared, false);
     assert_eq(dut.minus_arms, 248);
