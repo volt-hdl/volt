@@ -6,9 +6,8 @@
 //! genişlik) olduğundan tipsiz `let` teli o genişlikte bildirilir; dar
 //! bir hedefe atama taşma bitini AÇIKÇA atar. Emitter tip denetimi
 //! sonuçlarını kullanmadığı için (ADR-0041) aralık burada aynı kurallarla
-//! yeniden hesaplanır: operandların ortak aralığı kesişimle bulunur,
-//! toplama/çıkarma 1 bit, çarpma iki kat genişler; bölme, mod, bit düzeyi
-//! işlemler ve kaydırma genişlemez.
+//! yeniden hesaplanır (`volt_ast::op_width`; tip denetimi de bir literalin
+//! kesildiği yeri oradan sorar, ADR-0197).
 //!
 //! Trit aritmetiği (`-t`, Trit'li çarpım, iki Trit'in toplamı ve farkı)
 //! burada hesaplanmaz: genişliği ve işareti tip denetiminin tablosundan
@@ -16,7 +15,7 @@
 //! üretici kendi hesabına dönmez.
 
 use volt_ast::checked::CheckedValue;
-use volt_ast::const_eval::MAX_WIDTH;
+use volt_ast::op_width::{self, Width, WidthFacts, WidthRange};
 use volt_ast::{BinOp, Expr, ExprKind, Idx, UnOp};
 use volt_diagnostics::{lstr, ErrorCode};
 
@@ -31,51 +30,13 @@ const UNSIZED_LITERAL: Sig = Sig {
     signed: true,
 };
 
-/// Tam sayı ifadesinin genişlik aralığı `lo..=hi` (tip denetimindeki
-/// `UIntFlex`/`SIntFlex` karşılığı); somut tipte `lo == hi`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Range {
-    signed: bool,
-    lo: u32,
-    hi: u32,
-}
-
-impl Range {
-    fn exact(sig: Sig) -> Self {
-        Range {
-            signed: sig.signed,
-            lo: sig.width,
-            hi: sig.width,
-        }
-    }
-
-    fn sig(self) -> Sig {
-        Sig {
-            width: self.hi,
-            signed: self.signed,
-        }
-    }
-
-    /// İki aralığın ortak kısmı; işaret farkı ya da boş kesişim `None`
-    /// (tip denetimi orada zaten hata verir).
-    fn meet(self, other: Range) -> Option<Range> {
-        let lo = self.lo.max(other.lo);
-        let hi = self.hi.min(other.hi);
-        (self.signed == other.signed && lo <= hi).then_some(Range {
-            signed: self.signed,
-            lo,
-            hi,
-        })
-    }
-}
-
 impl Emitter<'_> {
     /// Tipsiz `let`'in tel imzası (doğal genişlik) ve esnek aralığın alt
     /// ucu. Alt uç saklanır ki zincirli `let`ler tip denetimiyle aynı
     /// ortak genişlikte buluşsun (`let t = s ^ a`, s: u8..u9 → u8).
     pub(crate) fn untyped_let_sig(&mut self, value: Idx<Expr>) -> Option<(Sig, u32)> {
-        match self.int_range(value) {
-            Some(range) => Some((range.sig(), range.lo)),
+        match op_width::int_range(self, value) {
+            Some(range) => Some((range.natural().into(), range.lo)),
             None => self
                 .width_of(value)
                 .or_else(|| self.is_unsized_literal(value).then_some(UNSIZED_LITERAL))
@@ -145,175 +106,13 @@ impl Emitter<'_> {
     /// İfadenin doğal genişliği (aralığın üst ucu); aralık bilinmiyorsa
     /// kaba genişlik çıkarımı.
     pub(crate) fn natural_sig(&mut self, idx: Idx<Expr>) -> Option<Sig> {
-        match self.int_range(idx) {
-            Some(range) => Some(range.sig()),
-            None => self.width_of(idx),
-        }
+        op_width::natural_width(self, idx).map(Sig::from)
     }
 
-    /// İşlemin yapıldığı genişlik: aralığın alt ucu (esnek olmayan
-    /// ifadede en geniş operand, eski kaba çıkarımla aynı).
-    pub(crate) fn operation_sig(&mut self, idx: Idx<Expr>) -> Option<Sig> {
-        match self.int_range(idx) {
-            Some(range) => Some(Sig {
-                width: range.lo,
-                signed: range.signed,
-            }),
-            None => self.width_of(idx),
-        }
-    }
-
-    /// Karşılaştırmanın yapıldığı genişlik (ADR-0106). Tip denetimi
-    /// doğal genişlikleri farklı iki değişkeni reddettiği (E2031) için
-    /// buraya gelen yanlar ya eşit doğal genişlikte ya da biri sabittir:
-    /// - eşit doğal genişlik: o genişlik (`a + b == c + d` → 9 bit);
-    /// - geniş yan sabit ve dar yana sığıyor: dar yanın genişliği (sayaç
-    ///   sınırı `r == LIMIT - 1`, önceki çıktıyla aynı);
-    /// - dar yan sabit ya da literal: geniş yanın doğal genişliği
-    ///   (`a + b == 5` → `9'd5`, taşma biti atılmaz).
+    /// Karşılaştırmanın yapıldığı genişlik (ADR-0106, `volt_ast::op_width`).
     pub(crate) fn comparison_ctx(&mut self, lhs: Idx<Expr>, rhs: Idx<Expr>) -> Option<Sig> {
-        match (self.int_range(lhs), self.int_range(rhs)) {
-            (Some(l), Some(r)) if l.hi == r.hi => Some(l.sig()),
-            (Some(l), Some(r)) => {
-                let (wide, wide_range, narrow_range) = if l.hi > r.hi {
-                    (lhs, l, r)
-                } else {
-                    (rhs, r, l)
-                };
-                if self.eval_const(wide).is_some() {
-                    Some(narrow_range.sig())
-                } else {
-                    Some(wide_range.sig())
-                }
-            }
-            (Some(x), None) | (None, Some(x)) => Some(x.sig()),
-            (None, None) => None,
-        }
-    }
-
-    fn int_range(&mut self, idx: Idx<Expr>) -> Option<Range> {
-        // Toplu sabitin yaprağı skaler sabit gibi bildirilen tipindedir,
-        // esnek aralığı yoktur (#600).
-        if self.const_leaves.contains_key(&idx) {
-            return self.width_of(idx).map(Range::exact);
-        }
-        if self.is_trit_arith(idx) {
-            return self.checked_trit_range(idx);
-        }
-        let ast = self.ast;
-        match &ast.exprs[idx].kind {
-            ExprKind::Binary { op, lhs, rhs } => self.binary_range(*op, *lhs, *rhs),
-            ExprKind::Unary {
-                op: UnOp::Neg,
-                operand,
-            } => {
-                // `-x` somut `i(N+1)`dir (esnek değil); işaretsiz operand
-                // tip denetiminde E2002. `-t` (t : Trit) yukarıda, tablodan.
-                let r = self.int_range(*operand)?;
-                let width = (r.hi + 1).min(MAX_WIDTH);
-                r.signed.then_some(Range {
-                    signed: true,
-                    lo: width,
-                    hi: width,
-                })
-            }
-            ExprKind::Unary {
-                op: UnOp::BitNot,
-                operand,
-            } => self.int_range(*operand),
-            // `if` ve match ifadesi aynı kural (type-inference.md §3.7,
-            // §3.9, `value_arms`): literal kol aralık vermez, somut kolların
-            // aralıkları kesişir (tip denetiminin `synth_if`/`synth_match`'i).
-            kind @ (ExprKind::If { .. } | ExprKind::Match { .. }) => {
-                let mut ranges = value_arms(kind)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|e| self.int_range(e))
-                    .collect::<Vec<_>>()
-                    .into_iter();
-                let first = ranges.next()?;
-                ranges.try_fold(first, Range::meet)
-            }
-            // Esnek aralığın alt ucu yalnız tipsiz yerelde ve tipsiz modül
-            // `let`'inde vardır; ad kapsam zinciriyle çözülür (scope.rs).
-            ExprKind::Path(_) => {
-                let lo = match self.resolve(idx) {
-                    Res::Local(i) => Some(self.proc.locals[i].lo),
-                    Res::Module => self
-                        .module_path(idx)
-                        .and_then(|n| self.flex_lets.get(n).copied()),
-                    Res::Loop(_) | Res::Const { .. } | Res::Unbound => None,
-                };
-                let sig = self.width_of(idx)?;
-                Some(Range {
-                    signed: sig.signed,
-                    lo: lo.unwrap_or(sig.width).min(sig.width),
-                    hi: sig.width,
-                })
-            }
-            ExprKind::IntLit { .. }
-            | ExprKind::BoolLit(_)
-            | ExprKind::StringLit(_)
-            | ExprKind::Unary { .. }
-            | ExprKind::Index { .. }
-            | ExprKind::Range { .. }
-            | ExprKind::PartSelect { .. }
-            | ExprKind::Field { .. }
-            | ExprKind::Call { .. }
-            | ExprKind::Cast { .. }
-            | ExprKind::StructLit { .. }
-            | ExprKind::ArrayLit(_)
-            | ExprKind::TupleLit(_)
-            | ExprKind::Concat(_)
-            | ExprKind::Todo { .. }
-            | ExprKind::Error => self.width_of(idx).map(Range::exact),
-        }
-    }
-
-    fn binary_range(&mut self, op: BinOp, lhs: Idx<Expr>, rhs: Idx<Expr>) -> Option<Range> {
-        match op {
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                // Trit toplamı, farkı ve çarpımı buraya gelmez (`int_range`,
-                // tablodan).
-                let common = self.operand_meet(lhs, rhs)?;
-                let natural = match op {
-                    BinOp::Add | BinOp::Sub => common.hi + 1,
-                    BinOp::Mul => common.hi * 2,
-                    BinOp::Div | BinOp::Rem => common.hi,
-                    BinOp::BitAnd
-                    | BinOp::BitOr
-                    | BinOp::BitXor
-                    | BinOp::Shl
-                    | BinOp::Shr
-                    | BinOp::Eq
-                    | BinOp::Ne
-                    | BinOp::Lt
-                    | BinOp::Gt
-                    | BinOp::Le
-                    | BinOp::Ge
-                    | BinOp::And
-                    | BinOp::Or
-                    | BinOp::Imp => unreachable!("dış kol yalnız aritmetik işleçleri geçirir"),
-                };
-                Some(Range {
-                    hi: natural.min(MAX_WIDTH),
-                    ..common
-                })
-            }
-            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor => self.operand_meet(lhs, rhs),
-            // Kaydırma: sol operandın tipi (§3.3, ADR-0036).
-            BinOp::Shl | BinOp::Shr => self.int_range(lhs),
-            // Karşılaştırma ve mantıksal işleçler: bool.
-            BinOp::Eq
-            | BinOp::Ne
-            | BinOp::Lt
-            | BinOp::Gt
-            | BinOp::Le
-            | BinOp::Ge
-            | BinOp::And
-            | BinOp::Or
-            | BinOp::Imp => Some(Range::exact(Sig::BIT)),
-        }
+        op_width::comparison_width(self, lhs, rhs, |e, wide| e.eval_const(wide).is_some())
+            .map(Sig::from)
     }
 
     /// Trit aritmetiği mi (type-inference.md §3.3, §3.4): Trit'in eksisi
@@ -367,10 +166,12 @@ impl Emitter<'_> {
     /// işleneniyse tip denetimi ona hedef tipi kaydeder (ADR-0041,
     /// `widen_operands`); çarpım ise iN'de hesaplanır ve sarar (ADR-0145
     /// Karar 8).
-    fn checked_trit_range(&mut self, idx: Idx<Expr>) -> Option<Range> {
+    fn checked_trit_range(&mut self, idx: Idx<Expr>) -> Option<WidthRange> {
         let read = self.trit_product_int_side(idx).unwrap_or(idx);
         match self.checked_value(read) {
-            Some(CheckedValue::Bits { width, signed }) => Some(Range::exact(Sig { width, signed })),
+            Some(CheckedValue::Bits { width, signed }) => {
+                Some(WidthRange::exact(Width { width, signed }))
+            }
             Some(CheckedValue::Struct(_) | CheckedValue::NoWidth) | None => {
                 self.error(
                     ErrorCode::E2005,
@@ -478,15 +279,67 @@ impl Emitter<'_> {
             table.expr(origin, self.ast.exprs[origin].span)
         })
     }
+}
 
-    /// Operandların ortak aralığı; soneksiz literal (genişliği yok)
-    /// karşı tarafa uyar.
-    fn operand_meet(&mut self, lhs: Idx<Expr>, rhs: Idx<Expr>) -> Option<Range> {
-        match (self.int_range(lhs), self.int_range(rhs)) {
-            (Some(l), Some(r)) => l.meet(r),
-            (Some(x), None) | (None, Some(x)) => Some(x),
-            (None, None) => None,
+/// Üreticinin genişlik kuralına verdiği olgular (`volt_ast::op_width`).
+impl<'a> WidthFacts<'a> for Emitter<'a> {
+    fn ast(&self) -> &'a volt_ast::SourceFile {
+        self.ast
+    }
+
+    fn given_range(&mut self, e: Idx<Expr>) -> Option<Option<WidthRange>> {
+        // Toplu sabitin yaprağı skaler sabit gibi bildirilen tipindedir,
+        // esnek aralığı yoktur (#600).
+        if self.const_leaves.contains_key(&e) {
+            return Some(self.width_of(e).map(|s| WidthRange::exact(s.into())));
         }
+        self.is_trit_arith(e).then(|| self.checked_trit_range(e))
+    }
+
+    fn leaf_range(&mut self, e: Idx<Expr>) -> Option<WidthRange> {
+        let sig = self.width_of(e)?;
+        // Esnek aralığın alt ucu yalnız tipsiz yerelde ve tipsiz modül
+        // `let`'inde vardır; ad kapsam zinciriyle çözülür (scope.rs).
+        let lo = if matches!(self.ast.exprs[e].kind, ExprKind::Path(_)) {
+            match self.resolve(e) {
+                Res::Local(i) => Some(self.proc.locals[i].lo),
+                Res::Module => self
+                    .module_path(e)
+                    .and_then(|n| self.flex_lets.get(n).copied()),
+                Res::Loop(_) | Res::Const { .. } | Res::Unbound => None,
+            }
+        } else {
+            None
+        };
+        Some(WidthRange {
+            signed: sig.signed,
+            lo: lo.unwrap_or(sig.width).min(sig.width),
+            hi: sig.width,
+        })
+    }
+
+    fn rough_width(&mut self, e: Idx<Expr>) -> Option<Width> {
+        self.width_of(e).map(Width::from)
+    }
+
+    fn is_written_as_literal(&self, e: Idx<Expr>) -> bool {
+        self.const_leaves.contains_key(&e)
+    }
+
+    fn is_trit_product(&self, e: Idx<Expr>) -> bool {
+        self.trit_product_int_side(e).is_some()
+    }
+
+    fn is_folded(&self, e: Idx<Expr>) -> bool {
+        self.eval_const(e).is_some()
+    }
+
+    fn adapts(&self, e: Idx<Expr>) -> bool {
+        // `S + 1` (S : Trit generic) literal değildir: i3'tür (#626);
+        // değeri sorulmaz.
+        !self.is_trit_literal_arith(e)
+            && (matches!(self.ast.exprs[e].kind, ExprKind::IntLit { .. })
+                || self.eval_const(e).is_some())
     }
 }
 

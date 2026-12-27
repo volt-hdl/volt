@@ -20,6 +20,7 @@ pub mod local_names;
 pub mod match_cover;
 pub mod mmio;
 pub mod mmio_names;
+pub mod op_width;
 pub mod reserved;
 pub mod reset_chain;
 pub mod struct_layout;

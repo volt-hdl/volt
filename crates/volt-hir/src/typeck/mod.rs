@@ -49,9 +49,11 @@ mod gated;
 mod generic_arg;
 mod instance;
 mod literal_fold;
+mod literal_tree;
 mod matching;
 mod not_a_value;
 mod output_register;
+mod region;
 mod reset_binding;
 mod reset_value;
 mod select;
@@ -173,6 +175,8 @@ pub fn typecheck<'a>(
         adapting_operand: false,
         checking_arm: false,
         natural_types: HashMap::new(),
+        literal_contexts: HashMap::new(),
+        unfit_trees: HashMap::new(),
         enum_codes: HashMap::new(),
         enum_decl_widths: HashMap::new(),
         unknown_enum_widths: HashMap::new(),
@@ -306,6 +310,11 @@ struct TypeChecker<'a, 'ev> {
     /// İtilen (ADR-0041) işlenenlerin itmeden önceki tipi: işlenenin içindeki
     /// işlemin genişliği doğal aralığından gelir (#786, `division_literal`).
     natural_types: HashMap<Idx<Expr>, TypeId>,
+    /// Bir işlemin literal işleneni → uyarlandığı bağlam (ADR-0197 Karar 2).
+    literal_contexts: HashMap<Idx<Expr>, volt_ast::op_width::WidthRange>,
+    /// Bağlamına sığmayan, bölgesinin gezisini bekleyen literal ağaçları ve
+    /// uyarlandıkları tip (`literal_tree`).
+    unfit_trees: HashMap<Idx<Expr>, TypeId>,
     /// Geçerli enum kodlamaları ([`TypeckResult::enum_codes`]).
     enum_codes: HashMap<volt_span::Span, Vec<i128>>,
     /// Geçerli enum'ların genişliği ([`TypeckResult::enum_decl_widths`]).
@@ -384,6 +393,7 @@ impl TypeChecker<'_, '_> {
                 | ItemKind::Error => {}
             }
         }
+        self.report_unread_trees();
         let mut diags = Vec::new();
         self.drivers
             .check_multiple_drivers(self.res, &self.ast.generate, &mut diags);

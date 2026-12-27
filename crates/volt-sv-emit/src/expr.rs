@@ -11,6 +11,8 @@
 //! bağlam kurallarına değil metne yazılır.
 
 use volt_ast::bit_width::Scalar;
+use volt_ast::op_width::{self, is_bitwise, Width};
+pub(crate) use volt_ast::op_width::{is_arith, value_arms};
 use volt_ast::{BinOp, Expr, ExprKind, Idx, MatchArmBody, NumBase, TypeRefKind, UnOp};
 use volt_diagnostics::{lstr, ErrorCode};
 
@@ -22,6 +24,24 @@ use crate::Emitter;
 pub struct Sig {
     pub width: u32,
     pub signed: bool,
+}
+
+impl From<Width> for Sig {
+    fn from(w: Width) -> Self {
+        Sig {
+            width: w.width,
+            signed: w.signed,
+        }
+    }
+}
+
+impl From<Sig> for Width {
+    fn from(s: Sig) -> Self {
+        Width {
+            width: s.width,
+            signed: s.signed,
+        }
+    }
 }
 
 impl Sig {
@@ -62,50 +82,6 @@ struct PackedView {
 
 /// Bildirilen imza bağlamdan dar ve aynı işaretliyse bağlam kazanır
 /// (literal doğrudan hedef genişliğiyle boyutlanır — ADR-0041).
-/// Koşullu ifadenin değer kolları: `if`'in iki dalı ya da `match`
-/// ifadesinin ifade gövdeli kolları, yazıldıkları sırayla; başka ifade
-/// `None`. type-inference.md §3.9 (ADR-0083): match ifadesi çok kollu `if`
-/// ifadesidir, genişlik davranışı ayrışmaz. Üretici iki ifadeyi kollarına
-/// bakan her yerde (genişlik, esnek aralık, literal, enum, Trit) bu
-/// listeden okur; kural tek yerdedir (#215: `match` `if`'in kuralını
-/// almadığı için dar üretiliyordu). Blok gövdeli kol gramerde ifade
-/// konumunda yoktur (E0001), tip denetimi gibi atlanır.
-pub(crate) fn value_arms(kind: &ExprKind) -> Option<Vec<Idx<Expr>>> {
-    match kind {
-        ExprKind::If {
-            then_expr,
-            else_expr,
-            ..
-        } => Some(vec![*then_expr, *else_expr]),
-        ExprKind::Match { arms, .. } => Some(
-            arms.iter()
-                .filter_map(|a| match a.body {
-                    MatchArmBody::Expr(e) => Some(e),
-                    MatchArmBody::Block(_) => None,
-                })
-                .collect(),
-        ),
-        ExprKind::IntLit { .. }
-        | ExprKind::BoolLit(_)
-        | ExprKind::StringLit(_)
-        | ExprKind::Path(_)
-        | ExprKind::Binary { .. }
-        | ExprKind::Unary { .. }
-        | ExprKind::Index { .. }
-        | ExprKind::Range { .. }
-        | ExprKind::PartSelect { .. }
-        | ExprKind::Field { .. }
-        | ExprKind::Call { .. }
-        | ExprKind::Cast { .. }
-        | ExprKind::StructLit { .. }
-        | ExprKind::ArrayLit(_)
-        | ExprKind::TupleLit(_)
-        | ExprKind::Concat(_)
-        | ExprKind::Todo { .. }
-        | ExprKind::Error => None,
-    }
-}
-
 pub(crate) fn widen_sig(declared: Option<Sig>, ctx: Option<Sig>) -> Option<Sig> {
     match (declared, ctx) {
         (Some(d), Some(c)) if c.signed == d.signed && c.width > d.width => Some(c),
@@ -134,10 +110,6 @@ pub(crate) fn sv_prec(op: BinOp) -> u8 {
         BinOp::Add | BinOp::Sub => 9,
         BinOp::Mul | BinOp::Div | BinOp::Rem => 10,
     }
-}
-
-fn is_bitwise(op: BinOp) -> bool {
-    matches!(op, BinOp::BitOr | BinOp::BitXor | BinOp::BitAnd)
 }
 
 fn is_comparison(op: BinOp) -> bool {
@@ -187,13 +159,6 @@ fn is_whole_size_cast(text: &str) -> bool {
         }
     }
     false
-}
-
-pub(crate) fn is_arith(op: BinOp) -> bool {
-    matches!(
-        op,
-        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
-    )
 }
 
 /// İki literalin aritmetiği, `i128`'de (const-eval.md §4 `checked_*`);
@@ -908,19 +873,11 @@ impl<'a> Emitter<'a> {
     /// Literal aritmetiği (`852 - x` içinde `34090 / 40`) de literaldir:
     /// tip denetimi onu `IntLit` sayar ve iter (#144).
     fn pushes_into(&mut self, idx: Idx<Expr>, target: Option<Sig>) -> bool {
-        let Some(t) = target else { return false };
-        let ExprKind::Binary { op, lhs, rhs } = self.ast.exprs[idx].kind else {
-            return false;
-        };
-        if !is_arith(op) {
-            return false;
-        }
-        [lhs, rhs].into_iter().all(|o| {
-            matches!(self.ast.exprs[o].kind, ExprKind::IntLit { .. })
-                || self.fold_literal_arith(o).is_some()
-                || self
-                    .natural_sig(o)
-                    .is_some_and(|s| s.signed == t.signed && s.width <= t.width)
+        target.is_some_and(|t| {
+            op_width::is_pushed(self, idx, t.into(), |e, o| {
+                matches!(e.ast.exprs[o].kind, ExprKind::IntLit { .. })
+                    || e.fold_literal_arith(o).is_some()
+            })
         })
     }
 
@@ -1046,53 +1003,10 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// `width_dependent`, bağlamın içeri aktığı ağaç boyunca: aritmetik,
-    /// bit işlemi ve `-` işlenenlerinde; seçim, dönüşüm, karşılaştırma
-    /// kendi sınırıdır.
+    /// `width_dependent`, bağlamın içeri aktığı ağaç boyunca
+    /// (`volt_ast::op_width`).
     pub(crate) fn tree_width_dependent(&mut self, idx: Idx<Expr>) -> bool {
-        // Toplu sabitin yaprağı literal olarak yazılır (#600).
-        if self.const_leaves.contains_key(&idx) {
-            return false;
-        }
-        if self.width_dependent(idx) {
-            return true;
-        }
-        let ast = self.ast;
-        match &ast.exprs[idx].kind {
-            ExprKind::Binary { op, lhs, rhs } if is_arith(*op) || is_bitwise(*op) => {
-                let (lhs, rhs) = (*lhs, *rhs);
-                self.tree_width_dependent(lhs) || self.tree_width_dependent(rhs)
-            }
-            ExprKind::Unary {
-                op: UnOp::Neg,
-                operand,
-            } => {
-                let o = *operand;
-                self.tree_width_dependent(o)
-            }
-            ExprKind::If { .. } | ExprKind::Match { .. } => value_arms(&ast.exprs[idx].kind)
-                .unwrap_or_default()
-                .into_iter()
-                .any(|e| self.tree_width_dependent(e)),
-            ExprKind::Binary { .. }
-            | ExprKind::IntLit { .. }
-            | ExprKind::BoolLit(_)
-            | ExprKind::StringLit(_)
-            | ExprKind::Path(_)
-            | ExprKind::Unary { .. }
-            | ExprKind::Index { .. }
-            | ExprKind::Range { .. }
-            | ExprKind::PartSelect { .. }
-            | ExprKind::Field { .. }
-            | ExprKind::Call { .. }
-            | ExprKind::Cast { .. }
-            | ExprKind::StructLit { .. }
-            | ExprKind::ArrayLit(_)
-            | ExprKind::TupleLit(_)
-            | ExprKind::Concat(_)
-            | ExprKind::Todo { .. }
-            | ExprKind::Error => false,
-        }
+        op_width::tree_width_dependent(self, idx)
     }
 
     /// `narrowed` (#604): düğüm yazılmadan önce sıfırlanır, işlenenlerin boyut
@@ -1897,18 +1811,10 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Aritmetik/bit düzeyi operand bağlamı: max(işlem genişliğim, dış
-    /// bağlam), işaret ifadenin kendisinden (ADR-0041). İşlem genişliği
-    /// operandların ortak genişliğidir; tipsiz `let`in esnek aralığı
-    /// (ADR-0025) karşı operandla bu genişlikte buluşur.
+    /// Aritmetik/bit düzeyi operand bağlamı: işlemin yapıldığı genişlik
+    /// (`volt_ast::op_width`, tip denetimiyle ortak kural).
     fn arith_ctx(&mut self, idx: Idx<Expr>, ctx: Option<Sig>) -> Option<Sig> {
-        match (self.operation_sig(idx), ctx) {
-            (Some(own), Some(c)) => Some(Sig {
-                width: own.width.max(c.width),
-                signed: own.signed,
-            }),
-            (own, c) => own.or(c),
-        }
+        op_width::operation_width(self, idx, ctx.map(Width::from)).map(Sig::from)
     }
 
     /// Bit düzeyi operatörün karşılaştırma operandı: SV tablosu parantez
@@ -2067,10 +1973,13 @@ impl<'a> Emitter<'a> {
         // hedefe eşitken değil: `(x + y) as i25` (x, y : i25) doğal
         // genişlikte (i26) daraltmadır, dönüşüm düşmemeli.
         let tree_dep = !simple && self.tree_width_dependent(operand);
-        let src = match rough {
-            Some(r) if !tree_dep && r.width != target.width => rough,
-            _ => nat,
-        };
+        let src = op_width::cast_source_width(
+            rough.map(Width::from),
+            nat.map(Width::from),
+            tree_dep,
+            target.into(),
+        )
+        .map(Sig::from);
         // Soneksiz literal (`0 as bits<8>`) ve parantezli negatifi
         // (`(-1) as u8`, ADR-0115): hedef genişliğinde boyutlandırılmış
         // literal — ara genişlik yoktur (ADR-0051); sığmayan değer hedefin
@@ -2281,98 +2190,9 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Değeri hesaplandığı genişliğe bağlı mı (#117)? Daha geniş bir SV
-    /// bağlamında hesaplanınca doğal genişliğindeki değerinin genişletilmişi
-    /// olmayan işlem: kaydırma ve `~` (ADR-0106 §6), işaretsiz çıkarma
-    /// (borç doğal genişlikte sarar), işleneni sonucun doğal genişliğinden
-    /// geniş olan aritmetik ve bit işlemi (esnek işlenenin kesilen taşması,
-    /// ADR-0025). Yerel bakar: iç işlenenler kendi bağlamlarında yalıtılır.
+    /// Değeri hesaplandığı genişliğe bağlı mı (#117; `volt_ast::op_width`).
     pub(crate) fn width_dependent(&mut self, idx: Idx<Expr>) -> bool {
-        // Toplu sabitin yaprağı literal olarak yazılır (#600).
-        if self.const_leaves.contains_key(&idx) {
-            return false;
-        }
-        let ast = self.ast;
-        match &ast.exprs[idx].kind {
-            ExprKind::Binary { op, lhs, rhs } => {
-                let (op, lhs, rhs) = (*op, *lhs, *rhs);
-                match op {
-                    BinOp::Shl | BinOp::Shr => true,
-                    // `Trit × iN` iN'de sarar: t = -1, x = iN::MIN → iN::MIN
-                    // (ADR-0145 Karar 8). Seçicinin `-(x)`'i daha geniş bir
-                    // bağlamda +2^(N-1) verirdi.
-                    BinOp::Mul if self.trit_product_int_side(idx).is_some() => true,
-                    BinOp::Sub
-                        if self.natural_sig(idx).is_some_and(|s| !s.signed)
-                            && self.eval_const(idx).is_none() =>
-                    {
-                        true
-                    }
-                    // Esnek işlenen: iki yanın doğal genişliği farklıysa işlem
-                    // ortak genişlikte (kesişimin üst ucu) yapılır, geniş yan
-                    // kesilir ya da sonuç doğal genişliğinde sarar
-                    // (`s + c`, s : u8..u9 → 9 bitte 766 sarar).
-                    BinOp::Add
-                    | BinOp::Sub
-                    | BinOp::Mul
-                    | BinOp::BitAnd
-                    | BinOp::BitOr
-                    | BinOp::BitXor => {
-                        // `S + 1` (S : Trit generic) literal değildir: i3'tür
-                        // (#626); değeri sorulmaz.
-                        let is_lit = |e: &Self, o: Idx<Expr>| {
-                            !e.is_trit_literal_arith(o)
-                                && (matches!(e.ast.exprs[o].kind, ExprKind::IntLit { .. })
-                                    || e.eval_const(o).is_some())
-                        };
-                        if is_lit(self, lhs) || is_lit(self, rhs) {
-                            return false;
-                        }
-                        match (self.natural_sig(lhs), self.natural_sig(rhs)) {
-                            (Some(l), Some(r)) => l.width != r.width,
-                            _ => false,
-                        }
-                    }
-                    BinOp::Div
-                    | BinOp::Rem
-                    | BinOp::Eq
-                    | BinOp::Ne
-                    | BinOp::Lt
-                    | BinOp::Gt
-                    | BinOp::Le
-                    | BinOp::Ge
-                    | BinOp::And
-                    | BinOp::Or
-                    | BinOp::Imp => false,
-                }
-            }
-            ExprKind::Unary {
-                op: UnOp::BitNot, ..
-            } => true,
-            ExprKind::If { .. } | ExprKind::Match { .. } => value_arms(&ast.exprs[idx].kind)
-                .unwrap_or_default()
-                .into_iter()
-                .any(|e| self.width_dependent(e)),
-            // Dönüşüm kendi sınırını kurar (`emit_cast`); seçim, ad, literal
-            // ve karşılaştırma değeri genişlikten bağımsızdır.
-            ExprKind::IntLit { .. }
-            | ExprKind::BoolLit(_)
-            | ExprKind::StringLit(_)
-            | ExprKind::Path(_)
-            | ExprKind::Unary { .. }
-            | ExprKind::Index { .. }
-            | ExprKind::Range { .. }
-            | ExprKind::PartSelect { .. }
-            | ExprKind::Field { .. }
-            | ExprKind::Call { .. }
-            | ExprKind::Cast { .. }
-            | ExprKind::StructLit { .. }
-            | ExprKind::ArrayLit(_)
-            | ExprKind::TupleLit(_)
-            | ExprKind::Concat(_)
-            | ExprKind::Todo { .. }
-            | ExprKind::Error => false,
-        }
+        op_width::width_dependent(self, idx)
     }
 
     /// Boyut dönüşümü (#604): `width'(text)`, işlenen `source` bit. IEEE

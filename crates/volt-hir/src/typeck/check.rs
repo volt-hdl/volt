@@ -35,6 +35,7 @@ impl TypeChecker<'_, '_> {
         }
         self.report_literal_divisions(divisions);
         if !self.adapting_operand {
+            self.check_literal_tree_value(expr, expected);
             self.check_division_literals(expr, expected, arm);
         }
     }
@@ -52,6 +53,7 @@ impl TypeChecker<'_, '_> {
         let outer = std::mem::replace(&mut self.adapting_operand, true);
         self.check(expr, expected);
         self.adapting_operand = outer;
+        self.note_literal_operand(expr, expected);
     }
 
     fn check_inner(&mut self, expr: Idx<Expr>, expected: TypeId) {

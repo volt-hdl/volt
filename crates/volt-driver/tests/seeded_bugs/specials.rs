@@ -55,6 +55,7 @@ const UI778: &str = "tests/ui/pass/778_type_names_in_their_places.volt";
 const UI119: &str = "tests/ui/pass/119_match_expr_module.volt";
 const NOT_A_VALUE: &str = "type-inference.md 3.2 (an expression that is a name has the type of the value the name stands for), #778: the name of a type or a module stands for no value; the mismatch is E2003";
 const LITERAL_OPERAND: &str = "type-inference.md 4 (an unsuffixed literal must fit the type its context gives it, E2010) and ADR-0025 (u8 + u8 into a u8 target is computed at 8 bits), #786";
+const LITERAL_TREE: &str = "type-inference.md 4 (an unsuffixed literal must fit the type its context gives it, E2010) and ADR-0197 (the value of a tree of literals is exact, whatever its operators), #793";
 const LAST130: &str = "    reg last : bool @Fast = false";
 const RESET_VALUE: &str = "ADR-0151 (ADR-0077 Decision 4 for every register): the reset value of a register is a compile-time constant; a signal there is E2021";
 const PLL_C0: &str = "    out c0     : clock @Fast";
@@ -280,6 +281,25 @@ pub const SPECIALS: &[Special] = &[
         codes: &["W2015"],
         near_miss: true,
         spec: LITERAL_OPERAND,
+    },
+    // ── a tree of literals cut to the width of its place (#793) ──────
+    Special {
+        kind: "types.literal-tree-cut",
+        design: UI119,
+        site: "MatchExprModule: r2's Add arm is 256 | 1 = 257 in a u8 context",
+        edits: &[("AluOp::Add => a + b,", "AluOp::Add => 256 | 1,")],
+        codes: &["E2010"],
+        near_miss: false,
+        spec: LITERAL_TREE,
+    },
+    Special {
+        kind: "types.literal-tree-cut",
+        design: UI119,
+        site: "MatchExprModule: r2's Add arm is 254 | 1 = 255, which fits 8 bits",
+        edits: &[("AluOp::Add => a + b,", "AluOp::Add => 254 | 1,")],
+        codes: &[],
+        near_miss: true,
+        spec: LITERAL_TREE,
     },
     // ── clock domains ────────────────────────────────────────────────
     // A PLL's clock output loses its declared domain (#208): the value

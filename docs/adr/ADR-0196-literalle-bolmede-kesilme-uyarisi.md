@@ -1,7 +1,7 @@
 # ADR-0196: Literalle Bölmede de W2015 — Bölmenin Genişliğini Bağlam Seçer (#787)
 
 > Statü: Uygulandı
-> İlgili: ADR-0112 (W2015; karar 3'ün "literal işlenende uyarı yok" maddesini değiştirir), ADR-0119 (İ3: anlamı değişecek yer önce geçiş uyarısı alır)
+> İlgili: ADR-0112 (W2015; karar 3'ün "literal işlenende uyarı yok" maddesini değiştirir), ADR-0119 (İ3: anlamı değişecek yer önce geçiş uyarısı alır), ADR-0197 (literal ağacının değeri ve sığmayan ağaçta E2010, #793)
 > Issue: #787
 > Tarih: 2026-12-26
 > Etkilenen: `crates/volt-hir/src/typeck/division_cut.rs` (YENİ), `binop.rs`,

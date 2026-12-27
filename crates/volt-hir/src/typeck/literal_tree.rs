@@ -1,0 +1,834 @@
+//! Literal ağacı (#793, ADR-0197): soneksiz literallerden kurulan ağacın
+//! değeri, yazıldığı bağlama sığmıyorsa ve kesilen bitleri okunuyorsa
+//! E2010 (Trit bağlamında E2011).
+//!
+//! Değerin kendisi olan ağaç (hedef, kol, port, argüman) yazıldığı yerde
+//! denetlenir (`check`). Bir işlemin literal işleneni olan ağaç
+//! (`check_operand`) sığmıyorsa **bekler**: kesilen bitin okunup
+//! okunmadığını işlemin içinde bulunduğu bölgenin kökü bilir. Kökten inen
+//! gezi ([`TypeChecker::read_region`]) her işlemin hesaplandığı genişliği
+//! (`region`, üreticiyle ortak kural) ve sonucun kaç bitinin okunduğunu
+//! izler; ağacı ya bildirir ya bırakır. Hiçbir gezinin uğramadığı ağaç
+//! bildirilir (Karar 7): sınıflandırılmamış bir bağlam yanlış donanım değil,
+//! bir ileti verir.
+
+use std::collections::BTreeSet;
+
+use volt_ast::op_width::{is_arith, is_bitwise, WidthRange};
+use volt_ast::{BinOp, Expr, ExprKind, Idx, UnOp};
+use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan};
+use volt_span::Span;
+
+use super::literal_fold::literal_op;
+use super::region::Context;
+use super::TypeChecker;
+use crate::ty::{Ty, TypeId};
+
+/// Tek tek denetlenen değerlerin üst sınırı; aşan ağacın aralığına bakılır
+/// ([`TypeChecker::value_range`]).
+const MAX_VALUES: usize = 256;
+
+/// Değer aralığı, iki ucu dahil.
+type Range = (i128, i128);
+
+/// Değerleri verilemeyen ifade.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TreeFault {
+    /// Literal ağacı değil ya da başka bir tanının konusu (kaydırma E2005,
+    /// sıfıra bölme E2023).
+    NotATree,
+    /// `i128` taşması.
+    Overflow,
+    /// [`MAX_VALUES`] aşıldı.
+    TooMany,
+}
+
+/// Bir sonucun okunan bitleri.
+#[derive(Debug, Clone, Copy)]
+struct Read {
+    /// Alttan kaç bit; `u32::MAX`: değerin tamamı.
+    bits: u32,
+    /// İşlemin genişliğinin üstündeki bitleri de bir değer olarak okuyan
+    /// yer (karşılaştırma, `/`, `%`, `>>`, seçim): sonuç kesilmemiş olmalı.
+    /// Genişleten bir hedef ya da `as` öyle değildir: orada ağacın kendisi
+    /// kesilmemiş olmalı.
+    exact: bool,
+    /// Okuyan ifade.
+    by: Span,
+}
+
+impl Read {
+    fn whole(by: Span) -> Self {
+        Read {
+            bits: u32::MAX,
+            exact: true,
+            by,
+        }
+    }
+
+    fn low(self, bits: u32) -> Self {
+        Read {
+            bits: self.bits.min(bits),
+            ..self
+        }
+    }
+}
+
+impl TypeChecker<'_, '_> {
+    /// `expr` literal ağacı mı (ADR-0197 Karar 1); değeri sorulmaz.
+    pub(super) fn is_literal_tree(&self, expr: Idx<Expr>) -> bool {
+        let kind = &self.ast.exprs[expr].kind;
+        if let ExprKind::Binary { op, lhs, rhs } = kind {
+            return (is_arith(*op) || is_bitwise(*op) || matches!(op, BinOp::Shl | BinOp::Shr))
+                && self.is_literal_tree(*lhs)
+                && self.is_literal_tree(*rhs);
+        }
+        if let ExprKind::Unary { op, operand } = kind {
+            return *op != UnOp::Not && self.is_literal_tree(*operand);
+        }
+        let arms = self.value_arms(expr);
+        if !arms.is_empty() {
+            return arms.into_iter().all(|a| self.is_literal_tree(a));
+        }
+        self.is_literal_expr(expr)
+    }
+
+    /// Literal ağacının alabileceği değerler, i128'de kesin; `~` `at`
+    /// bağlamında (Karar 4): işaretsizde `2^N - 1 - x`, işaretlide `-1 - x`.
+    /// Döngü değişkeni bu yinelemenin değeridir.
+    pub(super) fn literal_values(
+        &self,
+        expr: Idx<Expr>,
+        at: Context,
+    ) -> Result<BTreeSet<i128>, TreeFault> {
+        if let Some((negative, magnitude)) = self.literal_sign_mag(expr) {
+            // 2^127 ve üstü i128'in en büyük değeriyle temsil edilir: ikisi
+            // de 126 bit ve altında sığmaz.
+            let v = i128::try_from(magnitude).unwrap_or(i128::MAX);
+            return Ok(BTreeSet::from([if negative { -v } else { v }]));
+        }
+        let kind = &self.ast.exprs[expr].kind;
+        if let ExprKind::Unary { op, operand } = kind {
+            if *op == UnOp::Not {
+                return Err(TreeFault::NotATree);
+            }
+            return self
+                .literal_values(*operand, at)?
+                .into_iter()
+                .map(|v| {
+                    if *op == UnOp::Neg {
+                        v.checked_neg().ok_or(TreeFault::Overflow)
+                    } else {
+                        Ok(at.inverted(v))
+                    }
+                })
+                .collect();
+        }
+        if let ExprKind::Binary { op, lhs, rhs } = kind {
+            if !is_arith(*op) && !is_bitwise(*op) {
+                return Err(TreeFault::NotATree);
+            }
+            let l = self.literal_values(*lhs, at)?;
+            let r = self.literal_values(*rhs, at)?;
+            if matches!(op, BinOp::Div | BinOp::Rem) && r.contains(&0) {
+                return Err(TreeFault::NotATree);
+            }
+            let values = l
+                .iter()
+                .flat_map(|&a| r.iter().map(move |&b| (a, b)))
+                .map(|(a, b)| tree_op(*op, a, b).ok_or(TreeFault::Overflow))
+                .collect::<Result<BTreeSet<i128>, TreeFault>>()?;
+            return listed(values);
+        }
+        let arms = self.value_arms(expr);
+        if arms.is_empty() {
+            return Err(TreeFault::NotATree);
+        }
+        let mut values = BTreeSet::new();
+        for arm in arms {
+            values.extend(self.literal_values(arm, at)?);
+        }
+        listed(values)
+    }
+
+    /// `expected`'ın ağaca verdiği bağlam: tam sayının üst ucu, Trit 2 bit
+    /// işaretli (kümesi `tree_fits`'te).
+    fn tree_context(&self, expected: TypeId) -> Option<Context> {
+        if matches!(self.types.ty(expected), Ty::Trit) {
+            return Some(Context {
+                signed: true,
+                width: 2,
+            });
+        }
+        let (signed, _, hi) = self.types.int_range(expected)?;
+        Some(Context {
+            signed,
+            width: u32::from(hi),
+        })
+    }
+
+    fn tree_fits(&self, expected: TypeId, at: Context, value: i128) -> bool {
+        at.holds(value) && (value != -2 || !matches!(self.types.ty(expected), Ty::Trit))
+    }
+
+    /// `expr`'in değeri `expected`'a sığmayan bir literal ağacı mı. Yalnız
+    /// `+ - * / %` ve `-`'den kurulan ifadeyi `check_literal_expr` ve
+    /// `check_int_lit` denetler.
+    fn is_unfit_tree(&self, expr: Idx<Expr>, expected: TypeId) -> bool {
+        if self.in_const_item || self.is_literal_expr(expr) {
+            return false;
+        }
+        // Trit'te `~` tanımsızdır: E2003'ü `check_literal_bit_not` verdi.
+        if matches!(self.types.ty(expected), Ty::Trit) && self.literal_bit_not(expr).is_some() {
+            return false;
+        }
+        let Some(at) = self.tree_context(expected) else {
+            return false;
+        };
+        match self.literal_values(expr, at) {
+            Ok(values) => !values.iter().all(|&v| self.tree_fits(expected, at, v)),
+            Err(TreeFault::NotATree) => false,
+            Err(TreeFault::Overflow) => true,
+            Err(TreeFault::TooMany) => self.unfit_bound(expr, expected, at).is_some(),
+        }
+    }
+
+    /// Çok değerli ağacın aralığının sığmayan ucu; aralık bilinmiyorsa
+    /// `i128`'in ucu (Karar 7).
+    fn unfit_bound(&self, expr: Idx<Expr>, expected: TypeId, at: Context) -> Option<i128> {
+        let (min, max) = self
+            .value_range(expr, at, Some(at))
+            .unwrap_or((i128::MIN, i128::MAX));
+        [max, min]
+            .into_iter()
+            .find(|&v| !self.tree_fits(expected, at, v))
+    }
+
+    /// `at`'ta yapılan işlemin literal işleneni olan ağacın `~`'sinin
+    /// hesaplandığı bağlam: öteki işlenenin tipi (Karar 2); esnekse
+    /// (ADR-0025) işlemin genişliğinin aralıktaki karşılığı. `(a + b) / ~1`
+    /// (u8 hedef) 8 bitte bölünür ve `~1` 254'tür.
+    pub(super) fn tree_written_at(&self, tree: Idx<Expr>, at: Context) -> Option<Context> {
+        let own = self.literal_contexts.get(&tree)?;
+        Some(Context {
+            signed: own.signed,
+            width: at.width.clamp(own.lo, own.hi),
+        })
+    }
+
+    /// Bir işlemin literal işleneni `expected`'a uyarlandı: sığmıyorsa
+    /// bölgesinin gezisini bekler. Trit aritmetiği işleneninin her bitini
+    /// okur.
+    pub(super) fn note_literal_operand(&mut self, expr: Idx<Expr>, expected: TypeId) {
+        let Some(at) = self.tree_context(expected) else {
+            return;
+        };
+        let lo = self
+            .types
+            .int_range(expected)
+            .map_or(at.width, |(_, lo, _)| u32::from(lo));
+        self.literal_contexts.insert(
+            expr,
+            WidthRange {
+                signed: at.signed,
+                lo,
+                hi: at.width,
+            },
+        );
+        if !self.is_unfit_tree(expr, expected) {
+            return;
+        }
+        if matches!(self.types.ty(expected), Ty::Trit) {
+            self.report_unfit_tree(expr, expected, None);
+        } else {
+            self.unfit_trees.insert(expr, expected);
+        }
+    }
+
+    /// Ağaç `expected` tipindeki değerin kendisi (Karar 5). Kollar kendi
+    /// `check`'lerinde denetlendi.
+    pub(super) fn check_literal_tree_value(&mut self, expr: Idx<Expr>, expected: TypeId) {
+        if self.value_arms(expr).is_empty() && self.is_unfit_tree(expr, expected) {
+            self.report_unfit_tree(expr, expected, None);
+        }
+    }
+
+    /// Gezilmeyen ağaçlar (Karar 7). Başka bir hata varsa söylenmez:
+    /// derleme zaten durur ve hatalı ifadenin bölgesi gezilmemiştir.
+    pub(super) fn report_unread_trees(&mut self) {
+        if self.unfit_trees.is_empty() {
+            return;
+        }
+        let mut left: Vec<(Idx<Expr>, TypeId)> = self.unfit_trees.drain().collect();
+        if self.diagnostics.iter().any(|d| !d.code.is_warning()) {
+            return;
+        }
+        left.sort_by_key(|&(e, _)| self.ast.exprs[e].span.start);
+        for (tree, expected) in left {
+            self.report_unfit_tree(tree, expected, None);
+        }
+    }
+
+    // ═══ Bölgenin gezisi ══════════════════════════════════════════
+
+    /// Hedefe yazılan ifade: hedefin genişliği kadar biti okunur.
+    pub(super) fn read_target(&mut self, expr: Idx<Expr>, target: Context, arm: bool) {
+        if self.unfit_trees.is_empty() {
+            return;
+        }
+        let read = Read {
+            bits: target.width,
+            exact: false,
+            by: self.ast.exprs[expr].span,
+        };
+        match self.target_region(expr, target, arm) {
+            (e, at, true) => self.read_operation(e, at, read),
+            (e, at, false) => self.read_region(e, at, read),
+        }
+    }
+
+    /// Kendi doğal genişliğinde tam değeriyle okunan ifade.
+    pub(super) fn read_whole(&mut self, expr: Idx<Expr>, by: Idx<Expr>) {
+        if self.unfit_trees.is_empty() {
+            return;
+        }
+        if let Some(at) = self.natural_context(expr) {
+            self.read_region(expr, at, Read::whole(self.ast.exprs[by].span));
+        }
+    }
+
+    /// Kendi doğal genişliğinin üstünde biti olmayan okuma: seçim ve
+    /// `trunc`. Kesilen bit sonuca ulaşmaz (Karar 6).
+    pub(super) fn read_within(&mut self, expr: Idx<Expr>) {
+        if self.unfit_trees.is_empty() {
+            return;
+        }
+        if let Some(at) = self.natural_context(expr) {
+            let read = Read::whole(self.ast.exprs[expr].span).low(at.width);
+            self.read_region(expr, at, read);
+        }
+    }
+
+    /// `inner as T`: T'nin genişliği kadar biti okunur.
+    pub(super) fn read_cast(&mut self, cast: Idx<Expr>, inner: Idx<Expr>) {
+        if self.unfit_trees.is_empty() {
+            return;
+        }
+        let target = self
+            .expr_types
+            .get(&cast)
+            .and_then(|&t| self.types.width_of(t));
+        let Some(bits) = target.map(u32::from) else {
+            self.read_whole(inner, cast);
+            return;
+        };
+        let to = Context {
+            signed: false,
+            width: bits,
+        };
+        if let Some(at) = self.cast_operand_context(inner, to) {
+            let read = Read {
+                bits,
+                exact: false,
+                by: self.ast.exprs[cast].span,
+            };
+            self.read_region(inner, at, read);
+        }
+    }
+
+    pub(super) fn read_comparison(&mut self, expr: Idx<Expr>, lhs: Idx<Expr>, rhs: Idx<Expr>) {
+        if self.unfit_trees.is_empty() {
+            return;
+        }
+        if let Some(at) = self.comparison_context(lhs, rhs) {
+            let read = Read::whole(self.ast.exprs[expr].span);
+            self.read_region(lhs, at, read);
+            self.read_region(rhs, at, read);
+        }
+    }
+
+    fn read_region(&mut self, expr: Idx<Expr>, outer: Context, read: Read) {
+        if let Some((side, own)) = self.trit_product(expr) {
+            self.read_region(side, own, read);
+            return;
+        }
+        self.read_operation(expr, self.isolated(expr, outer), read);
+    }
+
+    /// `expr`'in işlemi `ctx` bağlamında yapılıyor (yalıtım uygulandı).
+    fn read_operation(&mut self, expr: Idx<Expr>, ctx: Context, read: Read) {
+        if self.unfit_trees.contains_key(&expr) {
+            self.settle_tree(expr, ctx, read);
+            return;
+        }
+        let ast = self.ast;
+        let kind = &ast.exprs[expr].kind;
+        if let ExprKind::Binary { op, lhs, rhs } = kind {
+            if matches!(op, BinOp::Shl | BinOp::Shr) {
+                self.read_shift(expr, *op, *lhs, *rhs, read);
+            } else if matches!(op, BinOp::Div | BinOp::Rem) {
+                let at = self.operation_context(expr, ctx);
+                let whole = Read::whole(ast.exprs[expr].span);
+                self.read_region(*lhs, at, whole);
+                self.read_region(*rhs, at, whole);
+            } else if is_arith(*op) || is_bitwise(*op) {
+                let at = self.operation_context(expr, ctx);
+                // İşaretsiz çıkarma kendi genişliğinde ödünçle sarar (#117):
+                // değeri mod 2^N'dir, genişleten okuma da onu görür.
+                let read = if *op == BinOp::Sub && !at.signed && !read.exact {
+                    read.low(at.width)
+                } else {
+                    read
+                };
+                let inner = self.read_modular(expr, at, read);
+                // İşaretsiz `&`: öteki yanın tutmadığı bit sonuca ulaşmaz.
+                let masked = |me: &Self, other: Idx<Expr>| {
+                    if *op == BinOp::BitAnd && !at.signed {
+                        inner.low(me.mask_width(other, at))
+                    } else {
+                        inner
+                    }
+                };
+                let (l, r) = (masked(self, *rhs), masked(self, *lhs));
+                self.read_region(*lhs, at, l);
+                self.read_region(*rhs, at, r);
+            }
+        } else if let ExprKind::Unary { op, operand } = kind {
+            let at = match op {
+                UnOp::Not => return,
+                UnOp::BitNot => self.inverted_context(*operand, ctx),
+                UnOp::Neg => ctx,
+            };
+            // `~x` x'in genişliğinde kalır: daha geniş okuma x'in kesilmemiş
+            // olmasını ister.
+            let exact = read.exact || (*op == UnOp::BitNot && read.bits > at.width);
+            let inner = self.read_modular(expr, at, Read { exact, ..read });
+            self.read_region(*operand, at, inner);
+        } else {
+            for arm in self.value_arms(expr) {
+                self.read_region(arm, ctx, read);
+            }
+        }
+    }
+
+    /// Alt bitleri işlenenlerinin alt bitlerinden gelen işlem `at`'ta
+    /// yapılıyor. Üstündeki bitler değer olarak okunuyorsa sonuç kesilmemiş
+    /// olmalı: değilse içindeki sığmayan ağaçlar bildirilir. İşlenenlerin
+    /// okunan bitlerini verir.
+    fn read_modular(&mut self, expr: Idx<Expr>, at: Context, read: Read) -> Read {
+        if !read.exact || read.bits <= at.width {
+            return read;
+        }
+        if !self.holds_every_value(expr, at) {
+            let mut trees = Vec::new();
+            self.carried_trees(expr, at, &mut trees);
+            for tree in trees {
+                if let Some(expected) = self.unfit_trees.remove(&tree) {
+                    self.report_unfit_tree(tree, expected, Some(read.by));
+                }
+            }
+        }
+        read.low(at.width)
+    }
+
+    /// Kaydırmanın sol işleneni doğal genişliğinde hesaplanır; `>> k`
+    /// sonucun okunan her biti için `k` bit yukarısını okur.
+    fn read_shift(
+        &mut self,
+        expr: Idx<Expr>,
+        op: BinOp,
+        lhs: Idx<Expr>,
+        rhs: Idx<Expr>,
+        read: Read,
+    ) {
+        let Some(at) = self.natural_context(lhs) else {
+            return;
+        };
+        let bits = if op == BinOp::Shl {
+            read.bits
+        } else {
+            self.constant_value(rhs)
+                .and_then(|v| v.first().copied())
+                .and_then(|k| u32::try_from(k).ok())
+                .map_or(u32::MAX, |k| read.bits.saturating_add(k))
+        };
+        let lhs_read = Read {
+            bits,
+            ..Read::whole(self.ast.exprs[expr].span)
+        };
+        self.read_region(lhs, at, lhs_read);
+    }
+
+    /// Sığmayan ağaç `at`'ta yazılıyor: kesilen biti okunuyorsa E2010.
+    fn settle_tree(&mut self, tree: Idx<Expr>, at: Context, read: Read) {
+        let Some(expected) = self.unfit_trees.remove(&tree) else {
+            return;
+        };
+        let held = self.value_range(tree, at, None).is_some_and(|(min, max)| {
+            // Genişleten hedefin okuduğu negatif değer, işaretsiz işlemin
+            // genişliğinde ödünç biti gibi sarar (`a - ((1 | 2) - 5)` a + 2'dir).
+            let wraps = !read.exact && !at.signed && min < 0 && at.holds(!min);
+            at.holds(max.max(0)) && (at.holds(min) || wraps)
+        });
+        if read.bits > at.width && !held {
+            self.report_unfit_tree(tree, expected, Some(read.by));
+        }
+    }
+
+    /// `expr`'in sonucuna sığmayan değeriyle giren ağaçlar: işaretsiz
+    /// `&`'nin dar yanı ötekinin üst bitlerini düşürür.
+    fn carried_trees(&self, expr: Idx<Expr>, at: Context, out: &mut Vec<Idx<Expr>>) {
+        if self.unfit_trees.contains_key(&expr) {
+            out.push(expr);
+            return;
+        }
+        let kind = &self.ast.exprs[expr].kind;
+        if let ExprKind::Binary { op, lhs, rhs } = kind {
+            let modular = matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) || is_bitwise(*op);
+            let masked = *op == BinOp::BitAnd && !at.signed;
+            if !modular || (masked && self.holds_every_value(expr, at)) {
+                return;
+            }
+            self.carried_trees(*lhs, at, out);
+            self.carried_trees(*rhs, at, out);
+        } else if let ExprKind::Unary { operand, .. } = kind {
+            self.carried_trees(*operand, at, out);
+        } else {
+            for arm in self.value_arms(expr) {
+                self.carried_trees(arm, at, out);
+            }
+        }
+    }
+
+    /// `expr`'in alabileceği bütün değerler `at`'a sığıyor mu: sığıyorsa
+    /// kesilen bit yoktur (Karar 5). Aralık bilinmiyorsa hayır (Karar 7).
+    fn holds_every_value(&self, expr: Idx<Expr>, at: Context) -> bool {
+        self.value_range(expr, at, None)
+            .is_some_and(|(min, max)| at.holds(min) && at.holds(max))
+    }
+
+    /// İşaretsiz `&`'nin `other` yanının geçirdiği bit sayısı.
+    fn mask_width(&self, other: Idx<Expr>, at: Context) -> u32 {
+        self.value_range(other, at, None)
+            .filter(|&(min, _)| min >= 0)
+            .map_or(u32::MAX, |(_, max)| signed_width(max) - 1)
+    }
+
+    /// `at` bağlamındaki `expr`'in kesilmemiş değerlerini içeren aralık
+    /// (daha geniş olabilir, dar olamaz). Değeri bilinmeyen işlenen tipinin
+    /// bütün aralığını alır; `i128` taşması ve onun tutmadığı tip `None`.
+    /// `tree`: içinde bulunulan ağacın `~`'sinin bağlamı.
+    pub(super) fn value_range(
+        &self,
+        expr: Idx<Expr>,
+        at: Context,
+        tree: Option<Context>,
+    ) -> Option<Range> {
+        let tree = self.tree_written_at(expr, at).or(tree);
+        if tree.is_some() || self.is_literal_tree(expr) {
+            match self.literal_values(expr, tree.unwrap_or(at)) {
+                Ok(values) => return Some((*values.first()?, *values.last()?)),
+                Err(TreeFault::TooMany) => return self.operation_range(expr, at, tree),
+                Err(TreeFault::Overflow) => return None,
+                Err(TreeFault::NotATree) => {}
+            }
+        }
+        // Sığmayan ağaç taşımayan işlem, sonucu doğal genişliğine
+        // sığmıyorsa orada sarar (#117): değeri o genişliğin değeridir.
+        let raw = self.operation_range(expr, at, tree);
+        if self.carries_unfit_tree(expr) {
+            return raw;
+        }
+        let own = self.natural_context(expr)?;
+        raw.filter(|&(min, max)| own.holds(min) && own.holds(max))
+            .or_else(|| own.range())
+    }
+
+    /// İşlemin aralığı işlenenlerininkinden; işlem değilse tipinin aralığı.
+    fn operation_range(
+        &self,
+        expr: Idx<Expr>,
+        at: Context,
+        tree: Option<Context>,
+    ) -> Option<Range> {
+        if let Some((side, own)) = self.trit_product(expr) {
+            let (min, max) = self.value_range(side, own, tree)?;
+            let far = max.max(min.checked_neg()?).max(0);
+            return Some((-far, far));
+        }
+        let kind = &self.ast.exprs[expr].kind;
+        if let ExprKind::Binary { op, lhs, rhs } = kind {
+            if is_arith(*op) || is_bitwise(*op) {
+                let l = self.value_range(*lhs, at, tree)?;
+                let r = self.value_range(*rhs, at, tree)?;
+                return if matches!(op, BinOp::Div | BinOp::Rem) {
+                    // Bölme `at`'a kesilmiş işlenenlerini böler; ağacın
+                    // içindeki bölmenin değeri kesindir (Karar 3).
+                    let kept = |side: Range| {
+                        if self.is_literal_tree(expr) {
+                            Some(side)
+                        } else {
+                            at.kept(side)
+                        }
+                    };
+                    division_range(*op, kept(l)?, kept(r)?)
+                } else {
+                    combined_range(*op, l, r)
+                };
+            }
+        } else if let ExprKind::Unary { op, operand } = kind {
+            if *op == UnOp::Neg {
+                let (min, max) = self.value_range(*operand, at, tree)?;
+                return Some((max.checked_neg()?, min.checked_neg()?));
+            }
+            if *op == UnOp::BitNot {
+                let inner = tree.unwrap_or_else(|| self.inverted_context(*operand, at));
+                if !inner.signed && inner.range().is_none() {
+                    return None;
+                }
+                let (min, max) = self.value_range(*operand, inner, tree)?;
+                return Some((inner.inverted(max), inner.inverted(min)));
+            }
+        }
+        let arms = self.value_arms(expr);
+        if arms.is_empty() {
+            return self.natural_context(expr)?.range();
+        }
+        let ranges: Option<Vec<Range>> = arms
+            .into_iter()
+            .map(|a| self.value_range(a, at, tree))
+            .collect();
+        ranges?
+            .into_iter()
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
+    fn carries_unfit_tree(&self, expr: Idx<Expr>) -> bool {
+        let mut carries = false;
+        volt_ast::visit::walk_expr(self.ast, expr, |e| {
+            carries |= self.unfit_trees.contains_key(&e);
+        });
+        carries
+    }
+
+    // ═══ Tanı ═════════════════════════════════════════════════════
+
+    /// Sığmayan ağacın tanısı, sığmayan kolun yerinde; `by`: kesilen biti
+    /// okuyan ifade.
+    fn report_unfit_tree(&mut self, tree: Idx<Expr>, expected: TypeId, by: Option<Span>) {
+        let arms = self.value_arms(tree);
+        if !arms.is_empty() {
+            for arm in arms {
+                self.report_unfit_tree(arm, expected, by);
+            }
+            return;
+        }
+        let Some(at) = self.tree_context(expected) else {
+            return;
+        };
+        let span = self.ast.exprs[tree].span;
+        let diag = match self.literal_values(tree, at) {
+            Ok(values) => {
+                let Some(&value) = values.iter().find(|&&v| !self.tree_fits(expected, at, v))
+                else {
+                    return;
+                };
+                let Some((min, max)) = self.literal_range(expected) else {
+                    return;
+                };
+                self.literal_out_of_range(value, expected, min, max, span)
+            }
+            Err(TreeFault::NotATree) => return,
+            Err(TreeFault::Overflow) => self.literal_overflow_128(span),
+            Err(TreeFault::TooMany) => {
+                let (Some(bound), Some((min, max))) = (
+                    self.unfit_bound(tree, expected, at),
+                    self.literal_range(expected),
+                ) else {
+                    return;
+                };
+                let shown = self.show(expected);
+                Diagnostic::error(
+                    ErrorCode::E2010,
+                    lstr!(en: "the values of this literal expression range up to {bound}, which does not fit in type {shown} ({min}..={max})"; tr: "bu literal ifadesinin değerleri {bound}'e kadar uzanıyor, {shown} tipine sığmıyor ({min}..={max})"),
+                    LabeledSpan::primary(
+                        span,
+                        lstr!(en: "one of more than {MAX_VALUES} possible values"; tr: "{MAX_VALUES}'dan çok olası değerden biri"),
+                    ),
+                    lstr!(en: "use a wider type or change the literals so that the result fits"; tr: "daha geniş bir tip kullanın ya da sonucun sığacağı literaller yazın"),
+                )
+            }
+        };
+        let diag = match by {
+            Some(by) => diag
+                .with_secondary(
+                    by,
+                    lstr!(en: "the bits that do not fit are read here"; tr: "sığmayan bitler burada okunuyor"),
+                ),
+            None => diag,
+        };
+        self.push_once(diag);
+    }
+}
+
+/// Literal ağacının işlemi; taşma `None`.
+fn tree_op(op: BinOp, l: i128, r: i128) -> Option<i128> {
+    if op == BinOp::BitAnd {
+        Some(l & r)
+    } else if op == BinOp::BitOr {
+        Some(l | r)
+    } else if op == BinOp::BitXor {
+        Some(l ^ r)
+    } else {
+        literal_op(op, l, r)
+    }
+}
+
+fn listed(values: BTreeSet<i128>) -> Result<BTreeSet<i128>, TreeFault> {
+    if values.len() > MAX_VALUES {
+        return Err(TreeFault::TooMany);
+    }
+    Ok(values)
+}
+
+/// `+ - * & | ^`'nin aralığı; `i128` taşması `None`.
+fn combined_range(op: BinOp, l: Range, r: Range) -> Option<Range> {
+    if op == BinOp::Add {
+        return Some((l.0.checked_add(r.0)?, l.1.checked_add(r.1)?));
+    }
+    if op == BinOp::Sub {
+        return Some((l.0.checked_sub(r.1)?, l.1.checked_sub(r.0)?));
+    }
+    if op == BinOp::Mul {
+        let corners = [
+            l.0.checked_mul(r.0)?,
+            l.0.checked_mul(r.1)?,
+            l.1.checked_mul(r.0)?,
+            l.1.checked_mul(r.1)?,
+        ];
+        return Some((*corners.iter().min()?, *corners.iter().max()?));
+    }
+    if op == BinOp::BitAnd && (l.0 >= 0 || r.0 >= 0) {
+        // Negatif olmayan yan sonucun üst sınırıdır.
+        let max = [l, r].iter().filter(|s| s.0 >= 0).map(|s| s.1).min()?;
+        return Some((0, max));
+    }
+    // Sonuç, dört ucu da tutan işaretli genişliktedir.
+    let width = [l.0, l.1, r.0, r.1].into_iter().map(signed_width).max()?;
+    let max = i128::MAX >> (i128::BITS - width);
+    Some((if l.0 >= 0 && r.0 >= 0 { 0 } else { !max }, max))
+}
+
+/// `/` ve `%`'nin aralığı; 0 bölen sonuç vermez.
+fn division_range(op: BinOp, l: Range, r: Range) -> Option<Range> {
+    let far = l.1.max(l.0.checked_neg()?);
+    let far = if op == BinOp::Rem {
+        // Kalan bölenden küçüktür ve bölünenin işaretindedir.
+        let divisor = r.1.max(r.0.checked_neg()?);
+        far.min((divisor - 1).max(0))
+    } else if r.0 > 0 {
+        return Some(((l.0 / r.0).min(l.0 / r.1), (l.1 / r.0).max(l.1 / r.1)));
+    } else {
+        far
+    };
+    let negative = l.0 < 0 || (op == BinOp::Div && r.0 < 0);
+    Some((if negative { -far } else { 0 }, far))
+}
+
+/// `value`'yu tutan en dar işaretli genişlik.
+fn signed_width(value: i128) -> u32 {
+    let magnitude = if value < 0 { !value } else { value };
+    i128::BITS - magnitude.leading_zeros() + 1
+}
+
+#[cfg(test)]
+mod tests {
+    use volt_ast::BinOp;
+
+    use super::{combined_range, division_range, signed_width, tree_op, Range};
+
+    #[test]
+    fn signed_width_is_the_narrowest_type_that_holds_the_value() {
+        for (value, width) in [
+            (0, 1),
+            (1, 2),
+            (127, 8),
+            (128, 9),
+            (-1, 1),
+            (-128, 8),
+            (-129, 9),
+            (i128::MAX, 128),
+            (i128::MIN, 128),
+        ] {
+            assert_eq!(signed_width(value), width, "{value}");
+        }
+    }
+
+    /// Her işlecin aralığı, uçların arasındaki her çiftin sonucunu içerir;
+    /// `+ - *`'da uçlar da birer sonuçtur.
+    #[test]
+    fn a_range_contains_every_result() {
+        let ends = [-9, -8, -5, -1, 0, 1, 3, 7, 8];
+        let ranges: Vec<Range> = ends
+            .iter()
+            .flat_map(|&a| ends.iter().map(move |&b| (a, b)))
+            .filter(|&(a, b)| a <= b)
+            .collect();
+        for op in [
+            BinOp::Add,
+            BinOp::Sub,
+            BinOp::Mul,
+            BinOp::Div,
+            BinOp::Rem,
+            BinOp::BitAnd,
+            BinOp::BitOr,
+            BinOp::BitXor,
+        ] {
+            let divides = matches!(op, BinOp::Div | BinOp::Rem);
+            for &l in &ranges {
+                for &r in &ranges {
+                    let results: Vec<i128> = (l.0..=l.1)
+                        .flat_map(|a| (r.0..=r.1).map(move |b| (a, b)))
+                        .filter(|&(_, b)| !divides || b != 0)
+                        .map(|(a, b)| tree_op(op, a, b).expect("küçük değer"))
+                        .collect();
+                    let range = if divides {
+                        division_range(op, l, r)
+                    } else {
+                        combined_range(op, l, r)
+                    }
+                    .expect("küçük değer");
+                    for v in &results {
+                        assert!(
+                            (range.0..=range.1).contains(v),
+                            "{op:?} {l:?} {r:?}: {v} {range:?}"
+                        );
+                    }
+                    if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) {
+                        assert!(
+                            results.contains(&range.0) && results.contains(&range.1),
+                            "{op:?} {l:?} {r:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// `i128`'i aşan uç "bilinmiyor"dur, sarılmaz.
+    #[test]
+    fn a_range_that_overflows_i128_is_unknown() {
+        let (max, min) = ((i128::MAX, i128::MAX), (i128::MIN, i128::MIN));
+        assert_eq!(combined_range(BinOp::Add, max, (1, 1)), None);
+        assert_eq!(combined_range(BinOp::Add, min, (-1, -1)), None);
+        assert_eq!(combined_range(BinOp::Sub, min, (1, 1)), None);
+        assert_eq!(combined_range(BinOp::Sub, max, (-1, -1)), None);
+        assert_eq!(combined_range(BinOp::Mul, max, (0, 2)), None);
+        assert_eq!(combined_range(BinOp::Add, max, (0, 0)), Some(max));
+        assert_eq!(division_range(BinOp::Div, min, (1, 1)), None);
+        assert_eq!(
+            combined_range(BinOp::BitXor, max, min),
+            Some((i128::MIN, i128::MAX))
+        );
+    }
+}

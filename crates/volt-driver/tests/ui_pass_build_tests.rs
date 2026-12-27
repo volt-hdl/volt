@@ -164,7 +164,8 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // #746 (ADR-0192): 746 W2017'nin iki yolu ve değeri değişmeyen kollar.
     // #220, #244 (ADR-0191): 7320 bir birimde iki `@mmio` modülü, 7321
     // birimin bildirdiği AXI bundle'ı.
-    assert_eq!((built, check_only), (207, 0));
+    // #793: 793 kesilen biti sonuca ulaşmayan literal ağaçları.
+    assert_eq!((built, check_only), (208, 0));
 }
 
 #[test]

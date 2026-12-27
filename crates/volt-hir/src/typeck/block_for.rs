@@ -279,6 +279,7 @@ impl TypeChecker<'_, '_> {
             let before = self.diagnostics.len();
             let nested = self.iteration_diags.len();
             self.check_block(f.body);
+            self.report_unread_trees();
             self.settle_arith_cuts_from(before);
             let here = (name.clone(), value);
             // Bir yinelemede aynı tanı iki kez verilebilir (aynı tip iki
