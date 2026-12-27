@@ -98,7 +98,7 @@ exclude_re = [
     "parser/auto_contract/scan\\.rs:\\d+:\\d+: delete match arm StmtKind::Assign\\(a\\) in scan_module$",
     # A1. `a == b || (a < b && ...)`: with `<=`, a == b is already true from
     # the leading disjunct.
-    # expect: crates/volt-hir/src/typeck/check.rs:421:33: replace < with <= in TypeChecker<'_, '_>::expect_assignable
+    # expect: crates/volt-hir/src/typeck/check.rs:422:33: replace < with <= in TypeChecker<'_, '_>::expect_assignable
     "typeck/check\\.rs:\\d+:\\d+: replace < with <= in TypeChecker<'_, '_>::expect_assignable$",
     # A1. `lhi > rhi`: lhi == rhi returns on the line before, so `>=` and `>`
     # agree wherever this line runs.
@@ -553,7 +553,7 @@ exclude_re = [
     # a_select_out_of_its_own_bounds_has_the_error_type (K[0 -: 2], K[0 - 1],
     # K[0 +: 0] assigned to a u8 get E2006 alone, no E2003; #500, gate run
     # 47645883829).
-    # expect: crates/volt-hir/src/consteval.rs:1878:16: replace || with && in select_bits
+    # expect: crates/volt-hir/src/consteval.rs:1886:16: replace || with && in select_bits
     "volt-hir/src/consteval\\.rs:\\d+:\\d+: replace \\|\\| with && in select_bits$",
     # A1. range_result passes `h - l + 1` to select_width_varies under the
     # key `hi`, the expression of this range's upper bound, and the map
