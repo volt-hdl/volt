@@ -16,13 +16,26 @@ use std::process::Command;
 
 #[test]
 fn a_literal_tree_and_a_quotient_have_the_width_of_their_place() {
+    runs_in_verilator("litwidth", DESIGN);
+}
+
+/// `as`'ın işleneni kaba genişliğinde de doğal genişliğinde de aynı değeri
+/// verir: üreticinin ikisi arasındaki seçimi SV metnini değiştirir, değeri
+/// değil. `rough_width` mutantının (`.cargo/mutants.toml`) dayandığı
+/// varsayım.
+#[test]
+fn a_cast_reads_the_exact_value_of_an_operand_and_of_a_constant_leaf() {
+    runs_in_verilator("castwidth", CASTS);
+}
+
+fn runs_in_verilator(tag: &str, design: &str) {
     if tools::require(tools::Tool::Verilator).is_none() {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("volt-litwidth-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("volt-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("temp dizini");
-    std::fs::write(dir.join("case.volt"), DESIGN).expect("yaz");
+    std::fs::write(dir.join("case.volt"), design).expect("yaz");
     let out = Command::new(env!("CARGO_BIN_EXE_volt"))
         .env("VOLT_TOOL_BACKEND", "local")
         .env("VOLT_LANG", "en")
@@ -37,11 +50,97 @@ fn a_literal_tree_and_a_quotient_have_the_width_of_their_place() {
         String::from_utf8_lossy(&out.stderr)
     );
     // CI günlüğünde testin Verilator'da koştuğu görünsün.
-    eprintln!("--- volt test (literal_width_sim_tests)\n{text}");
+    eprintln!("--- volt test (literal_width_sim_tests, {tag})\n{text}");
     assert!(out.status.success(), "{text}");
     assert!(text.contains("2 passed; 0 failed"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+const CASTS: &str = r#"const KU : u8 = 9
+struct S {
+    x : u8,
+    d : u8
+}
+const Q : S = S { x: 1 << 3, d: (KU + 200) / 3 }
+
+module M {
+    in  a : u8
+    in  b : u8
+    in  w : u16
+    in  p : u8
+    in  q : u8
+    out sum_low : u7
+    out sum_all : u9
+    out product : u9
+    out difference : u4
+    out quotient : u9
+    out leaf_sum : u9
+    out leaf_product : u4
+    out leaf_or : u16
+    out leaf_quotient : u4
+    out pushed : u32
+    let s = p as i8
+    let r = q as i8
+    let narrowed : i4 = (s - r) as i4
+    sum_low = (a + b) as u7
+    sum_all = (a + b) as u9
+    product = (a * b) as u9
+    difference = narrowed as u4
+    quotient = ((a + b) / 3) as u9
+    leaf_sum = (Q.x + a) as u9
+    leaf_product = (Q.x * a) as u4
+    leaf_or = (Q.x | a) as u16
+    leaf_quotient = (a / Q.d) as u4
+    pushed = a + w
+}
+
+test "the largest operands" {
+    let dut = M { };
+    dut.a = 255;
+    dut.b = 200;
+    dut.w = 65535;
+    dut.p = 128;
+    dut.q = 127;
+    step(1);
+    // 455 = 3 * 128 + 71.
+    assert_eq(dut.sum_low, 71);
+    assert_eq(dut.sum_all, 455);
+    // 51000 = 99 * 512 + 312.
+    assert_eq(dut.product, 312);
+    // -128 - 127 = -255 = -16 * 16 + 1.
+    assert_eq(dut.difference, 1);
+    // 455 / 3 = 151.
+    assert_eq(dut.quotient, 151);
+    // Q.x = 8: 8 + 255; 2040 = 127 * 16 + 8; 8 | 255.
+    assert_eq(dut.leaf_sum, 263);
+    assert_eq(dut.leaf_product, 8);
+    assert_eq(dut.leaf_or, 255);
+    // Q.d = 209 / 3 = 69; 255 / 69 = 3.
+    assert_eq(dut.leaf_quotient, 3);
+    assert_eq(dut.pushed, 65790);
+}
+
+test "the leaf is chosen" {
+    let dut = M { };
+    dut.a = 3;
+    dut.b = 2;
+    dut.w = 1;
+    dut.p = 1;
+    dut.q = 3;
+    step(1);
+    assert_eq(dut.sum_low, 5);
+    assert_eq(dut.product, 6);
+    // 1 - 3 = -2, 4 bitte 14.
+    assert_eq(dut.difference, 14);
+    assert_eq(dut.quotient, 1);
+    // 8 + 3; 24 = 16 + 8; 8 | 3; 3 / 69.
+    assert_eq(dut.leaf_sum, 11);
+    assert_eq(dut.leaf_product, 8);
+    assert_eq(dut.leaf_or, 11);
+    assert_eq(dut.leaf_quotient, 0);
+    assert_eq(dut.pushed, 4);
+}
+"#;
 
 const DESIGN: &str = r#"fn same(p : u16) -> u16 {
     p
