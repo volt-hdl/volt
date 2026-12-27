@@ -183,6 +183,9 @@ impl Case {
         let model = Model { ports };
         let kind = match model.synth(&expr) {
             Ok(t) => match t.ty.natural() {
+                Some(_) if model.depends_on_the_target(&expr) => {
+                    Kind::Unspecified("~ of a literal beside a root addition")
+                }
                 Some(nat) if model.check(&expr, nat).is_ok() => Kind::Valid(nat),
                 Some(_) => Kind::Invalid("?"),
                 None => Kind::Unspecified("untyped literal expression"),

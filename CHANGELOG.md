@@ -47,6 +47,29 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   kesiyordu. Kimi etkiler: böyle bir tabloya bölen tasarımlar. Yapılacak:
   yardım metnindeki gibi geniş hesaplayıp daraltın.
 
+- **Davranış değişikliği.** Geniş bir hedefe yazılan toplama, çıkarma ve
+  çarpmada `1 | 2`, `~1` ya da `if c { 1 } else { 3 }` gibi bir literal
+  ifadesi de `3` gibi davranır: işlem hedefin genişliğinde yapılır (#789).
+  `u16` hedefe `a - (1 | 2)` (`a : u8`), `a = 0` için 0.1.26'da 509
+  veriyordu, `a - 3` ise 65533; şimdi ikisi de 65533. Kimi etkiler:
+  sıfırın altına inen böyle bir farkı geniş hedefe yazan tasarımlar.
+  Yapılacak: 9 bitlik eski değeri istiyorsanız `(a - (1 | 2)) as u16` yazın.
+- **Davranış değişikliği.** `as` ile daraltılan bir bölmenin işleneni artık
+  bölmeden önce kesilmez (#792): `((a + b) / 3) as u7`, `a = 200`,
+  `b = 100` için 100'dür; 0.1.26 toplamın taşma bitini atıp 14 veriyordu.
+  Kimi etkiler: bölümü, toplamın genişliğinden dar bir tipe çeviren
+  tasarımlar. Yapılacak: bir şey gerekmez; işlenenleri genişleten geçici
+  çözüm (`(a as u16 + b as u16) / 3`) aynı sonucu verir.
+- **Davranış değişikliği.** `~` ile yazılan literalin genişliği öteki
+  işlenenin genişliğidir (#798): `a : u8` yanında `~1` 254'tür. 0.1.26
+  `u16` hedefe `a | ~1`'i `a = 0` için 65534, `(a + ~1) as u16`'yı ve
+  `let v = a + ~1`'i 510, `(a + ~1) >> 1`'i 255 hesaplıyordu; şimdi 254,
+  254, 254 ve 127. Hedefe doğrudan yazılan toplam değişmez:
+  `u16` hedefe `a + ~1`, `a + 65534`'tür. Kimi etkiler: `~`'li literali
+  kendinden geniş bir hedefte `|`, `^` ya da ara işlemle kullanan
+  tasarımlar. Yapılacak: geniş tersi istiyorsanız öteki işleneni genişletin
+  (`a as u16 | ~1`).
+
 ### Düzeltildi
 
 - Bir `Trit` çarpımının yanındaki, içinde bit işleci olan literal bölmesi

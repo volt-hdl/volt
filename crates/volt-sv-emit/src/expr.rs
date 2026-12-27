@@ -13,7 +13,7 @@
 use volt_ast::bit_width::Scalar;
 use volt_ast::op_width::{self, is_bitwise, Width};
 pub(crate) use volt_ast::op_width::{is_arith, value_arms};
-use volt_ast::{BinOp, Expr, ExprKind, Idx, MatchArmBody, NumBase, TypeRefKind, UnOp};
+use volt_ast::{BinOp, Expr, ExprKind, Idx, LetDecl, MatchArmBody, NumBase, TypeRefKind, UnOp};
 use volt_diagnostics::{lstr, ErrorCode};
 
 use crate::scope::Res;
@@ -187,6 +187,30 @@ fn literal_op(op: BinOp, l: i128, r: i128) -> Option<i128> {
     }
 }
 
+/// [`literal_op`], bit işlemleri ve kaydırmayla; taşma `None`.
+fn exact_op(op: BinOp, l: i128, r: i128) -> Option<i128> {
+    if op == BinOp::BitAnd {
+        Some(l & r)
+    } else if op == BinOp::BitOr {
+        Some(l | r)
+    } else if op == BinOp::BitXor {
+        Some(l ^ r)
+    } else if is_shift(op) {
+        let by = u32::try_from(r).ok().filter(|&b| b < 127)?;
+        if op == BinOp::Shr {
+            Some(l >> by)
+        } else {
+            l.checked_mul(1i128 << by)
+        }
+    } else {
+        literal_op(op, l, r)
+    }
+}
+
+fn is_shift(op: BinOp) -> bool {
+    matches!(op, BinOp::Shl | BinOp::Shr)
+}
+
 fn is_comparison_or_logical(op: BinOp) -> bool {
     matches!(
         op,
@@ -309,6 +333,109 @@ impl<'a> Emitter<'a> {
             return self.has_literal_binary(*operand);
         }
         false
+    }
+
+    /// `at` genişliğindeki işlemin literal işlenenlerindeki `~`'lerin
+    /// bağlamı (ADR-0197 Karar 2): öteki işlenenin tipi, koşullu ifadenin
+    /// literal kolunda ifadenin kendi tipi. İşlem ondan genişse `~`
+    /// işlemin genişliğinde alınamaz (`(a + ~1) as u16`, #798). İşaretli
+    /// `~` her genişlikte -1 - x'tir. İşaretlenen düğümler geri verilir.
+    fn mark_inverted_literals(
+        &mut self,
+        op: BinOp,
+        sides: [Idx<Expr>; 2],
+        at: Sig,
+        pushed: bool,
+    ) -> Vec<Idx<Expr>> {
+        let mut marked = Vec::new();
+        let literal = sides.map(|s| self.is_literal_tree(s));
+        if at.signed || literal == [true, true] || is_shift(op) {
+            return marked;
+        }
+        for (i, side) in sides.into_iter().enumerate() {
+            if literal[i] && pushed {
+                continue;
+            }
+            let typed = if literal[i] { sides[1 - i] } else { side };
+            let Some(range) = op_width::int_range(self, typed) else {
+                continue;
+            };
+            let own = at.width.clamp(range.lo, range.hi);
+            if own < at.width && own <= 128 {
+                self.mark_inverted(side, own, &mut marked);
+            }
+        }
+        marked
+    }
+
+    fn mark_inverted(&mut self, idx: Idx<Expr>, width: u32, marked: &mut Vec<Idx<Expr>>) {
+        let ast = self.ast;
+        let kind = &ast.exprs[idx].kind;
+        let literal = self.is_literal_tree(idx);
+        if literal && self.has_inversion(idx) {
+            self.inverted_at.insert(idx, width);
+            marked.push(idx);
+        }
+        if let ExprKind::Unary { operand, .. } = kind {
+            self.mark_inverted(*operand, width, marked);
+        } else if let ExprKind::Binary { lhs, rhs, .. } = kind {
+            // Literal olmayan işlem işlenenlerini kendisi işaretler.
+            if literal {
+                self.mark_inverted(*lhs, width, marked);
+                self.mark_inverted(*rhs, width, marked);
+            }
+        }
+        for arm in value_arms(kind).unwrap_or_default() {
+            self.mark_inverted(arm, width, marked);
+        }
+    }
+
+    fn has_inversion(&self, idx: Idx<Expr>) -> bool {
+        let kind = &self.ast.exprs[idx].kind;
+        if let ExprKind::Unary { op, operand } = kind {
+            return *op == UnOp::BitNot || self.has_inversion(*operand);
+        }
+        if let ExprKind::Binary { lhs, rhs, .. } = kind {
+            return self.has_inversion(*lhs) || self.has_inversion(*rhs);
+        }
+        value_arms(kind)
+            .unwrap_or_default()
+            .into_iter()
+            .any(|a| self.has_inversion(a))
+    }
+
+    /// İşaretlenen literal ağacının kesin değeri; kolu olan ağacın tek
+    /// değeri yoktur.
+    fn inverted_literal_value(&self, idx: Idx<Expr>, ctx: Option<Sig>) -> Option<i128> {
+        let width = self.inverted_below(idx, ctx)?;
+        self.exact_literal(idx, width)
+    }
+
+    /// İşaretlenen düğümün bağlamı, yazıldığı genişlikten darsa. Kendi
+    /// genişliğinde yalıtılan koşullu ifadede `~` olduğu gibi yazılır.
+    fn inverted_below(&self, idx: Idx<Expr>, ctx: Option<Sig>) -> Option<u32> {
+        let own = *self.inverted_at.get(&idx)?;
+        ctx.is_some_and(|c| own < c.width).then_some(own)
+    }
+
+    fn exact_literal(&self, idx: Idx<Expr>, width: u32) -> Option<i128> {
+        let kind = &self.ast.exprs[idx].kind;
+        if let ExprKind::Unary { op, operand } = kind {
+            let value = self.exact_literal(*operand, width)?;
+            return match op {
+                UnOp::BitNot => i128::try_from(u128::MAX >> (128 - width))
+                    .ok()?
+                    .checked_sub(value),
+                UnOp::Neg => value.checked_neg(),
+                UnOp::Not => None,
+            };
+        }
+        if let ExprKind::Binary { op, lhs, rhs } = kind {
+            let l = self.exact_literal(*lhs, width)?;
+            let r = self.exact_literal(*rhs, width)?;
+            return exact_op(*op, l, r);
+        }
+        self.literal_value(idx)
     }
 
     fn literal_value(&self, idx: Idx<Expr>) -> Option<i128> {
@@ -804,7 +931,26 @@ impl<'a> Emitter<'a> {
     /// Atama konumu (assign / let / `<=` / `=` / port bağlama): RHS
     /// hedef imzasıyla basılır, dar atom ya da kaydırma sonucu sarılır.
     pub(crate) fn emit_assigned(&mut self, idx: Idx<Expr>, target: Option<Sig>) -> String {
-        self.emit_assigned_prec(idx, target, PREC_TERNARY)
+        self.with_inferred_target(false, |e| e.emit_assigned_prec(idx, target, PREC_TERNARY))
+    }
+
+    /// `let`'in değeri: tipsizse telin genişliği ifadenin kendi doğal
+    /// genişliğidir, hedef değil (`let v = a + ~1`, a : u8: `~1` 254'tür).
+    pub(crate) fn emit_let_value(&mut self, decl: &LetDecl, sig: Sig) -> String {
+        self.with_inferred_target(decl.ty.is_none(), |e| {
+            e.emit_assigned_prec(decl.value, Some(sig), PREC_TERNARY)
+        })
+    }
+
+    pub(crate) fn with_inferred_target<T>(
+        &mut self,
+        inferred: bool,
+        write: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let outer = std::mem::replace(&mut self.inferred_target, inferred);
+        let text = write(self);
+        self.inferred_target = outer;
+        text
     }
 
     /// `emit_assigned`, üst işlecin önceliğiyle (`if`'in kolu üçlünün
@@ -834,10 +980,11 @@ impl<'a> Emitter<'a> {
         // sığıyorsa hedef genişlikte yapılır (işlenenler `emit_operand`'da
         // yalıtılır). Başka bir ifade daha geniş hedefe doğal değeriyle
         // girer (#117).
-        if !self.pushes_into(idx, target) {
-            if let Some(text) = self.isolate_if_dependent(idx, target) {
-                return text;
-            }
+        if self.pushes_into(idx, target) {
+            // Literal işlenen hedefin tipindedir (ADR-0197 Karar 2).
+            self.pushed = (!self.inferred_target).then_some(idx);
+        } else if let Some(text) = self.isolate_if_dependent(idx, target) {
+            return text;
         }
         let text = self.emit_prec(idx, target, parent_prec, false);
         self.widen_if_narrow(idx, text, target)
@@ -870,13 +1017,12 @@ impl<'a> Emitter<'a> {
 
     /// Check kipinde itme (ADR-0041): aritmetik işlemin literal olmayan
     /// her işleneni hedefle aynı işaretli ve doğal genişliği hedefe sığıyor.
-    /// Literal aritmetiği (`852 - x` içinde `34090 / 40`) de literaldir:
-    /// tip denetimi onu `IntLit` sayar ve iter (#144).
+    /// Literal ağacı (`852 - x` içinde `34090 / 40`, `a - (1 | 2)`) da
+    /// literaldir: tip denetimi onu `IntLit` sayar ve iter (#144, #789).
     fn pushes_into(&mut self, idx: Idx<Expr>, target: Option<Sig>) -> bool {
         target.is_some_and(|t| {
             op_width::is_pushed(self, idx, t.into(), |e, o| {
-                matches!(e.ast.exprs[o].kind, ExprKind::IntLit { .. })
-                    || e.fold_literal_arith(o).is_some()
+                matches!(e.ast.exprs[o].kind, ExprKind::IntLit { .. }) || e.is_literal_tree(o)
             })
         })
     }
@@ -1041,7 +1187,9 @@ impl<'a> Emitter<'a> {
         let leaf = self.const_leaves.get(&idx).cloned();
         // #144: literal aritmetiği tam değeriyle katlanır ve bağlamın
         // literali olarak yazılır; işlenenler ayrı ayrı kesilmez.
-        let folded = self.fold_literal_arith(idx);
+        let folded = self
+            .fold_literal_arith(idx)
+            .or_else(|| self.inverted_literal_value(idx, ctx));
         let (text, my_prec) = match &ast.exprs[idx].kind {
             _ if leaf.is_some() => {
                 let leaf = leaf.expect("koşul yaprağı denetledi");
@@ -1136,6 +1284,19 @@ impl<'a> Emitter<'a> {
                     PREC_ATOM
                 };
                 (text, prec)
+            }
+            // Kolları olan literalin `~`'si, bağlamından geniş bir işlemde:
+            // 2^N - 1 - x (ADR-0197 Karar 4).
+            ExprKind::Unary {
+                op: UnOp::BitNot,
+                operand,
+            } if self.inverted_below(idx, ctx).is_some() => {
+                let own = self.inverted_below(idx, ctx).unwrap_or(128);
+                let ones = u128::MAX >> (128 - own);
+                let ones = self.fmt_int(LitValue::pos(ones), NumBase::Dec, ctx, span);
+                let prec = sv_prec(BinOp::Sub);
+                let inner = self.emit_operand(*operand, ctx, prec, true);
+                (format!("{ones} - {inner}"), prec)
             }
             ExprKind::Unary { op, operand } => {
                 let operand = *operand;
@@ -1509,6 +1670,10 @@ impl<'a> Emitter<'a> {
             let r = self.emit_prec(rhs, operand_ctx, prec, true);
             return (format!("!{l} || {r}"), prec);
         }
+        let pushed = self.pushed.take() == Some(idx);
+        let marked = operand_ctx.map_or_else(Vec::new, |at| {
+            self.mark_inverted_literals(op, [lhs, rhs], at, pushed)
+        });
         let widen = is_arith(op) || is_comparison(op);
         let l = if widen {
             self.emit_operand(lhs, operand_ctx, prec, false)
@@ -1539,6 +1704,9 @@ impl<'a> Emitter<'a> {
             let text = self.paren_comparison_under_bitwise(op, rhs, text);
             self.fit_bitwise_operand(op, rhs, text, operand_ctx)
         };
+        for e in marked {
+            self.inverted_at.remove(&e);
+        }
         let r_narrowed = std::mem::take(&mut self.narrowed);
         // #604: iki işlenen bir Yosys bölgesidir; biri daraltan boyut
         // dönüşümü taşıyorsa öbürü onun genişliğinde hesaplanırdı. Kaydırma
@@ -1962,9 +2130,8 @@ impl<'a> Emitter<'a> {
         // Değeri genişlikten bağımsız işlenende (taşmasız `+`, `*`, bit
         // işlemi) boyut dönüşümünün bağlamı yeter ve kaba genişlik eski
         // metni korur.
-        let rough = self.width_of(operand);
         let nat = if simple {
-            rough
+            self.width_of(operand)
         } else {
             self.natural_sig(operand)
         };
@@ -1973,13 +2140,12 @@ impl<'a> Emitter<'a> {
         // hedefe eşitken değil: `(x + y) as i25` (x, y : i25) doğal
         // genişlikte (i26) daraltmadır, dönüşüm düşmemeli.
         let tree_dep = !simple && self.tree_width_dependent(operand);
-        let src = op_width::cast_source_width(
-            rough.map(Width::from),
-            nat.map(Width::from),
-            tree_dep,
-            target.into(),
-        )
-        .map(Sig::from);
+        let src = if simple {
+            nat
+        } else {
+            op_width::cast_source_width(self, operand, nat.map(Width::from), target.into())
+                .map(Sig::from)
+        };
         // Soneksiz literal (`0 as bits<8>`) ve parantezli negatifi
         // (`(-1) as u8`, ADR-0115): hedef genişliğinde boyutlandırılmış
         // literal — ara genişlik yoktur (ADR-0051); sığmayan değer hedefin

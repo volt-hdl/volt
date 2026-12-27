@@ -1081,6 +1081,80 @@ pub fn all() -> Vec<Regression> {
         // 1 + 3 = 4, tersi 4091, & 255 = 251.
         .pin(&[101, -1, 4095], 4094)
         .pin(&[7, 3, 255], 251),
+        // ── #789, #792, #798: literal ağacı ve bölmenin genişliği ──
+        // `y : u16 = a - (1 | 2)`: ağaç literaldir, çıkarma hedefin 16
+        // bitinde yapılır (ADR-0041, ADR-0197 Karar 1). 0 - 3 mod 2^16 =
+        // 65533; 200 - 3 = 197.
+        r(
+            "#789",
+            "a difference with a bitwise literal tree keeps the width of its target",
+            vec![UInt(8)],
+            bin(BinOp::Sub, p(0), bin(BinOp::Or, lit(1), lit(2))),
+        )
+        .pin_wide(UInt(16), &[0], 65533)
+        .pin_wide(UInt(16), &[200], 197),
+        // `((a + b) / 3) as u7`: toplam 9 bitte 300, bölüm 100 (ADR-0025).
+        // `/ 16`: 300 / 16 = 18, u4'te 18 - 16 = 2.
+        r(
+            "#792",
+            "a narrowing cast does not cut the sum that a division reads",
+            vec![UInt(8), UInt(8)],
+            cast(
+                bin(BinOp::Div, bin(BinOp::Add, p(0), p(1)), lit(3)),
+                UInt(7),
+            ),
+        )
+        .pin(&[200, 100], 100)
+        .pin(&[3, 6], 3),
+        r(
+            "#792",
+            "the quotient itself is narrowed",
+            vec![UInt(8), UInt(8)],
+            cast(
+                bin(BinOp::Div, bin(BinOp::Add, p(0), p(1)), lit(16)),
+                UInt(4),
+            ),
+        )
+        .pin(&[200, 100], 2),
+        // `a | ~1`: u8'dir, `~1` = 255 - 1 = 254; 16 bitlik hedefe değeri
+        // genişler (ADR-0197 Karar 2 ve 4). 0 | 254 = 254; 1 | 254 = 255.
+        r(
+            "#798",
+            "~ of a literal beside | has the width of the other operand",
+            vec![UInt(8)],
+            bin(BinOp::Or, p(0), Expr::un(UnOp::BitNot, lit(1))),
+        )
+        .pin_wide(UInt(16), &[0], 254)
+        .pin_wide(UInt(16), &[1], 255),
+        // `(a + ~1) as u16`: `~1` u8'de 254; 0 + 254 = 254, 2 + 254 = 256.
+        r(
+            "#798",
+            "~ of a literal in a sum under a widening cast",
+            vec![UInt(8)],
+            cast(
+                bin(BinOp::Add, p(0), Expr::un(UnOp::BitNot, lit(1))),
+                UInt(16),
+            ),
+        )
+        .pin(&[0], 254)
+        .pin(&[2], 256),
+        // `(a + ~1) >> 1`: 9 bitlik toplam; (0 + 254) / 2 = 127,
+        // (255 + 254) / 2 = 254 (tam bölüm 254,5).
+        r(
+            "#798",
+            "~ of a literal in a shifted sum",
+            vec![UInt(8)],
+            cast(
+                bin(
+                    BinOp::Shr,
+                    bin(BinOp::Add, p(0), Expr::un(UnOp::BitNot, lit(1))),
+                    lit(1),
+                ),
+                UInt(16),
+            ),
+        )
+        .pin(&[0], 127)
+        .pin(&[255], 254),
     ]
 }
 

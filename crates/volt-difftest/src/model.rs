@@ -5,7 +5,8 @@
 //! `docs/spec/sv-mapping.md` §6, ADR-0025 (esnek genişlik aralığı),
 //! ADR-0035 (değişken indeks, `+:`/`-:`), ADR-0036 (işaretli kaydırma,
 //! dönüşüm), ADR-0041 (check kipinde aynı işaretli genişleme ve itme),
-//! ADR-0106 (karşılaştırma genişliği, bileşik değerden seçim),
+//! ADR-0106 (karşılaştırma genişliği, bileşik değerden seçim), ADR-0197
+//! (literal ağacı: `& | ^` ve `~`, kesin değer, bağlam),
 //! `docs/spec/const-eval.md` §1, §4 (literal aritmetiği: `i128` tam değer,
 //! taşma E2022, sıfıra bölme E2023; sığma E2010, #144). `Trit` (#458):
 //! type-inference.md §3.3 (`Trit * Trit → Trit`, `Trit ± Trit → i3`,
@@ -295,6 +296,70 @@ pub struct Model<'a> {
     pub ports: &'a [PortTy],
 }
 
+/// Soneksiz literallerden kurulan ağaç (ADR-0197 Karar 1).
+fn is_literal(e: &Expr) -> bool {
+    match e {
+        Expr::Lit(..) => true,
+        Expr::Name(_, b) => is_literal(b),
+        Expr::Un(op, x) => *op != UnOp::Not && is_literal(x),
+        Expr::Bin(op, x, y) => !op.is_cmp() && is_literal(x) && is_literal(y),
+        _ => false,
+    }
+}
+
+/// İçinde `~` olan literal ağacı: değeri bağlamının genişliğine bağlıdır.
+pub fn inverts_literal(e: &Expr) -> bool {
+    fn inverts(e: &Expr) -> bool {
+        match e {
+            Expr::Name(_, b) => inverts(b),
+            Expr::Un(op, x) => *op == UnOp::BitNot || inverts(x),
+            Expr::Bin(_, x, y) => inverts(x) || inverts(y),
+            _ => false,
+        }
+    }
+    is_literal(e) && inverts(e)
+}
+
+fn lit_bitwise(op: BinOp, a: i128, b: i128) -> i128 {
+    match op {
+        BinOp::And => a & b,
+        BinOp::Or => a | b,
+        BinOp::Xor => a ^ b,
+        _ => unreachable!("lit_bitwise yalnız bit işleciyle"),
+    }
+}
+
+/// Literal ağacının `w` bitlik bağlamdaki kesin değeri (ADR-0197 Karar 3 ve
+/// 4): `~x` işaretsizde 2^w - 1 - x, işaretlide -1 - x. Bir düğümü bağlama
+/// sığmayan ağaç `None`.
+pub fn literal_in(e: &Expr, signed: bool, w: u32) -> Option<i128> {
+    let v = match e {
+        Expr::Lit(v, _) => *v,
+        Expr::Name(_, b) => literal_in(b, signed, w)?,
+        Expr::Un(UnOp::Neg, x) => literal_in(x, signed, w)?.checked_neg()?,
+        Expr::Un(UnOp::BitNot, x) => {
+            let ones = if signed {
+                -1
+            } else {
+                i128::try_from(mask(w)).ok()?
+            };
+            ones - literal_in(x, signed, w)?
+        }
+        Expr::Bin(op, x, y) => {
+            let (a, b) = (literal_in(x, signed, w)?, literal_in(y, signed, w)?);
+            if op.is_bitwise() {
+                lit_bitwise(*op, a, b)
+            } else if op.is_arith() {
+                Model::lit_arith(*op, a, b).ok()?
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    fits(v, w, signed).then_some(v)
+}
+
 fn meet(a: (u32, u32), b: (u32, u32)) -> Option<(u32, u32)> {
     let lo = a.0.max(b.0);
     let hi = a.1.min(b.1);
@@ -318,8 +383,7 @@ impl Model<'_> {
                 Ok(Typed::new(ty, t.tags | tags))
             }
             Expr::Bin(op, x, y) => {
-                let a = self.synth(x)?;
-                let b = self.synth(y)?;
+                let (a, b) = self.synth_sides(*op, x, y)?;
                 let (ty, tags) = self.binary(*op, a.ty, b.ty)?;
                 Ok(Typed::new(ty, a.tags | b.tags | tags))
             }
@@ -408,6 +472,52 @@ impl Model<'_> {
                 "concat(): no SystemVerilog mapping yet (E0003, ADR-0072)",
             )),
         }
+    }
+
+    /// İkili işlemin iki yanının tipi. `~` taşıyan literal ağacının değeri
+    /// öteki işlenenin tipine bağlıdır (ADR-0197 Karar 2 ve 4).
+    fn synth_sides(&self, op: BinOp, x: &Expr, y: &Expr) -> R<(Typed, Typed)> {
+        if !op.is_shift() {
+            if inverts_literal(x) && !is_literal(y) {
+                let b = self.synth(y)?;
+                return Ok((Self::inverted_literal(x, b.ty)?, b));
+            }
+            if inverts_literal(y) && !is_literal(x) {
+                let a = self.synth(x)?;
+                return Ok((a, Self::inverted_literal(y, a.ty)?));
+            }
+        }
+        Ok((self.synth(x)?, self.synth(y)?))
+    }
+
+    /// `e`'nin `t` bağlamındaki değeri. Bir düğümü `t`'ye sığmayan ağacın
+    /// (Karar 5 ve 6) ve esnek bağlamın modeli yoktur.
+    fn inverted_literal(e: &Expr, t: Ty) -> R<Typed> {
+        match t {
+            Ty::Int { signed, lo, hi } if lo == hi => literal_in(e, signed, hi)
+                .map(|v| Typed::new(Ty::Lit(v), 0))
+                .ok_or(Reject::Unspecified(
+                    "a literal tree with ~ that does not fit",
+                )),
+            _ => Err(Reject::Unspecified("~ of a literal beside a flex operand")),
+        }
+    }
+
+    /// Kökteki işaretsiz aritmetiğin `~` taşıyan literal işleneni, hedef
+    /// yazılmışsa hedefin, yazılmamışsa öteki işlenenin tipindedir (ADR-0197
+    /// Karar 2): değer yazıldığı yere bağlıdır, biçimler karşılaştırılamaz.
+    pub fn depends_on_the_target(&self, e: &Expr) -> bool {
+        let Expr::Bin(op, x, y) = e else {
+            return false;
+        };
+        let signed = matches!(
+            self.synth(e),
+            Ok(Typed {
+                ty: Ty::Int { signed: true, .. },
+                ..
+            })
+        );
+        op.is_arith() && !signed && (inverts_literal(x) || inverts_literal(y))
     }
 
     /// Seçimin gördüğü genişlik: bileşik değerin doğal genişliği
@@ -550,7 +660,8 @@ impl Model<'_> {
                     let (lo, hi) = meet((l1, h1), (l2, h2)).ok_or(Reject::Invalid("E2001"))?;
                     Ok((Ty::Int { signed: s1, lo, hi }, 0))
                 }
-                (Ty::Lit(_), Ty::Lit(_)) => Err(Reject::Unspecified("literal-literal bitwise")),
+                // ADR-0197 Karar 3: ağacın değeri i128'de kesin.
+                (Ty::Lit(x), Ty::Lit(y)) => Ok((Ty::Lit(lit_bitwise(op, x, y)), 0)),
                 (Ty::Lit(_), Ty::Bits(_)) | (Ty::Bits(_), Ty::Lit(_)) => Err(Reject::Unspecified(
                     "literal in a bits<N> bitwise operation",
                 )),
@@ -913,11 +1024,13 @@ impl Model<'_> {
 
     /// İşleneni `n` bite dönüştürür: literal ikiye tümleyenle, tam sayı
     /// kendi işaretiyle.
-    fn operand(&self, e: &Expr, n: u32, inp: &[u128]) -> Option<u128> {
-        let t = self.synth(e).ok()?.ty;
+    fn operand(&self, e: &Expr, t: Ty, n: u32, inp: &[u128]) -> Option<u128> {
+        if let Ty::Lit(v) = t {
+            return Some(v as u128 & mask(n));
+        }
         let v = self.eval(e, inp)?;
         Some(match t {
-            Ty::Lit(_) => v & mask(n),
+            Ty::Lit(_) => return None,
             Ty::Int { signed, hi, .. } => conv(v, hi, signed, n),
             Ty::Bits(w) => conv(v, w, false, n),
             // Trit sayısal değeriyle, işaretle genişler (ADR-0062 Karar 3).
@@ -927,8 +1040,8 @@ impl Model<'_> {
     }
 
     fn eval_bin(&self, op: BinOp, x: &Expr, y: &Expr, inp: &[u128]) -> Option<u128> {
-        let tx = self.synth(x).ok()?.ty;
-        let ty = self.synth(y).ok()?.ty;
+        let (tx, ty) = self.synth_sides(op, x, y).ok()?;
+        let (tx, ty) = (tx.ty, ty.ty);
         if op.is_arith() || op.is_bitwise() {
             let rt = self.binary(op, tx, ty).ok()?.0;
             // Literal aritmetiğinin değeri tam değerdir (#144).
@@ -936,8 +1049,8 @@ impl Model<'_> {
                 return Some(v as u128);
             }
             let n = rt.width();
-            let a = self.operand(x, n, inp)?;
-            let b = self.operand(y, n, inp)?;
+            let a = self.operand(x, tx, n, inp)?;
+            let b = self.operand(y, ty, n, inp)?;
             let signed = matches!(rt, Ty::Int { signed: true, .. });
             return match op {
                 BinOp::And => Some(a & b),
@@ -966,16 +1079,16 @@ impl Model<'_> {
             });
         }
         // Karşılaştırma: iki yan aynı doğal genişlikte, işaretliyse işaretli.
-        let num = |t: Ty, v: u128| -> i128 {
-            match t {
+        let num = |t: Ty, e: &Expr| -> Option<i128> {
+            Some(match t {
                 Ty::Lit(n) => n,
-                Ty::Int { signed, hi, .. } => to_i128(v, hi, signed),
-                Ty::Trit => to_i128(v, 2, true),
-                _ => v as i128,
-            }
+                Ty::Int { signed, hi, .. } => to_i128(self.eval(e, inp)?, hi, signed),
+                Ty::Trit => to_i128(self.eval(e, inp)?, 2, true),
+                _ => self.eval(e, inp)? as i128,
+            })
         };
-        let a = num(tx, self.eval(x, inp)?);
-        let b = num(ty, self.eval(y, inp)?);
+        let a = num(tx, x)?;
+        let b = num(ty, y)?;
         let r = match op {
             BinOp::Eq => a == b,
             BinOp::Ne => a != b,
@@ -1003,8 +1116,8 @@ impl Model<'_> {
         let mut tags = 0;
         let mut lits = Vec::new();
         let mut trits = 0;
-        for side in [x, y] {
-            let t = self.synth(side)?;
+        let sides = self.synth_sides(*op, x, y)?;
+        for (side, t) in [(x, sides.0), (y, sides.1)] {
             tags |= t.tags;
             match t.ty {
                 Ty::Lit(v) => lits.push(v),
@@ -1072,7 +1185,9 @@ impl Model<'_> {
             }) => Some(hi),
             _ => None,
         };
-        let is_lit = |x: &Expr| matches!(self.synth(x), Ok(Typed { ty: Ty::Lit(_), .. }));
+        let is_lit = |x: &Expr| {
+            inverts_literal(x) || matches!(self.synth(x), Ok(Typed { ty: Ty::Lit(_), .. }))
+        };
         let own = room.min(hi(e).unwrap_or(u32::MAX));
         match e {
             Expr::Port(_) | Expr::Lit(..) | Expr::WideLit(..) => false,
@@ -1156,8 +1271,9 @@ impl Model<'_> {
                     let Expr::Bin(op, x, y) = e else {
                         unreachable!()
                     };
-                    let a = self.operand(x, w, inp)?;
-                    let b = self.operand(y, w, inp)?;
+                    let (tx, ty) = self.synth_sides(*op, x, y).ok()?;
+                    let a = self.operand(x, tx.ty, w, inp)?;
+                    let b = self.operand(y, ty.ty, w, inp)?;
                     return Self::arith_bits(*op, a, b, w, signed);
                 }
                 let t = self.synth(e).ok()?.ty;

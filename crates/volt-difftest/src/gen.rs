@@ -216,6 +216,31 @@ impl Gen<'_> {
         self.lit_tree(q, d)
     }
 
+    /// İçinde `&`, `|`, `^` ya da `~` olan literal ağacı (ADR-0197): her
+    /// düğümünün değeri `w` bitlik bağlama sığar. `if` ve `match` kollu ağaç
+    /// üretilmez: bu crate'in ifade ağacında koşullu ifade yoktur. Sığmayan
+    /// ağaç da üretilmez: E2010 (Karar 5) ya da yalnız alt bitleri okunan
+    /// biçimdir (Karar 6); onları `volt-hir`'in `literal_tree_tests`'i ile
+    /// `literal_tree_sim_tests` sınar.
+    pub fn lit_bits(&mut self, s: bool, w: u32) -> Expr {
+        let ops = [BinOp::And, BinOp::Or, BinOp::Xor];
+        // Sıfır ve pozitif yapraklar: işaretlide işaret biti dışarıda.
+        let room = if s { w - 1 } else { w };
+        let leaf = |g: &mut Self| {
+            let v = if room == 0 { 0 } else { g.rng.bits(room) };
+            let v = if g.rng.chance(50) { v & 7 } else { v };
+            Expr::Lit(v as i128, LitFmt::Dec)
+        };
+        let (a, b) = (leaf(self), leaf(self));
+        let op = self.rng.pick(&ops);
+        match self.rng.weighted(&[40, 30, 15, 15]) {
+            0 => Expr::bin(op, a, b),
+            1 => Expr::un(UnOp::BitNot, a),
+            2 => Expr::un(UnOp::BitNot, Expr::bin(op, a, b)),
+            _ => Expr::bin(op, Expr::un(UnOp::BitNot, a), b),
+        }
+    }
+
     /// Bölen ya da fark için büyüklük: çoğu küçük, bir kısmı bağlamdan
     /// geniş (en çok 2^12).
     fn lit_magnitude(&mut self) -> i128 {
@@ -318,9 +343,10 @@ impl Gen<'_> {
     fn operand_pair(&mut self, s: bool, w: u32, d: u32) -> (Expr, Expr) {
         let x = self.int(s, w, d - 1);
         let sd = self.sub_depth(d);
-        let y = match self.rng.weighted(&[22, 10, 68]) {
+        let y = match self.rng.weighted(&[20, 9, 8, 63]) {
             0 => self.lit(s, w),
             1 => self.lit_expr(s, w, sd),
+            2 => self.lit_bits(s, w),
             _ => self.int(s, w, sd),
         };
         if self.rng.chance(15) {
@@ -1202,6 +1228,47 @@ mod tests {
             }
         }
         assert!(wider > 200, "{wider}/400 geniş yapraklı");
+    }
+
+    /// ADR-0197: bit işleçli ve `~`'li ağaçların her düğümü bağlama sığar;
+    /// üretilen ifadelerde ikisi de bulunur ve modelce geçerlidir.
+    #[test]
+    fn bitwise_literal_trees_fit_their_context_and_reach_the_expressions() {
+        use crate::model::{inverts_literal, literal_in};
+        let mut rng = Rng::new(798);
+        let mut pool = Pool::default();
+        for i in 0..400 {
+            let s = i % 3 == 0;
+            let w = 1 + (i % 12) as u32;
+            let e = Gen {
+                rng: &mut rng,
+                pool: &mut pool,
+            }
+            .lit_bits(s, w);
+            assert!(literal_in(&e, s, w).is_some(), "{s} {w}: {e:?}");
+        }
+        let (mut inverted, mut bitwise) = (0, 0);
+        for _ in 0..2000 {
+            let mut pool = Pool::default();
+            let e = Gen {
+                rng: &mut rng,
+                pool: &mut pool,
+            }
+            .expr();
+            let model = Model { ports: &pool.ports };
+            if model.synth(&e).is_err() {
+                continue;
+            }
+            for path in e.paths() {
+                let n = e.at(&path);
+                inverted += usize::from(inverts_literal(n));
+                bitwise += usize::from(
+                    matches!(n, Expr::Bin(op, ..) if op.is_bitwise())
+                        && matches!(model.synth(n).map(|t| t.ty), Ok(Ty::Lit(_))),
+                );
+            }
+        }
+        assert!(inverted > 50 && bitwise > 50, "{inverted} {bitwise}");
     }
 
     fn collect_lits(e: &Expr, out: &mut Vec<i128>) {

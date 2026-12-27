@@ -103,6 +103,31 @@ impl Emitter<'_> {
         }
     }
 
+    /// Literal ağacı (ADR-0197 Karar 1): [`Self::is_unsized_literal`],
+    /// yaprağı blok içi döngü değişkeni de olabilir.
+    pub(crate) fn is_literal_tree(&self, idx: Idx<Expr>) -> bool {
+        let kind = &self.ast.exprs[idx].kind;
+        if self.is_trit_literal_arith(idx) {
+            return false;
+        }
+        if let ExprKind::Path(_) = kind {
+            return matches!(self.resolve(idx), Res::Loop(_));
+        }
+        if let ExprKind::Unary { op, operand } = kind {
+            return *op != UnOp::Not && self.is_literal_tree(*operand);
+        }
+        if let ExprKind::Binary { op, lhs, rhs } = kind {
+            let value = op_width::is_arith(*op)
+                || op_width::is_bitwise(*op)
+                || matches!(op, BinOp::Shl | BinOp::Shr);
+            return value && self.is_literal_tree(*lhs) && self.is_literal_tree(*rhs);
+        }
+        match value_arms(kind) {
+            Some(arms) => arms.into_iter().all(|e| self.is_literal_tree(e)),
+            None => self.is_unsized_literal(idx),
+        }
+    }
+
     /// İfadenin doğal genişliği (aralığın üst ucu); aralık bilinmiyorsa
     /// kaba genişlik çıkarımı.
     pub(crate) fn natural_sig(&mut self, idx: Idx<Expr>) -> Option<Sig> {

@@ -276,17 +276,106 @@ pub fn is_pushed<'a, F: WidthFacts<'a>>(
 /// `as`'ın işleneninin yazıldığı genişlik (#117): değeri genişliğe bağlı
 /// işlenen doğal genişliğinde; bağlı olmayan kaba genişliğinde, boyut
 /// dönüşümü bağlamı hedefe genişletir. Kaba genişlik hedefe eşitse doğal
-/// genişlik: `(x + y) as i25` (x, y : i25) i26'dan daraltmadır.
-pub fn cast_source_width(
-    rough: Option<Width>,
+/// genişlik: `(x + y) as i25` (x, y : i25) i26'dan daraltmadır. Bölme
+/// işleneninin her bitini okur: kaba genişlik onu kesiyorsa işlenen doğal
+/// genişliğindedir (`((a + b) / 3) as u7`, #792).
+pub fn cast_source_width<'a, F: WidthFacts<'a>>(
+    f: &mut F,
+    operand: Idx<Expr>,
     natural: Option<Width>,
-    dependent: bool,
     target: Width,
 ) -> Option<Width> {
-    match rough {
-        Some(r) if !dependent && r.width != target.width => rough,
+    match f.rough_width(operand) {
+        Some(r)
+            if r.width != target.width
+                && !tree_width_dependent(f, operand)
+                && !cuts_a_dividend(f, operand, r.width.max(target.width)) =>
+        {
+            Some(r)
+        }
         _ => natural,
     }
+}
+
+/// `width` bitte yazılan ağaçtaki bir bölmenin (`/`, `%`) işleneni, bölmenin
+/// kendi genişliğinde tuttuğu bir biti yitiriyor mu (#792).
+fn cuts_a_dividend<'a, F: WidthFacts<'a>>(f: &mut F, e: Idx<Expr>, width: u32) -> bool {
+    if is_split_literal(f.ast(), e) {
+        return has_division(f.ast(), e);
+    }
+    if f.is_folded(e) || f.is_written_as_literal(e) {
+        return false;
+    }
+    let ast = f.ast();
+    let kind = &ast.exprs[e].kind;
+    if let ExprKind::Binary { op, lhs, rhs } = kind {
+        if !is_arith(*op) && !is_bitwise(*op) {
+            return false;
+        }
+        if matches!(op, BinOp::Div | BinOp::Rem) {
+            let (Some(own), Some(at)) = (int_range(f, e), operation_width(f, e, None)) else {
+                return false;
+            };
+            let at = at.width.max(width);
+            // Aralığı olmayan işlenen literaldir, bölmenin genişliğini alır.
+            let read = [*lhs, *rhs]
+                .into_iter()
+                .map(|o| int_range(f, o).map_or(own.hi, |r| r.hi.min(own.hi)))
+                .max();
+            if read > Some(at) {
+                return true;
+            }
+        }
+        return cuts_a_dividend(f, *lhs, width) || cuts_a_dividend(f, *rhs, width);
+    }
+    if let ExprKind::Unary { operand, .. } = kind {
+        return cuts_a_dividend(f, *operand, width);
+    }
+    value_arms(kind)
+        .unwrap_or_default()
+        .into_iter()
+        .any(|a| cuts_a_dividend(f, a, width))
+}
+
+/// Soneksiz literallerden kurulan, tek değere katlanmadan yazılan ağaç:
+/// `+ - * / %` ve `-` dışında bir düğümü var.
+fn is_split_literal(ast: &SourceFile, e: Idx<Expr>) -> bool {
+    fn literal(ast: &SourceFile, e: Idx<Expr>, split: &mut bool) -> bool {
+        let kind = &ast.exprs[e].kind;
+        if let ExprKind::Binary { op, lhs, rhs } = kind {
+            let value = is_arith(*op) || is_bitwise(*op) || matches!(op, BinOp::Shl | BinOp::Shr);
+            *split |= !is_arith(*op);
+            return value && literal(ast, *lhs, split) && literal(ast, *rhs, split);
+        }
+        if let ExprKind::Unary { op, operand } = kind {
+            *split |= *op != UnOp::Neg;
+            return *op != UnOp::Not && literal(ast, *operand, split);
+        }
+        if let Some(arms) = value_arms(kind) {
+            *split = true;
+            return arms.into_iter().all(|a| literal(ast, a, split));
+        }
+        matches!(kind, ExprKind::IntLit { suffix: None, .. })
+    }
+    let mut split = false;
+    literal(ast, e, &mut split) && split
+}
+
+/// Literal ağacında işlenenlerinin üst bitlerini okuyan bir işlem var mı.
+fn has_division(ast: &SourceFile, e: Idx<Expr>) -> bool {
+    let kind = &ast.exprs[e].kind;
+    if let ExprKind::Binary { op, lhs, rhs } = kind {
+        return matches!(op, BinOp::Div | BinOp::Rem | BinOp::Shr)
+            || has_division(ast, *lhs)
+            || has_division(ast, *rhs);
+    }
+    if let ExprKind::Unary { operand, .. } = kind {
+        return has_division(ast, *operand);
+    }
+    value_arms(kind)
+        .unwrap_or_default()
+        .into_iter()
+        .any(|a| has_division(ast, a))
 }
 
 /// Değeri hesaplandığı genişliğe bağlı mı (#117)? Daha geniş bir SV
