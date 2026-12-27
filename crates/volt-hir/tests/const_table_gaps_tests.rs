@@ -222,6 +222,31 @@ module M {
     }
 }
 
+/// `true`/`false` ve enum varyantı da sabit yapraktır: alınan kol
+/// `1 | 2` = 3 ve `4 ^ 1` = 5.
+#[test]
+fn a_boolean_or_an_enum_variant_is_a_constant_leaf() {
+    let src = "
+enum E { X, Y }
+module M {
+    in  a : u8
+    out p : u8
+    out q : u8
+    p = a & (if true { 1 | 2 } else { 4 })
+    q = a & (match E::Y { E::X => 2, E::Y => 4 ^ 1 })
+}
+";
+    use CheckedConst::Int;
+    assert_eq!(
+        values_of(src, "if true { 1 | 2 } else { 4 }"),
+        vec![Some(Int(3))]
+    );
+    assert_eq!(
+        values_of(src, "match E::Y { E::X => 2, E::Y => 4 ^ 1 }"),
+        vec![Some(Int(5))]
+    );
+}
+
 /// Sinyal okuyan işlemin değeri yoktur, sabit işleneninki vardır.
 #[test]
 fn an_operation_that_reads_a_signal_has_no_value() {
