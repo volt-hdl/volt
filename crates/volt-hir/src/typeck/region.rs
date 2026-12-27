@@ -85,9 +85,10 @@ impl Context {
             .map_or(i128::MAX, |(_, max)| max.saturating_sub(value))
     }
 
-    /// İletide gösterilen kesilmiş değer.
+    /// Sığmayan `value`'nun iletide gösterilen kesilmişi. 127 bitin üstünde
+    /// `i128`'in sığmayan değeri negatiftir ([`Self::holds`]).
     pub(super) fn shown_cut(self, value: i128) -> String {
-        if self.range().is_none() && value < 0 {
+        if self.range().is_none() {
             return format!("2^{} - {}", self.width, value.unsigned_abs());
         }
         self.cut(value).to_string()

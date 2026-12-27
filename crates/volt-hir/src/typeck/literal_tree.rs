@@ -76,18 +76,23 @@ impl Read {
 impl TypeChecker<'_, '_> {
     /// `expr` literal ağacı mı (ADR-0197 Karar 1); değeri sorulmaz.
     pub(super) fn is_literal_tree(&self, expr: Idx<Expr>) -> bool {
+        self.is_tree_of(expr, |op| {
+            is_arith(op) || is_bitwise(op) || matches!(op, BinOp::Shl | BinOp::Shr)
+        })
+    }
+
+    /// Yaprakları literal, ikili işlemleri `joins`'in kabul ettikleri mi.
+    fn is_tree_of(&self, expr: Idx<Expr>, joins: fn(BinOp) -> bool) -> bool {
         let kind = &self.ast.exprs[expr].kind;
         if let ExprKind::Binary { op, lhs, rhs } = kind {
-            return (is_arith(*op) || is_bitwise(*op) || matches!(op, BinOp::Shl | BinOp::Shr))
-                && self.is_literal_tree(*lhs)
-                && self.is_literal_tree(*rhs);
+            return joins(*op) && self.is_tree_of(*lhs, joins) && self.is_tree_of(*rhs, joins);
         }
         if let ExprKind::Unary { op, operand } = kind {
-            return *op != UnOp::Not && self.is_literal_tree(*operand);
+            return *op != UnOp::Not && self.is_tree_of(*operand, joins);
         }
         let arms = self.value_arms(expr);
         if !arms.is_empty() {
-            return arms.into_iter().all(|a| self.is_literal_tree(a));
+            return arms.into_iter().all(|a| self.is_tree_of(a, joins));
         }
         self.is_literal_expr(expr)
     }
@@ -95,11 +100,22 @@ impl TypeChecker<'_, '_> {
     /// Literal ağacının alabileceği değerler, i128'de kesin; `~` `at`
     /// bağlamında (Karar 4): işaretsizde `2^N - 1 - x`, işaretlide `-1 - x`.
     /// Döngü değişkeni bu yinelemenin değeridir.
+    ///
+    /// Biçim girişte bir kez sorulur: çok değerli ya da taşan bir parça,
+    /// yanındaki adın ağacı literal olmaktan çıkardığını gizleyemez.
     pub(super) fn literal_values(
         &self,
         expr: Idx<Expr>,
         at: Context,
     ) -> Result<BTreeSet<i128>, TreeFault> {
+        if !self.is_tree_of(expr, |op| is_arith(op) || is_bitwise(op)) {
+            return Err(TreeFault::NotATree);
+        }
+        self.tree_values(expr, at)
+    }
+
+    /// Biçimi sorulmuş ağacın değerleri.
+    fn tree_values(&self, expr: Idx<Expr>, at: Context) -> Result<BTreeSet<i128>, TreeFault> {
         if let Some((negative, magnitude)) = self.literal_sign_mag(expr) {
             // 2^127 ve üstü i128'in en büyük değeriyle temsil edilir: ikisi
             // de 126 bit ve altında sığmaz.
@@ -108,11 +124,8 @@ impl TypeChecker<'_, '_> {
         }
         let kind = &self.ast.exprs[expr].kind;
         if let ExprKind::Unary { op, operand } = kind {
-            if *op == UnOp::Not {
-                return Err(TreeFault::NotATree);
-            }
             return self
-                .literal_values(*operand, at)?
+                .tree_values(*operand, at)?
                 .into_iter()
                 .map(|v| {
                     if *op == UnOp::Neg {
@@ -124,11 +137,8 @@ impl TypeChecker<'_, '_> {
                 .collect();
         }
         if let ExprKind::Binary { op, lhs, rhs } = kind {
-            if !is_arith(*op) && !is_bitwise(*op) {
-                return Err(TreeFault::NotATree);
-            }
-            let l = self.literal_values(*lhs, at)?;
-            let r = self.literal_values(*rhs, at)?;
+            let l = self.tree_values(*lhs, at)?;
+            let r = self.tree_values(*rhs, at)?;
             if matches!(op, BinOp::Div | BinOp::Rem) && r.contains(&0) {
                 return Err(TreeFault::NotATree);
             }
@@ -145,7 +155,7 @@ impl TypeChecker<'_, '_> {
         }
         let mut values = BTreeSet::new();
         for arm in arms {
-            values.extend(self.literal_values(arm, at)?);
+            values.extend(self.tree_values(arm, at)?);
         }
         listed(values)
     }
@@ -518,13 +528,11 @@ impl TypeChecker<'_, '_> {
         tree: Option<Context>,
     ) -> Option<Range> {
         let tree = self.tree_written_at(expr, at).or(tree);
-        if tree.is_some() || self.is_literal_tree(expr) {
-            match self.literal_values(expr, tree.unwrap_or(at)) {
-                Ok(values) => return Some((*values.first()?, *values.last()?)),
-                Err(TreeFault::TooMany) => return self.operation_range(expr, at, tree),
-                Err(TreeFault::Overflow) => return None,
-                Err(TreeFault::NotATree) => {}
-            }
+        match self.literal_values(expr, tree.unwrap_or(at)) {
+            Ok(values) => return Some((*values.first()?, *values.last()?)),
+            Err(TreeFault::TooMany) => return self.operation_range(expr, at, tree),
+            Err(TreeFault::Overflow) => return None,
+            Err(TreeFault::NotATree) => {}
         }
         // Sığmayan ağaç taşımayan işlem, sonucu doğal genişliğine
         // sığmıyorsa orada sarar (#117): değeri o genişliğin değeridir.

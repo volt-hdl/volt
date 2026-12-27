@@ -81,6 +81,8 @@ const REFUSED: &[(&str, &str, &str)] = &[
     // Üçüncü madde: ağacı taşıyan işlemin kesilen biti okunuyor.
     ("bool", "(a | (300 | 1)) == b", "300 | 1"),
     ("bool", "(a ^ (300 | 1)) == b", "300 | 1"),
+    // `&`'nin düşürdüğü ağaç yanındaki kesilenle birlikte suçlanmaz.
+    ("bool", "((a & (300 | 1)) | (400 | 1)) == b", "400 | 1"),
     ("bool", "(a + (300 | 1)) < b + b", "300 | 1"),
     ("bool", "(600 | 1) - a < b + b", "600 | 1"),
     // Miktar kesilince de 8'den büyük olsa bile (Sonuçlar): kesme denk
@@ -109,6 +111,14 @@ const REFUSED: &[(&str, &str, &str)] = &[
     ("u16", "(a + ~(~300)) as u16", "~(~300)"),
     ("u9", "a + if c { ~300 } else { b }", "~300"),
     ("u16", "a | if c { ~300 } else { b }", "~300"),
+    // İşaretli çıkarma sarmaz: s + 301 en az 173, en çok 428'dir, i9'a
+    // sığmaz. İşaretsizi kendi genişliğinde sarar (#117), ACCEPTED'da.
+    ("i16", "(s - ~300) as i16", "~300"),
+    // Çarpım `+ b`'den önce 9 bite kesilir (W2016): 601 orada yoktur.
+    ("u16", "((a + b) * (600 | 1)) + b", "600 | 1"),
+    // `~` işleneninin 10 bitinde kalır, 16 biti okunur: a - 301 orada
+    // sarmamış olmalı, a = 0'da sarar.
+    ("u16", "(~((a - (300 | 1)) + 500)) as u16", "300 | 1"),
 ];
 
 /// Karar 6 ve kesilmeyen biçimler: `(hedef, ifade)`.
@@ -135,6 +145,7 @@ const ACCEPTED: &[(&str, &str)] = &[
     // İşlem hedefin genişliğinde yapılır, hiçbir bit kesilmez.
     ("u16", "a | (300 | 1)"),
     ("u16", "a | ((600 | 1) % 256)"),
+    ("u16", "(a - (600 | 1)) as u16"),
     ("u16", "a + ~1"),
     ("u16", "(a + ~1) as u16"),
     ("u16", "a + ~300"),
@@ -168,6 +179,10 @@ const ACCEPTED: &[(&str, &str)] = &[
     // Tanım: `const` adı ve sonekli literal ağacın dışındadır (Karar 1).
     ("u8", "a + (K | 1)"),
     ("u8", "a + (3u8 | 1)"),
+    // Ağacın içindeki bölme kesindir (Karar 3): 601 / 2 = 300, 9 bite sığar.
+    ("u16", "(if c { a } else { 1 }) - ((600 | 1) / 2)"),
+    // `~`'nin yalnız kendi 10 biti okunur.
+    ("u10", "(~((a - (300 | 1)) + 500)) as u10"),
 ];
 
 #[test]
@@ -185,6 +200,13 @@ fn a_literal_tree_whose_cut_bits_are_read_is_refused_where_it_is_written() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // Bölen 401 - s, 274..529'dur: alt ucu i10'a (-512..511) sığar, üst ucu
+    // sığmaz. Kesilen bölen i10'un her değeri olabilir, bölüm -200..200'dür
+    // ve 402 ile toplamı 511'i aşar.
+    let body = "    let v = (402 | 0) + 200 / ((400 | 1) - s)\n    y = 0";
+    let at = |text: &str| ("E2010".to_string(), text.to_string());
+    let found = errors(&module("u8", body));
+    assert_eq!(found, [at("402 | 0"), at("400 | 1")]);
 }
 
 #[test]
@@ -285,6 +307,27 @@ fn the_range_of_each_operator_is_exact_at_its_edge() {
         ("let v = ~(s + (T))", "128 | 0", "129 | 0"),
         // -(s + 385) en az -512, i10'un alt ucu.
         ("let v = -(s + (T))", "385 | 0", "386 | 0"),
+        // Bölüm en çok 255: 255 + 256 = 511.
+        ("let v = (a / b) + (T)", "256 | 0", "257 | 0"),
+        // İşaretsiz fark 9 bitte sarar (#117), en çok 511: 511 + 512 = 1023.
+        ("let v = (a - b) + (T)", "512 | 0", "513 | 0"),
+        // Bölüm en çok 200: 200 + 311 = 511.
+        ("let v = (200 / a) + (T)", "311 | 0", "312 | 0"),
+        // a & 100 en çok 100, bölümü de: 100 + 411 = 511.
+        ("let v = ((a & 100) / b) + (T)", "411 | 0", "412 | 0"),
+        // Kalan en çok 9: 9 + 502 = 511.
+        ("let v = (a % 10) + (T)", "502 | 0", "503 | 0"),
+        // İki işaretli çarpım en az -64: -64 - 192 = -256.
+        ("let v = t * (s / 2) - (T)", "192 | 0", "193 | 0"),
+        // Farkın 9 biti var (#117); maskenin 10. biti onun üstünü okur.
+        (
+            "let v = ((a - (600 | 1)) & (T)) + (b + b)",
+            "511 | 0",
+            "512 | 0",
+        ),
+        // Literal kol genişlik vermez, çarpım 18 bittedir:
+        // -256 * -511 = 130816, -256 * -512 = 131072 = 2^17.
+        ("let v = (s + r) * if c { T } else { 2 }", "~510", "~511"),
         // Trit çarpımı iki işareti de alır: -127..127.
         ("let v = t * (s & (T)) == r", "127 | 0", "200 | 1"),
     ];
@@ -323,6 +366,25 @@ fn the_edge_is_exact_at_127_bits() {
     assert_eq!(at("u126", format!("{p126} | 0")), 1);
     assert_eq!(at("u127", format!("{} | 1", 2 * p126 - 2)), 0);
     assert_eq!(at("u127", format!("{} + (1 | 0)", 2 * p126 - 1)), 1);
+    // 128 bitlik `~`'nin aralığı i128'e sığmaz: bilinmiyor sayılır (Karar 7).
+    let wide = |body: &str| {
+        let src = format!(
+            "module M {{\n    in  h : u64\n    in  x : u128\n    out y : u128\n{body}\n}}\n"
+        );
+        let parsed = parse(FileId(0), &src);
+        assert!(parsed.diagnostics.is_empty(), "{src}");
+        volt_hir::analyze(&parsed.ast)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code.as_str() == "E2010")
+            .collect::<Vec<_>>()
+    };
+    let inverted = wide("    let v = ~(h * (h / 4)) + ((1 | 2) - 5)\n    y = x");
+    assert_eq!(inverted.len(), 1, "{inverted:?}");
+    // (1 | 2) - 5 = -2, 128 bitte 2^128 - 2.
+    let divided = wide("    y = x / ((1 | 2) - 5)");
+    let label = &divided[0].primary_span().expect("birincil konum").label;
+    assert!(label.contains("2^128 - 2"), "{label}");
 }
 
 /// 256'dan çok değerli literal bölenin aralığına bakılır: en büyüğü
@@ -346,6 +408,125 @@ fn a_divisor_with_many_values_is_checked_by_its_range() {
     let found = errors(&divide(56));
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].0, "E2010");
+}
+
+/// 256 değer tek tek sınanır ve sığmayanı gösterilir; 257 ve üstünde
+/// aralığın ucu (Karar 7).
+#[test]
+fn a_tree_with_many_values_shows_the_end_of_its_range() {
+    let messages = |ty: &str, expr: &str| -> Vec<String> {
+        let parsed = parse(FileId(0), &module(ty, &format!("    y = {expr}")));
+        volt_hir::analyze(&parsed.ast)
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_str() == "E2010")
+            .map(|d| d.message.clone())
+            .collect()
+    };
+    let shows = |ty: &str, expr: &str, text: &str| {
+        let found = messages(ty, expr);
+        assert!(found.len() == 1 && found[0].contains(text), "{found:?}");
+    };
+    // 0..255: hepsi u8'e sığar; bir fazlasının 256'sı sığmaz.
+    let bytes = byte_tree();
+    assert_eq!(messages("u8", &bytes), [""; 0]);
+    shows("u8", &format!("{bytes} + 1"), "evaluates to 256,");
+    // 0..511: 65024 + 511 = 65535.
+    let many = wide_tree();
+    assert_eq!(messages("u16", &format!("{many} + 65024")), [""; 0]);
+    shows("u16", &format!("{many} + 65025"), "range up to 65536,");
+    // Alt uç: 0 - 1 = -1.
+    shows("u16", &format!("{many} - 1"), "range up to -1,");
+}
+
+/// Gezilen bir bölgede olmayan ağaç (demetin elemanı) da bildirilir (Karar
+/// 7); başka bir hata varken bildirilmez, uyarı onu susturmaz.
+#[test]
+fn a_tree_outside_every_region_is_still_reported() {
+    let tuple = "    let v = (a | (300 | 1), b)\n";
+    let at = |code: &str, text: &str| (code.to_string(), text.to_string());
+    let alone = errors(&module("u8", &format!("{tuple}    y = a")));
+    assert_eq!(alone, [at("E2010", "300 | 1")]);
+    let warned = errors(&module("u8", &format!("{tuple}    y = (a + b) as u8")));
+    assert_eq!(warned, [at("E2010", "300 | 1")]);
+    let failed = errors(&module("u8", &format!("{tuple}    y = w")));
+    assert_eq!(failed, [at("E2001", "w")]);
+}
+
+/// 0..255'in her değerini alan literal ağacı.
+fn byte_tree() -> String {
+    let digit = |n: u32| {
+        let (one, two, three) = (4u32.pow(n), 2 * 4u32.pow(n), 3 * 4u32.pow(n));
+        format!("(match k {{ 0 => 0, 1 => {one}, 2 => {two}, _ => {three} }})")
+    };
+    let digits: Vec<String> = (0..4).map(digit).collect();
+    digits.join(" + ")
+}
+
+/// 0..511'in her değerini alan literal ağacı.
+fn wide_tree() -> String {
+    format!("({} + (if c {{ 256 }} else {{ 0 }}))", byte_tree())
+}
+
+/// Bir yanı literal olmayan işlem, öteki yanı 256'dan çok değerli bir ağaç
+/// da olsa literal ağacı değildir (Karar 1): bölmenin kestiği işleneni
+/// E2010 değil W2015 alır (#150). Yanların sırası sonucu değiştirmez.
+#[test]
+fn a_tree_with_many_values_beside_a_name_is_not_a_literal() {
+    let codes = |expr: &str| -> Vec<String> {
+        let src = module("u16", &format!("    y = {expr}"));
+        let parsed = parse(FileId(0), &src);
+        assert!(parsed.diagnostics.is_empty(), "{src}");
+        volt_hir::analyze(&parsed.ast)
+            .diagnostics
+            .iter()
+            .map(|d| d.code.as_str().to_string())
+            .filter(|c| !c.starts_with("W1"))
+            .collect()
+    };
+    let arms = |first: &str, second: &str| format!("(if c {{ {first} }} else {{ {second} }})");
+    let mut wrong = Vec::new();
+    for (left, right) in [
+        ("w / (T + w)", "w / (w + T)"),
+        ("w % (T + w)", "w % (w + T)"),
+        ("w / (T * w)", "w / (w * T)"),
+        ("w / ((T & 7) + w)", "w / (w + (T & 7))"),
+        ("w / (-(T) + 2000 + w)", "w / (w + (-(T) + 2000))"),
+        ("(T + w) / 3", "(w + T) / 3"),
+        ("(T + w) % 3", "(w + T) % 3"),
+        ("(T * w) / 3", "(w * T) / 3"),
+        ("(T + w) % w", "(w + T) % w"),
+        ("w / ((T + w) + w)", "w / (w + (w + T))"),
+        ("w / (T + ~w)", "w / (~w + T)"),
+        // Kaydırma da literal ağacı değildir, değeri sorulmaz.
+        ("w / (T + (w >> 1))", "w / ((w >> 1) + T)"),
+    ] {
+        let (l, r) = (
+            left.replace('T', &wide_tree()),
+            right.replace('T', &wide_tree()),
+        );
+        let (l, r) = (codes(&l), codes(&r));
+        if l != ["W2015"] || r != ["W2015"] {
+            wrong.push(format!("{left}: {l:?}; {right}: {r:?}"));
+        }
+    }
+    // Kollar: ağaç ilk ya da ikinci kolda.
+    let many = wide_tree();
+    for (first, second) in [(many.as_str(), "w + w"), ("w + w", many.as_str())] {
+        let found = codes(&format!("w / {}", arms(first, second)));
+        if found != ["W2015"] {
+            wrong.push(format!("kol {}: {found:?}", first.len() < second.len()));
+        }
+    }
+    // i128'de taşan ağacın kendi hatası (E2022) sıraya bağlı değildir.
+    let over = format!("(({} | 1) * (4 | 0))", i128::MAX - 1);
+    for expr in [format!("w / ({over} + w)"), format!("w / (w + {over})")] {
+        let found = codes(&expr);
+        if found != ["W2015", "E2022"] {
+            wrong.push(format!("{expr}: {found:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Trit bağlamında sığmayan ağaç E2011'dir; Trit'in `~`'si E2003 kalır.
@@ -414,6 +595,35 @@ fn a_division_beside_a_trit_product_has_the_width_of_the_product() {
     assert_eq!(e2010("i8", "(t * (s + r)) + 300 / (4 ^ 1)"), ["300"]);
     assert_eq!(e2010("i8", "(t * s) + 200 / (4 ^ 1)"), ["200"]);
     assert_eq!(e2010("i8", "(s + r) + 200 / (4 ^ 1)"), ["200"]);
+    // `t + t` i3, toplam 4 bittedir: 9 orada -7'dir, -7 / 5 = -1; 9 / 5 = 1.
+    let body = "    let v = (t + t) + 9 / (4 ^ 1)\n    y = 0";
+    let found = errors(&module("u8", body));
+    assert_eq!(found, [("E2010".to_string(), "9".to_string())]);
+    // `-t` i2, toplam 3 bittedir: 5 de sığmaz (en çok 3).
+    let body = "    let v = (-t) + 9 / (4 ^ 1)\n    y = 0";
+    let at = |text: &str| ("E2010".to_string(), text.to_string());
+    assert_eq!(errors(&module("u8", body)), [at("9"), at("4 ^ 1")]);
+}
+
+/// Genişlikleri ayrı iki işlenen, hedefe itilen işlemin kökünde kabul edilir
+/// (ADR-0041); içeride E2001'dir. Üreticinin kaba genişliği bu yüzden
+/// ortak aralığı olmayan işlemde hedefin genişliğini değiştirmez
+/// (`.cargo/mutants.toml`, `rough_width`).
+#[test]
+fn operands_of_two_widths_meet_at_the_root_of_a_wider_target() {
+    assert_eq!(errors(&module("u32", "    y = a + w")), []);
+    for expr in [
+        "w - (a + w)",
+        "(a + w) - w",
+        "(a + w) / b",
+        "(a + w) as u32",
+    ] {
+        let found = errors(&module("u32", &format!("    y = {expr}")));
+        assert!(
+            found.len() == 1 && found[0].0 == "E2001",
+            "{expr}: {found:?}"
+        );
+    }
 }
 
 /// Kesilen bölme işleneninin yardımı kullanıcının kendi işlecini ve
@@ -437,5 +647,17 @@ fn the_help_of_a_cut_division_literal_shows_the_operation_that_was_written() {
             .collect();
         assert_eq!(help.len(), 1, "{expr}: {help:?}");
         assert!(help[0].contains(&format!("'{form}'")), "{expr}: {help:?}");
+    }
+    // İletideki aralık, işlemin yapıldığı genişliğin değerleridir.
+    for (ty, expr, range) in [
+        ("u8", "a / (300 ^ 1)", "(0..=255)"),
+        ("i8", "s / (300 ^ 1)", "(-128..=127)"),
+    ] {
+        let parsed = parse(FileId(0), &module(ty, &format!("    y = {expr}")));
+        let found = volt_hir::analyze(&parsed.ast).diagnostics;
+        let shown = |d: &volt_diagnostics::Diagnostic| {
+            d.code.as_str() == "E2010" && d.message.contains(range)
+        };
+        assert!(found.iter().any(shown), "{expr}: {found:?}");
     }
 }
