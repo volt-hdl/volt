@@ -28,6 +28,13 @@ fn a_cast_reads_the_exact_value_of_an_operand_and_of_a_constant_leaf() {
     runs_in_verilator("castwidth", CASTS);
 }
 
+/// 301 / 256 = 1, 301'in 9. bitini okur: bölme ağacın neresinde olursa
+/// olsun ağaç hedefin 4 bitinde ya da a'nın 8 bitinde hesaplanmaz.
+#[test]
+fn a_division_anywhere_in_a_literal_tree_reads_its_whole_dividend() {
+    runs_in_verilator("nested", NESTED);
+}
+
 /// `~` içeren literal ağacı 9 bitlik toplamın yanında kendi 9 bitinde
 /// hesaplanır, hedefin 16 bitinde değil; her işlecin değeri ayrı.
 #[test]
@@ -62,6 +69,45 @@ fn runs_in_verilator(tag: &str, design: &str) {
     assert!(text.contains("2 passed; 0 failed"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+const NESTED: &str = r#"module M {
+    in  a : u8
+    in  c : bool
+    out left : u4
+    out right : u4
+    out inverted : u4
+    out arm : u4
+    left = (a + ((300 | 1) / 256 + 4)) as u4
+    right = (a + (4 + (300 | 1) / 256)) as u4
+    inverted = (a + ~((300 | 1) / 256)) as u4
+    arm = (a + if c { (300 | 1) / 256 } else { 2 }) as u4
+}
+
+test "the trees alone" {
+    let dut = M { };
+    dut.a = 0;
+    dut.c = true;
+    step(1);
+    assert_eq(dut.left, 5);
+    assert_eq(dut.right, 5);
+    // 255 - 1 = 254 = 15 * 16 + 14.
+    assert_eq(dut.inverted, 14);
+    assert_eq(dut.arm, 1);
+}
+
+test "beside the largest value" {
+    let dut = M { };
+    dut.a = 255;
+    dut.c = false;
+    step(1);
+    // 260 = 16 * 16 + 4.
+    assert_eq(dut.left, 4);
+    assert_eq(dut.right, 4);
+    // 255 + 254 = 509 = 31 * 16 + 13; 255 + 2 = 257.
+    assert_eq(dut.inverted, 13);
+    assert_eq(dut.arm, 1);
+}
+"#;
 
 const INVERTED: &str = r#"module M {
     in  a : u8
