@@ -102,6 +102,13 @@ const REFUSED: &[(&str, &str, &str)] = &[
     // sığmaz (`(a + b) >> 1` gibi değil: 301 u8 değildir).
     ("u9", "(a + (300 | 1)) >> 1", "300 | 1"),
     ("u16", "(a + (300 | 1)) >> 1", "300 | 1"),
+    // `~` ağacı `as`'ın ve geniş hedefin okuduğu yerde kesilir: `a | ~1`
+    // gibi 8 bitte yazılır, -45 orada yoktur (Karar 7).
+    ("u16", "(a | ~300) as u16", "~300"),
+    ("u16", "(a + ~300) as u16", "~300"),
+    ("u16", "(a + ~(~300)) as u16", "~(~300)"),
+    ("u9", "a + if c { ~300 } else { b }", "~300"),
+    ("u16", "a | if c { ~300 } else { b }", "~300"),
 ];
 
 /// Karar 6 ve kesilmeyen biçimler: `(hedef, ifade)`.
@@ -129,6 +136,10 @@ const ACCEPTED: &[(&str, &str)] = &[
     ("u16", "a | (300 | 1)"),
     ("u16", "a | ((600 | 1) % 256)"),
     ("u16", "a + ~1"),
+    ("u16", "(a + ~1) as u16"),
+    ("u16", "a + ~300"),
+    // a + 45, 9 bite sığar.
+    ("u16", "(a - ~300) as u16"),
     ("u16", "a + (300 | 1)"),
     ("u16", "(a + (300 | 1)) / 3"),
     ("u16", "(a | (300 | 1)) as u16"),

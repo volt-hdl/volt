@@ -34,7 +34,8 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   okunur: `~x`, N bitlik işaretsiz yerde `2^N - 1 - x`, işaretlide
   `-1 - x`'tir. `u8` hedefe `~0 + 1` 256'dır ve `255 + 1` gibi E2010 alır;
   0.1.26 0 veriyordu. `-(~1)`, `~(1 - 2)`, `~300` (`u8`) ve `~200` (`i8`)
-  de öyledir. `~1`, `~0` ve `~255` gibi sığanlar değişmez. Kimi etkiler:
+  de öyledir; `(a | ~300) as u16`'da da `~300` E2010 alır, 0.1.26 onu 211
+  sayıyordu. `~1`, `~0` ve `~255` gibi sığanlar değişmez. Kimi etkiler:
   sarmaya dayanan `~`'li sabit ifadeler. Yapılacak: istenen değeri doğrudan
   yazın (`~0 + 1` yerine `0`).
 - **Davranış değişikliği.** `Trit` beklenen yerde değeri -1, 0 ya da 1

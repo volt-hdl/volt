@@ -9,8 +9,6 @@ module LiteralTreeFits {
     out m : u8
     out k : u8
     out o : u8
-    out w : u16
-    out r : u16
     out f : u16
     out x : u8
     out g : u8
@@ -22,8 +20,6 @@ module LiteralTreeFits {
     m = a - (300 | 1)
     k = a * (300 | 1)
     o = a | (300 | 1)
-    w = a | (300 | 1)
-    r = a | ((600 | 1) % 256)
     f = v as u16
     x = 300 ^ 256
     g = ~300 & 255

@@ -48,10 +48,9 @@ pub(super) enum TreeFault {
 struct Read {
     /// Alttan kaç bit; `u32::MAX`: değerin tamamı.
     bits: u32,
-    /// İşlemin genişliğinin üstündeki bitleri de bir değer olarak okuyan
-    /// yer (karşılaştırma, `/`, `%`, `>>`, seçim): sonuç kesilmemiş olmalı.
-    /// Genişleten bir hedef ya da `as` öyle değildir: orada ağacın kendisi
-    /// kesilmemiş olmalı.
+    /// Değeri işleyen yer (karşılaştırma, `/`, `%`, `>>`, seçim). Genişleten
+    /// bir hedef ya da `as` öyle değildir: işaretsiz çıkarmanın orada
+    /// sarması #117'dir, ağacın kesilmesi değil.
     exact: bool,
     /// Okuyan ifade.
     by: Span,
@@ -416,7 +415,7 @@ impl TypeChecker<'_, '_> {
     /// olmalı: değilse içindeki sığmayan ağaçlar bildirilir. İşlenenlerin
     /// okunan bitlerini verir.
     fn read_modular(&mut self, expr: Idx<Expr>, at: Context, read: Read) -> Read {
-        if !read.exact || read.bits <= at.width {
+        if read.bits <= at.width {
             return read;
         }
         if !self.holds_every_value(expr, at) {
@@ -464,13 +463,7 @@ impl TypeChecker<'_, '_> {
         let Some(expected) = self.unfit_trees.remove(&tree) else {
             return;
         };
-        let held = self.value_range(tree, at, None).is_some_and(|(min, max)| {
-            // Genişleten hedefin okuduğu negatif değer, işaretsiz işlemin
-            // genişliğinde ödünç biti gibi sarar (`a - ((1 | 2) - 5)` a + 2'dir).
-            let wraps = !read.exact && !at.signed && min < 0 && at.holds(!min);
-            at.holds(max.max(0)) && (at.holds(min) || wraps)
-        });
-        if read.bits > at.width && !held {
+        if read.bits > at.width && !self.holds_every_value(tree, at) {
             self.report_unfit_tree(tree, expected, Some(read.by));
         }
     }
