@@ -270,7 +270,10 @@ impl TypeChecker<'_, '_> {
         }
         for (e, t) in operands {
             if self.types.is_int_lit(t) {
-                self.check_operand(e, expected); // sınır denetimi + tip kaydı
+                self.check_operand(e, expected); // sınır denetimi
+                                                 // Literal ağacı da (`1 | 2`, `~1`) hedefin tipindedir (§4,
+                                                 // ADR-0197 Karar 2); sentez onu tipsiz kaydeder.
+                self.expr_types.insert(e, expected);
             } else {
                 self.natural_types.insert(e, t);
                 self.expr_types.insert(e, expected);

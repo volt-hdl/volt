@@ -10,10 +10,8 @@ module M {
     in  b : u8
     out p : u7
     out q : u4
-    out r : u4
     p = ((a + b) / 3) as u7
     q = ((a + b) / 16) as u4
-    r = (a + (300 | 1) / 256) as u4
 }
 
 test "the sum keeps its carry" {
@@ -24,13 +22,10 @@ test "the sum keeps its carry" {
     // 300 / 3 = 100; 300 / 16 = 18, 18 - 16 = 2.
     assert_eq(dut.p, 100);
     assert_eq(dut.q, 2);
-    // 301 / 256 = 1; 201 = 12 * 16 + 9.
-    assert_eq(dut.r, 9);
     dut.a = 3;
     dut.b = 6;
     step(1);
-    // 9 / 3, 9 / 16, 3 + 1.
+    // 9 / 3, 9 / 16.
     assert_eq(dut.p, 3);
     assert_eq(dut.q, 0);
-    assert_eq(dut.r, 4);
 }

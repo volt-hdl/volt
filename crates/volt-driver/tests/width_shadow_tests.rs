@@ -96,7 +96,8 @@ enum Class {
 struct Shape {
     /// Kendi tipi olmayan boyutsuz literal ağacı (type-inference.md §3.1,
     /// §4): soneksiz literal; onun `-`/`~`'si; iki yanı böyle olan
-    /// aritmetik; kolları böyle olan `if`/`match`.
+    /// aritmetik ve `& | ^` (ADR-0197 Karar 1); kolları böyle olan
+    /// `if`/`match`.
     literal: bool,
     /// Tip denetimi ifadeye bağlamın tipini kaydetti (check kipi):
     /// ADR-0041'in genişletme yolunda aritmetik ve iki operandı (üçünün
@@ -178,7 +179,9 @@ fn is_literal(ast: &SourceFile, e: Idx<Expr>) -> bool {
             op: UnOp::Neg | UnOp::BitNot,
             operand,
         } => is_literal(ast, *operand),
-        ExprKind::Binary { op, lhs, rhs } if is_arith(*op) => {
+        ExprKind::Binary { op, lhs, rhs }
+            if is_arith(*op) || matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor) =>
+        {
             is_literal(ast, *lhs) && is_literal(ast, *rhs)
         }
         ExprKind::If {

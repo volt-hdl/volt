@@ -1950,7 +1950,16 @@ impl<'a> Emitter<'a> {
                             format!("({s} - {}'d{down})", sig.width)
                         }
                         Some(sig) if sig.width < need => {
-                            format!("({need}'({s}) - {need}'d{down})")
+                            // Verilator boyut dönüşümünün içindeki literal
+                            // işlemini (`p & (7 & 7)`) dönüşümün genişliğine
+                            // göre denetler (WIDTHEXPAND); birleştirmenin
+                            // işleneni kendi genişliğindedir.
+                            let wide = if matches!(self.ast.exprs[start].kind, ExprKind::Path(_)) {
+                                format!("{need}'({s})")
+                            } else {
+                                format!("{{{}'d0, {s}}}", need - sig.width)
+                            };
+                            format!("({wide} - {need}'d{down})")
                         }
                         _ => format!("({s} - {down})"),
                     }

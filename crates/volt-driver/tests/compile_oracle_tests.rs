@@ -609,7 +609,7 @@ fn the_skip_rule_reads_the_text_once() {
 /// #790: üreticinin katladığı, tabloda değeri olmayan ifadeler; üretilen SV
 /// doğrudur.
 const GAPS: [(&str, &str, usize); 3] = [
-    ("u16", "a + (1 & 3)", 1),
+    ("u16", "a | (1 & 3)", 1),
     ("u16", "(K - 1) + a", 1),
     ("u8", "(200 % 3 & 7) + a", 1),
 ];

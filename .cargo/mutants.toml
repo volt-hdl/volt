@@ -98,7 +98,7 @@ exclude_re = [
     "parser/auto_contract/scan\\.rs:\\d+:\\d+: delete match arm StmtKind::Assign\\(a\\) in scan_module$",
     # A1. `a == b || (a < b && ...)`: with `<=`, a == b is already true from
     # the leading disjunct.
-    # expect: crates/volt-hir/src/typeck/check.rs:418:33: replace < with <= in TypeChecker<'_, '_>::expect_assignable
+    # expect: crates/volt-hir/src/typeck/check.rs:421:33: replace < with <= in TypeChecker<'_, '_>::expect_assignable
     "typeck/check\\.rs:\\d+:\\d+: replace < with <= in TypeChecker<'_, '_>::expect_assignable$",
     # A1. `lhi > rhi`: lhi == rhi returns on the line before, so `>=` and `>`
     # agree wherever this line runs.
@@ -188,7 +188,7 @@ exclude_re = [
     # output net pass. Test of the assumption: with is_bare_cast looking
     # through a single cast, cast_chain_sim_tests fails (WIDTHEXPAND), the
     # signed same-width chains included. Pinned: emit_cast has several `>`.
-    # expect: crates/volt-sv-emit/src/expr.rs:2278:26: replace > with >= in Emitter<'a>::emit_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:2287:26: replace > with >= in Emitter<'a>::emit_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:26: replace > with >= in Emitter<'a>::emit_cast$",
     # A2 (#303). Assumption: widen_if_narrow, through is_bare_cast, wraps the
     # bare text of a same-width cast chain in `$signed`/`$unsigned` before it
@@ -209,7 +209,7 @@ exclude_re = [
     # mutant makes width_dependent_operands_under_same_width_chains_keep_their_width
     # fail on its values (`(~a) as u8 as u8` in u14 computed at 14 bits).
     # Pinned: emit_cast has several `==`.
-    # expect: crates/volt-sv-emit/src/expr.rs:2282:38: replace == with != in Emitter<'a>::emit_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:2291:38: replace == with != in Emitter<'a>::emit_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:38: replace == with != in Emitter<'a>::emit_cast$",
     # A1 (#604). `find("'(") + 1` is the index of the `(`; `* 1` and `- 1`
     # start the scan at the `'` or at the last digit of the width
@@ -265,16 +265,16 @@ exclude_re = [
     # and into the operands of a comparison or a logical operation, and can
     # say yes where nothing garbles. The operand is then cut at the
     # region's width, which it already has.
-    # expect: crates/volt-sv-emit/src/expr.rs:2416:50: replace match guard is_arith(*op) || is_bitwise(*op) with true in Emitter<'a>::region_garbles
+    # expect: crates/volt-sv-emit/src/expr.rs:2425:50: replace match guard is_arith(*op) || is_bitwise(*op) with true in Emitter<'a>::region_garbles
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace match guard is_arith\\(\\*op\\) \\|\\| is_bitwise\\(\\*op\\) with true in Emitter<'a>::region_garbles$",
     # A2 (#604), the assumption above: `>=` also cuts when the width beside
     # equals the region's width, where Yosys already runs the operand at
     # that width.
-    # expect: crates/volt-sv-emit/src/expr.rs:2479:27: replace > with >= in Emitter<'a>::cut_garbling_operand
+    # expect: crates/volt-sv-emit/src/expr.rs:2488:27: replace > with >= in Emitter<'a>::cut_garbling_operand
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace > with >= in Emitter<'a>::cut_garbling_operand$",
     # A2 (#604), the same for the operation itself: `>=` also cuts when
     # the narrowed width equals the operation's width.
-    # expect: crates/volt-sv-emit/src/expr.rs:2503:38: replace > with >= in Emitter<'a>::cut_if_narrowed
+    # expect: crates/volt-sv-emit/src/expr.rs:2512:38: replace > with >= in Emitter<'a>::cut_if_narrowed
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace > with >= in Emitter<'a>::cut_if_narrowed$",
     # A2 (#618), assumes the one call that reaches the emitter and builds
     # is prev(): a user fn is expanded before emission (ADR-0081 Karar 12)

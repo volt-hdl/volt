@@ -298,14 +298,17 @@ pub fn cast_source_width<'a, F: WidthFacts<'a>>(
 }
 
 /// `width` bitte yazılan ağaçtaki bir bölmenin (`/`, `%`) işleneni, bölmenin
-/// kendi genişliğinde tuttuğu bir biti yitiriyor mu (#792).
+/// kendi genişliğinde tuttuğu bir biti yitiriyor mu (#792). Katlanan ifade
+/// değeriyle yazılır, bölmesi yoktur; katlanma yalnız kesen bir bölmenin
+/// üstünde sorulur.
 fn cuts_a_dividend<'a, F: WidthFacts<'a>>(f: &mut F, e: Idx<Expr>, width: u32) -> bool {
     if is_split_literal(f.ast(), e) {
         return has_division(f.ast(), e);
     }
-    if f.is_folded(e) || f.is_written_as_literal(e) {
-        return false;
-    }
+    !f.is_written_as_literal(e) && division_loses_a_bit(f, e, width) && !f.is_folded(e)
+}
+
+fn division_loses_a_bit<'a, F: WidthFacts<'a>>(f: &mut F, e: Idx<Expr>, width: u32) -> bool {
     let ast = f.ast();
     let kind = &ast.exprs[e].kind;
     if let ExprKind::Binary { op, lhs, rhs } = kind {

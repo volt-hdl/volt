@@ -14,7 +14,6 @@ module M {
     out s : u8
     out t : u16
     out u : u16
-    out v : u16
     let n = a + ~1
     p = a | ~1
     q = a ^ ~1
@@ -22,7 +21,6 @@ module M {
     s = (a + ~1) >> 1
     t = n
     u = a + ~1
-    v = a | (300 | 1)
 }
 
 test "~1 beside a u8 is 254" {
@@ -37,7 +35,6 @@ test "~1 beside a u8 is 254" {
     assert_eq(dut.t, 254);
     // 65535 - 1.
     assert_eq(dut.u, 65534);
-    assert_eq(dut.v, 301);
     dut.a = 3;
     step(1);
     // 3 | 254; 3 ^ 254 = 253; 3 + 254 = 257; 257 / 2 = 128.
@@ -46,7 +43,6 @@ test "~1 beside a u8 is 254" {
     assert_eq(dut.r, 257);
     assert_eq(dut.s, 128);
     assert_eq(dut.t, 257);
-    // 65537 - 65536; 301 = 0b1_0010_1101, 3 | 301 = 303.
+    // 65537 - 65536.
     assert_eq(dut.u, 1);
-    assert_eq(dut.v, 303);
 }

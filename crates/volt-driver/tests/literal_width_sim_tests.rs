@@ -71,6 +71,11 @@ module M {
     out in_an_arm : u4
     out under_not : u7
     out literal_quotient : u4
+    out one_more : u4
+    in  wide : u62
+    out outside : bits<61>
+    out nibble : u4
+    out wide_or : u16
     let s = r as i8
     let sum : i16 = s + ~1
     let ored : i16 = s | ~1
@@ -99,6 +104,12 @@ module M {
     in_an_arm = (if c { (a + b) / 3 } else { a + b }) as u4
     under_not = ~((a + b) / 3) as u7
     literal_quotient = (a + ((600 | 1) % 256)) as u4
+    // Başlangıç en çok 3: ilk seçim hep sınırın dışında, değeri tanımsız;
+    // Verilator onu uyarısız derlemeli.
+    outside = wide[k & (7 & 3) -: 61]
+    nibble = wide[k | (2 ^ 1) -: 4] as u4
+    one_more = (a + (300 | 1) / 256) as u4
+    wide_or = a | (300 | 1)
 }
 
 test "a = 0, b = 128, r = 1, the literal arms" {
@@ -108,6 +119,7 @@ test "a = 0, b = 128, r = 1, the literal arms" {
     dut.r = 1;
     dut.c = true;
     dut.k = 0;
+    dut.wide = 165;
     step(1);
     // a + b u9'dur: ~1 = 511 - 1 = 510; 128 onun içinde.
     assert_eq(dut.flex, 510);
@@ -139,6 +151,11 @@ test "a = 0, b = 128, r = 1, the literal arms" {
     assert_eq(dut.under_not, 85);
     // 601 % 256 = 89 = 5 * 16 + 9.
     assert_eq(dut.literal_quotient, 9);
+    // 301 / 256 = 1; 0 | 301.
+    assert_eq(dut.one_more, 1);
+    // k | 3 = 3: alt 4 bit; 165 = 10 * 16 + 5.
+    assert_eq(dut.nibble, 5);
+    assert_eq(dut.wide_or, 301);
 }
 
 test "a = 255, b = 100, r = 128, the other arms" {
@@ -148,6 +165,7 @@ test "a = 255, b = 100, r = 128, the other arms" {
     dut.r = 128;
     dut.c = false;
     dut.k = 1;
+    dut.wide = 60;
     step(1);
     // 355 | 510 = 511.
     assert_eq(dut.flex, 511);
@@ -177,5 +195,10 @@ test "a = 255, b = 100, r = 128, the other arms" {
     assert_eq(dut.under_not, 9);
     // 255 + 89 = 344 = 21 * 16 + 8.
     assert_eq(dut.literal_quotient, 8);
+    // 256'nın alt 4 biti; 255 | 301 = 511.
+    assert_eq(dut.one_more, 0);
+    // 60 = 3 * 16 + 12.
+    assert_eq(dut.nibble, 12);
+    assert_eq(dut.wide_or, 511);
 }
 "#;
