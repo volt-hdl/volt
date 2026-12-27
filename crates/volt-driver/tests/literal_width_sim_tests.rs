@@ -28,6 +28,13 @@ fn a_cast_reads_the_exact_value_of_an_operand_and_of_a_constant_leaf() {
     runs_in_verilator("castwidth", CASTS);
 }
 
+/// `~` içeren literal ağacı 9 bitlik toplamın yanında kendi 9 bitinde
+/// hesaplanır, hedefin 16 bitinde değil; her işlecin değeri ayrı.
+#[test]
+fn an_inverted_literal_tree_keeps_its_own_width_under_every_operator() {
+    runs_in_verilator("inverted", INVERTED);
+}
+
 fn runs_in_verilator(tag: &str, design: &str) {
     if tools::require(tools::Tool::Verilator).is_none() {
         return;
@@ -55,6 +62,60 @@ fn runs_in_verilator(tag: &str, design: &str) {
     assert!(text.contains("2 passed; 0 failed"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+const INVERTED: &str = r#"module M {
+    in  a : u8
+    in  b : u8
+    out and_ : u16
+    out or_ : u16
+    out xor_ : u16
+    out right : u16
+    out left : u16
+    out minus : u16
+    out under : u16
+    out far : u16
+    and_ = (a + b) | (~1 & 12)
+    or_ = (a + b) & (~3 | 1)
+    xor_ = (a + b) | (~1 ^ 3)
+    right = (a + b) | (~1 >> 3)
+    left = (a + b) | (~508 << 2)
+    minus = (a + b) | (~1 - 9)
+    under = (a + b) | ~(1 << 3)
+    far = (a + b) | (~1 >> 127)
+}
+
+test "the trees alone" {
+    let dut = M { };
+    dut.a = 0;
+    dut.b = 0;
+    step(1);
+    // ~1 = 511 - 1 = 510 = 0b1_1111_1110; & 12 = 12.
+    assert_eq(dut.and_, 12);
+    assert_eq(dut.or_, 0);
+    // 510 ^ 3 = 509.
+    assert_eq(dut.xor_, 509);
+    // 510 / 8 = 63.
+    assert_eq(dut.right, 63);
+    // ~508 = 3; 3 * 4.
+    assert_eq(dut.left, 12);
+    assert_eq(dut.minus, 501);
+    // 511 - 8.
+    assert_eq(dut.under, 503);
+    assert_eq(dut.far, 0);
+}
+
+test "beside the largest sum" {
+    let dut = M { };
+    dut.a = 255;
+    dut.b = 255;
+    step(1);
+    // ~3 = 508; 508 | 1 = 509; 510 & 509 = 508.
+    assert_eq(dut.or_, 508);
+    // 510 | 509.
+    assert_eq(dut.xor_, 511);
+    assert_eq(dut.far, 510);
+}
+"#;
 
 const CASTS: &str = r#"const KU : u8 = 9
 struct S {

@@ -435,6 +435,7 @@ fn a_tree_with_many_values_shows_the_end_of_its_range() {
     let many = wide_tree();
     assert_eq!(messages("u16", &format!("{many} + 65024")), [""; 0]);
     shows("u16", &format!("{many} + 65025"), "range up to 65536,");
+    shows("u8", &format!("a / ({many})"), "literal 511 does not fit");
     // Alt uç: 0 - 1 = -1.
     shows("u16", &format!("{many} - 1"), "range up to -1,");
 }
@@ -535,6 +536,11 @@ fn a_tree_outside_the_trit_set_is_e2011() {
     let at = |text: &str| vec![("E2011".to_string(), text.to_string())];
     assert_eq!(errors(&module("Trit", "    y = 1 | 2")), at("1 | 2"));
     assert_eq!(errors(&module("Trit", "    y = t * (1 | 2)")), at("1 | 2"));
+    // -2, i2'ye sığar ama Trit değildir.
+    assert_eq!(
+        errors(&module("Trit", "    y = (1 | 2) - 5")),
+        at("(1 | 2) - 5")
+    );
     assert_eq!(errors(&module("Trit", "    y = -(1 | 1)")), []);
     assert_eq!(errors(&module("Trit", "    y = t * (1 | 0)")), []);
 }

@@ -196,11 +196,11 @@ fn exact_op(op: BinOp, l: i128, r: i128) -> Option<i128> {
     } else if op == BinOp::BitXor {
         Some(l ^ r)
     } else if is_shift(op) {
-        let by = u32::try_from(r).ok().filter(|&b| b < 127)?;
+        let by = u32::try_from(r).ok()?;
         if op == BinOp::Shr {
-            Some(l >> by)
+            l.checked_shr(by)
         } else {
-            l.checked_mul(1i128 << by)
+            l.checked_mul(2i128.checked_pow(by)?)
         }
     } else {
         literal_op(op, l, r)
