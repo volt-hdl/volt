@@ -52,9 +52,6 @@ static SECOND_PASS: AtomicU64 = AtomicU64::new(0);
 /// Those left after the parse because their loops unroll too far (#782,
 /// `compile_oracles::unrolled`). The night is red above 1 % of the runs.
 static SKIPPED: AtomicU64 = AtomicU64::new(0);
-/// Those with a constant the emitter folds and the checked table has no
-/// value for (#790, `compile_oracles::table_gap`): counted, not a finding.
-static UNRECORDED: AtomicU64 = AtomicU64::new(0);
 /// The log says how deep the inputs get every this many runs
 /// (`scripts/ci/fuzz_health.py` reads the last such line).
 const REPORT_EVERY: u64 = 4096;
@@ -70,9 +67,6 @@ fuzz_target!(|data: &[u8]| {
     }
     if report.skipped {
         SKIPPED.fetch_add(1, Relaxed);
-    }
-    if report.unrecorded > 0 {
-        UNRECORDED.fetch_add(1, Relaxed);
     }
     count(report.reached);
     if !report.findings.is_empty() {
@@ -94,11 +88,10 @@ fn count(reached: Reached) {
             .map(|(_, name, n)| format!("{name} {}", n.load(Relaxed)))
             .collect();
         eprintln!(
-            "STAGES: runs {runs} {} second {} skipped {} unrecorded {}",
+            "STAGES: runs {runs} {} second {} skipped {}",
             stages.join(" "),
             SECOND_PASS.load(Relaxed),
-            SKIPPED.load(Relaxed),
-            UNRECORDED.load(Relaxed)
+            SKIPPED.load(Relaxed)
         );
     }
 }

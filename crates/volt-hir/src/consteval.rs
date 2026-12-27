@@ -310,6 +310,14 @@ impl<'a> ConstEvaluator<'a> {
         self.operand_types.insert(operand, ty) != Some(ty)
     }
 
+    /// `expr`'in önbellekteki değeri hataysa siler: sessiz bir
+    /// değerlendirme, sonraki denetimin tanısını yutmasın (#790).
+    pub(crate) fn forget_error(&mut self, expr: Idx<Expr>) {
+        if matches!(self.expr_cache.get(&expr), Some(ConstValue::Error)) {
+            self.forget(expr);
+        }
+    }
+
     /// `expr`'in önbellekteki değerini siler.
     pub(crate) fn forget(&mut self, expr: Idx<Expr>) {
         self.expr_cache.remove(&expr);

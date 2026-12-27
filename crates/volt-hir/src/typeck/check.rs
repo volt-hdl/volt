@@ -34,6 +34,7 @@ impl TypeChecker<'_, '_> {
             self.narrow_literal_divisions(divisions, own);
         }
         self.report_literal_divisions(divisions);
+        self.note_constant_operation(expr);
         if !self.adapting_operand {
             self.check_literal_tree_value(expr, expected);
             self.check_division_literals(expr, expected, arm);

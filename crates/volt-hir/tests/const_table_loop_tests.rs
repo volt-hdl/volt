@@ -283,3 +283,38 @@ const M2 : u8 = N * 2
         );
     }
 }
+
+/// #790: döngü değişkenini okuyan bit işlemi ve `const` adıyla işlemi her
+/// yinelemenin değerini taşır; elle: i | 2 = 2, 3, 2, 3; 200 - i.
+#[test]
+fn a_constant_operand_that_reads_the_loop_variable_has_a_value_per_iteration() {
+    let src = "
+const K : u8 = 200
+module M {
+    in  a : u8
+    out y : [u8; 4]
+    out z : [u8; 4]
+    wire w : [u8; 4]
+    wire v : [u8; 4]
+    comb {
+        for i in 0..4 {
+            w[i] = (i | 2) + a
+            v[i] = a & (K - i)
+        }
+    }
+    y = w
+    z = v
+}
+";
+    let (ast, t) = table(src);
+    let di = declared(src, "i", 0);
+    let reads = [("i", di)];
+    let or = exprs_of(&ast, src, "i | 2")[0];
+    let minus = exprs_of(&ast, src, "K - i")[0];
+    for (i, set) in [(0, 2), (1, 3), (2, 2), (3, 3)] {
+        let open = [(di, i)];
+        assert_eq!(value_in(&ast, src, &t, or, &open, &reads), Some(set));
+        assert_eq!(value_in(&ast, src, &t, minus, &open, &reads), Some(200 - i));
+    }
+    assert_eq!(value_in(&ast, src, &t, or, &[], &reads), None);
+}

@@ -45,6 +45,7 @@ impl TypeChecker<'_, '_> {
         self.width_target = outer_target;
         self.expr_types.insert(expr, ty);
         self.check_inner_regions(expr);
+        self.note_constant_operation(expr);
         ty
     }
 

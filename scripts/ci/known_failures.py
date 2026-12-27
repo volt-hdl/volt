@@ -15,13 +15,11 @@ same GitHub client (`mutants_exclusions.GitHub`):
     keywords such as `Closes #216`, or linked by hand) while the entry
     still stands: the pull request that fixes the bug removes the entry.
 
-Two rules of the fuzz target compile_never_panics (ADR-0194 K2) wait for
-their issues in the same way, both in
-`crates/volt-driver/tests/compile_oracles/`: `SKIP_ISSUE` in `unrolled.rs`
-(inputs left after the parse) and `TABLE_GAP_ISSUE` in `table_gap.rs`
-(constants missing from the checked table, counted and not reported). A file
-without its line fails; the change that removes a rule removes its line from
-`FUZZ_RULES` here.
+A rule of the fuzz target compile_never_panics (ADR-0194 K2) waits for its
+issue in the same way: `SKIP_ISSUE` in
+`crates/volt-driver/tests/compile_oracles/unrolled.rs` (inputs left after the
+parse). A file without its line fails; the change that removes a rule removes
+its line from `FUZZ_RULES` here.
 
 The issue states are read with the workflow's token. Without a token or a
 network the check fails; it never passes without having read them.
@@ -50,7 +48,6 @@ FUZZ_RULES_DIR = Path("crates/volt-driver/tests/compile_oracles")
 # File, what it is called in a message, the line that names its issue.
 FUZZ_RULES = [
     ("unrolled.rs", "fuzz skip rule", re.compile(r"^pub const SKIP_ISSUE: u32 = (\d+);$", re.M)),
-    ("table_gap.rs", "fuzz counting rule", re.compile(r"^pub const TABLE_GAP_ISSUE: Option<u32> = Some\((\d+)\);$", re.M)),
 ]
 RELATIONS = {"expect", "test", "codes", "safety", "location", "hardware"}
 
@@ -229,12 +226,10 @@ def self_test() -> int:
         assert "twice" in str(err), err
     # End to end.
     with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
-        p, rule, gap = Path(d, "k.json"), Path(d, "unrolled.rs"), Path(d, "table_gap.rs")
+        p, rule = Path(d, "k.json"), Path(d, "unrolled.rs")
         p.write_text(text, encoding="utf-8")
-        gap_line = "/// #790.\npub const TABLE_GAP_ISSUE: Option<u32> = Some(790);\n"
         rule.write_text("/// #782.\npub const SKIP_ISSUE: u32 = 782;\n", encoding="utf-8")
-        gap.write_text(gap_line, encoding="utf-8")
-        fuzz = {n: {"state": "open", "pull": False} for n in (782, 790)}
+        fuzz = {782: {"state": "open", "pull": False}}
         both = opened | fuzz
 
         def run(github, pr=None):
@@ -245,7 +240,7 @@ def self_test() -> int:
         assert run(Fake(both), 400) == 0
         assert run(Fake(both, closing={216}), 400) == 1
         assert run(GitHub(token=None, repo="o/r")) == 1
-        # The fuzz rules alone: an issue closed, closed by the pull request.
+        # The fuzz rule alone: an issue closed, closed by the pull request.
         p.write_text(json.dumps({"known_failures": []}), encoding="utf-8")
         assert run(Fake(both), 400) == 0
         for n in fuzz:
@@ -253,7 +248,6 @@ def self_test() -> int:
             assert run(Fake(both, closing={n}), 400) == 1
         assert issue_errors(fuzz_rules(Path(d)), Fake({}), None) == [
             "fuzz skip rule `unrolled.rs`: issue #782 does not exist",
-            "fuzz counting rule `table_gap.rs`: issue #790 does not exist",
         ]
         # A rule whose issue cannot be read is an error, not no rule.
         rule.write_text("pub const LIMIT: u32 = 782;\n", encoding="utf-8")
@@ -262,9 +256,6 @@ def self_test() -> int:
         assert run(Fake(both)) == 1
         rule.write_text("pub const SKIP_ISSUE: u32 = 782;\n", encoding="utf-8")
         assert run(Fake(both)) == 0
-        gap.write_text("pub const TABLE_GAP_ISSUE: Option<u32> = None;\n", encoding="utf-8")
-        assert run(Fake(both)) == 1
-        gap.write_text(gap_line, encoding="utf-8")
         p.write_text("{}", encoding="utf-8")
         assert run(Fake(both)) == 1
     print("known_failures self-test: ok")

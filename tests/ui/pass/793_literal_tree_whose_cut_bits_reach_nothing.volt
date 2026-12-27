@@ -14,6 +14,8 @@ module LiteralTreeFits {
     out g : u8
     out z : u8
     out l : bool
+    out w : u16
+    out r : u16
     let v = (300 | 1) - a
     n = a & (300 | 1)
     p = a + (300 | 1)
@@ -25,4 +27,6 @@ module LiteralTreeFits {
     g = ~300 & 255
     z = ~0
     l = (300 | 1) - a < b + b
+    w = a | (300 | 1)
+    r = a | ((600 | 1) % 256)
 }

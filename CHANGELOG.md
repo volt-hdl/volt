@@ -80,6 +80,14 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   adlarını gösterir: `a * b / 1000` için
   `((a as u16 * b as u16) / 1000) as u8`; önce her zaman `a + b` yazıyordu.
 
+### Geliştirici notu — Sabit tablosunda her sabit işlemin değeri (#790)
+
+- Kullanıcıya görünen hiçbir şey değişmez. Tip denetimi, SystemVerilog
+  üreticisinin katladığı sabit işlemlerin (`1 & 3`, `K - 1`, döngüde
+  `i | 2`, `A[1]`, sabit `if`/`match`) değerini de sabit tablosuna yazar.
+  `compile_never_panics`'in "tabloda değer yok" istisnası kalktı: eksik
+  değer gece işini kırmızı yapar.
+
 ### Geliştirici notu — Bütün derleyiciyi koşan fuzz hedefi (ADR-0194 K2, #387, #459, 2026-12-25)
 
 - Kullanıcıya görünen hiçbir şey değişmez. Yeni `compile_never_panics`
@@ -123,9 +131,10 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   üretilen bir ada eşitse sonuç sessizce yanlıştı: `enum X { A = 5 }`
   yanında `enum X_A { .. }` varsa `z = X_A` her girdide 5 veriyordu ve
   Verilator uyarmıyordu; öteki adlarda Verilator "Can't find definition of
-  variable" ile duruyordu. Tipsiz `let`, `match`'in sınananı ve `as`
-  içindeki böyle bir ad E2005 yerine, blok içi `for`'un sınırındaki E2021
-  yerine E2003 alır; register'ın başlangıç değerindeki modül, extern modül,
+  variable" ile duruyordu. Tipsiz `let`, literal desenli `match`'in
+  sınananı ve `as` içindeki böyle bir ad E2005 yerine, blok içi `for`'un
+  sınırındaki E2021 yerine E2003 alır; yalnız `_` kolu olan `match`'in
+  sınananını 0.1.25 tanısız kabul ediyordu. Register'ın başlangıç değerindeki modül, extern modül,
   saat alanı ya da `sync` adı da E2021 yerine E2003 alır. Kimi etkiler: bu
   adları değer gibi yazan tasarımlar. Yapılacak: yardım metnindeki biçimi
   yazın (`X_A::P`, `f(x)`, bir örneğin çıkışı).

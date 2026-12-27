@@ -20,7 +20,6 @@
 
 #![allow(dead_code)]
 
-pub mod table_gap;
 pub mod unrolled;
 
 use std::collections::HashSet;
@@ -65,8 +64,6 @@ pub enum Oracle {
 pub struct Finding {
     pub oracle: Oracle,
     pub detail: String,
-    /// Sabit tablosunda değeri olmayan okuma ([`table_gap`], #790).
-    pub unrecorded: bool,
 }
 
 impl fmt::Display for Finding {
@@ -95,8 +92,6 @@ pub struct Report {
     pub skipped: bool,
     /// İkinci geçiş koştu mu ([`SECOND_PASS_MAX_SV`])?
     pub second_pass: bool,
-    /// Sayılan, bulgu olmayan eksik tablo değerleri (#790, [`table_gap`]).
-    pub unrecorded: usize,
     pub findings: Vec<Finding>,
 }
 
@@ -175,12 +170,10 @@ pub fn check(text: &str) -> Report {
             },
             skipped: true,
             second_pass: false,
-            unrecorded: 0,
             findings: well_formed(&unit.parsed.diagnostics),
         };
     }
     let compiled = compile_unit(unit);
-    let (findings, unrecorded) = table_gap::split(judge(&compiled), table_gap::TABLE_GAP_ISSUE);
     Report {
         reached: compiled.reached,
         skipped: false,
@@ -188,8 +181,7 @@ pub fn check(text: &str) -> Report {
             .products
             .as_ref()
             .is_some_and(|p| p.second.is_some()),
-        unrecorded,
-        findings,
+        findings: judge(&compiled),
     }
 }
 
@@ -268,8 +260,7 @@ fn products(
     }
 }
 
-/// Bütün kâhinler. Eksik tablo değeri burada bulgudur; [`check`] onu
-/// sayılanlara ayırır ([`table_gap`]).
+/// Bütün kâhinler.
 pub fn judge(c: &Compiled) -> Vec<Finding> {
     let mut out = well_formed(&c.diagnostics);
     let Some(p) = &c.products else {
@@ -322,11 +313,7 @@ fn reached(outcome: &stages::Outcome) -> Reached {
 }
 
 fn finding(oracle: Oracle, detail: String) -> Finding {
-    Finding {
-        oracle,
-        detail,
-        unrecorded: false,
-    }
+    Finding { oracle, detail }
 }
 
 fn place(map: &SourceMap, span: Span) -> String {
@@ -548,9 +535,8 @@ fn constants_agree(
         .findings
         .iter()
         .filter(|f| const_shadow::is_strict(f))
-        .map(|f| Finding {
-            unrecorded: table_gap::is_unrecorded(f),
-            ..finding(
+        .map(|f| {
+            finding(
                 Oracle::ConstShadow,
                 format!(
                     "{:?} {} | {} | {} `{}`: üretici {}, tablo {}",
