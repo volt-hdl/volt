@@ -76,6 +76,12 @@ FT_RE = re.compile(r"\bft: (\d+)")
 CORP_RE = re.compile(r"\bcorp: (\d+)/")
 DONE_RE = re.compile(r"^Done (\d+) runs in (\d+) second\(s\)")
 SLOW_RE = re.compile(r"^Slowest unit: (\d+) s:")
+# compile_never_panics' own line (fuzz/fuzz_targets/compile_never_panics.rs).
+STAGES_RE = re.compile(r"^STAGES: runs ([1-9]\d*)((?: [a-z]+ \d+)+)$")
+# Inputs the target leaves after the parse because their loops unroll too far
+# (#782); above this share of the runs the night would no longer fuzz the
+# compiler, so it is red.
+MAX_SKIPPED_SHARE = 0.01
 TIMEOUT_RE = re.compile(r"ERROR: libFuzzer: timeout after (\d+) seconds")
 MERGE_START_RE = re.compile(r"^MERGE-OUTER: (\d+) files, (\d+) in the initial corpus")
 MERGE_ATTEMPT_RE = re.compile(r"^MERGE-OUTER: attempt (\d+)")
@@ -154,6 +160,9 @@ class FuzzLog:
     done_runs: int | None = None
     slow: list[int] = field(default_factory=list)
     timeouts: int = 0
+    stages: str | None = None  # the last STAGES line, as shares of its runs
+    skipped: tuple[int, int] | None = None  # its `skipped` count and its runs
+    unrecorded: tuple[int, int] | None = None  # its `unrecorded` count and its runs (#790)
     # LibAFL only (read_libafl): a status line was seen, FUZZ-END's exit code,
     # the objectives (crash, timeout, oom inputs) of the last status line.
     engine: str = "libfuzzer"
@@ -198,6 +207,15 @@ def read_fuzz(lines: list[tuple[float, str]]) -> FuzzLog:
             r.done_t, r.done_runs = t, int(m[1])
         elif m := SLOW_RE.match(text):
             r.slow.append(int(m[1]))
+        elif m := STAGES_RE.match(text):
+            words = m[2].split()
+            counts = {name: int(n) for name, n in zip(words[::2], words[1::2])}
+            skipped = counts.pop("skipped", None)
+            r.skipped = None if skipped is None else (skipped, int(m[1]))
+            unrecorded = counts.pop("unrecorded", None)
+            r.unrecorded = None if unrecorded is None else (unrecorded, int(m[1]))
+            shares = [f"{name} {100 * n / int(m[1]):.1f} %" for name, n in counts.items()]
+            r.stages = f"{', '.join(shares)} of {m[1]}"
         if TIMEOUT_RE.search(text):
             r.timeouts += 1
     return r
@@ -377,6 +395,26 @@ def judge(
         rows.append(("exec/s after INITED", "—" if eps is None else f"{eps:.0f}"))
         slow = f"{len(fuzz.slow)}" + (f", slowest {max(fuzz.slow)} s" if fuzz.slow else "")
         rows.append(("Slow units (Slowest unit lines)", slow))
+        if fuzz.stages is not None:
+            rows.append(("Inputs that reached a stage without an error", fuzz.stages))
+        if fuzz.skipped is not None:
+            skipped, runs = fuzz.skipped
+            share = f"{100 * skipped / runs:.2f} %"
+            rows.append(
+                ("Inputs skipped after the parse (#782)",
+                 f"{skipped} of {runs} ({share}), limit {100 * MAX_SKIPPED_SHARE:.0f} %")
+            )
+            if skipped > MAX_SKIPPED_SHARE * runs:
+                failures.append(
+                    f"fuzz: {skipped} of {runs} inputs ({share}) were skipped because their loops unroll too far "
+                    f"(#782); the limit is {100 * MAX_SKIPPED_SHARE:.0f} %"
+                )
+        if fuzz.unrecorded is not None:
+            unrecorded, runs = fuzz.unrecorded
+            rows.append(
+                ("Inputs with a constant missing from the checked table (#790)",
+                 f"{unrecorded} of {runs} ({100 * unrecorded / runs:.2f} %), counted, not a finding")
+            )
         if fuzz.inited is not None:
             rows.append(
                 ("INITED", f"cov {fuzz.inited.cov}, ft {fuzz.inited.ft}, corp {fuzz.inited.corp}, run {fuzz.inited.runs}")
@@ -801,6 +839,36 @@ def self_test() -> int:
     for needle in ("| Replay (start → INITED) | 200 s |", "| Real fuzz (INITED → Done) | 1610 s of 1800 s (89 % of the budget) |",
                    "| exec/s after INITED | 7 |", "| Result | pass |"):
         expect(f"good: summary has {needle!r}", needle in md, md)
+
+    # 3b. compile_never_panics counts the inputs that reached each stage; the
+    #     last count is in the summary, a log without one has no such row.
+    expect("good: no stage row", "Inputs that reached" not in md, md)
+    staged = read_fuzz(stamped((0, START[1]), (200, INITED), (300, "STAGES: runs 4096 parse 400 resolve 200 type 100 semantic 90 emit 80"),
+                               (400, "STAGES: runs 8192 parse 900 resolve 500 type 300 semantic 250 emit 200"), (1810, DONE)))
+    v = judge(staged, 1800)
+    expect("stages: no failure", v.failures == [], v.failures)
+    row = "| Inputs that reached a stage without an error | parse 11.0 %, resolve 6.1 %, type 3.7 %, semantic 3.1 %, emit 2.4 % of 8192 |"
+    expect("stages: summary", row in markdown("t", v), markdown("t", v))
+
+    # 3c. The inputs skipped for #782: counted in the summary, red above 1 %.
+    def skipping(n: int) -> FuzzLog:
+        line = f"STAGES: runs 8000 parse 880 emit 200 skipped {n}"
+        return read_fuzz(stamped((0, START[1]), (200, INITED), (400, line), (1810, DONE)))
+
+    v = judge(skipping(80), 1800)
+    expect("skipped 1 %: passes", v.failures == [], v.failures)
+    row = "| Inputs skipped after the parse (#782) | 80 of 8000 (1.00 %), limit 1 % |"
+    expect("skipped: summary", row in markdown("t", v), markdown("t", v))
+    expect("skipped: not a stage", "| parse 11.0 %, emit 2.5 % of 8000 |" in markdown("t", v), markdown("t", v))
+    red("skipped above 1 %", judge(skipping(81), 1800), "81 of 8000 inputs")
+
+    # 3d. The constants missing from the checked table (#790): counted, no finding.
+    line = "STAGES: runs 8000 parse 880 emit 200 skipped 0 unrecorded 160"
+    v = judge(read_fuzz(stamped((0, START[1]), (200, INITED), (400, line), (1810, DONE))), 1800)
+    expect("unrecorded: passes", v.failures == [], v.failures)
+    row = "| Inputs with a constant missing from the checked table (#790) | 160 of 8000 (2.00 %), counted, not a finding |"
+    expect("unrecorded: summary", row in markdown("t", v), markdown("t", v))
+    expect("unrecorded: not a stage", "| parse 11.0 %, emit 2.5 % of 8000 |" in markdown("t", v), markdown("t", v))
 
     # 4. Exactly half the budget passes; one second less fails.
     half = read_fuzz(stamped((0, START[1]), (100, INITED), (1000, DONE)))

@@ -523,6 +523,75 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  fuzz-compile:
+    name: Fuzz the whole compiler (60 s, seeds)
+    runs-on: ubuntu-24.04
+    # Not a required check (ADR-0194 K2). The whole compiler on the seeds
+    # and 60 s of their mutations: panics, overflows and the oracles of
+    # crates/volt-driver/tests/compile_oracles. The night
+    # (fuzz-compile-nightly.yml) is where the corpus grows. A job of its own:
+    # the job above keeps its name, its build and its time.
+    timeout-minutes: 20
+    defaults:
+      run:
+        # bash -eo pipefail: a failing libFuzzer is not hidden by the pipe
+        # into fuzz_health.py stamp.
+        shell: bash
+    env:
+      FUZZ_SECONDS: "60"
+      ARTIFACTS: fuzz/artifacts/compile_never_panics
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Cargo.toml's profiles are not in rust-cache's own key (it hashes
+          # the dependencies alone): a profile change starts a new cache.
+          key: ${{ hashFiles('Cargo.toml') }}
+          workspaces: |
+            .
+            fuzz
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          env-vars: ImageOS
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Fuzz health self-test (scripts/ci/fuzz_health.py)
+        run: python3 scripts/ci/fuzz_health.py --self-test
+      # The leading corpus dir (empty, outside the checkout) receives new
+      # inputs; libFuzzer never writes to the seeds. The seeds and the flags
+      # are the night's (compile_oracle_tests checks the directories); the
+      # reason for -s none is there too.
+      - name: compile_never_panics (60 s)
+        id: fuzz
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/fuzz-corpus"
+          cargo +nightly fuzz run -s none --features compile compile_never_panics \
+            "$RUNNER_TEMP/fuzz-corpus" \
+            "$GITHUB_WORKSPACE/tests/ui" "$GITHUB_WORKSPACE/tests/real_bugs" \
+            "$GITHUB_WORKSPACE/tests/fuzz_regressions" "$GITHUB_WORKSPACE/examples" \
+            -- -max_total_time="$FUZZ_SECONDS" -max_len=4096 -timeout=10 -report_slow_units=2 \
+            2>&1 | python3 scripts/ci/fuzz_health.py stamp --out "$RUNNER_TEMP/fuzz.log"
+      # Runs unless the run was cancelled, so a failed or skipped fuzz step
+      # still gets its verdict: this step fails when the log is missing or
+      # incomplete or the real fuzz time is below half the budget (ADR-0143).
+      - name: Fuzz health (fail closed)
+        if: ${{ !cancelled() }}
+        run: |
+          python3 scripts/ci/fuzz_health.py check \
+            --log "$RUNNER_TEMP/fuzz.log" --budget "$FUZZ_SECONDS" \
+            --artifacts "$ARTIFACTS" --title "Fuzz compile_never_panics (PR, ${FUZZ_SECONDS} s, seeds)"
+      # Every run, green or red: slow-unit files come from green runs too.
+      # An empty directory uploads nothing and does not fail.
+      - name: Upload fuzz artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-artifacts-compile_never_panics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.ARTIFACTS }}/
+          if-no-files-found: ignore
+          retention-days: 14
+
   docker-backend:
     name: Docker backend (no local Verilator/sby)
     runs-on: ubuntu-24.04

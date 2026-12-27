@@ -5,6 +5,20 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Geliştirici notu — Bütün derleyiciyi koşan fuzz hedefi (ADR-0194 K2, #387, #459, 2026-12-25)
+
+- Kullanıcıya görünen hiçbir şey değişmez. Yeni `compile_never_panics`
+  hedefi metni `volt build`'in aşamalarından geçirir (ayrıştırmadan
+  SystemVerilog'a) ve her girdide derleyicinin kendi içindeki
+  tutarlılığını denetler: tanıların parçaları, hatasız tasarımda hata
+  tipi, iki üretimin eşitliği, IR doğrulayıcısı, IR ve sabit gölgesi.
+- `fuzz-compile-nightly.yml` onu her gece 30 dakika koşar; kırmızı gece
+  issue açar. PR'larda tohumlar ve 60 saniye koşar, zorunlu değildir.
+- Sürücünün yükleme sonrası aşamaları `volt-driver`'ın `stages.rs`
+  dosyasına ayrıldı; `volt` ve fuzz hedefi aynı kodu koşar.
+
 ## [0.1.26] - 2026-12-26
 
 ### Behavior changes

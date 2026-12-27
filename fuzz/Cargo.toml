@@ -7,14 +7,39 @@ edition = "2021"
 [package.metadata]
 cargo-fuzz = true
 
+# compile_never_panics alone needs the compiler behind the parser: without
+# the feature neither it nor these crates are built, and the required PR job
+# ("Fuzz (120 s, seeds)") compiles what it always did (ADR-0194 K2).
+[features]
+compile = [
+    "dep:volt-ast",
+    "dep:volt-diagnostics",
+    "dep:volt-hir",
+    "dep:volt-ir",
+    "dep:volt-sv-emit",
+]
+
 [dependencies]
 libfuzzer-sys = "0.4"
 volt-syntax = { path = "../crates/volt-syntax" }
 volt-span = { path = "../crates/volt-span" }
+volt-ast = { path = "../crates/volt-ast", optional = true }
+volt-diagnostics = { path = "../crates/volt-diagnostics", optional = true }
+volt-hir = { path = "../crates/volt-hir", optional = true }
+volt-ir = { path = "../crates/volt-ir", optional = true }
+volt-sv-emit = { path = "../crates/volt-sv-emit", features = ["const-shadow", "ir-shadow"], optional = true }
 
 [[bin]]
 name = "parse_never_panics"
 path = "fuzz_targets/parse_never_panics.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "compile_never_panics"
+path = "fuzz_targets/compile_never_panics.rs"
+required-features = ["compile"]
 test = false
 doc = false
 bench = false
