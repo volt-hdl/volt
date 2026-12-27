@@ -163,6 +163,8 @@ const REFUSED: &[(&str, &str, &str)] = &[
     ),
     // `~255` a'nın 8 bitinde 0'dır; bölen 0 olsa da 300 kesilmiş yazılmaz.
     ("u8", "a & (300 / ~255)", "300"),
+    // 255 - 300 = -45; -15'in alt 8 biti 241, 16 bitte sararsa 70.
+    ("u16", "a & (~300 / 3)", "~300"),
 ];
 
 /// Karar 6 ve kesilmeyen biçimler: `(hedef, ifade)`.

@@ -67,6 +67,8 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 - **Davranış değişikliği.** `as` ile daraltılan bir bölmenin işleneni artık
   bölmeden önce kesilmez (#792): `((a + b) / 3) as u7`, `a = 200`,
   `b = 100` için 100'dür; 0.1.26 toplamın taşma bitini atıp 14 veriyordu.
+  Literalden kurulan işlenen de kesilmez: `(((255 ^ 69999) % w) * w) as u4`
+  (`w : u12`), `w = 7` için 12'dir, 0.1.26'da 7 idi.
   Kimi etkiler: bölümü, toplamın genişliğinden dar bir tipe çeviren
   tasarımlar. Yapılacak: bir şey gerekmez; işlenenleri genişleten geçici
   çözüm (`(a as u16 + b as u16) / 3`) aynı sonucu verir.

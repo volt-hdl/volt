@@ -187,6 +187,11 @@ fn literal_op(op: BinOp, l: i128, r: i128) -> Option<i128> {
     }
 }
 
+/// 2^width - 1; 128 bitten genişi `u128`'e sığmaz.
+fn ones(width: u32) -> Option<u128> {
+    u128::MAX.checked_shr(128u32.checked_sub(width)?)
+}
+
 /// [`literal_op`], bit işlemleriyle; taşma `None`. Kaydırmalı ağaç
 /// katlanmaz, E2005 alır (ADR-0197 Karar 1).
 fn exact_op(op: BinOp, l: i128, r: i128) -> Option<i128> {
@@ -343,7 +348,7 @@ impl<'a> Emitter<'a> {
     ) -> Vec<Idx<Expr>> {
         let mut marked = Vec::new();
         let literal = sides.map(|s| self.is_literal_tree(s));
-        if at.signed || literal == [true, true] || is_shift(op) {
+        if at.signed || is_shift(op) {
             return marked;
         }
         for (i, side) in sides.into_iter().enumerate() {
@@ -355,9 +360,7 @@ impl<'a> Emitter<'a> {
                 continue;
             };
             let own = at.width.clamp(range.lo, range.hi);
-            if own < at.width && own <= 128 {
-                self.mark_inverted(side, own, &mut marked);
-            }
+            self.mark_inverted(side, own, &mut marked);
         }
         marked
     }
@@ -417,9 +420,7 @@ impl<'a> Emitter<'a> {
         if let ExprKind::Unary { op, operand } = kind {
             let value = self.exact_literal(*operand, width)?;
             return match op {
-                UnOp::BitNot => i128::try_from(u128::MAX >> (128 - width))
-                    .ok()?
-                    .checked_sub(value),
+                UnOp::BitNot => i128::try_from(ones(width)?).ok()?.checked_sub(value),
                 UnOp::Neg => value.checked_neg(),
                 UnOp::Not => None,
             };
@@ -1285,9 +1286,14 @@ impl<'a> Emitter<'a> {
                 op: UnOp::BitNot,
                 operand,
             } if self.inverted_below(idx, ctx).is_some() => {
-                let own = self.inverted_below(idx, ctx).unwrap_or(128);
-                let ones = u128::MAX >> (128 - own);
-                let ones = self.fmt_int(LitValue::pos(ones), NumBase::Dec, ctx, span);
+                let own = self.inverted_below(idx, ctx).unwrap_or_default();
+                let ones = match (ones(own), ctx) {
+                    (None, Some(c)) => format!("{}'($unsigned(~{own}'d0))", c.width),
+                    (ones, _) => {
+                        let ones = LitValue::pos(ones.unwrap_or_default());
+                        self.fmt_int(ones, NumBase::Dec, ctx, span)
+                    }
+                };
                 let prec = sv_prec(BinOp::Sub);
                 let inner = self.emit_operand(*operand, ctx, prec, true);
                 (format!("{ones} - {inner}"), prec)

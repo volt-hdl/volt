@@ -74,25 +74,39 @@ fn runs_in_verilator(tag: &str, design: &str) {
 const NESTED: &str = r#"module M {
     in  a : u8
     in  s : i8
+    in  w : u12
     in  c : bool
     out left : u4
     out right : u4
     out inverted : u4
     out arm : u4
     out negated : u4
+    out dividend : u4
+    out divisor : u4
+    out sum : u4
     left = (a + ((300 | 1) / 256 + 4)) as u4
     right = (a + (4 + (300 | 1) / 256)) as u4
     inverted = (a + ~((300 | 1) / 256)) as u4
     arm = (a + if c { (300 | 1) / 256 } else { 2 }) as u4
     negated = (s + (-(200 | 1)) / 100) as i4 as u4
+    dividend = (((255 ^ 69999) % w) * w) as u4
+    divisor = ((w % (255 ^ 70001)) * w) as u4
+    sum = (((~5 + 70000) % w) * w) as u4
 }
 
 test "the trees alone" {
     let dut = M { };
     dut.a = 0;
     dut.s = 0;
+    dut.w = 7;
     dut.c = true;
     step(1);
+    // 255 ^ 69999 = 70032 = 7 * 10004 + 4; 4 * 7 = 28 = 16 + 12.
+    assert_eq(dut.dividend, 12);
+    // 7 < 255 ^ 70001 = 70030; 7 * 7 = 49 = 3 * 16 + 1.
+    assert_eq(dut.divisor, 1);
+    // ~5 u12'de 4090; 74090 = 7 * 10584 + 2; 2 * 7 = 14.
+    assert_eq(dut.sum, 14);
     // -201 / 100, sıfıra doğru: -2 = 14 - 16.
     assert_eq(dut.negated, 14);
     assert_eq(dut.left, 5);
@@ -106,8 +120,15 @@ test "beside the largest value" {
     let dut = M { };
     dut.a = 255;
     dut.s = 127;
+    dut.w = 399;
     dut.c = false;
     step(1);
+    // 70032 = 399 * 175 + 207; 207 * 399 = 82593 = 5162 * 16 + 1.
+    assert_eq(dut.dividend, 1);
+    // 399 < 70030; 399 * 399 = 159201 = 9950 * 16 + 1.
+    assert_eq(dut.divisor, 1);
+    // 74090 = 399 * 185 + 275; 275 * 399 = 109725 = 6857 * 16 + 13.
+    assert_eq(dut.sum, 13);
     // 127 - 2 = 125 = 7 * 16 + 13.
     assert_eq(dut.negated, 13);
     // 260 = 16 * 16 + 4.
@@ -122,6 +143,9 @@ test "beside the largest value" {
 const INVERTED: &str = r#"module M {
     in  a : u8
     in  b : u8
+    in  p : u64
+    out top : bool
+    out next : bool
     out and_ : u16
     out or_ : u16
     out xor_ : u16
@@ -134,13 +158,21 @@ const INVERTED: &str = r#"module M {
     minus = (a + b) | (~1 - 9)
     masked = a | (~300 & 255)
     cleared = (a & ~300) + b
+    // p * p 128 bit, iki çarpımın toplamı 129, v 130 bittir.
+    let v = (p * p + p * p) + ~1
+    top = v[129]
+    next = v[128]
 }
 
 test "the trees alone" {
     let dut = M { };
     dut.a = 0;
     dut.b = 0;
+    dut.p = 0;
     step(1);
+    // ~1 = 2^129 - 2.
+    assert_eq(dut.top, false);
+    assert_eq(dut.next, true);
     // ~1 = 511 - 1 = 510 = 0b1_1111_1110; & 12 = 12.
     assert_eq(dut.and_, 12);
     assert_eq(dut.or_, 0);

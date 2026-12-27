@@ -302,7 +302,7 @@ pub fn cast_source_width<'a, F: WidthFacts<'a>>(
 /// değeriyle yazılır, bölmesi yoktur; katlanma yalnız kesen bir bölmenin
 /// üstünde sorulur.
 fn cuts_a_dividend<'a, F: WidthFacts<'a>>(f: &mut F, e: Idx<Expr>, width: u32) -> bool {
-    if is_split_literal(f.ast(), e) {
+    if is_literal_tree(f.ast(), e) {
         return has_division(f.ast(), e);
     }
     !f.is_written_as_literal(e) && division_loses_a_bit(f, e, width) && !f.is_folded(e)
@@ -319,6 +319,16 @@ fn division_loses_a_bit<'a, F: WidthFacts<'a>>(f: &mut F, e: Idx<Expr>, width: u
             let (Some(own), Some(at)) = (int_range(f, e), operation_width(f, e, None)) else {
                 return false;
             };
+            // Öteki işlenene sığmayan literal ağacı doğal genişlikte sığar:
+            // `((255 ^ 69999) % w) * w` (w : u12) 24 bittedir. Tek literalin
+            // sığmayanı E2010 alır.
+            if [*lhs, *rhs]
+                .into_iter()
+                .filter(|&o| !matches!(ast.exprs[o].kind, ExprKind::IntLit { .. }))
+                .any(|o| is_literal_tree(ast, o))
+            {
+                return true;
+            }
             let at = at.width.max(width);
             // Aralığı olmayan işlenen literaldir, bölmenin genişliğini alır.
             let read = [*lhs, *rhs]
@@ -340,28 +350,26 @@ fn division_loses_a_bit<'a, F: WidthFacts<'a>>(f: &mut F, e: Idx<Expr>, width: u
         .any(|a| cuts_a_dividend(f, a, width))
 }
 
-/// Soneksiz literallerden kurulan, tek değere katlanmadan yazılan ağaç:
-/// `+ - * / %` ve `-` dışında bir düğümü var.
-fn is_split_literal(ast: &SourceFile, e: Idx<Expr>) -> bool {
-    fn literal(ast: &SourceFile, e: Idx<Expr>, split: &mut bool) -> bool {
-        let kind = &ast.exprs[e].kind;
-        if let ExprKind::Binary { op, lhs, rhs } = kind {
-            let value = is_arith(*op) || is_bitwise(*op) || matches!(op, BinOp::Shl | BinOp::Shr);
-            *split |= !is_arith(*op);
-            return value && literal(ast, *lhs, split) && literal(ast, *rhs, split);
+/// Soneksiz literallerden kurulan ağaç.
+fn is_literal_tree(ast: &SourceFile, e: Idx<Expr>) -> bool {
+    let kind = &ast.exprs[e].kind;
+    if let ExprKind::Binary { op, lhs, rhs } = kind {
+        let value = is_arith(*op) || is_bitwise(*op) || matches!(op, BinOp::Shl | BinOp::Shr);
+        if !value {
+            return false;
         }
-        if let ExprKind::Unary { op, operand } = kind {
-            *split |= *op != UnOp::Neg;
-            return *op != UnOp::Not && literal(ast, *operand, split);
-        }
-        if let Some(arms) = value_arms(kind) {
-            *split = true;
-            return arms.into_iter().all(|a| literal(ast, a, split));
-        }
-        matches!(kind, ExprKind::IntLit { suffix: None, .. })
+        return [*lhs, *rhs].into_iter().all(|o| is_literal_tree(ast, o));
     }
-    let mut split = false;
-    literal(ast, e, &mut split) && split
+    if let ExprKind::Unary { op, operand } = kind {
+        if *op == UnOp::Not {
+            return false;
+        }
+        return is_literal_tree(ast, *operand);
+    }
+    value_arms(kind).map_or(
+        matches!(kind, ExprKind::IntLit { suffix: None, .. }),
+        |arms| arms.into_iter().all(|a| is_literal_tree(ast, a)),
+    )
 }
 
 /// Literal ağacında işlenenlerinin üst bitlerini okuyan bir işlem var mı.

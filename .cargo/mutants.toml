@@ -120,26 +120,43 @@ exclude_re = [
     # The rule moved from the emitter to volt-ast (ADR-0197).
     # expect: crates/volt-ast/src/op_width.rs:244:52: replace > with >= in comparison_width
     "volt-ast/src/op_width\\.rs:\\d+:\\d+: replace > with >= in comparison_width$",
-    # A2 (#790), assumes op_width::tree_width_dependent is right: a cast
-    # operand it calls independent has one value at every source width. The
-    # rough width has three readers in volt-ast/src/op_width.rs.
-    # - cast_source_width takes it for such an operand alone, and `None`
-    #   selects the natural width: the text changes (`4'((a + b))` ->
-    #   `4'((9'(a) + 9'(b)))`), the value does not. `+ - * & | ^` have the
-    #   same low bits at both widths, and cuts_a_dividend keeps the natural
-    #   width where a division would lose a bit.
-    # - natural_width and operation_width ask for it when the operands have
-    #   no common width range. The type checker accepts that at the root of a
-    #   pushed operation (E2001 elsewhere), where the context is the target,
-    #   at least as wide and of the same sign: both answers are the target.
-    # Measured in Verilator 5.054: the 833 texts that differ among 135353
-    # designs, 20000 vectors each, have equal values wherever no divisor is
-    # 0. Tests of the assumption: literal_width_sim_tests::
+    # A2 (#792), three entries. Assumption: a cast operand written at its
+    # natural width has its exact value, and the narrower rough width is a
+    # shorter text with the same low bits. Each mutant finds a cut where
+    # there is none and selects the natural width (`4'((a / 3))` ->
+    # `4'((9'(a) / 9'd3))`). Measured in Verilator 5.054, 3000 vectors for
+    # each of 350 to 700 of the texts that differ: equal values wherever no
+    # divisor is 0. Tests of the assumption: literal_width_sim_tests::
     # a_cast_reads_the_exact_value_of_an_operand_and_of_a_constant_leaf and
+    # a_division_anywhere_in_a_literal_tree_reads_its_whole_dividend.
+    # expect: crates/volt-ast/src/op_width.rs:338:21: replace > with >= in division_loses_a_bit
+    "volt-ast/src/op_width\\.rs:\\d+:\\d+: replace > with >= in division_loses_a_bit$",
+    # expect: crates/volt-ast/src/op_width.rs:355:5: replace is_literal_tree -> bool with true
+    "volt-ast/src/op_width\\.rs:\\d+:\\d+: replace is_literal_tree -> bool with true$",
+    # expect: crates/volt-ast/src/op_width.rs:377:5: replace has_division -> bool with true
+    "volt-ast/src/op_width\\.rs:\\d+:\\d+: replace has_division -> bool with true$",
+    # A2 (#798), five entries. Assumption: the type checker refuses (E2010) a
+    # literal tree whose cut bits are read, the operands of `/` and `%`
+    # included. The operators that are left (`+ - * & | ^ -`) have the same
+    # low bits whether the tree is written as one number (`16'd254`) or
+    # operator by operator, with `2^N - 1 - x` for `~x`; at the context's own
+    # width `~x` is that number too. The mutants change the text alone.
+    # Measured in Verilator 5.054, 3000 vectors for each of 700 to 2000 of
+    # the texts that differ: equal values. Tests of the assumption:
     # literal_tree_tests::
-    # operands_of_two_widths_meet_at_the_root_of_a_wider_target.
-    # expect: crates/volt-sv-emit/src/let_width.rs:347:9: replace <impl WidthFacts<'a> for Emitter<'a>>::rough_width -> Option<Width> with None
-    "volt-sv-emit/src/let_width\\.rs:\\d+:\\d+: replace <impl WidthFacts<'a> for Emitter<'a>>::rough_width -> Option<Width> with None$",
+    # a_literal_tree_whose_cut_bits_are_read_is_refused_where_it_is_written
+    # and literal_width_sim_tests::
+    # an_inverted_literal_tree_keeps_its_own_width_under_every_operator.
+    # expect: crates/volt-sv-emit/src/expr.rs:391:9: replace Emitter<'a>::has_inversion -> bool with true
+    "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace Emitter<'a>::has_inversion -> bool with true$",
+    # expect: crates/volt-sv-emit/src/expr.rs:415:33: replace < with <= in Emitter<'a>::inverted_below
+    "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace < with <= in Emitter<'a>::inverted_below$",
+    # expect: crates/volt-sv-emit/src/expr.rs:407:9: replace Emitter<'a>::inverted_literal_value -> Option<i128> with None
+    "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace Emitter<'a>::inverted_literal_value -> Option<i128> with None$",
+    # expect: crates/volt-sv-emit/src/expr.rs:419:9: replace Emitter<'a>::exact_literal -> Option<i128> with None
+    "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace Emitter<'a>::exact_literal -> Option<i128> with None$",
+    # expect: crates/volt-sv-emit/src/expr.rs:192:5: replace ones -> Option<u128> with None
+    "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace ones -> Option<u128> with None$",
     # C. The mutant gives the value of the type where the emitter does not
     # (#802): in `(if c { Q.x } else { a + b }) as u16`, Q.x a constant leaf
     # written `1 << 3` and a, b : u8, the arms meet at u8 and the sum keeps
@@ -161,12 +178,12 @@ exclude_re = [
     # The pins of this entry and the next two moved in #253 (#239): they
     # had matched nothing since 3135ceef (lines added above), and since
     # 63e4ffe7 1605:48 matched another mutant, `sig.width < 127` -> `<=`.
-    # expect: crates/volt-sv-emit/src/expr.rs:1621:93: replace > with >= in Emitter<'a>::emit_prec
+    # expect: crates/volt-sv-emit/src/expr.rs:1627:93: replace > with >= in Emitter<'a>::emit_prec
     "volt-sv-emit/src/expr\\.rs:\\d+:93: replace > with >= in Emitter<'a>::emit_prec$",
     # A2, assumes no caller passes a parent_prec above PREC_ATOM (the
     # highest) and a right operand's parent has 1..=10: an atom never needs
     # parentheses.
-    # expect: crates/volt-sv-emit/src/expr.rs:1622:35: replace < with <= in Emitter<'a>::emit_prec
+    # expect: crates/volt-sv-emit/src/expr.rs:1628:35: replace < with <= in Emitter<'a>::emit_prec
     "volt-sv-emit/src/expr\\.rs:\\d+:35: replace < with <= in Emitter<'a>::emit_prec$",
     # Two of the three `<` -> `<=` mutants of part_select_from_value, both
     # at column 48 (the third, `down < ...`, is another column and is not
@@ -182,8 +199,8 @@ exclude_re = [
     #   less than 128 bits does not overflow): no i128 is below it, so the
     #   guard is false, as `127 < 127` makes it. True for every `down`,
     #   whatever calls the function.
-    # expect: crates/volt-sv-emit/src/expr.rs:1943:48: replace < with <= in Emitter<'a>::part_select_from_value
-    # expect: crates/volt-sv-emit/src/expr.rs:1946:48: replace < with <= in Emitter<'a>::part_select_from_value
+    # expect: crates/volt-sv-emit/src/expr.rs:1949:48: replace < with <= in Emitter<'a>::part_select_from_value
+    # expect: crates/volt-sv-emit/src/expr.rs:1952:48: replace < with <= in Emitter<'a>::part_select_from_value
     "volt-sv-emit/src/expr\\.rs:\\d+:48: replace < with <= in Emitter<'a>::part_select_from_value$",
     # A2 (#302, ADR-0120), assumes the referee Verilator simulates a signed
     # `a >>> w` correctly. `w - 1` -> `w / 1` writes the amount w instead of
@@ -201,7 +218,7 @@ exclude_re = [
     # difftest_tests 1) and the SV (`a >>> 63`, `65'(e) + 65'(f) >>> 65`)
     # is lint-clean: K = w stays below cppw in the residual class too.
     # Re-check when the referee changes (ISSUE_302_MEASURED in the canary).
-    # expect: crates/volt-sv-emit/src/expr.rs:1745:40: replace - with / in Emitter<'a>::clamped_signed_shift
+    # expect: crates/volt-sv-emit/src/expr.rs:1751:40: replace - with / in Emitter<'a>::clamped_signed_shift
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace - with / in Emitter<'a>::clamped_signed_shift$",
     # A2 (#303). Assumption: widen_if_narrow, through is_bare_cast, wraps the
     # bare text of a same-width cast chain in `$signed`/`$unsigned` before it
@@ -216,7 +233,7 @@ exclude_re = [
     # output net pass. Test of the assumption: with is_bare_cast looking
     # through a single cast, cast_chain_sim_tests fails (WIDTHEXPAND), the
     # signed same-width chains included. Pinned: emit_cast has several `>`.
-    # expect: crates/volt-sv-emit/src/expr.rs:2281:26: replace > with >= in Emitter<'a>::emit_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:2287:26: replace > with >= in Emitter<'a>::emit_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:26: replace > with >= in Emitter<'a>::emit_cast$",
     # A2 (#303). Assumption: widen_if_narrow, through is_bare_cast, wraps the
     # bare text of a same-width cast chain in `$signed`/`$unsigned` before it
@@ -237,7 +254,7 @@ exclude_re = [
     # mutant makes width_dependent_operands_under_same_width_chains_keep_their_width
     # fail on its values (`(~a) as u8 as u8` in u14 computed at 14 bits).
     # Pinned: emit_cast has several `==`.
-    # expect: crates/volt-sv-emit/src/expr.rs:2285:38: replace == with != in Emitter<'a>::emit_cast
+    # expect: crates/volt-sv-emit/src/expr.rs:2291:38: replace == with != in Emitter<'a>::emit_cast
     "volt-sv-emit/src/expr\\.rs:\\d+:38: replace == with != in Emitter<'a>::emit_cast$",
     # A1 (#604). `find("'(") + 1` is the index of the `(`; `* 1` and `- 1`
     # start the scan at the `'` or at the last digit of the width
@@ -286,23 +303,23 @@ exclude_re = [
     # operation around them, which can then be cut at its own width. A
     # comparison and `!` are 1 bit in Yosys too: what sits above them was
     # right without the cut.
-    # expect: crates/volt-sv-emit/src/expr.rs:1613:13: replace || with && in Emitter<'a>::emit_prec
+    # expect: crates/volt-sv-emit/src/expr.rs:1619:13: replace || with && in Emitter<'a>::emit_prec
     "volt-sv-emit/src/expr\\.rs:\\d+:13: replace \\|\\| with && in Emitter<'a>::emit_prec$",
     # A2 (#604), the assumption above: with `true` the arm takes every
     # binary operation, so region_garbles also looks into a shift amount
     # and into the operands of a comparison or a logical operation, and can
     # say yes where nothing garbles. The operand is then cut at the
     # region's width, which it already has.
-    # expect: crates/volt-sv-emit/src/expr.rs:2419:50: replace match guard is_arith(*op) || is_bitwise(*op) with true in Emitter<'a>::region_garbles
+    # expect: crates/volt-sv-emit/src/expr.rs:2425:50: replace match guard is_arith(*op) || is_bitwise(*op) with true in Emitter<'a>::region_garbles
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace match guard is_arith\\(\\*op\\) \\|\\| is_bitwise\\(\\*op\\) with true in Emitter<'a>::region_garbles$",
     # A2 (#604), the assumption above: `>=` also cuts when the width beside
     # equals the region's width, where Yosys already runs the operand at
     # that width.
-    # expect: crates/volt-sv-emit/src/expr.rs:2482:27: replace > with >= in Emitter<'a>::cut_garbling_operand
+    # expect: crates/volt-sv-emit/src/expr.rs:2488:27: replace > with >= in Emitter<'a>::cut_garbling_operand
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace > with >= in Emitter<'a>::cut_garbling_operand$",
     # A2 (#604), the same for the operation itself: `>=` also cuts when
     # the narrowed width equals the operation's width.
-    # expect: crates/volt-sv-emit/src/expr.rs:2506:38: replace > with >= in Emitter<'a>::cut_if_narrowed
+    # expect: crates/volt-sv-emit/src/expr.rs:2512:38: replace > with >= in Emitter<'a>::cut_if_narrowed
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace > with >= in Emitter<'a>::cut_if_narrowed$",
     # A2 (#618), assumes the one call that reaches the emitter and builds
     # is prev(): a user fn is expanded before emission (ADR-0081 Karar 12)
@@ -313,7 +330,7 @@ exclude_re = [
     # that E0003 already rejects. Pinned by
     # tests/ui/fail/618_sync_indexed_array.volt (an element select of
     # sync()'s array result is E0003).
-    # expect: crates/volt-sv-emit/src/expr.rs:688:48: replace match guard self.is_prev_call(*callee) with true in Emitter<'a>::packed_view
+    # expect: crates/volt-sv-emit/src/expr.rs:689:48: replace match guard self.is_prev_call(*callee) with true in Emitter<'a>::packed_view
     "volt-sv-emit/src/expr\\.rs:\\d+:\\d+: replace match guard self\\.is_prev_call\\(\\*callee\\) with true in Emitter<'a>::packed_view$",
     # A2, assumes demand()'s two readers (flex_demand in let_width.rs,
     # Local::read in match_expr.rs) compare its result with `>= width` or
