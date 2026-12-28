@@ -124,6 +124,11 @@ git switch -c chore/release-0.1.23 origin/patch/0.1.23
 git cherry-pick -x <commit on main>
 ```
 
+A fix can also reach `main` through a merge commit instead of a squash
+(#801 in 0.1.27). Pick the merge commit, and name its parent on `main`:
+`git cherry-pick -x -m 1 <merge commit>`; without `-m 1` Git refuses a
+merge commit.
+
 Each commit comes whole: the fix, its tests (`tests/real_bugs/`,
 `tests/ui/`), its changes to `known_failures.json`, `KNOWN_MISSES` and
 `.cargo/mutants.toml`, and the entry it removes from the book's "Known
@@ -363,8 +368,8 @@ The number appears in these files:
 | `tests/fixtures/counter.expected.sv` | the `// Version:` line |
 | `crates/volt-driver/tests/golden/Table.sv` | the `// Version:` line |
 | `Cargo.lock` | the version of every workspace crate |
-| `fuzz/Cargo.lock` | the version of the four crates the fuzzer uses: `volt-span`, `volt-diagnostics`, `volt-ast`, `volt-syntax` |
-| `fuzz-libafl/Cargo.lock` | the version of the same four crates, for the LibAFL night (ADR-0168, ADR-0195) |
+| `fuzz/Cargo.lock` | the version of the seven crates the fuzz targets use: `volt-span`, `volt-diagnostics`, `volt-ast`, `volt-syntax`, `volt-hir`, `volt-ir`, `volt-sv-emit` (the last three since 0.1.27, for `compile_never_panics`) |
+| `fuzz-libafl/Cargo.lock` | the version of the four crates its target uses: `volt-span`, `volt-diagnostics`, `volt-ast`, `volt-syntax`, for the LibAFL night (ADR-0168, ADR-0195) |
 
 The `Cargo.toml` of each crate under `crates/` takes its version from
 `[workspace.package]` (`version.workspace = true`), and so does a new
@@ -412,9 +417,9 @@ per occurrence. With 14 workspace crates:
  editors/vscode/package-lock.json         |  4 ++--
  editors/vscode/package.json              |  2 +-
  fuzz-libafl/Cargo.lock                   |  8 ++++----
- fuzz/Cargo.lock                          |  8 ++++----
+ fuzz/Cargo.lock                          | 14 +++++++-------
  tests/fixtures/counter.expected.sv       |  2 +-
- 10 files changed, 31 insertions(+), 31 deletions(-)
+ 10 files changed, 34 insertions(+), 34 deletions(-)
 ```
 
 `fuzz-libafl-nightly.yml` reads `fuzz-libafl/Cargo.lock` with
