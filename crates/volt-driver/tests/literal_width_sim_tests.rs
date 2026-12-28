@@ -144,13 +144,13 @@ const INVERTED: &str = r#"module M {
     in  a : u8
     in  b : u8
     in  p : u64
-    in  s : i8
-    in  v16 : i16
-    out s_or : i16
-    out s_and : i16
-    out s_xor : i16
-    out s_edge : i16
-    out s_sum : i16
+    in  s_bits : u8
+    in  v_bits : u16
+    out s_or : u16
+    out s_and : u16
+    out s_xor : u16
+    out s_edge : u16
+    out s_sum : u16
     out top : bool
     out next : bool
     out and_ : u16
@@ -166,11 +166,18 @@ const INVERTED: &str = r#"module M {
     masked = a | (~300 & 255)
     cleared = (a & ~300) + b
     // İşaretli bağlamda ~x her genişlikte -1 - x'tir: ~200 = -201.
-    s_or = s | ~200
-    s_and = s & ~200
-    s_xor = s ^ ~200
-    s_edge = s | ~128
-    s_sum = (s | ~200) + v16
+    let s = s_bits as i8
+    let v16 = v_bits as i16
+    let i_or : i16 = s | ~200
+    let i_and : i16 = s & ~200
+    let i_xor : i16 = s ^ ~200
+    let i_edge : i16 = s | ~128
+    let i_sum : i16 = (s | ~200) + v16
+    s_or = i_or as u16
+    s_and = i_and as u16
+    s_xor = i_xor as u16
+    s_edge = i_edge as u16
+    s_sum = i_sum as u16
     // p * p 128 bit, iki çarpımın toplamı 129, v 130 bittir.
     let v = (p * p + p * p) + ~1
     top = v[129]
@@ -182,14 +189,16 @@ test "the trees alone" {
     dut.a = 0;
     dut.b = 0;
     dut.p = 0;
-    dut.s = 0;
-    dut.v16 = 0;
+    dut.s_bits = 0;
+    dut.v_bits = 0;
     step(1);
-    assert_eq(dut.s_or, -201);
+    // -201 = 65335 - 65536.
+    assert_eq(dut.s_or, 65335);
     assert_eq(dut.s_and, 0);
-    assert_eq(dut.s_xor, -201);
-    assert_eq(dut.s_edge, -129);
-    assert_eq(dut.s_sum, -201);
+    assert_eq(dut.s_xor, 65335);
+    // -129 = 65407 - 65536.
+    assert_eq(dut.s_edge, 65407);
+    assert_eq(dut.s_sum, 65335);
     // ~1 = 2^129 - 2.
     assert_eq(dut.top, false);
     assert_eq(dut.next, true);
@@ -208,17 +217,18 @@ test "beside the largest sum" {
     let dut = M { };
     dut.a = 255;
     dut.b = 255;
-    dut.s = -128;
-    dut.v16 = -300;
+    // -128 ve -300.
+    dut.s_bits = 128;
+    dut.v_bits = 65236;
     step(1);
     // -201 = 0xFF37, -128 = 0xFF80: | 0xFFB7, & 0xFF00, ^ 0x00B7.
-    assert_eq(dut.s_or, -73);
-    assert_eq(dut.s_and, -256);
+    assert_eq(dut.s_or, 65463);
+    assert_eq(dut.s_and, 65280);
     assert_eq(dut.s_xor, 183);
     // -129 = 0xFF7F; | 0xFF80 = 0xFFFF.
-    assert_eq(dut.s_edge, -1);
-    // -73 - 300.
-    assert_eq(dut.s_sum, -373);
+    assert_eq(dut.s_edge, 65535);
+    // -73 - 300 = -373 = 65163 - 65536.
+    assert_eq(dut.s_sum, 65163);
     // ~3 = 508; 508 | 1 = 509; 510 & 509 = 508.
     assert_eq(dut.or_, 508);
     // 510 | 509.
