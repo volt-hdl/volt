@@ -209,6 +209,9 @@ const ACCEPTED: &[(&str, &str)] = &[
     ("i16", "(s | ~200) + r"),
     ("i16", "s | -(~200)"),
     ("i16", "s | ~(if c { 200 } else { 1 })"),
+    // Yandaki kolun yalın literali hedefin genişliğini `~200`'e taşımaz.
+    ("i16", "s | (if c { ~200 } else { 1 })"),
+    ("i16", "s & (match k { 0 => ~200, _ => 1 })"),
     ("u16", "a + (300 | 1)"),
     ("u16", "(a + (300 | 1)) / 3"),
     ("u16", "(a | (300 | 1)) as u16"),
