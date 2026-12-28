@@ -49,9 +49,11 @@ mod gated;
 mod generic_arg;
 mod instance;
 mod literal_fold;
+mod literal_tree;
 mod matching;
 mod not_a_value;
 mod output_register;
+mod region;
 mod reset_binding;
 mod reset_value;
 mod select;
@@ -173,6 +175,9 @@ pub fn typecheck<'a>(
         adapting_operand: false,
         checking_arm: false,
         natural_types: HashMap::new(),
+        literal_contexts: HashMap::new(),
+        waiting_trees: HashMap::new(),
+        constant_operations: HashSet::new(),
         enum_codes: HashMap::new(),
         enum_decl_widths: HashMap::new(),
         unknown_enum_widths: HashMap::new(),
@@ -306,6 +311,12 @@ struct TypeChecker<'a, 'ev> {
     /// İtilen (ADR-0041) işlenenlerin itmeden önceki tipi: işlenenin içindeki
     /// işlemin genişliği doğal aralığından gelir (#786, `division_literal`).
     natural_types: HashMap<Idx<Expr>, TypeId>,
+    /// Bir işlemin literal işleneni → uyarlandığı bağlam (ADR-0197 Karar 2).
+    literal_contexts: HashMap<Idx<Expr>, volt_ast::op_width::WidthRange>,
+    /// Bölgesinin gezisini bekleyen literal ağaçları (`literal_tree`).
+    waiting_trees: HashMap<Idx<Expr>, literal_tree::WaitingTree>,
+    /// Bütün yaprakları sabit olan işlemler ([`Self::note_constant_operation`]).
+    constant_operations: HashSet<Idx<Expr>>,
     /// Geçerli enum kodlamaları ([`TypeckResult::enum_codes`]).
     enum_codes: HashMap<volt_span::Span, Vec<i128>>,
     /// Geçerli enum'ların genişliği ([`TypeckResult::enum_decl_widths`]).
@@ -384,6 +395,7 @@ impl TypeChecker<'_, '_> {
                 | ItemKind::Error => {}
             }
         }
+        self.report_unread_trees();
         let mut diags = Vec::new();
         self.drivers
             .check_multiple_drivers(self.res, &self.ast.generate, &mut diags);
@@ -488,6 +500,50 @@ impl TypeChecker<'_, '_> {
     /// (ADR-0167 Karar 4). Öteki tanılar (`E2021` kaskadı) geri alınır.
     fn const_eval_keeping_overflow(&mut self, expr: Idx<Expr>) -> Option<i128> {
         self.const_eval_keeping(expr, &[ErrorCode::E2020, ErrorCode::E2022])
+    }
+
+    /// Yaprakları literal, `const` adı ve blok içi `for` değişkeni olan
+    /// işlemin (`1 & 3`, `K - 1`, `i | 2`, `A[1]`, sabit `if`/`match`)
+    /// değeri sabit değer tablosuna (#790, ADR-0171): üretici onu katlar,
+    /// okuduğu değer burada da bilinmelidir. Değer yazmak tanı vermez. Hata
+    /// değeri önbellekte kalmaz: aynı ifadeyi tanısıyla değerlendiren denetim
+    /// (E2022, E2023) onu yeniden hesaplar.
+    fn note_constant_operation(&mut self, expr: Idx<Expr>) {
+        let ast = self.ast;
+        let is_operation = |e: Idx<Expr>| {
+            matches!(
+                ast.exprs[e].kind,
+                ExprKind::Binary { .. }
+                    | ExprKind::Unary { .. }
+                    | ExprKind::If { .. }
+                    | ExprKind::Match { .. }
+                    | ExprKind::Index { .. }
+            )
+        };
+        if !is_operation(expr) {
+            return;
+        }
+        let constant = volt_ast::visit::expr_children(&ast.exprs[expr].kind)
+            .into_iter()
+            .all(|e| {
+                if is_operation(e) {
+                    return self.constant_operations.contains(&e);
+                }
+                if let ExprKind::IntLit { .. } | ExprKind::BoolLit(_) = ast.exprs[e].kind {
+                    return true;
+                }
+                self.res.resolutions.get(&e).is_some_and(|def| {
+                    matches!(
+                        self.res.def_kind(*def),
+                        DefKind::Const | DefKind::EnumVariant { .. }
+                    ) || self.loop_values.contains_key(def)
+                })
+            });
+        if constant {
+            self.constant_operations.insert(expr);
+            self.try_const_eval(expr);
+            self.ev.forget_error(expr);
+        }
     }
 
     /// `root`'taki her `~`'nin işleneninin tamsayı tipini sabit

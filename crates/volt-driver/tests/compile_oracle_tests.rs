@@ -15,7 +15,6 @@ mod stages;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use compile_oracles::table_gap::{split, TABLE_GAP_ISSUE};
 use compile_oracles::unrolled::unrolled_statements;
 use compile_oracles::{
     check, check_on_compiler_stack, compile, judge, Compiled, Oracle, Products, Reached,
@@ -62,10 +61,6 @@ fn every_seed_passes_every_oracle() {
         let r = check_on_compiler_stack(text);
         *reached.entry(r.reached).or_default() += 1;
         assert!(!r.skipped, "{name}: tohum atlanmaz (#782)");
-        assert_eq!(
-            r.unrecorded, 0,
-            "{name}: tohumda eksik tablo değeri yok (#790)"
-        );
         assert_eq!(r.second_pass, r.reached == Reached::Emit, "{name}");
         bad.extend(r.findings.iter().map(|f| format!("{name}: {f}")));
     };
@@ -379,6 +374,7 @@ fn a_generic_trit_literal_is_not_a_finding() {
 }
 
 /// Üreticinin o literal için okuduğu değer literalinki değilse bulgudur.
+/// `-1` bir sabit işlemdir ve değeri tablodadır (#790): fark orada görülür.
 #[test]
 fn a_generic_trit_literal_read_as_another_value_is_a_finding() {
     let mut c = compile(&trit_generic("-1", "(p * (S + 1)) * p"));
@@ -390,7 +386,11 @@ fn a_generic_trit_literal_read_as_another_value_is_a_finding() {
         .into_iter()
         .map(|f| (f.oracle, f.detail))
         .collect();
-    assert_single(&found, Oracle::ConstShadow, &["B1", "`S`", "üretici 1"]);
+    assert_single(
+        &found,
+        Oracle::ConstShadow,
+        &["A ", "`S`", "üretici 1, tablo -1"],
+    );
 }
 
 /// Tablonun `at`'taki sabit değerini siler: başka konumla yazılan kaydı
@@ -606,51 +606,43 @@ fn the_skip_rule_reads_the_text_once() {
     assert!(check_on_compiler_stack(&text).skipped);
 }
 
-/// #790: üreticinin katladığı, tabloda değeri olmayan ifadeler; üretilen SV
-/// doğrudur.
-const GAPS: [(&str, &str, usize); 3] = [
-    ("u16", "a + (1 & 3)", 1),
-    ("u16", "(K - 1) + a", 1),
-    ("u8", "(200 % 3 & 7) + a", 1),
+/// #790: üreticinin katladığı sabit işlemler. Tip denetimi hepsinin
+/// değerini tabloya yazar; önce bu biçimlerin değeri tabloda yoktu.
+const FOLDED: [(&str, &str); 7] = [
+    ("u16", "a | (1 & 3)"),
+    ("u16", "(K - 1) + a"),
+    ("u8", "(200 % 3 & 7) + a"),
+    ("u16", "a | (300 | 1)"),
+    ("u8", "(A[1] & 3) + a"),
+    ("u8", "a & (if K > 3 { 1 | 2 } else { 3 })"),
+    ("u8", "a & (match K { 200 => 1 | 2, _ => 4 })"),
 ];
 
-fn gap(ty: &str, value: &str) -> String {
+fn folded(ty: &str, value: &str) -> String {
     format!(
-        "const K : u8 = 200\nmodule Gap {{\n    in  a : u8\n    out y : {ty}\n    y = {value}\n}}\n"
+        "const K : u8 = 200\nconst A : [u8; 3] = [1, 2, 3]\nmodule Folded {{\n    in  a : u8\n    out y : {ty}\n    y = {value}\n}}\n"
     )
 }
 
-/// Eksik değer sayılır, kırmızı vermez; issue kapalıyken kırmızı verir.
 #[test]
-fn a_constant_the_table_has_no_value_for_is_counted_while_its_issue_is_open() {
-    for (ty, value, n) in GAPS {
-        let text = gap(ty, value);
-        let r = check(&text);
-        assert_eq!(
-            (r.findings.as_slice(), r.unrecorded),
-            (&[][..], n),
-            "{value}"
-        );
+fn a_constant_the_emitter_folds_has_its_value_in_the_table() {
+    for (ty, value) in FOLDED {
+        let r = check(&folded(ty, value));
+        assert_eq!(r.findings, [], "{value}");
         assert_eq!((r.reached, r.second_pass), (Reached::Emit, true), "{value}");
-        let all = judge(&compile(&text));
-        assert_eq!(split(all.clone(), TABLE_GAP_ISSUE), (vec![], n), "{value}");
-        let (red, counted) = split(all, None);
-        assert_eq!((red.len(), counted), (n, 0), "{value}");
-        assert_eq!(red[0].oracle, Oracle::ConstShadow, "{value}");
-        assert!(red[0].detail.contains("tablo değer vermiyor"), "{}", red[0]);
     }
 }
 
-/// Sayılan girdide değer farkı ve öteki kâhinlerin bulguları kalır.
+/// Sabit işlemi olan girdide değer farkı, tabloda olmayan değer ve öteki
+/// kâhinlerin bulguları görülür.
 #[test]
-fn a_counted_input_still_runs_every_other_oracle() {
-    let (ty, value, n) = GAPS[1];
+fn an_input_with_folded_constants_runs_every_oracle() {
+    let (ty, value) = FOLDED[1];
     let left = |tamper: &dyn Fn(&mut Compiled)| {
-        let mut c = compile(&gap(ty, value));
+        let mut c = compile(&folded(ty, value));
         tamper(&mut c);
-        let (red, counted) = split(judge(&c), TABLE_GAP_ISSUE);
-        assert_eq!(counted, n, "{red:?}");
-        red.into_iter()
+        judge(&c)
+            .into_iter()
             .map(|f| (f.oracle, f.detail))
             .collect::<Vec<_>>()
     };
@@ -662,6 +654,13 @@ fn a_counted_input_still_runs_every_other_oracle() {
         k.value = Some(201);
     });
     assert_single(&found, Oracle::ConstShadow, &["üretici 201, tablo 200"]);
+    // Tabloda değeri olmayan okuma bulgudur: `a` bir porttur.
+    let found = left(&|c| {
+        let notes = &mut second(c).const_notes.consts;
+        let a = notes.iter_mut().find(|n| n.value.is_none()).expect("a");
+        a.value = Some(5);
+    });
+    assert_single(&found, Oracle::ConstShadow, &["tablo değer vermiyor"]);
     let found = left(&|c| second(c).again.sv.push('x'));
     assert!(
         found.iter().any(|(o, _)| *o == Oracle::TwoEmissions),
@@ -682,46 +681,4 @@ fn a_counted_input_still_runs_every_other_oracle() {
         c.diagnostics.push(d);
     });
     assert_single(&found, Oracle::Diagnostic, &[]);
-}
-
-/// Yalnız "tabloda değer yok" sayılır: enum kodunun ve döngü yinelemesinin
-/// (#644) eksikliği bulgudur.
-#[test]
-fn other_missing_values_are_not_counted() {
-    for reason in ["tablo kod vermiyor", "başka"] {
-        let red = split(
-            vec![compile_oracles::Finding {
-                oracle: Oracle::ConstShadow,
-                detail: reason.into(),
-                unrecorded: compile_oracles::table_gap::is_unrecorded(&shadow_finding(
-                    const_shadow::Class::B1,
-                    reason,
-                )),
-            }],
-            TABLE_GAP_ISSUE,
-        );
-        assert_eq!((red.0.len(), red.1), (1, 0), "{reason}");
-    }
-    use const_shadow::{Class, B1_REASON};
-    for class in [Class::A, Class::KnownGap, Class::B2] {
-        assert!(!compile_oracles::table_gap::is_unrecorded(&shadow_finding(
-            class, B1_REASON
-        )));
-    }
-    assert!(compile_oracles::table_gap::is_unrecorded(&shadow_finding(
-        Class::B1,
-        B1_REASON
-    )));
-}
-
-fn shadow_finding(class: const_shadow::Class, reason: &'static str) -> const_shadow::Finding {
-    const_shadow::Finding {
-        class,
-        reason,
-        site: String::new(),
-        location: String::new(),
-        snippet: String::new(),
-        emitted: String::new(),
-        checked: String::new(),
-    }
 }

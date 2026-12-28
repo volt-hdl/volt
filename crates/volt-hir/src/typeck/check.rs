@@ -34,7 +34,9 @@ impl TypeChecker<'_, '_> {
             self.narrow_literal_divisions(divisions, own);
         }
         self.report_literal_divisions(divisions);
+        self.note_constant_operation(expr);
         if !self.adapting_operand {
+            self.check_literal_tree_value(expr, expected);
             self.check_division_literals(expr, expected, arm);
         }
     }
@@ -52,6 +54,7 @@ impl TypeChecker<'_, '_> {
         let outer = std::mem::replace(&mut self.adapting_operand, true);
         self.check(expr, expected);
         self.adapting_operand = outer;
+        self.note_literal_operand(expr, expected);
     }
 
     fn check_inner(&mut self, expr: Idx<Expr>, expected: TypeId) {
@@ -268,7 +271,10 @@ impl TypeChecker<'_, '_> {
         }
         for (e, t) in operands {
             if self.types.is_int_lit(t) {
-                self.check_operand(e, expected); // sınır denetimi + tip kaydı
+                self.check_operand(e, expected); // sınır denetimi
+                                                 // Literal ağacı da (`1 | 2`, `~1`) hedefin tipindedir (§4,
+                                                 // ADR-0197 Karar 2); sentez onu tipsiz kaydeder.
+                self.expr_types.insert(e, expected);
             } else {
                 self.natural_types.insert(e, t);
                 self.expr_types.insert(e, expected);

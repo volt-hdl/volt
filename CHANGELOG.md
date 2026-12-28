@@ -7,6 +7,105 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ## [Yayımlanmadı]
 
+### Behavior changes
+
+- **Davranış değişikliği.** Yalnız soneksiz literallerden oluşan bir
+  ifadenin değeri, içinde `&`, `|`, `^`, `~`, `if` ya da `match` de olsa,
+  yazıldığı yerin tipine sığmıyor ve kesilen bitler sonuçta görülüyorsa
+  E2010 alır (#793): `u8` hedefe `300 | 1`, `a == (300 | 1)`,
+  `(a | (300 | 1)) >> 1`. 0.1.26 bunları tanısız kabul edip literalleri
+  kesiyordu: `a == (300 | 1)`, `a = 45` için Verilator'da doğru çıkıyordu
+  ve `300 | 1` 45 veriyordu. Kesilen bitleri sonuca ulaşmayan ifade
+  (`a & (300 | 1)`, `u8` hedefe `a + (300 | 1)`) ve işlemin genişliğine
+  sığan ifade (`let v = (300 | 1) - a`) kabul edilmeye devam eder;
+  SystemVerilog'ları aynıdır. Kimi etkiler: bu biçimi yazan tasarımlar.
+  Yapılacak: ifadeyi sığacağı genişlikte hesaplayın
+  (`a as u16 == (300 | 1)`) ya da literali sığan bir değerle yazın.
+- **Davranış değişikliği.** Aynı kural, 0.1.26'daki sonucu sayıların denk
+  gelmesiyle doğru çıkan birkaç biçimi de reddeder. `b >> (a | (300 | 1))`
+  (`u8`) kesilen miktarla da 8'den çok kaydırdığı için 0 veriyordu;
+  `a * b == (1 | 2) - 5` kesilen -2 bir çarpıma hiç eşit olmadığı için
+  yanlış veriyordu. Derleyici bir kesmenin sonucu değiştirmediğini ifade
+  ifade kanıtlamaz; `b >> (a | 301)` 0.1.26'da da E2010 alıyordu. Kimi
+  etkiler: sığmayan literalle kaydıran, karşılaştıran, bölen ya da `match`
+  eden tasarımlar. Yapılacak: yukarıdaki gibi geniş hesaplayın
+  (`b >> (a as u16 | (300 | 1))`).
+- **Davranış değişikliği.** `~` içeren literal ifadesi de kesin değeriyle
+  okunur: `~x`, N bitlik işaretsiz yerde `2^N - 1 - x`, işaretlide
+  `-1 - x`'tir. `u8` hedefe `~0 + 1` 256'dır ve `255 + 1` gibi E2010 alır;
+  0.1.26 0 veriyordu. `-(~1)`, `~(1 - 2)`, `~300` (`u8`) ve `~200` (`i8`)
+  de öyledir; `(a | ~300) as u16`'da da `~300` E2010 alır, 0.1.26 onu 211
+  sayıyordu. `~1`, `~0` ve `~255` gibi sığanlar değişmez. Kimi etkiler:
+  sarmaya dayanan `~`'li sabit ifadeler. Yapılacak: istenen değeri doğrudan
+  yazın (`~0 + 1` yerine `0`).
+- **Davranış değişikliği.** `~`'nin işleneni öteki, işaretsiz işlenenin tipine
+  sığmıyorsa geniş hedefte de E2010 alır (#793, #798): `u16` hedefe
+  `a | ~300`, `a ^ ~256`, `a | -(~300)` (`a : u8`). 0.1.26 `~300`'ü hedefin
+  16 bitinde hesaplıyordu (65235). İşaretli tarafta `~x` her genişlikte
+  `-1 - x`'tir: `i16` hedefe `s | ~200` (`s : i8`) kabul edilir ve 0.1.26'daki
+  gibi `s = 0` için -201'dir. Üst bitleri okunmayan ifade kabul edilir:
+  `a & ~300`, `a | (~300 & 255)`, `u8` hedefe `a | ~300`. 0.1.26'nın doğru
+  hesapladığı birkaç biçim de aynı kurala takılır: `u16` hedefe
+  `a | ~(~300)`, `u8` hedefe `(a | ~600) >> 1` ve `(a + ~300)[7]`. Kimi
+  etkiler: dar bir sinyali geniş hedefte `~`'li bir maskeyle birleştiren
+  tasarımlar. Yapılacak: sinyali genişletin (`a as u16 | ~300`);
+  0.1.26'nın sonucunu verir.
+- **Davranış değişikliği.** `Trit` beklenen yerde değeri -1, 0 ya da 1
+  olmayan literal ifadesi E2011 alır: `y : Trit = 1 | 2`, `t * (1 | 2)`.
+  0.1.26 `1 | 2`'yi tanısız kabul edip 3 yerine -1 yazıyordu. Kimi etkiler:
+  bu biçimi yazan tasarımlar. Yapılacak: `-1`, `0` ya da `1` yazın.
+- **Davranış değişikliği.** 256'dan çok farklı değer alabilen literal bölen
+  ya da bölünen (çok kollu `match`) de denetlenir: en büyük değeri bölmenin
+  genişliğine sığmıyorsa E2010 alır. 0.1.26 böyle bir işleneni denetlemeden
+  kesiyordu. Kimi etkiler: böyle bir tabloya bölen tasarımlar. Yapılacak:
+  yardım metnindeki gibi geniş hesaplayıp daraltın.
+- **Davranış değişikliği.** Geniş bir hedefe yazılan toplama, çıkarma ve
+  çarpmada `1 | 2`, `~1` ya da `if c { 1 } else { 3 }` gibi bir literal
+  ifadesi de `3` gibi davranır: işlem hedefin genişliğinde yapılır (#789).
+  `u16` hedefe `a - (1 | 2)` (`a : u8`), `a = 0` için 0.1.26'da 509
+  veriyordu, `a - 3` ise 65533; şimdi ikisi de 65533. Kimi etkiler:
+  sıfırın altına inen böyle bir farkı geniş hedefe yazan tasarımlar.
+  Yapılacak: 9 bitlik eski değeri istiyorsanız `(a - (1 | 2)) as u16` yazın.
+- **Davranış değişikliği.** `as` ile daraltılan bir bölmenin işleneni artık
+  bölmeden önce kesilmez (#792): `((a + b) / 3) as u7`, `a = 200`,
+  `b = 100` için 100'dür; 0.1.26 toplamın taşma bitini atıp 14 veriyordu.
+  Literalden kurulan işlenen de kesilmez: `(((255 ^ 69999) % w) * w) as u4`
+  (`w : u12`), `w = 7` için 12'dir, 0.1.26'da 7 idi.
+  Kimi etkiler: bölümü, toplamın genişliğinden dar bir tipe çeviren
+  tasarımlar. Yapılacak: bir şey gerekmez; işlenenleri genişleten geçici
+  çözüm (`(a as u16 + b as u16) / 3`) aynı sonucu verir.
+- **Davranış değişikliği.** `~` ile yazılan literalin genişliği öteki
+  işlenenin genişliğidir (#798): `a : u8` yanında `~1` 254'tür. 0.1.26
+  `u16` hedefe `a | ~1`'i `a = 0` için 65534, `(a + ~1) as u16`'yı ve
+  `let v = a + ~1`'i 510, `(a + ~1) >> 1`'i 255 hesaplıyordu; şimdi 254,
+  254, 254 ve 127. Hedefe doğrudan yazılan toplam değişmez:
+  `u16` hedefe `a + ~1`, `a + 65534`'tür. 128 bitten geniş işlenende de
+  kural aynıdır: `let v = (p * p + p * p) + ~1` (`p : u64`), `p = 0` için
+  `2^129 - 2`'dir; 0.1.26'da `2^130 - 2` idi. Kimi etkiler: `~`'li literali
+  kendinden geniş bir hedefte `|`, `^` ya da ara işlemle kullanan
+  tasarımlar. Yapılacak: geniş tersi istiyorsanız öteki işleneni genişletin
+  (`a as u16 | ~1`).
+
+### Düzeltildi
+
+- Bir `Trit` çarpımının yanındaki, içinde bit işleci olan literal bölmesi
+  yeniden kabul edilir (#794): `i8` hedefe `(t * (x + x)) + 200 / (4 ^ 1)`.
+  0.1.26 bölmenin genişliğini 9 yerine 8 bit sayıp E2010 veriyordu.
+- `/` ve `%`'nin `~` içeren literal işleneni, değeri sığıyorsa kabul edilir
+  (#798): `a / -(~300)` (`a : u8`) `a / 45`'tir. 0.1.26 `~`'nin değerini
+  bölmenin genişliğinde kesiyor, -211 buluyor ve E2010 veriyordu.
+- Bölmenin sığmayan literalinde yardım metni kullanıcının kendi işlecini ve
+  adlarını gösterir: `a * b / 1000` için
+  `((a as u16 * b as u16) / 1000) as u8`; önce her zaman `a + b` yazıyordu.
+
+### Geliştirici notu — Sabit tablosunda her sabit işlemin değeri (#790)
+
+- Kullanıcıya görünen hiçbir şey değişmez. Tip denetimi, SystemVerilog
+  üreticisinin katladığı sabit işlemlerin (`1 & 3`, `K - 1`, döngüde
+  `i | 2`, `A[1]`, sabit `if`/`match`) değerini de sabit tablosuna yazar.
+  `compile_never_panics`'in "tabloda değer yok" istisnası kalktı: eksik
+  değer gece işini kırmızı yapar.
+
 ### Geliştirici notu — Bütün derleyiciyi koşan fuzz hedefi (ADR-0194 K2, #387, #459, 2026-12-25)
 
 - Kullanıcıya görünen hiçbir şey değişmez. Yeni `compile_never_panics`
@@ -50,9 +149,10 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   üretilen bir ada eşitse sonuç sessizce yanlıştı: `enum X { A = 5 }`
   yanında `enum X_A { .. }` varsa `z = X_A` her girdide 5 veriyordu ve
   Verilator uyarmıyordu; öteki adlarda Verilator "Can't find definition of
-  variable" ile duruyordu. Tipsiz `let`, `match`'in sınananı ve `as`
-  içindeki böyle bir ad E2005 yerine, blok içi `for`'un sınırındaki E2021
-  yerine E2003 alır; register'ın başlangıç değerindeki modül, extern modül,
+  variable" ile duruyordu. Tipsiz `let`, literal desenli `match`'in
+  sınananı ve `as` içindeki böyle bir ad E2005 yerine, blok içi `for`'un
+  sınırındaki E2021 yerine E2003 alır; yalnız `_` kolu olan `match`'in
+  sınananını 0.1.25 tanısız kabul ediyordu. Register'ın başlangıç değerindeki modül, extern modül,
   saat alanı ya da `sync` adı da E2021 yerine E2003 alır. Kimi etkiler: bu
   adları değer gibi yazan tasarımlar. Yapılacak: yardım metnindeki biçimi
   yazın (`X_A::P`, `f(x)`, bir örneğin çıkışı).

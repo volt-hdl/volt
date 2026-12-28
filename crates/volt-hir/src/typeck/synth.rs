@@ -36,12 +36,16 @@ impl TypeChecker<'_, '_> {
         let outer_target = self.width_target;
         self.width_target = self.width_target_inside(expr);
         let divisions = self.literal_divisions.len();
+        // Uyarlanan literalin içindeki koşul ve argüman kendi değeridir.
+        let adapting = std::mem::replace(&mut self.adapting_operand, false);
         let ty = self.synth_uncached(expr);
+        self.adapting_operand = adapting;
         self.settle_literal_divisions(divisions, expr, ty);
         (self.arith_demand, self.arith_chain) = outer;
         self.width_target = outer_target;
         self.expr_types.insert(expr, ty);
         self.check_inner_regions(expr);
+        self.note_constant_operation(expr);
         ty
     }
 
@@ -553,7 +557,7 @@ impl TypeChecker<'_, '_> {
     /// Literal tipli (`IntLit`) alt ağaçtaki ilk `~`'nin konumu. Tekli ve
     /// ikili işlemlerin işlenenlerine iner; literal tipli olmayan bir
     /// işlenen (`t * ~1`'in `t`'si gibi) ağacın dışındadır.
-    fn literal_bit_not(&self, expr: Idx<Expr>) -> Option<Span> {
+    pub(super) fn literal_bit_not(&self, expr: Idx<Expr>) -> Option<Span> {
         let literal_typed = self
             .expr_types
             .get(&expr)

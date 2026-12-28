@@ -630,6 +630,9 @@ fn new_emitter<'a>(
         checked,
         inline_headers_done: HashSet::new(),
         self_sizing: HashSet::new(),
+        pushed: None,
+        inferred_target: false,
+        inverted_at: HashMap::new(),
         narrowed: 0,
         module_name: String::new(),
         sv_name_reported: HashSet::new(),
@@ -977,6 +980,15 @@ pub(crate) struct Emitter<'a> {
     pub(crate) inline_headers_done: HashSet<(String, String)>,
     /// Yazılmakta olan `self_sized` düğümleri (özyinelemede bir kez sar).
     pub(crate) self_sizing: HashSet<Idx<Expr>>,
+    /// Hedefin genişliği itilen işlem (ADR-0041): literal işleneni hedefin
+    /// tipindedir. `emit_binary` okur ve siler.
+    pub(crate) pushed: Option<Idx<Expr>>,
+    /// Hedefin genişliği yazılmadı, ifadenin kendisinden geldi (tipsiz
+    /// `let`): literal işlenen hedefin değil öteki işlenenin tipindedir.
+    pub(crate) inferred_target: bool,
+    /// `~` içeren literal ağacı ve `~`'leri → bağlamının genişliği; yalnız
+    /// ağacı taşıyan işlem daha genişken ve yazılırken (#798).
+    pub(crate) inverted_at: HashMap<Idx<Expr>, u32>,
     /// Son yazılan ifadenin Yosys bölgesindeki boyut dönüşümlerinin
     /// Yosys'te bağlama kattığı en büyük işlenen genişliği; 0: yok (#604;
     /// `expr.rs`, `size_cast`).
@@ -1570,13 +1582,9 @@ impl<'a> Emitter<'a> {
                         Some(sig) if self.as_match(decl.value).is_some() => {
                             self.symbols.insert(decl.name.text.clone(), sig);
                             let header = self.inline_header(&decl.name.text);
-                            let case = self.emit_match_case(
-                                &decl.name.text,
-                                "=",
-                                Some(sig),
-                                decl.value,
-                                8,
-                            );
+                            let case = self.with_inferred_target(decl.ty.is_none(), |e| {
+                                e.emit_match_case(&decl.name.text, "=", Some(sig), decl.value, 8)
+                            });
                             extra = Some((Kind::Always, always_comb(&case)));
                             Some((
                                 Kind::Decl,
@@ -1591,7 +1599,7 @@ impl<'a> Emitter<'a> {
                         }
                         Some(sig) => {
                             self.symbols.insert(decl.name.text.clone(), sig);
-                            let value = self.emit_assigned(decl.value, Some(sig));
+                            let value = self.emit_let_value(decl, sig);
                             let header = self.inline_header(&decl.name.text);
                             let line = format!(
                                 "    wire {}{} = {};{}",

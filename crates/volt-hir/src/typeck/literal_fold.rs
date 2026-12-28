@@ -384,18 +384,7 @@ impl TypeChecker<'_, '_> {
                 self.literal_out_of_range(value, expected, min, max, span),
                 env,
             ),
-            Some(Finding::Overflow(at, env)) => (
-                Diagnostic::error(
-                    ErrorCode::E2022,
-                    lstr!(en: "compile-time overflow in a literal expression"; tr: "literal ifadesinde derleme zamanı taşması"),
-                    LabeledSpan::primary(
-                        at,
-                        lstr!(en: "the value exceeds the 128-bit compile-time range"; tr: "değer 128 bitlik derleme zamanı aralığını aşıyor"),
-                    ),
-                    lstr!(en: "use smaller literals"; tr: "daha küçük literaller kullanın"),
-                ),
-                env,
-            ),
+            Some(Finding::Overflow(at, env)) => (self.literal_overflow_128(at), env),
         };
         let diag = self.with_loop_values(diag, &vars, &env);
         self.push_once(diag);
@@ -474,7 +463,7 @@ impl TypeChecker<'_, '_> {
     /// aralık vardır (#272). Literal ifadesinin değeri `i128`'dir; `u128`
     /// bağlamda üst sınır pratikte bağlamaz ama negatif değer sığmaz,
     /// işaretli 128 bit ve üstüne her `i128` sığar.
-    fn literal_range(&self, expected: TypeId) -> Option<(i128, u128)> {
+    pub(super) fn literal_range(&self, expected: TypeId) -> Option<(i128, u128)> {
         let ty = self.types.ty(expected);
         if let Ty::UInt { width } | Ty::UIntFlex { hi: width, .. } = *ty {
             let max = if width >= 128 {
@@ -497,8 +486,21 @@ impl TypeChecker<'_, '_> {
         matches!(ty, Ty::Trit).then_some((-1, 1))
     }
 
+    /// E2022: literal ifadesi `i128`'i aşıyor.
+    pub(super) fn literal_overflow_128(&self, at: Span) -> Diagnostic {
+        Diagnostic::error(
+            ErrorCode::E2022,
+            lstr!(en: "compile-time overflow in a literal expression"; tr: "literal ifadesinde derleme zamanı taşması"),
+            LabeledSpan::primary(
+                at,
+                lstr!(en: "the value exceeds the 128-bit compile-time range"; tr: "değer 128 bitlik derleme zamanı aralığını aşıyor"),
+            ),
+            lstr!(en: "use smaller literals"; tr: "daha küçük literaller kullanın"),
+        )
+    }
+
     /// E2010 (Trit için E2011): literal ifadesinin değeri aralık dışında.
-    fn literal_out_of_range(
+    pub(super) fn literal_out_of_range(
         &self,
         value: i128,
         expected: TypeId,

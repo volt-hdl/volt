@@ -131,7 +131,7 @@ const ALLOWED_SHARED: [Allowed; 13] = [
 ];
 
 /// `Emitter::eval_const`'ı çağıranlar.
-const ALLOWED_EMITTER: [Allowed; 20] = [
+const ALLOWED_EMITTER: [Allowed; 21] = [
     Allowed {
         file: "crates/volt-sv-emit/src/const_array.rs",
         function: "try_emit_const_array_index",
@@ -212,12 +212,6 @@ const ALLOWED_EMITTER: [Allowed; 20] = [
     },
     Allowed {
         file: "crates/volt-sv-emit/src/expr.rs",
-        function: "width_dependent",
-        reason: "#422'nin biçimleri: üretici değeri SV ifadesi olarak yazar (gölgede B2 1)",
-        until: UNTIL_422,
-    },
-    Allowed {
-        file: "crates/volt-sv-emit/src/expr.rs",
         function: "write_const_value",
         reason: "#422: sabitin değeri `clog2`, `~` ya da `as` ise E0003 burada verilir (`tests/ui/fail/4225`..`4227`)",
         until: UNTIL_422,
@@ -230,8 +224,20 @@ const ALLOWED_EMITTER: [Allowed; 20] = [
     },
     Allowed {
         file: "crates/volt-sv-emit/src/let_width.rs",
+        function: "adapts",
+        reason: "ortak genişlik kuralının (`volt_ast::op_width`) sabit sorusu; `width_dependent`'tan taşındı. #422'nin biçimleri: üretici değeri SV ifadesi olarak yazar (gölgede B2 1)",
+        until: UNTIL_422,
+    },
+    Allowed {
+        file: "crates/volt-sv-emit/src/let_width.rs",
         function: "comparison_ctx",
         reason: "#422: `x == (K as u8) - 1` ve `x == ~K - 1` bugün tanısız kabul edilir; üretici katlamaz, karşılaştırma 9 bitte yazılır; tablonun değeriyle 8 bitte yazılırdı (çıktı değişir)",
+        until: UNTIL_422,
+    },
+    Allowed {
+        file: "crates/volt-sv-emit/src/let_width.rs",
+        function: "is_folded",
+        reason: "ortak genişlik kuralının (`volt_ast::op_width`) katlama sorusu; `width_dependent`'tan taşındı, nedeni `adapts`'ınki",
         until: UNTIL_422,
     },
     Allowed {

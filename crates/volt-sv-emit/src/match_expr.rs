@@ -597,9 +597,11 @@ impl<'a> Emitter<'a> {
         };
         let sv = self.proc.locals[index].sv.clone();
         let lines = if self.as_match(decl.value).is_some() {
-            self.emit_match_case(&sv, "=", Some(sig), decl.value, indent)
+            self.with_inferred_target(decl.ty.is_none(), |e| {
+                e.emit_match_case(&sv, "=", Some(sig), decl.value, indent)
+            })
         } else {
-            let value = self.emit_assigned(decl.value, Some(sig));
+            let value = self.emit_let_value(decl, sig);
             vec![format!("{ind}{sv} = {value};")]
         };
         if let Some(top) = self.proc.scopes.last_mut() {

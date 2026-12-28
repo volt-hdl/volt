@@ -162,7 +162,6 @@ class FuzzLog:
     timeouts: int = 0
     stages: str | None = None  # the last STAGES line, as shares of its runs
     skipped: tuple[int, int] | None = None  # its `skipped` count and its runs
-    unrecorded: tuple[int, int] | None = None  # its `unrecorded` count and its runs (#790)
     # LibAFL only (read_libafl): a status line was seen, FUZZ-END's exit code,
     # the objectives (crash, timeout, oom inputs) of the last status line.
     engine: str = "libfuzzer"
@@ -212,8 +211,6 @@ def read_fuzz(lines: list[tuple[float, str]]) -> FuzzLog:
             counts = {name: int(n) for name, n in zip(words[::2], words[1::2])}
             skipped = counts.pop("skipped", None)
             r.skipped = None if skipped is None else (skipped, int(m[1]))
-            unrecorded = counts.pop("unrecorded", None)
-            r.unrecorded = None if unrecorded is None else (unrecorded, int(m[1]))
             shares = [f"{name} {100 * n / int(m[1]):.1f} %" for name, n in counts.items()]
             r.stages = f"{', '.join(shares)} of {m[1]}"
         if TIMEOUT_RE.search(text):
@@ -409,12 +406,6 @@ def judge(
                     f"fuzz: {skipped} of {runs} inputs ({share}) were skipped because their loops unroll too far "
                     f"(#782); the limit is {100 * MAX_SKIPPED_SHARE:.0f} %"
                 )
-        if fuzz.unrecorded is not None:
-            unrecorded, runs = fuzz.unrecorded
-            rows.append(
-                ("Inputs with a constant missing from the checked table (#790)",
-                 f"{unrecorded} of {runs} ({100 * unrecorded / runs:.2f} %), counted, not a finding")
-            )
         if fuzz.inited is not None:
             rows.append(
                 ("INITED", f"cov {fuzz.inited.cov}, ft {fuzz.inited.ft}, corp {fuzz.inited.corp}, run {fuzz.inited.runs}")
@@ -861,14 +852,6 @@ def self_test() -> int:
     expect("skipped: summary", row in markdown("t", v), markdown("t", v))
     expect("skipped: not a stage", "| parse 11.0 %, emit 2.5 % of 8000 |" in markdown("t", v), markdown("t", v))
     red("skipped above 1 %", judge(skipping(81), 1800), "81 of 8000 inputs")
-
-    # 3d. The constants missing from the checked table (#790): counted, no finding.
-    line = "STAGES: runs 8000 parse 880 emit 200 skipped 0 unrecorded 160"
-    v = judge(read_fuzz(stamped((0, START[1]), (200, INITED), (400, line), (1810, DONE))), 1800)
-    expect("unrecorded: passes", v.failures == [], v.failures)
-    row = "| Inputs with a constant missing from the checked table (#790) | 160 of 8000 (2.00 %), counted, not a finding |"
-    expect("unrecorded: summary", row in markdown("t", v), markdown("t", v))
-    expect("unrecorded: not a stage", "| parse 11.0 %, emit 2.5 % of 8000 |" in markdown("t", v), markdown("t", v))
 
     # 4. Exactly half the budget passes; one second less fails.
     half = read_fuzz(stamped((0, START[1]), (100, INITED), (1000, DONE)))

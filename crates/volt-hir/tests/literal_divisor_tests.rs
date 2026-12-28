@@ -318,7 +318,7 @@ fn a_literal_wider_than_the_natural_width_is_reported_once() {
 fn the_help_text_shows_a_form_that_compiles() {
     for (ty, expr, form) in [
         ("u8", "(a + b) / 256", "((a as u16 + b as u16) / 256) as u8"),
-        ("u8", "a * b % 1000", "((a as u16 + b as u16) % 1000) as u8"),
+        ("u8", "a * b % 1000", "((a as u16 * b as u16) % 1000) as u8"),
         ("u8", "300 / (a + b)", "(300 / (a as u16 + b as u16)) as u8"),
         (
             "u8",
@@ -333,7 +333,7 @@ fn the_help_text_shows_a_form_that_compiles() {
         assert_eq!(fixed, [], "{form}");
     }
     let found = errors(&design("    out y : i8\n    y = (x + z) / -200"));
-    let form = "((a as i16 + b as i16) / -200) as i8";
+    let form = "((x as i16 + z as i16) / -200) as i8";
     assert!(found[0].3.contains(&format!("'{form}'")), "{}", found[0].3);
     let found = errors(&design("    out y : u3\n    y = ~1 / 10"));
     assert!(found[0].3.contains("'let v : u8 = …'"), "{}", found[0].3);
@@ -396,10 +396,10 @@ fn a_wide_division_holds_the_literals_that_fit_it() {
     assert_eq!(wide(130, at_126), []);
 }
 
-/// Çok kollu literallerin bileşimi sınırlıdır: 17 x 17 farklı toplam
-/// değerlendirilmez, 2 x 2 değerlendirilir.
+/// Çok kollu literalin her değeri denetlenir (ADR-0197 Karar 3): 17 x 17
+/// farklı toplam ve 257 kollu `match` de tanı alır.
 #[test]
-fn a_literal_with_too_many_values_is_not_evaluated() {
+fn every_value_of_a_literal_with_many_arms_is_checked() {
     let arms = |n: u32, step: u32| {
         let body: String = (0..n)
             .map(|i| format!("{i} => {}, ", 3 + i * step))
@@ -414,8 +414,7 @@ fn a_literal_with_too_many_values_is_not_evaluated() {
         ))
     };
     assert_eq!(errors(&design(1)).len(), 1);
-    assert_eq!(errors(&design(16)), []);
-    // Tek `match`: 256 değer değerlendirilir, 257 değerlendirilmez.
+    assert_eq!(errors(&design(16)).len(), 1);
     let single = |n: u32| {
         let body: String = (0..n - 1).map(|i| format!("{i} => {i}, ")).collect();
         let src = format!(
@@ -427,7 +426,7 @@ fn a_literal_with_too_many_values_is_not_evaluated() {
             .filter(|d| d.code.as_str() == "E2010")
             .count()
     };
-    assert_eq!((single(256), single(257)), (1, 0));
+    assert_eq!((single(256), single(257)), (1, 1));
 }
 
 /// 2^127 dolayındaki literal, işaretli bölmede de taşmadan tanı alır.

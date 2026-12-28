@@ -1,4 +1,4 @@
-//! Tip denetiminin sabit tablosunun üç eksiği (#632, ADR-0171 §5 (b1)).
+//! Tip denetiminin sabit tablosunun eksikleri (#632, #790, ADR-0171 §5 (b1)).
 //!
 //! `CheckedTypes::const_value` tip denetiminin değerlendirdiği her sabit
 //! değeri taşır; SV üreticisinin katladığı üç biçimde değer yoktu:
@@ -10,6 +10,9 @@
 //!    değerlendirir; öteki koldaki literal değerler tabloda yoktu.
 //! 3. `as`'ın işlenenindeki literal aritmetiği: değeri yalnız check
 //!    kipinde yazılıyordu, `as`'ın işleneni synth kipindedir (#658).
+//!
+//! Bir işlemin işleneni olan sabit işlemin (`a + (1 & 3)`) değeri de yoktu
+//! (#790): dosyanın sonundaki testler.
 //!
 //! Beklenen değerler spec'ten elle: soneksiz literalin değeri yazıldığı
 //! sayıdır; literal aritmetiği kesin hesaplanır, `/` sıfıra doğru
@@ -172,4 +175,113 @@ module M {
 ";
     assert_eq!(values_of(src, "x + 1"), vec![None]);
     assert_eq!(values_of(src, "(x + 1) as u8"), vec![None]);
+}
+
+/// #790: bir sinyalle işleme giren sabit işlemin ve alt ifadelerinin
+/// değeri. Elle: 1 & 3 = 1; 200 - 1 = 199; 199 & 7 = 0b111 = 7 (199 =
+/// 0b1100_0111); 200 % 3 = 2; A[1] = 2; 1 | 2 = 3; 1 - 3 = -2.
+#[test]
+fn a_constant_operand_of_an_operation_has_its_value() {
+    let src = "
+const K : u8 = 200
+const A : [u8; 3] = [1, 2, 3]
+module M {
+    in  a : u8
+    out p : u16
+    out q : u16
+    out r : u8
+    out s : u8
+    out t : u8
+    out u : u8
+    out v : u8
+    p = a + (1 & 3)
+    q = ((K - 1) & 7) + a
+    r = (K % 3 & 7) + a
+    s = a | (A[1] & 3)
+    t = a & (if K > 3 { 1 | 2 } else { 3 })
+    u = a & (match K { 200 => 4 ^ 1, _ => 4 })
+    v = a >> (K / 100 | 1)
+}
+";
+    use CheckedConst::Int;
+    for (text, value) in [
+        ("1 & 3", 1),
+        ("K - 1", 199),
+        ("(K - 1) & 7", 7),
+        ("K % 3", 2),
+        ("K % 3 & 7", 2),
+        ("A[1]", 2),
+        ("A[1] & 3", 2),
+        ("1 | 2", 3),
+        ("if K > 3 { 1 | 2 } else { 3 }", 3),
+        ("4 ^ 1", 5),
+        ("match K { 200 => 4 ^ 1, _ => 4 }", 5),
+        ("K / 100 | 1", 3),
+    ] {
+        assert_eq!(values_of(src, text), vec![Some(Int(value))], "{text}");
+    }
+}
+
+/// `true`/`false` ve enum varyantı da sabit yapraktır: alınan kol
+/// `1 | 2` = 3 ve `4 ^ 1` = 5.
+#[test]
+fn a_boolean_or_an_enum_variant_is_a_constant_leaf() {
+    let src = "
+enum E { X, Y }
+module M {
+    in  a : u8
+    out p : u8
+    out q : u8
+    p = a & (if true { 1 | 2 } else { 4 })
+    q = a & (match E::Y { E::X => 2, E::Y => 4 ^ 1 })
+}
+";
+    use CheckedConst::Int;
+    assert_eq!(
+        values_of(src, "if true { 1 | 2 } else { 4 }"),
+        vec![Some(Int(3))]
+    );
+    assert_eq!(
+        values_of(src, "match E::Y { E::X => 2, E::Y => 4 ^ 1 }"),
+        vec![Some(Int(5))]
+    );
+}
+
+/// Sinyal okuyan işlemin değeri yoktur, sabit işleneninki vardır.
+#[test]
+fn an_operation_that_reads_a_signal_has_no_value() {
+    let src = "
+const K : u8 = 200
+module M {
+    in  a : u8
+    out y : u16
+    y = (a | 1) + (K - 1)
+}
+";
+    assert_eq!(values_of(src, "a | 1"), vec![None]);
+    assert_eq!(values_of(src, "(a | 1) + (K - 1)"), vec![None]);
+    assert_eq!(values_of(src, "K - 1"), vec![Some(CheckedConst::Int(199))]);
+}
+
+/// Tabloya yazmak için yapılan sessiz değerlendirme, aynı ifadeyi
+/// değerlendiren denetimin tanısını yutmaz: bölen, taşma ve indeks.
+#[test]
+fn a_silent_evaluation_does_not_swallow_a_diagnostic() {
+    for (code, line) in [
+        ("E2023", "y = a + (5 / (3 - 3) | 1)"),
+        ("E2022", "y = a << (1 << 127)"),
+        ("E2006", "y = if a[(K - 190) | 1] { a } else { 0 }"),
+    ] {
+        let src = format!(
+            "const K : u8 = 200\nmodule M {{\n    in  a : u8\n    out y : u8\n    {line}\n}}\n"
+        );
+        let parsed = parse(FileId(0), &src);
+        assert_eq!(parsed.error_codes(), Vec::<&str>::new(), "{line}");
+        let codes: Vec<_> = analyze(&parsed.ast)
+            .diagnostics
+            .iter()
+            .map(|d| d.code.as_str().to_string())
+            .collect();
+        assert!(codes.iter().any(|c| c == code), "{line}: {codes:?}");
+    }
 }
