@@ -312,6 +312,7 @@ module M {
     out remainder : u4
     out in_an_arm : u4
     out under_not : u7
+    out under_or : u7
     out literal_quotient : u4
     out one_more : u4
     in  wide : u62
@@ -345,6 +346,7 @@ module M {
     remainder = ((a + b) % 300) as u4
     in_an_arm = (if c { (a + b) / 3 } else { a + b }) as u4
     under_not = ~((a + b) / 3) as u7
+    under_or = (((a + b) / 3) | 1) as u7
     literal_quotient = (a + ((600 | 1) % 256)) as u4
     // Başlangıç en çok 3: ilk seçim hep sınırın dışında, değeri tanımsız;
     // Verilator onu uyarısız derlemeli.
@@ -435,6 +437,8 @@ test "a = 255, b = 100, r = 128, the other arms" {
     assert_eq(dut.in_an_arm, 3);
     // 355 / 3 = 118: 127 - 118.
     assert_eq(dut.under_not, 9);
+    // 118 | 1; taşma biti düşseydi 99 / 3 = 33.
+    assert_eq(dut.under_or, 119);
     // 255 + 89 = 344 = 21 * 16 + 8.
     assert_eq(dut.literal_quotient, 8);
     // 256'nın alt 4 biti; 255 | 301 = 511.
