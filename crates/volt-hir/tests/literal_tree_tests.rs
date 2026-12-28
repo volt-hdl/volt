@@ -141,7 +141,12 @@ const REFUSED: &[(&str, &str, &str)] = &[
         "~(if c { 300 } else { 1 })",
     ),
     ("u16", "(a - ~300) as u16", "~300"),
-    ("i16", "s | ~200", "~200"),
+    // İşaretli `~x` her genişlikte -1 - x'tir; 8 bitte yazılıp üstü okunan ya
+    // da i8 ile karşılaştırılan yine kesilir.
+    ("i16", "(s | ~200) as i16", "~200"),
+    ("bool", "s == ~200", "~200"),
+    ("i8", "(s | ~200) >> 1", "~200"),
+    ("bool", "(s | ~200) == s", "~200"),
     // Ağacın kendisi sığsa da (45, 5) `~300`'ün kesilen bitleri sonucundadır;
     // suçlanan `~`'dir.
     ("u16", "a | -(~300)", "~300"),
@@ -196,6 +201,14 @@ const ACCEPTED: &[(&str, &str)] = &[
     ("u16", "(a + ~1) as u16"),
     ("u16", "a + ~300"),
     ("u16", "(a - ~200) as u16"),
+    // İşaretli bağlam: -201 hedefin 16 bitinde (Karar 5'in son cümlesi).
+    ("i16", "s | ~200"),
+    ("i16", "s & ~200"),
+    ("i16", "s ^ ~200"),
+    ("i16", "s | ~128"),
+    ("i16", "(s | ~200) + r"),
+    ("i16", "s | -(~200)"),
+    ("i16", "s | ~(if c { 200 } else { 1 })"),
     ("u16", "a + (300 | 1)"),
     ("u16", "(a + (300 | 1)) / 3"),
     ("u16", "(a | (300 | 1)) as u16"),

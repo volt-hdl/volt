@@ -139,8 +139,12 @@ impl TypeChecker<'_, '_> {
 
     /// Ağaçtaki bir `~`'nin `at`'a sığmayan bitleri ağacın sonucunda mı:
     /// `-(~300)`'de öyle, `~300 & 255`'te değil. Değerleri listelenemeyen
-    /// ağaçta sığmayan bir `~` olması yeter (Karar 7).
+    /// ağaçta sığmayan bir `~` olması yeter (Karar 7). İşaretli bağlamda
+    /// `~x` her genişlikte -1 - x'tir, bağlamın genişliği onu kesmez.
     fn shows_cut_inversion(&self, expr: Idx<Expr>, at: Context) -> bool {
+        if at.signed {
+            return false;
+        }
         match self.listed_values(expr, at) {
             Ok(values) => values.iter().any(|&(exact, cut)| cut != Some(exact)),
             Err(TreeFault::NotATree) => false,
@@ -539,8 +543,8 @@ impl TypeChecker<'_, '_> {
             return false;
         };
         let cut = unfit && read.bits > at.width && !self.holds_every_value(tree, at);
-        // `~x` ağacın kendi bağlamında tanımlıdır; ondan geniş bir işlemde
-        // de x oraya sığmalı (Karar 5).
+        // İşaretsiz `~x` ağacın kendi bağlamında tanımlıdır; ondan geniş bir
+        // işlemde de x oraya sığmalı (Karar 5).
         let own = self.tree_written_at(tree, at).unwrap_or(at);
         let widened = at.width.min(read.bits) > own.width && self.shows_cut_inversion(tree, own);
         if cut || widened {

@@ -144,6 +144,13 @@ const INVERTED: &str = r#"module M {
     in  a : u8
     in  b : u8
     in  p : u64
+    in  s : i8
+    in  v16 : i16
+    out s_or : i16
+    out s_and : i16
+    out s_xor : i16
+    out s_edge : i16
+    out s_sum : i16
     out top : bool
     out next : bool
     out and_ : u16
@@ -158,6 +165,12 @@ const INVERTED: &str = r#"module M {
     minus = (a + b) | (~1 - 9)
     masked = a | (~300 & 255)
     cleared = (a & ~300) + b
+    // İşaretli bağlamda ~x her genişlikte -1 - x'tir: ~200 = -201.
+    s_or = s | ~200
+    s_and = s & ~200
+    s_xor = s ^ ~200
+    s_edge = s | ~128
+    s_sum = (s | ~200) + v16
     // p * p 128 bit, iki çarpımın toplamı 129, v 130 bittir.
     let v = (p * p + p * p) + ~1
     top = v[129]
@@ -169,7 +182,14 @@ test "the trees alone" {
     dut.a = 0;
     dut.b = 0;
     dut.p = 0;
+    dut.s = 0;
+    dut.v16 = 0;
     step(1);
+    assert_eq(dut.s_or, -201);
+    assert_eq(dut.s_and, 0);
+    assert_eq(dut.s_xor, -201);
+    assert_eq(dut.s_edge, -129);
+    assert_eq(dut.s_sum, -201);
     // ~1 = 2^129 - 2.
     assert_eq(dut.top, false);
     assert_eq(dut.next, true);
@@ -188,7 +208,17 @@ test "beside the largest sum" {
     let dut = M { };
     dut.a = 255;
     dut.b = 255;
+    dut.s = -128;
+    dut.v16 = -300;
     step(1);
+    // -201 = 0xFF37, -128 = 0xFF80: | 0xFFB7, & 0xFF00, ^ 0x00B7.
+    assert_eq(dut.s_or, -73);
+    assert_eq(dut.s_and, -256);
+    assert_eq(dut.s_xor, 183);
+    // -129 = 0xFF7F; | 0xFF80 = 0xFFFF.
+    assert_eq(dut.s_edge, -1);
+    // -73 - 300.
+    assert_eq(dut.s_sum, -373);
     // ~3 = 508; 508 | 1 = 509; 510 & 509 = 508.
     assert_eq(dut.or_, 508);
     // 510 | 509.

@@ -51,9 +51,11 @@ literal saymadığı için #789'u, tablo yazmadığı için #790'ı da doğurur.
    İşlemin alabileceği bütün değerler hesaplandığı genişliğe sığıyorsa
    kesilen bit yoktur: `let v = (300 | 1) - a` (a : u8) 46..301'dir, 9 bite
    sığar ve kabul edilir. Aralık hesaplanamıyorsa Karar 7 uygulanır.
-   `~` bunun dışındadır: `~x` ağacın bağlamında tanımlıdır; x bağlama
-   sığmıyorsa ve sonucun bağlamın üstündeki bitleri okunuyorsa E2010 (a : u8
-   için `y : u16 = a | ~300`).
+   `~` işaretsiz bağlamda bunun dışındadır: `~x` ağacın bağlamında
+   tanımlıdır; x bağlama sığmıyorsa ve sonucun bağlamın üstündeki bitleri
+   okunuyorsa E2010 (a : u8 için `y : u16 = a | ~300`). İşaretli bağlamda `~x`
+   her genişlikte −1 − x'tir, yukarıdaki kural geçerlidir: s : i8 için
+   `y : i16 = s | ~200` kabul edilir.
 
    Trit bağlamında kod E2011'dir.
 6. **Tanı yok.** Kesilen bitler sonuca ulaşmıyorsa (`a & (300 | 1)`,

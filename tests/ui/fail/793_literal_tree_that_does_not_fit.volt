@@ -13,7 +13,6 @@ module M {
     out i : i8
     out p : Trit
     out w : [u16; 4]
-    out j : i16
     q[0] = 300 | 1
     //~^ ERROR literal expression evaluates to 301
     q[1] = if c { 256 ^ 1 } else { a }
@@ -52,8 +51,6 @@ module M {
     //~^ ERROR literal expression evaluates to -45
     w[3] = a | -(~300)
     //~^ ERROR literal expression evaluates to -45
-    j = s | ~200
-    //~^ ERROR literal expression evaluates to -201
     p = t * (1 | 2)
     //~^ ERROR literal expression evaluates to 3
 }

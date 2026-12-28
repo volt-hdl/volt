@@ -38,15 +38,15 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   sayıyordu. `~1`, `~0` ve `~255` gibi sığanlar değişmez. Kimi etkiler:
   sarmaya dayanan `~`'li sabit ifadeler. Yapılacak: istenen değeri doğrudan
   yazın (`~0 + 1` yerine `0`).
-- **Davranış değişikliği.** `~`'nin işleneni öteki işlenenin tipine
+- **Davranış değişikliği.** `~`'nin işleneni öteki, işaretsiz işlenenin tipine
   sığmıyorsa geniş hedefte de E2010 alır (#793, #798): `u16` hedefe
   `a | ~300`, `a ^ ~256`, `a | -(~300)` (`a : u8`). 0.1.26 `~300`'ü hedefin
-  16 bitinde hesaplıyordu (65235). İşaretli tarafta kural aynıdır: `i16`
-  hedefe `s | ~200` (`s : i8`) 0.1.26'da doğru sonuç (-201) verirdi, şimdi
-  `s | (-201)` gibi E2010 alır. Üst bitleri okunmayan ifade kabul edilir:
+  16 bitinde hesaplıyordu (65235). İşaretli tarafta `~x` her genişlikte
+  `-1 - x`'tir: `i16` hedefe `s | ~200` (`s : i8`) kabul edilir ve 0.1.26'daki
+  gibi `s = 0` için -201'dir. Üst bitleri okunmayan ifade kabul edilir:
   `a & ~300`, `a | (~300 & 255)`, `u8` hedefe `a | ~300`. Kimi etkiler: dar
   bir sinyali geniş hedefte `~`'li bir maskeyle birleştiren tasarımlar.
-  Yapılacak: sinyali genişletin (`a as u16 | ~300`, `s as i16 | ~200`);
+  Yapılacak: sinyali genişletin (`a as u16 | ~300`);
   0.1.26'nın sonucunu verir.
 - **Davranış değişikliği.** `Trit` beklenen yerde değeri -1, 0 ya da 1
   olmayan literal ifadesi E2011 alır: `y : Trit = 1 | 2`, `t * (1 | 2)`.
