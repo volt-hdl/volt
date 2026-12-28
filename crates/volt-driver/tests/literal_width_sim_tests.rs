@@ -43,6 +43,54 @@ fn an_inverted_literal_tree_keeps_its_own_width_under_every_operator() {
     runs_in_verilator("inverted", INVERTED);
 }
 
+/// `~1000 & 255` u8 bağlamda (255 - 1000) & 255 = 23'tür. Ağaç işlemin 9
+/// bitinde değeriyle yazılır; sığmayan 745 ara değeri SV'ye çıkmaz
+/// (Verilator: WIDTHTRUNC, "Value too large for 9 bit number").
+#[test]
+fn an_inverted_literal_tree_lints_clean_when_a_leaf_does_not_fit() {
+    let Some(verilator) = tools::require(tools::Tool::Verilator) else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("volt-leaf-lint-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dizini");
+    std::fs::write(dir.join("case.volt"), LEAF_THAT_DOES_NOT_FIT).expect("yaz");
+    let built = Command::new(env!("CARGO_BIN_EXE_volt"))
+        .env("VOLT_TOOL_BACKEND", "local")
+        .env("VOLT_LANG", "en")
+        .env("NO_COLOR", "1")
+        .current_dir(&dir)
+        .args(["build", "case.volt", "--target-dir", "out"])
+        .output()
+        .expect("volt build");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let lint = Command::new(&verilator)
+        .args(["--lint-only", "-Wall", "--top-module", "Leaf", "Leaf.sv"])
+        .current_dir(dir.join("out/rtl"))
+        .output()
+        .expect("verilator");
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&lint.stdout),
+        String::from_utf8_lossy(&lint.stderr)
+    );
+    eprintln!("--- verilator --lint-only -Wall (literal_width_sim_tests)\n{log}");
+    let findings = log.lines().filter(|l| l.starts_with('%')).count();
+    assert!(lint.status.success() && findings == 0, "{log}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+const LEAF_THAT_DOES_NOT_FIT: &str = "module Leaf {
+    in  a : u8
+    out y : u16
+    y = (a + (~1000 & 255)) as u16
+}
+";
+
 fn runs_in_verilator(tag: &str, design: &str) {
     if tools::require(tools::Tool::Verilator).is_none() {
         return;
@@ -143,6 +191,7 @@ test "beside the largest value" {
 const INVERTED: &str = r#"module M {
     in  a : u8
     in  b : u8
+    in  c : bool
     in  p : u64
     in  s_bits : u8
     in  v_bits : u16
@@ -159,12 +208,15 @@ const INVERTED: &str = r#"module M {
     out minus : u16
     out masked : u16
     out cleared : u16
+    out shifted : u8
     and_ = (a + b) | (~1 & 12)
     or_ = (a + b) & (~3 | 1)
     xor_ = (a + b) | (~1 ^ 3)
     minus = (a + b) | (~1 - 9)
     masked = a | (~300 & 255)
     cleared = (a & ~300) + b
+    // Miktarın genişliği b'nin değil, koşullu ifadenin kendi 9 bitidir.
+    shifted = b >> (if c { a + b } else { ~254 })
     // İşaretli bağlamda ~x her genişlikte -1 - x'tir: ~200 = -201.
     let s = s_bits as i8
     let v16 = v_bits as i16
@@ -188,6 +240,7 @@ test "the trees alone" {
     let dut = M { };
     dut.a = 0;
     dut.b = 0;
+    dut.c = true;
     dut.p = 0;
     dut.s_bits = 0;
     dut.v_bits = 0;
@@ -217,6 +270,7 @@ test "beside the largest sum" {
     let dut = M { };
     dut.a = 255;
     dut.b = 255;
+    dut.c = false;
     // -128 ve -300.
     dut.s_bits = 128;
     dut.v_bits = 65236;
@@ -236,6 +290,8 @@ test "beside the largest sum" {
     assert_eq(dut.masked, 255);
     // 211 + 255.
     assert_eq(dut.cleared, 466);
+    // ~254 = 511 - 254 = 257: 8 bitin hepsi kayar. 8 bitte 1 olurdu (127).
+    assert_eq(dut.shifted, 0);
 }
 "#;
 
