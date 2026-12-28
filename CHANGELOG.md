@@ -77,7 +77,9 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `u16` hedefe `a | ~1`'i `a = 0` için 65534, `(a + ~1) as u16`'yı ve
   `let v = a + ~1`'i 510, `(a + ~1) >> 1`'i 255 hesaplıyordu; şimdi 254,
   254, 254 ve 127. Hedefe doğrudan yazılan toplam değişmez:
-  `u16` hedefe `a + ~1`, `a + 65534`'tür. Kimi etkiler: `~`'li literali
+  `u16` hedefe `a + ~1`, `a + 65534`'tür. 128 bitten geniş işlenende de
+  kural aynıdır: `let v = (p * p + p * p) + ~1` (`p : u64`), `p = 0` için
+  `2^129 - 2`'dir; 0.1.26'da `2^130 - 2` idi. Kimi etkiler: `~`'li literali
   kendinden geniş bir hedefte `|`, `^` ya da ara işlemle kullanan
   tasarımlar. Yapılacak: geniş tersi istiyorsanız öteki işleneni genişletin
   (`a as u16 | ~1`).
