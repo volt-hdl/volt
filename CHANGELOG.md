@@ -5,6 +5,30 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
+## [Yayımlanmadı]
+
+### Behavior changes
+
+- **Davranış değişikliği.** Sınırı aşan bir iç `for`, dış döngünün her
+  kopyası için ayrı bir E2027 vermez (#806): `for i in 0..3` içindeki
+  `for j in i..5000` tek tanı alır; ileti sınırı ilk aşan kopyanın
+  sayısını söyler, not kaç kopyada aştığını ("reported once; occurs in 3
+  unrolled 'for' iterations (i = 0..2); the values differ, the message
+  shows those of i = 0"). 0.1.27 burada üç tanı veriyordu. Reddedilen girdi
+  aynıdır. Kimi etkiler: tanı sayısını okuyan betikler.
+
+### Fixed
+
+- Sınırı aşan iç döngünün denetimi dış döngünün kopya sayısının karesiyle
+  uzuyordu (#806): her kopyadan sonra o ana dek biriken bütün tanılar
+  yeniden özetleniyordu. Tanı artık bir kez özetlenir; 2000 kopyada süre
+  1,5 saniyeden 0,05 saniyeye indi.
+
+### Tests
+
+- #806: katlama işini sayan test,
+  `tests/fuzz_regressions/slow_for_diag_fold_82b_6aba8392.volt`.
+
 ## [0.1.27] - 2026-12-28
 
 ### Behavior changes

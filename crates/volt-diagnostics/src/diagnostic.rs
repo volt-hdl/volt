@@ -246,6 +246,11 @@ pub struct Diagnostic {
     /// bundle dizisi elemanları aynı hatayı yeniden üretince kopya
     /// burada sayılır, bir kez raporlanır. Kimliğe DAHİL DEĞİLDİR.
     pub folded_ctxs: Vec<u16>,
+    /// İleti, açılmış kopyanın değerini taşır (`'for j' unrolls 33334
+    /// iterations`): kopyalar iletileri başka olsa da aynı tanıdır (#806).
+    pub message_varies: bool,
+    /// Katlanan kopyalardan birinin iletisi bu tanınınkinden başka.
+    pub folded_messages_differ: bool,
 }
 
 impl Diagnostic {
@@ -270,6 +275,8 @@ impl Diagnostic {
             help: Some(help.into()),
             suggestions: Vec::new(),
             folded_ctxs: Vec::new(),
+            message_varies: false,
+            folded_messages_differ: false,
         }
     }
 
@@ -301,6 +308,11 @@ impl Diagnostic {
             kind,
             text: text.into(),
         });
+        self
+    }
+
+    pub fn with_varying_message(mut self) -> Self {
+        self.message_varies = true;
         self
     }
 

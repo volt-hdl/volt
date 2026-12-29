@@ -6,8 +6,8 @@
 //! işini sayar: açılımın AST'ye her yazımı (ADR-0068 §6 yazma kapısı),
 //! bundle ve Handshake payload alanlarının açılımı (ADR-0067), tip
 //! çizgesinde bir düğümün hedeflerine her bakış (ADR-0069) ve kopyalanan
-//! kapsam girdileri (#446, `mono::scope`). Sayım iş parçacığı başınadır;
-//! ölçülen ayrıştırma ölçen iş parçacığında koşar.
+//! kapsam girdileri (#446, `mono::scope`), katlanan tanılar (#806). Sayım
+//! iş parçacığı başınadır; ölçülen ayrıştırma ölçen iş parçacığında koşar.
 //!
 //! Aşağıdaki testler `tests/` altındaki entegrasyon testlerinin
 //! ikizleridir: oradaki test işlevsel iddiaları ve asılmaya karşı cömert
@@ -27,13 +27,21 @@ pub(crate) enum Kind {
     PayloadField,
     /// Tip çizgesinde bir düğümün hedeflerine bakış (`type_graph`).
     TypeLookup,
+    /// Katlanmak üzere özeti çıkarılan bir tanı (`mono::budget::fold_from`, #806).
+    DiagnosticFold,
 }
 
-const KINDS: usize = 4;
+const KINDS: usize = 5;
 
 thread_local! {
     static COUNTS: [Cell<usize>; KINDS] = const {
-        [Cell::new(0), Cell::new(0), Cell::new(0), Cell::new(0)]
+        [
+            Cell::new(0),
+            Cell::new(0),
+            Cell::new(0),
+            Cell::new(0),
+            Cell::new(0),
+        ]
     };
 }
 
@@ -52,17 +60,19 @@ struct Work {
     bundle_fields: usize,
     payload_fields: usize,
     type_lookups: usize,
+    diagnostic_folds: usize,
     scope_entries: usize,
 }
 
 impl Work {
     fn now() -> Self {
-        let [a, b, p, t] = COUNTS.with(|c| [c[0].get(), c[1].get(), c[2].get(), c[3].get()]);
+        let [a, b, p, t, d] = COUNTS.with(|c| std::array::from_fn(|i| c[i].get()));
         Work {
             ast_writes: a,
             bundle_fields: b,
             payload_fields: p,
             type_lookups: t,
+            diagnostic_folds: d,
             scope_entries: super::mono::scope::entries_copied(),
         }
     }
@@ -73,6 +83,7 @@ impl Work {
             + self.bundle_fields
             + self.payload_fields
             + self.type_lookups
+            + self.diagnostic_folds
             + self.scope_entries
     }
 }
@@ -87,6 +98,7 @@ fn measure<R>(f: impl FnOnce() -> R) -> (R, Work) {
         bundle_fields: after.bundle_fields - before.bundle_fields,
         payload_fields: after.payload_fields - before.payload_fields,
         type_lookups: after.type_lookups - before.type_lookups,
+        diagnostic_folds: after.diagnostic_folds - before.diagnostic_folds,
         scope_entries: after.scope_entries - before.scope_entries,
     };
     (value, work)
@@ -167,6 +179,23 @@ mod tests {
             }
         }
         assert!(over.is_empty(), "\n{}", over.join("\n"));
+    }
+
+    /// #806: bir döngünün tanıları her yinelemeden sonra katlanır; bir tanının
+    /// özeti sabit sayıda çıkar, birikmiş bütün tanılarınki değil. İki
+    /// biçim: iç sınır her kopyada E2027 verir (tek tanı kalır), iç aralık
+    /// her kopyada başka metinle ters döner (E2028, tanılar ayrı kalır). Bir
+    /// tanı iç ve dış döngüden birer kez geçer.
+    #[test]
+    fn folding_the_diagnostics_of_a_loop_is_linear_in_its_copies() {
+        for (bounds, kept) in [("i..33334", 1), ("i..0", 999)] {
+            let src = format!(
+                "module M {{\n    for i in 0..1000 {{\n        for j in {bounds} {{ }}\n    }}\n}}\n"
+            );
+            let (res, work) = parse_counted(&src);
+            assert!(work.diagnostic_folds <= 2 * 1000, "{bounds}: {work:?}");
+            assert_eq!(res.diagnostics.len(), kept, "{bounds}");
+        }
     }
 
     /// Kendi alanlarında kendini sekiz kez taşıyan port grubu ve payload.

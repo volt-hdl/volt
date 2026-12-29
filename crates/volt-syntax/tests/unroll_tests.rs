@@ -269,6 +269,44 @@ fn unroll_limit_is_e2027() {
     assert_eq!(r.error_codes(), vec!["E2027"]);
 }
 
+/// #806: iç döngünün sınırı her dış yinelemede aşılır, sayı her kopyada
+/// başkadır (`i..5000`: 5000, 4999, ...). Bir döngü bir E2027 alır; ileti
+/// ilk aşan kopyanın sayısını verir, öteki kopyalar `folded_ctxs`'tedir.
+#[test]
+fn issue_806_an_inner_loop_over_the_limit_is_reported_once() {
+    let r = p("module M {\n    for i in 0..100 {\n        for j in i..5000 { }\n    }\n}");
+    assert_eq!(r.error_codes(), vec!["E2027"]);
+    let d = &r.diagnostics[0];
+    assert_eq!(
+        d.message,
+        "'for j' unrolls 5000 iterations, the limit is 4096"
+    );
+    assert_eq!(d.folded_ctxs.len(), 99);
+    // Sınır kopyayla büyürken: i * 1000,
+    // 5'ten başlayarak aşar (5000, 6000, 7000).
+    let r = p("module M {\n    for i in 0..8 {\n        for j in 0..i * 1000 { }\n    }\n}");
+    assert_eq!(r.error_codes(), vec!["E2027"]);
+    let d = &r.diagnostics[0];
+    assert_eq!(
+        d.message,
+        "'for j' unrolls 5000 iterations, the limit is 4096"
+    );
+    assert_eq!(d.folded_ctxs.len(), 2);
+}
+
+/// #806: tekilleştirme aynı yer, kod ve nedenle sınırlıdır. Yan yana iki
+/// döngü iki tanıdır; bir kopyada sınırı aşan, ötekinde ters dönen döngü
+/// iki kodu da alır; ters aralıkların metinleri ayrı kalır.
+#[test]
+fn issue_806_other_places_and_other_reasons_are_not_folded() {
+    let r = p("module M {\n    for i in 0..3 {\n        for j in i..5000 { }\n        for k in i..6000 { }\n    }\n}");
+    assert_eq!(r.error_codes(), vec!["E2027", "E2027"]);
+    let r = p("module M {\n    for i in 0..3 {\n        for j in i * 5000..5000 { }\n    }\n}");
+    assert_eq!(r.error_codes(), vec!["E2027", "E2028"]);
+    let r = p("module M {\n    for i in 0..4 {\n        for j in i..1 { }\n    }\n}");
+    assert_eq!(r.error_codes(), vec!["E2028", "E2028"]);
+}
+
 /// Eksik aralık sonu ayrıştırıcının E0001'idir; kurtarmanın bıraktığı
 /// sınır E2021 kaskadı almaz (ADR-0080; sınırlardan biri kurtarılmışsa
 /// yeter). Hedefli mutasyon koşusunun kör noktası (#139): `bounds`'un `||`

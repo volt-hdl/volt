@@ -426,3 +426,54 @@ fn annotate_generate_labels_the_loop_header_once() {
         assert!(out[0].notes[0].text.contains("i = 0"), "{:?}", out[0].notes);
     }
 }
+
+/// #806: dış döngünün kopyalarında başka sayıda aşılan iç sınırın notu,
+/// kaç kopyada aşıldığını ve gösterilen sayının hangi kopyanın olduğunu
+/// söyler. 4100 - i > 4096: i = 0..3, dört kopya.
+#[test]
+fn issue_806_the_note_counts_the_copies_and_names_the_one_that_is_shown() {
+    let notes = |src: &str| {
+        let parsed = parse(FileId(0), src);
+        let mut found = volt_hir::annotate_generate(&parsed.ast, parsed.diagnostics);
+        found.retain(|d| d.message.contains("the limit is 4096"));
+        assert_eq!(found.len(), 1, "{found:#?}");
+        let notes: Vec<String> = found[0].notes.iter().map(|n| n.text.clone()).collect();
+        (found[0].message.clone(), notes)
+    };
+    let (message, note) =
+        notes("module M {\n    for i in 0..5 {\n        for j in i..4100 { }\n    }\n}");
+    assert_eq!(
+        message,
+        "'for j' unrolls 4100 iterations, the limit is 4096"
+    );
+    assert_eq!(
+        note,
+        [
+            "reported once; occurs in 4 unrolled 'for' iterations (i = 0..3); the values differ, \
+             the message shows those of i = 0"
+        ]
+    );
+    // Her kopyada aynı sayı: ek yok.
+    let (_, note) =
+        notes("module M {\n    for i in 0..5 {\n        for j in 0..5000 { }\n    }\n}");
+    assert_eq!(
+        note,
+        ["reported once; occurs in 5 unrolled 'for' iterations (i = 0..4)"]
+    );
+    // Generic örneklemeler: döngü yok, ilk örneğin sayısı.
+    let (message, note) = notes(
+        "module G<const N : u32> {\n    for j in 0..N { }\n}\n\
+         module M {\n    let a = G<5000> { }\n    let b = G<6000> { }\n}",
+    );
+    assert_eq!(
+        message,
+        "'for j' unrolls 5000 iterations, the limit is 4096"
+    );
+    assert_eq!(
+        note,
+        [
+            "reported once; occurs in 2 generic instantiations; the values differ, the message \
+             shows those of the earliest copy"
+        ]
+    );
+}
