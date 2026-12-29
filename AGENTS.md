@@ -154,7 +154,7 @@ bloğu"); `just consistency` (checks 9-12) enforces them.
   of the latest published release, and lists three groups: accepted by
   both with another value; an error before, accepted now; right before,
   rejected now. Each class gets an entry in `CHANGELOG.md`. (In #801 this
-  found three defects and one refusal that was too broad.)
+  found two defects and one refusal that was too broad.)
 - **Real-bug corpus and metamorphic test (ADR-0117).** A pull request
   that fixes a silent-wrong issue adds the issue's smallest reproduction
   to `tests/real_bugs/` (one file per issue, the number in its name, the
@@ -275,8 +275,9 @@ never hide a failure. It is allowed only when (a) the exit code is
 captured and checked explicitly in the same step, (b) the command only
 prints diagnostics on a path that already fails the step, or (c) a
 non-zero exit is a normal outcome (`grep` finding no match) and the step
-then checks the result it needed. A short comment says which case it is. A workflow written for an evidence branch follows the
-same rule, and the evidence is a red run of the normal CI.
+then checks the result it needed. A short comment says which case it is.
+A workflow written for an evidence branch follows the same rule, and the
+evidence is a red run of the normal CI.
 
 ## Verifying CI from the logs
 
@@ -341,8 +342,7 @@ Prose does not use the words below. The rule covers the book
 (`book/src/`), `README.md`, `CHANGELOG.md`, `docs/roadmap.md`, the release
 notes, `RELEASING.md`, issues and comments, commit subjects, pull request
 titles and bodies, and new code comments. It does not cover code, inline
-code and tool options (`--lint-only`), nor, today, the `volt explain`
-texts.
+code, tool options (`--lint-only`) and, today, `volt explain` texts.
 
 `revolutionary`, `only`, `first`, `first-class`, `unique`,
 `unprecedented`, `game-changing`, `best-in-class`, `world-class`,
@@ -391,8 +391,8 @@ Before you change anything under `book/`, read
   tools are not installed locally (the Docker bridge, ADR-0094); formal
   and simulation containers count too. Check that `docker ps` is empty
   before starting another.
-- **Each worktree uses its own `target/`.** A shared one once linked a
-  library with a mutant in it into a clean tree.
+- **Each worktree uses its own `target/`.** With a shared one, a
+  build can link a library that comes from another tree.
 - Heavy formal runs (cover or BMC depth above 20, full-core equivalence)
   run one at a time, with `-j 1`.
 - A formal run expected to take longer than 30 minutes does not run
