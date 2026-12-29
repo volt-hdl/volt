@@ -16,6 +16,13 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   unrolled 'for' iterations (i = 0..2); the values differ, the message
   shows those of i = 0"). 0.1.27 burada üç tanı veriyordu. Reddedilen girdi
   aynıdır. Kimi etkiler: tanı sayısını okuyan betikler.
+- **Davranış değişikliği.** Hedefinden geniş bir Trit çarpımı bir porta
+  yazılan dizi literalinin elemanıyken sonraki elemanları bir bit
+  kaydırıyordu (#803): `g = [t * (s + s), s]` (`g : [i8; 2]`) `t = 1`,
+  `s = 100` için `g[1]`'i 200 veriyordu, şimdi 100 verir. 0.1.27 bunu
+  tanısız derliyordu; `volt test` ise Verilator'ın WIDTHTRUNC uyarısıyla
+  duruyordu. Kimi etkiler: bu biçimi `volt build` ile üretip SV'sini başka
+  bir akışta kullananlar.
 
 ### Fixed
 
@@ -23,10 +30,17 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   uzuyordu (#806): her kopyadan sonra o ana dek biriken bütün tanılar
   yeniden özetleniyordu. Tanı artık bir kez özetlenir; 2000 kopyada süre
   1,5 saniyeden 0,05 saniyeye indi.
+- Trit çarpımının içinde büyüyen bir toplam varken sonuç hedefe açık
+  dönüşümle iner (#803): `y = t * (s + s)` (`s, y : i8`). 0.1.27 hedeften
+  geniş bir ifade yazıyordu, Verilator WIDTHTRUNC ya da WIDTHEXPAND veriyor
+  ve `volt test` duruyordu. Düzeltme çarpımın bir aritmetik ya da bit
+  işleminin, kaydırmanın, `~`'nin, `as`'ın işleneni ve `if`/`match` kolu
+  olduğu yerleri de kapsar. Dizi literali dışında değerler değişmez.
 
 ### Tests
 
-- #806: katlama işini sayan test,
+- `trit_product_target_sim_tests` (#803): yirmi bir hedef biçimi, elle
+  hesaplanan değerlerle Verilator'da. #806: katlama işini sayan test,
   `tests/fuzz_regressions/slow_for_diag_fold_82b_6aba8392.volt`.
 
 ## [0.1.27] - 2026-12-28

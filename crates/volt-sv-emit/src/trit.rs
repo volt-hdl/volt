@@ -7,8 +7,9 @@
 //! `Trit * x` çarpan yerine seçici üretir — +1 → x, -1 → -x, 0 → 0
 //! (type-inference.md §3.3 "ternary MAC").
 
+use volt_ast::op_width::{is_arith, is_bitwise, value_arms};
 use volt_ast::trit_code;
-use volt_ast::{BinOp, Expr, ExprKind, Idx, NumBase, TypeRef, TypeRefKind};
+use volt_ast::{BinOp, Expr, ExprKind, Idx, NumBase, TypeRef, TypeRefKind, UnOp};
 
 use crate::expr::{sv_prec, Sig, PREC_UNARY};
 use crate::Emitter;
@@ -82,6 +83,39 @@ impl Emitter<'_> {
             (false, true) => Some(lhs),
             (true, true) | (false, false) => None,
         }
+    }
+
+    /// `idx`'in SV bölgesindeki Trit çarpımlarının en genişi: aritmetik ve bit
+    /// işleminin işlenenleri, kaydırmanın sol işleneni, `~`/`-` ve
+    /// `if`/`match` kolları boyunca. Çarpım iN'de hesaplanır (ADR-0145),
+    /// esnek iN'in doğal genişliğinde; işlem o genişliği aşağı çekmez
+    /// (#803). Çarpım yoksa `None`.
+    pub(crate) fn trit_product_width(&mut self, idx: Idx<Expr>) -> Option<u32> {
+        if self.trit_product_int_side(idx).is_some() {
+            return self.natural_sig(idx).map(|s| s.width);
+        }
+        let kind = &self.ast.exprs[idx].kind;
+        let parts = if let ExprKind::Binary { op, lhs, rhs } = kind {
+            if is_arith(*op) || is_bitwise(*op) {
+                vec![*lhs, *rhs]
+            } else if matches!(op, BinOp::Shl | BinOp::Shr) {
+                vec![*lhs]
+            } else {
+                Vec::new()
+            }
+        } else if let ExprKind::Unary {
+            op: UnOp::BitNot | UnOp::Neg,
+            operand,
+        } = kind
+        {
+            vec![*operand]
+        } else {
+            value_arms(kind).unwrap_or_default()
+        };
+        parts
+            .into_iter()
+            .filter_map(|e| self.trit_product_width(e))
+            .max()
     }
 
     /// `Trit ± Trit` → i3 (taşma: +1 + +1 = +2); diğer durumlarda `None`.

@@ -826,10 +826,11 @@ impl<'a> Emitter<'a> {
         let inlined_let = self.inline_notes.self_sized.contains(&idx);
         let atom = self.is_widen_atom(idx) || self.is_local_path(idx) || inlined_let;
         if !(atom || isolate || self_sized) {
-            return text;
+            return self.cut_wide_product(idx, text, target);
         }
         let own = if isolate || inlined_let {
-            self.natural_sig(idx)
+            let own = self.natural_sig(idx);
+            self.with_product(idx, own)
         } else {
             self.width_of(idx)
         };
@@ -1308,7 +1309,8 @@ impl<'a> Emitter<'a> {
                     // `~x` x'in genişliğindedir: daha geniş bağlam içeri
                     // itilmez (`~(12'(a))` üst bitleri de çevirirdi); dış
                     // genişletme `widen_if_narrow`'da (ADR-0106 §6).
-                    own = self.natural_sig(operand);
+                    let natural = self.natural_sig(operand);
+                    own = self.with_product(operand, natural);
                     let inner_ctx = match (own, ctx) {
                         (Some(o), Some(c)) if c.width > o.width => Some(o),
                         _ => ctx,
@@ -1468,6 +1470,11 @@ impl<'a> Emitter<'a> {
                 // Hedefe yazılan `if`in kolları itilir (ADR-0177, #667);
                 // işlenen olan `if` kollarını işlenen gibi yalıtır.
                 let push = self.push_arms_of == Some(idx);
+                let ctx = if push {
+                    ctx
+                } else {
+                    self.with_product(idx, ctx)
+                };
                 let c = self.emit_prec(cond, one_bit, PREC_UNARY, false);
                 // Koşul kendi Yosys bölgesidir; iki kol bir bölgedir (#604).
                 self.narrowed = 0;
@@ -1991,7 +1998,34 @@ impl<'a> Emitter<'a> {
     /// Aritmetik/bit düzeyi operand bağlamı: işlemin yapıldığı genişlik
     /// (`volt_ast::op_width`, tip denetimiyle ortak kural).
     fn arith_ctx(&mut self, idx: Idx<Expr>, ctx: Option<Sig>) -> Option<Sig> {
-        op_width::operation_width(self, idx, ctx.map(Width::from)).map(Sig::from)
+        let own = op_width::operation_width(self, idx, ctx.map(Width::from)).map(Sig::from);
+        self.with_product(idx, own)
+    }
+
+    /// `idx`'in yazıldığı genişlik `sig`; içindeki Trit çarpımı ondan genişse
+    /// çarpımınki: SV geniş işleneni ya da kolu zaten orada hesaplar (#803).
+    pub(crate) fn with_product(&mut self, idx: Idx<Expr>, sig: Option<Sig>) -> Option<Sig> {
+        let sig = sig?;
+        let product = self.trit_product_width(idx).unwrap_or(0);
+        Some(Sig {
+            width: sig.width.max(product),
+            ..sig
+        })
+    }
+
+    /// Hedefe yazılan işlem, içindeki Trit çarpımı yüzünden hedeften genişse
+    /// hedefe açık kesilir (#803): `y = t * (s + s)`, y ve s : i8, toplamı 9
+    /// bitte tutar. Hedefin tuttuğu bitler aynıdır, atama da onları alırdı.
+    /// `if`/`match` burada kesilmez: hedefe yazılanın kollarını `emit_arm`
+    /// kesmiştir, işlenen olan çarpımının genişliğinde yazılır.
+    fn cut_wide_product(&mut self, idx: Idx<Expr>, text: String, target: Sig) -> String {
+        if value_arms(&self.ast.exprs[idx].kind).is_some() {
+            return text;
+        }
+        match self.trit_product_width(idx) {
+            Some(product) if product > target.width => self.size_cast(target.width, product, &text),
+            _ => text,
+        }
     }
 
     /// Bit düzeyi operatörün karşılaştırma operandı: SV tablosu parantez
@@ -2142,7 +2176,8 @@ impl<'a> Emitter<'a> {
         let nat = if simple {
             self.width_of(operand)
         } else {
-            self.natural_sig(operand)
+            let natural = self.natural_sig(operand);
+            self.with_product(operand, natural)
         };
         // Değeri genişlikten bağımsız ağaçta kaba genişlik yeter (boyut
         // dönüşümü bağlamı kurar, eski metin korunur), yalnız kaba genişlik
@@ -2152,8 +2187,10 @@ impl<'a> Emitter<'a> {
         let src = if simple {
             nat
         } else {
-            op_width::cast_source_width(self, operand, nat.map(Width::from), target.into())
-                .map(Sig::from)
+            let src =
+                op_width::cast_source_width(self, operand, nat.map(Width::from), target.into())
+                    .map(Sig::from);
+            self.with_product(operand, src)
         };
         // Soneksiz literal (`0 as bits<8>`) ve parantezli negatifi
         // (`(-1) as u8`, ADR-0115): hedef genişliğinde boyutlandırılmış
@@ -2535,7 +2572,8 @@ impl<'a> Emitter<'a> {
         ) {
             return None;
         }
-        let nat = self.natural_sig(idx)?;
+        let nat = self.natural_sig(idx);
+        let nat = self.with_product(idx, nat)?;
         if nat.width >= ctx.width || nat.signed != ctx.signed || !self.width_dependent(idx) {
             return None;
         }

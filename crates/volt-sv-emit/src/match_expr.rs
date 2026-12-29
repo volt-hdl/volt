@@ -165,6 +165,11 @@ impl<'a> Emitter<'a> {
         };
         // Hedefe yazılan iç match'in kolları itilir (ADR-0177, #667).
         let push = self.push_arms_of == Some(idx);
+        let ctx = if push {
+            ctx
+        } else {
+            self.with_product(idx, ctx)
+        };
         self.ternary_depth += 1;
         // Kollar bir Yosys bölgesidir (#604): biri daraltan boyut dönüşümü
         // taşıyorsa öbürleri onun genişliğinde hesaplanırdı.
