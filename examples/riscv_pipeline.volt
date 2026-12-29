@@ -126,7 +126,7 @@ pipeline(5) RiscvPipeline {
             } else { rs2_v }
 
         let alu_b = if use_imm { imm } else { fwd_b }
-        let alu_op = match f3 {
+        let alu_op : u32 = match f3 {
             0 => if alt { fwd_a - alu_b } else { fwd_a + alu_b },
             4 => fwd_a ^ alu_b,
             6 => fwd_a | alu_b,
