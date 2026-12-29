@@ -307,6 +307,9 @@ ADR: docs/adr/ADR-0003-trit-tipi.md
 
 ## Bölüm 5 — CLAUDE.md: Tam Volt Yapılandırması
 
+> **Tarihî bölüm.** Aşağıdaki şablon projenin başındaki taslaktır ve artık
+> uygulanmaz. Geçerli kurallar depo kökündeki `AGENTS.md`'dedir.
+
 Bu dosya proje kökünde yaşar. /goal oturumlarının temeli.
 
 ```markdown

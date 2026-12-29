@@ -68,10 +68,13 @@ rest of this guide they follow these rules.
    labelled blocks: `**Type this (Windows, PowerShell):**` and `**Type this
    (macOS and Linux):**` (or separate macOS and Linux blocks). A command
    that works everywhere, such as `cd ~/volt-projects`, is shown once. The
-   same parenthesis may follow `**You should see**`.
+   same parenthesis may follow `**You should see**`. No mdBook plugin is
+   used for this.
 
 4. **Real output.** Every "You should see" block comes from a real run,
-   on the system the page names.
+   on the system the page names; it is never typed or edited by hand. Two
+   changes are allowed: shortening it as "Command output" below says, and
+   replacing the recorder's user name in a path, which the page says.
 
 `book/tools/check_book.py` checks rules 1 and 2: the box, the labels, no
 `$ ` in a command block, `output` on output blocks, the file name on file
@@ -96,8 +99,9 @@ The same rule as the README: no marketing superlatives and no claims we
 cannot back with a source. The checker rejects these words in prose
 (outside code and inline code):
 
-`revolutionary`, `only`, `first`, `unique`, `unprecedented`,
-`game-changing`, `best-in-class`, `world-class`, `blazing`, `effortless`.
+`revolutionary`, `only`, `first`, `first-class`, `unique`,
+`unprecedented`, `game-changing`, `best-in-class`, `world-class`,
+`blazing`, `effortless`.
 
 `only` and `first` are banned even in harmless uses, so that no claim of
 being the sole or earliest tool slips through. Rewrite instead:

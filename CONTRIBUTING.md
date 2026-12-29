@@ -72,9 +72,12 @@ So every change, however small, comes with evidence:
    pins is installed, and says that it skipped them otherwise; CI always
    checks them (ADR-0133).
 6. **Open the pull request.** The description says what changed and why,
-   which issues it closes (`Closes #N`), the evidence (the tests that
-   failed before the fix and pass after it, and the CI results quoted from
-   the logs), every behavior change, and what was left out.
+   which issues it is about (`Refs #N`, never `Closes` or `Fixes`: the
+   maintainer closes issues), the evidence (the tests that failed before
+   the fix and pass after it, and the CI results quoted from the logs),
+   every behavior change, and what was left out. What becomes known after
+   the push goes into a comment, not into the description (AGENTS.md,
+   "Branches, commits and pull requests").
 7. **The mutation gate runs by itself** (ADR-0109, "Mutation gate" in
    AGENTS.md). It tries small deliberate bugs (mutants) on the Rust lines
    your pull request changes and runs the tests against each one. Every
@@ -92,7 +95,7 @@ So every change, however small, comes with evidence:
 
 | Document | What it is | Who changes it |
 |---|---|---|
-| `docs/spec/` | The language specification: what a design means. English; a Turkish translation is in `docs/spec/tr/` | The maintainer, applying reviewed changes; contributors and agents do not edit it (AGENTS.md, "Areas you do not edit"). A new or changed rule starts as an ADR. |
+| `docs/spec/` | The language specification: what a design means. The target language is English; today the binding text is the file in `docs/spec/` itself, and most files are still in Turkish (AGENTS.md, "Documents and their precedence") | The maintainer, applying reviewed changes; contributors and agents do not edit it, with one exception for an approved patch (AGENTS.md, "Areas you do not edit"). A new or changed rule starts as an ADR. |
 | `docs/adr/` | Decision records: why a rule is what it is | New ADRs through pull requests; decision text never changes once approved |
 | `AGENTS.md` | The rules for every change | The maintainer |
 | `CHANGELOG.md` | What changed for users, release by release | Every pull request with a user-visible change |
@@ -109,15 +112,18 @@ Many changes to Volt are written with an AI coding agent. That is
 welcome, and the same rules hold: the agent follows AGENTS.md, the person
 who runs the agent is responsible for the pull request, and a person
 reviews it. Run one agent session per working copy; use git worktrees for
-parallel sessions. Agents do not merge, tag, release, edit `docs/spec/` or
-`docs/research/`, or change an approved ADR's decision text.
+parallel sessions. Agents do not merge, tag, release, edit `docs/spec/`
+(beyond the exception above) or `docs/research/`, or change an approved
+ADR's decision text. They do not open, close or edit issues either: they
+propose the text, and a person opens the issue.
 
 ## Language
 
-Code, commit subjects, pull request titles, issue titles, release notes
-and the specification are in English. ADRs and their index are in Turkish
-today; an English summary index is planned (see the roadmap). Commit and
-pull request bodies may be in Turkish (AGENTS.md).
+Code, commit subjects, pull request titles, issue titles and release
+notes are in English. The specification is moving to English; most of its
+files are still in Turkish. ADRs and their index are in Turkish today; an
+English summary index is planned (see the roadmap). Commit and pull
+request bodies may be in Turkish (AGENTS.md).
 
 ## Conduct
 
