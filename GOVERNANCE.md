@@ -24,7 +24,8 @@ an owner of that area; the maintainer asks.
 
 **AI coding agents** work for the person who runs them. They follow
 AGENTS.md, open pull requests, and never merge, tag, release or edit the
-specification.
+specification, beyond applying a patch the maintainer approved
+(AGENTS.md, "Areas you do not edit").
 
 ## Areas
 

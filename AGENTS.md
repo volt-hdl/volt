@@ -42,14 +42,19 @@ When documents disagree, the higher one wins:
 `name-resolution.md`, `type-inference.md`, `domain-inference.md` (clock
 domains, CDC), `const-eval.md`, `sv-mapping.md`, `cli-contract.md`;
 `GLOSSARY.md` (terminology) and `README.md` (index, translation status).
-The canonical language of `docs/spec/` is English; `docs/spec/tr/` is a
-translation. Before translating a term, look it up in `GLOSSARY.md`.
+The target language of `docs/spec/` is English. Today the binding text of
+each document is the file in `docs/spec/` itself: `operator-precedence.md`
+and `README.md` are in English, `GLOSSARY.md` is in both languages, the
+others are still in Turkish. `docs/spec/tr/` holds translations. Before
+translating a term, look it up in `GLOSSARY.md`.
 
 ## Areas you do not edit
 
 - **`docs/spec/` is not edited.** A new or changed rule gets a new ADR.
   New diagnostic codes are defined in an ADR (the consistency check reads
-  codes from `docs/spec/` and `docs/adr/`).
+  codes from `docs/spec/` and `docs/adr/`). The exception is a pull
+  request that applies a patch the maintainer approved: an agent applies
+  one when the task text gives the patch and its SHA256, not otherwise.
 - **`docs/research/` is never edited.** It is background material.
 - **ADR decision text never changes.** A decision that changes or extends
   an earlier one is a new ADR.
@@ -144,47 +149,54 @@ bloğu"); `just consistency` (checks 9-12) enforces them.
   A missed mutant goes into `KNOWN_MISSES` with its `silent-wrong` issue;
   a fix that makes a listed mutant caught removes its entry in the same
   PR.
+- **Compare with the latest release.** A pull request that changes the
+  meaning of expressions or what is accepted is compared with the binary
+  of the latest published release, and lists three groups: accepted by
+  both with another value; an error before, accepted now; right before,
+  rejected now. Each class gets an entry in `CHANGELOG.md`. (In #801 this
+  found three defects and one refusal that was too broad.)
 - **Real-bug corpus and metamorphic test (ADR-0117).** A pull request
   that fixes a silent-wrong issue adds the issue's smallest reproduction
   to `tests/real_bugs/` (one file per issue, the number in its name, the
   expected codes in its `//~` lines; `tests/real_bugs/README.md`) and
-  removes the issue's entries from the known-failures list
-  (`crates/volt-driver/tests/metamorphic/known_failures.json`); the
-  "Known failures" workflow fails while an entry names a closed issue or
-  one the pull request closes. A failure of the metamorphic test that an
-  open issue reproduces is listed there with that issue; a new failure
-  gets a new `silent-wrong` issue first. Every rewrite of the metamorphic
-  test cites the spec sentence or ADR that makes its two forms
-  equivalent; where the spec is silent there is no rewrite, and the gap
-  is reported as a finding.
+  removes the issue's entries from
+  `crates/volt-driver/tests/metamorphic/known_failures.json`; the "Known
+  failures" workflow fails while an entry names a closed issue or one the
+  pull request closes. A failure of the metamorphic test that an open
+  issue reproduces is listed there with that issue; a new failure gets a
+  new `silent-wrong` issue first. Every rewrite of the metamorphic test
+  cites the spec sentence or ADR that makes its two forms equivalent;
+  where the spec is silent there is no rewrite, and the gap is reported
+  as a finding.
 - **Mutation gate (ADR-0109 and its appendix "PR kapısı").** Every pull
   request runs `mutants.yml` on the mutants of the Rust lines it changes;
-  there is no targeted run to start by hand for them. Each missed mutant
-  that no `exclude_re` entry covers is classified as ADR-0109 section 4
-  says and settled in the same pull request: B (a blind spot) gets a test
-  that kills it; A1 or A2 (an equivalent mutant) gets an `exclude_re`
-  entry in `.cargo/mutants.toml` with its reason and its proof (for A2 a
-  permanent test of the assumption); C (suspect: the mutant suggests that
-  today's behavior contradicts the spec) gets an issue with "silent-wrong?"
-  in its title and is not fixed in that pull request; it waits for that
-  issue in an `exclude_re` entry whose reason opens with `C.` and that
-  names the issue on one `# issue: #N` line (#283). The "Mutation
-  exclusions" job fails when that issue is closed, and when a pull request
-  closes it (`Closes #N`) while the entry still stands: the pull request
-  that fixes the bug removes the entry. Every `exclude_re`
-  entry names the file, the change and the function, never a line; where
-  the same change occurs more than once in the function, the column tells
-  them apart (ADR-0133). It names the mutants it was written for in
-  `# expect:` lines, whose line number is information only (`check
-  --fix-lines` updates it); the check runs in the "Mutation exclusions"
-  job and in `just check` (which skips it, saying so, when the pinned
-  cargo-mutants is not installed), and an ambiguous entry fails it. Every source file of a crate's `src/` is in mutation scope
-  unless `exclude_globs` lists it with its reason (`just consistency`,
-  check 19). Runs by hand (`-f re=`, `-f gate_base=`) are for work outside
-  a pull request. A targeted run (`-f re=`) always gives `-f expect=<n>`,
-  the number of mutants the regex was written for: the run fails when its
-  list holds another number, so a regex that misses one of its mutants
-  cannot pass.
+  no targeted run is started by hand for them. Each missed mutant that no
+  `exclude_re` entry of `.cargo/mutants.toml` covers is classified as
+  ADR-0109 section 4 says and settled in the same pull request:
+  - B (a blind spot) gets a test that kills it.
+  - A1 or A2 (an equivalent mutant) gets an `exclude_re` entry with its
+    reason and its proof (for A2 a permanent test of the assumption).
+  - C (suspect: the mutant suggests that today's behavior contradicts the
+    spec) gets an issue with "silent-wrong?" in its title and is not
+    fixed in that pull request. Its `exclude_re` entry has a reason that
+    opens with `C.` and names the issue on one `# issue: #N` line (#283).
+    The "Mutation exclusions" job fails when that issue is closed, or
+    when a pull request closes it while the entry still stands: the pull
+    request that fixes the bug removes the entry.
+
+  Every `exclude_re` entry names the file, the change and the function,
+  never a line; where the same change occurs more than once in the
+  function, the column tells them apart (ADR-0133). It names its mutants
+  in `# expect:` lines, whose line number is information only (`check
+  --fix-lines` updates it). An ambiguous entry fails the check, which
+  runs in the "Mutation exclusions" job and in `just check` (which skips
+  it, saying so, when the pinned cargo-mutants is not installed). Every
+  source file of a crate's `src/` is in mutation scope unless
+  `exclude_globs` lists it with its reason (`just consistency`, check
+  19). Runs by hand (`-f re=`, `-f gate_base=`) are for work outside a
+  pull request; `-f re=` always comes with `-f expect=<n>`, the number of
+  mutants the regex was written for, and the run fails when its list
+  holds another number.
 - **Mutation gate: speed never changes the result (ADR-0128).** The
   gate's tests start in the order of the nextest profile `mutants`
   (`.config/nextest.toml`): the test binaries the pull request touches
@@ -196,17 +208,16 @@ bloğu"); `just consistency` (checks 9-12) enforces them.
   the gate runs (`mutants.yml`, `.cargo/mutants.toml`,
   `.config/nextest.toml`) compares a reference run with
   `scripts/ci/mutants_compare.py` (ADR-0128, "Doğrulama yöntemi"): the
-  same mutants, each with the same outcome; a setting under which any
-  mutant's outcome changes is reverted. The baseline is one job per run
-  (`baseline` in `mutants.yml`, ADR-0128 §2): a check that needs the
-  whole unmutated suite (the tool ledger's `--min-ran`, the peak memory,
-  the reuse stamp) belongs there, not in a shard. The test timeout per
-  mutant never goes below `MUTANTS_TIMEOUT_FLOOR_SECONDS` (§3). After a
-  push that changes only files under a package's `tests/`, the gate
-  retests only what that push can change (ADR-0129, #364): put a test for
-  a missed mutant in a test file, not in the source file's
-  `#[cfg(test)] mod tests`, and the next push retests the missed mutants
-  and those the changed test binaries caught, instead of the whole list.
+  same mutants, each with the same outcome; a setting that changes any
+  outcome is reverted. A check that needs the whole unmutated suite (the
+  tool ledger's `--min-ran`, the peak memory, the reuse stamp) belongs in
+  the one `baseline` job of the run (§2), not in a shard. The test
+  timeout per mutant never goes below `MUTANTS_TIMEOUT_FLOOR_SECONDS`
+  (§3). After a push that changes only files under a package's `tests/`,
+  the gate retests only what that push can change (ADR-0129, #364): put a
+  test for a missed mutant in a test file, not in the source file's
+  `#[cfg(test)] mod tests`, and the next push does not retest the whole
+  list.
 - Tests write into a temporary directory, never into the checkout; a
   child process (`volt`, a fake tool) runs there too. After `just check`,
   `git status` is clean; CI fails when the tests change or create a file.
@@ -233,26 +244,38 @@ test count can never go below `.test-baseline`.
 2. Commit message: `<type>(<scope>): <summary>`. The body says what
    changed, why, and which ADR. **Language:** the commit subject and the
    pull request title are in English; commit and pull request bodies may
-   be in Turkish.
-3. Push the branch and open a pull request with `gh pr create`.
+   be in Turkish. Bodies name an issue as `Refs #N`, never `Closes` or
+   `Fixes`: the maintainer closes issues.
+3. Push the branch and open a pull request with `gh pr create`. After a
+   push, do not change the description with `gh pr edit`; put later facts
+   in a comment. An edit starts `known-failures.yml` and the required
+   check of `mutants-exclusions.yml` again.
 4. Wait for CI (`gh pr checks <number> --watch`) and verify the result in
    the logs (next section).
+   **Do not push while the mutation gate runs**: a new push cancels the
+   run. When it has finished, settle its missed mutants in one push. When
+   the task explicitly allows an earlier push, collect the missed mutants
+   of the finished shards before it.
 5. Stop there. **Never merge a pull request, push to `main`, push a tag,
-   or create, edit or publish a release.** No force pushes. The
-   maintainer merges, tags and releases.
+   or create, edit or publish a release.** No force pushes, no
+   `--no-verify`, no `gh pr merge --admin`. The maintainer merges, tags
+   and releases.
 6. Remove any git worktrees you created.
+
+An agent does not open, close or edit issues: where a rule asks for an
+issue, it proposes the English text in its report. For people,
+[CONTRIBUTING.md](CONTRIBUTING.md) holds.
 
 Evidence branches are the only exception to running pre-commit checks:
 the branch name starts with `evidence/`, the commit that deliberately
-reverts a fix may skip the checks, the branch is deleted when the
-evidence is recorded, and the PR description says so and quotes the log
-lines as text. In a workflow, `set +e` or `|| true` must never hide a
-failure. It is allowed only when (a) the exit code is captured and
-checked explicitly in the same step, (b) the command only prints
-diagnostics on a path that already fails the step, or (c) a non-zero exit
-is a normal outcome (for example `grep` finding no match) and the step
-then checks the result it needed. Each use carries a short comment saying
-which case it is. A workflow written for an evidence branch follows the
+reverts a fix may skip the checks (not the git hooks), the branch is
+deleted when the evidence is recorded, and the PR description says so and
+quotes the log lines as text. In a workflow, `set +e` or `|| true` must
+never hide a failure. It is allowed only when (a) the exit code is
+captured and checked explicitly in the same step, (b) the command only
+prints diagnostics on a path that already fails the step, or (c) a
+non-zero exit is a normal outcome (`grep` finding no match) and the step
+then checks the result it needed. A short comment says which case it is. A workflow written for an evidence branch follows the
 same rule, and the evidence is a red run of the normal CI.
 
 ## Verifying CI from the logs
@@ -314,55 +337,27 @@ native program without escaping it, so the argument splits in two. With
 
 ## Banned words
 
-Prose in the book (`book/src/`), `README.md`, `CHANGELOG.md` and
-`docs/roadmap.md` does not use these words, outside code and inline code:
+Prose does not use the words below. The rule covers the book
+(`book/src/`), `README.md`, `CHANGELOG.md`, `docs/roadmap.md`, the release
+notes, `RELEASING.md`, issues and comments, commit subjects, pull request
+titles and bodies, and new code comments. It does not cover code, inline
+code and tool options (`--lint-only`), nor, today, the `volt explain`
+texts.
 
-`revolutionary`, `only`, `first`, `unique`, `unprecedented`,
-`game-changing`, `best-in-class`, `world-class`, `blazing`, `effortless`.
+`revolutionary`, `only`, `first`, `first-class`, `unique`,
+`unprecedented`, `game-changing`, `best-in-class`, `world-class`,
+`blazing`, `effortless`.
 
-`book/tools/check_book.py` (`BANNED_WORDS`) enforces the list for the
-book; `book/CONTRIBUTING-BOOK.md` ("Words we do not use") shows how to
-rewrite a sentence without them.
+`book/tools/check_book.py` (`BANNED_WORDS`) checks the book alone;
+elsewhere the writer checks. `book/CONTRIBUTING-BOOK.md` ("Words we do
+not use") shows how to rewrite a sentence without them.
 
 ## Book writing rules
 
-The book's guided pages (`book/src/setup.md`, every chapter in
-`book/src/tour/`, and the chapters listed in `book/CONTRIBUTING-BOOK.md`,
-"Guided pages") are written for a beginner on Windows who has never used
-a terminal. `book/CONTRIBUTING-BOOK.md` ("Guided pages") has the
-details and examples; `book/tools/check_book.py` enforces rules 2 and 3
-(the box, the labels, no `$ ` prompt, `output` on output blocks, the
-file name on file blocks) and rule 6 (the recap of Tutorial chapters).
-
-1. **Assume nothing about the computer.** The book does not assume that
-   the reader knows the terminal, folders, an editor or how to create a
-   file. Setup teaches them; later pages link back to it.
-2. **Every guided page opens with a "Before you start" box**
-   (`<div class="before-you-start">`): which window, which folder (with
-   the `cd` command), and what must be running (for example Docker
-   Desktop with "Engine running" when Verilator is not installed).
-3. **Three kinds of blocks, each with a visible label:**
-   - **Command**, labelled "Type this": the command alone, with no `$ `
-     prompt and no output, so that it runs as copied.
-   - **Output**, labelled "You should see": ```` ```text,output ````.
-     It is not meant to be copied; `output` hides mdBook's copy button
-     (`book/theme/volt.css`).
-   - **File**, labelled "Create this file: `<name>`" (or "Replace this
-     file:"): the file name, and on its page's earliest file a link to
-     Setup's "Create a file".
-4. **Windows and macOS/Linux.** When a command differs, show both, as two
-   labelled blocks ("Type this (Windows, PowerShell):", "Type this (macOS
-   and Linux):"). No mdBook plugin is used for this.
-5. **Output comes from a real run** on the system the page names; never
-   typed or edited by hand. The one allowed change is replacing the
-   recorder's user name in a path, which the page says.
-6. **Every Tutorial chapter ends with a recap.** Its last section is
-   `## What we learned`: a short list of what the chapter taught,
-   followed by a paragraph that starts with `Next:` and links to the next
-   written page. A planned chapter does not count; when the next chapter
-   in the table of contents is planned, link the next written one.
-   `book/tools/check_book.py` checks this on every written page in
-   `book/src/tutorial/`.
+Before you change anything under `book/`, read
+[book/CONTRIBUTING-BOOK.md](book/CONTRIBUTING-BOOK.md) and follow it
+(guided pages, labelled blocks, output from a real run, chapter recaps).
+`book/tools/check_book.py` enforces a part of it.
 
 ## Machines with limited resources
 
@@ -391,10 +386,13 @@ file name on file blocks) and rule 6 (the recap of Tutorial chapters).
 - **Remove what a finished job leaves**: a worktree you created
   (`git worktree remove`), and every `target/` directory you made for it
   (a worktree's own, or a `CARGO_TARGET_DIR` of a measurement).
-- **Run one Docker container at a time.** `volt test`, `volt run` and
-  `volt verify` start a container when the tools are not installed
-  locally (the Docker bridge, ADR-0094); formal and simulation containers
-  count too. Check that `docker ps` is empty before starting another.
+- **Run one Docker container at a time, with 2 minutes between two.**
+  `volt test`, `volt run` and `volt verify` start a container when the
+  tools are not installed locally (the Docker bridge, ADR-0094); formal
+  and simulation containers count too. Check that `docker ps` is empty
+  before starting another.
+- **Each worktree uses its own `target/`.** A shared one once linked a
+  library with a mutant in it into a clean tree.
 - Heavy formal runs (cover or BMC depth above 20, full-core equivalence)
   run one at a time, with `-j 1`.
 - A formal run expected to take longer than 30 minutes does not run
@@ -410,8 +408,10 @@ file name on file blocks) and rule 6 (the recap of Tutorial chapters).
 
 ## Reports
 
-Reports are written in Turkish. When a task ends, the pull request
-description and the final report contain:
+Reports are written in Turkish. A claim without evidence is marked
+"(tahmin)", with what would settle it. When a task ends, the final report
+and the pull request (its description, or a comment for what became known
+after the push) contain:
 
 - **What changed and why**, with the ADR numbers.
 - **Tests:** which ones failed before the change and pass after it.
@@ -446,8 +446,8 @@ tags are the maintainer's work.
   `volt-syntax` → `volt-hir` → `volt-lower`; the emitters `volt-sv-emit`,
   `volt-sdc-emit`, `volt-sw-emit`; `volt-ir` (the RTL IR on top of
   `volt-hir`, for now a dev-dependency of `volt-driver` that the tests
-  build, ADR-0186); `volt-lsp`; `volt-tools`; and `volt-driver` (the
-  `volt` binary) on top.
+  build, ADR-0186); `volt-lsp`; `volt-tools`; `volt-difftest` (ADR-0108);
+  and `volt-driver` (the `volt` binary) on top.
 - `tests/ui/{pass,fail}/`, `tests/fixtures/`, `tests/suggestions/`,
   `tests/quickfix/`, `tests/fuzz_regressions/` (see `tests/README.md`).
 - `demo/`: the README demo, recorded from a VHS script

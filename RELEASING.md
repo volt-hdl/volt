@@ -191,19 +191,19 @@ Four `Smoke test <target>: volt 0.1.23 (<commit>)` lines, where
 `<commit>` is the short hash of `$head`.
 
 **V5. The nightly runs.** Scheduled runs test `main` alone, so step 3
-runs the three workflows by hand on the branch and checks those runs:
+runs the four workflows by hand on the branch and checks those runs:
 
 ```powershell
 $branch = 'patch/0.1.23'
 $head = git rev-parse "origin/$branch"
-foreach ($w in 'difftest.yml', 'metamorphic-nightly.yml', 'fuzz-nightly.yml') { gh workflow run $w --ref $branch }
+foreach ($w in 'difftest.yml', 'metamorphic-nightly.yml', 'fuzz-nightly.yml', 'fuzz-compile-nightly.yml') { gh workflow run $w --ref $branch }
 ```
 
-Wait for the three, then:
+Wait for the four, then:
 
 ```powershell
 $problems = 0
-foreach ($w in 'difftest.yml', 'metamorphic-nightly.yml', 'fuzz-nightly.yml') {
+foreach ($w in 'difftest.yml', 'metamorphic-nightly.yml', 'fuzz-nightly.yml', 'fuzz-compile-nightly.yml') {
     $line = gh run list --workflow $w --branch $branch --event workflow_dispatch --commit $head --limit 1 --json databaseId,status,conclusion --jq '.[] | [.databaseId, .status, .conclusion] | @tsv'
     if (-not $line) { Write-Host "${w}: no run of $head on $branch"; $problems++; continue }
     $id, $status, $conclusion = $line -split "`t"
@@ -213,9 +213,9 @@ foreach ($w in 'difftest.yml', 'metamorphic-nightly.yml', 'fuzz-nightly.yml') {
 "$problems nightly problem(s)"
 ```
 
-Expected: three lines that end in `completed success`, then
+Expected: four lines that end in `completed success`, then
 `0 nightly problem(s)`. The runs read the Rust caches and the fuzz
-corpus of `main` and write nothing `main` reads. A red metamorphic run
+corpora of `main` and write nothing `main` reads. A red metamorphic run
 opens or updates the nightly issue, as a red night does.
 
 **V6. Tag, release, publish** (maintainer). Step 4 with the branch in
@@ -674,8 +674,8 @@ gh run view $run --log | Select-String 'Smoke test [a-z0-9_-]+: volt|notice\]Dry
 
 Four `Smoke test <target>: volt 0.1.3 (<commit>)` lines, one per
 platform, where `<commit>` is the short hash of `$head`, and the run's
-summary page says "Skipped: the publish job". Report the run ID in the
-pull request.
+summary page says "Skipped: the publish job". Report the run ID in a
+comment on the pull request.
 
 A job on `macos-latest` (`Build aarch64-apple-darwin`, `Install scripts
 aarch64-apple-darwin`) can fail before it starts, with "The job was not
@@ -688,6 +688,12 @@ the new attempt. The same job can also end as `cancelled` instead of
 too. It can take several attempts, some hours apart, before a runner is
 free: for v0.1.11 the job was cancelled this way twice and ran on the
 third attempt.
+
+A build job can also fail after the build and the smoke test passed, when
+`actions/upload-artifact` hits a network error ("Failed to
+CreateArtifact: Unable to make request: ENOTFOUND", run 52378671428,
+attempt 4). That is not a fault of the code either: the failed job is
+started again in the same way.
 
 ## 2. A dry run of the merged commit
 
@@ -710,18 +716,31 @@ says "Skipped: the publish job".
 ## 3. The nightly runs
 
 Before the tag, the latest nightly runs of the differential test, the
-metamorphic test and the fuzzer are green on a `main` that holds the
-commit the tag goes on. If one of them is red, no tag is set until the
-cause of the failure is understood (maintainer's decision, 2026-11-27).
+metamorphic test, the parser's fuzzer and the whole compiler's fuzzer are
+green on a `main` that holds the commit the tag goes on. If one of them
+is red, no tag is set until the cause of the failure is understood
+(maintainer's decision, 2026-11-27).
 The pull request's own checks do not replace them: the nightly runs are
 the large ones (the differential test's large run, the metamorphic test
-with the nightly seed, the fuzzer on the nightly corpus).
+with the nightly seed, the fuzzers on the nightly corpora). The LibAFL
+night (`fuzz-libafl-nightly.yml`) is not in the list: it is for
+information, and what it finds becomes an issue (ADR-0195).
+
+Two red runs of v0.1.27 show what an understood cause is. Verilator
+stopped with an internal error, so the shard compared nothing (#797, run
+52536588277): the test runs again with a new seed
+(`gh workflow run difftest.yml --ref main -f seed=<n>`). The reference
+model lacked a rule, while the compiler was right and gave the same
+diagnostics as the previous release (#807, run 52539858756): the
+maintainer accepts such a run. Changing the seed until a run is green is
+not evidence. The command below counts an accepted red run as a problem
+all the same.
 
 ```powershell
 git fetch origin
 $release = git rev-parse origin/main
 $problems = 0
-foreach ($w in 'difftest.yml', 'metamorphic-nightly.yml', 'fuzz-nightly.yml') {
+foreach ($w in 'difftest.yml', 'metamorphic-nightly.yml', 'fuzz-nightly.yml', 'fuzz-compile-nightly.yml') {
     $line = gh run list --workflow $w --branch main --event schedule --limit 1 --json databaseId,headSha,status,conclusion --jq '.[] | [.databaseId, .headSha, .status, .conclusion] | @tsv'
     if (-not $line) { Write-Host "${w}: no scheduled run on main"; $problems++; continue }
     $id, $sha, $status, $conclusion = $line -split "`t"
@@ -733,13 +752,13 @@ foreach ($w in 'difftest.yml', 'metamorphic-nightly.yml', 'fuzz-nightly.yml') {
 "$problems nightly problem(s)"
 ```
 
-Expected: three lines that end in `completed success` and `True`, then
+Expected: four lines that end in `completed success` and `True`, then
 `0 nightly problem(s)`. `True` means that the run tested the commit of
 the tag or a later `main` commit that contains it. A scheduled run starts
 some hours after its time in the workflow file, so a release merged in
 the evening is tested by the next night's runs. `False` on a green run
 means that the run predates the release commit: wait for the next night,
-or start the three workflows on `main` by hand
+or start the four workflows on `main` by hand
 (`gh workflow run <file> --ref main`) and check their runs with
 `--event workflow_dispatch` in place of `--event schedule`.
 
