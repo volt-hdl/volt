@@ -1,4 +1,4 @@
-//! İçinde büyüyen bir toplam olan Trit çarpımının hedefi (#803): çarpım
+//! İçinde büyüyen bir toplam olan Trit çarpımının hedefi (#803, #812): çarpım
 //! iN'in doğal genişliğinde hesaplanır (`t * (s + s)`, s : i8, 9 bit,
 //! ADR-0145). Dar hedefe açık dönüşümle iner, yanındaki dar işlenen ve kol
 //! açıkça genişler; Verilator genişlik uyarısı vermez. Uyarı `volt test`'i
@@ -26,6 +26,16 @@ module Pair {
     out hi : i8
     lo = xs[0]
     hi = xs[1]
+}
+
+module Triple {
+    in  xs : [i8; 3]
+    out lo : i8
+    out mid : i8
+    out hi : i8
+    lo = xs[0]
+    mid = xs[1]
+    hi = xs[2]
 }
 
 module TritTargets {
@@ -57,6 +67,13 @@ module TritTargets {
     out held   : i8
     out lo     : i8
     out hi     : i8
+    out arr0   : i8
+    out arr1   : i8
+    out arr2   : i8
+    out rep0   : i8
+    out rep1   : i8
+    out sel0   : i8
+    out sel1   : i8
 
     let t : Trit = if tp { 1 } else if tn { -1 } else { 0 }
     let v : i8 = t * (s + r)
@@ -68,6 +85,16 @@ module TritTargets {
     let pair = Pair { xs: [t * (s + r), s] }
     lo = pair.lo
     hi = pair.hi
+    let triple = Triple { xs: [s, t * (s + r), s] }
+    arr0 = triple.lo
+    arr1 = triple.mid
+    arr2 = triple.hi
+    let rep = Pair { xs: [t * (s + r); 2] }
+    rep0 = rep.lo
+    rep1 = rep.hi
+    let chosen = Pair { xs: if c { [t * (s + r), s] } else { [s, t * (s + r)] } }
+    sel0 = chosen.lo
+    sel1 = chosen.hi
 
     plain  = t * (s + s)
     wide   = t * (s + s)
@@ -122,9 +149,16 @@ test \"plus one\" {
     assert_eq(dut.invert, 35);
     assert_eq(dut.cast, 220);
     assert_eq(dut.held, 160);
-    // Dizinin geniş yazılan elemanı komşusunu kaydırırdı (0.1.27: hi 200).
+    // Dizinin geniş yazılan elemanı komşusunu kaydırırdı (#812; hi 200'dü).
     assert_eq(dut.lo, 160);
     assert_eq(dut.hi, 100);
+    assert_eq(dut.arr0, 100);
+    assert_eq(dut.arr1, 160);
+    assert_eq(dut.arr2, 100);
+    assert_eq(dut.rep0, 160);
+    assert_eq(dut.rep1, 160);
+    assert_eq(dut.sel0, 160);
+    assert_eq(dut.sel1, 100);
 }
 
 test \"minus one\" {
@@ -161,6 +195,14 @@ test \"minus one\" {
     assert_eq(dut.held, 96);
     assert_eq(dut.lo, 96);
     assert_eq(dut.hi, 100);
+    assert_eq(dut.arr0, 100);
+    assert_eq(dut.arr1, 96);
+    assert_eq(dut.arr2, 100);
+    assert_eq(dut.rep0, 96);
+    assert_eq(dut.rep1, 96);
+    // c = false: çarpım ikinci elemandır.
+    assert_eq(dut.sel0, 100);
+    assert_eq(dut.sel1, 96);
 }
 
 test \"zero\" {
@@ -195,6 +237,13 @@ test \"zero\" {
     assert_eq(dut.held, 0);
     assert_eq(dut.lo, 0);
     assert_eq(dut.hi, 100);
+    assert_eq(dut.arr0, 100);
+    assert_eq(dut.arr1, 0);
+    assert_eq(dut.arr2, 100);
+    assert_eq(dut.rep0, 0);
+    assert_eq(dut.rep1, 0);
+    assert_eq(dut.sel0, 0);
+    assert_eq(dut.sel1, 100);
 }
 ";
 
