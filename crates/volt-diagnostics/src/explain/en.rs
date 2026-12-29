@@ -1271,6 +1271,19 @@ y = if sel { t * w } else { 0 }   // ⚠ W2017: -128 today, 128 from v0.2.0",
             "y = if sel { (t * w) as i12 } else { 0 }   // ✓ today's value, -128
 y = if sel { t * (w as i12) } else { 0 }   // ✓ the v0.2.0 value, 128",
         ),
+        W2018 => Explanation::new(
+            "Arm of an if or match expression is cut to the width the arms share",
+            "An arm of an 'if' or 'match' expression is wider than the width that the arms share, and its upper bits are cut. From v0.2.0 the expression is as wide as its widest arm and nothing is cut, so the value, or the width that the code around it sees, can change.",
+            "An 'if' or 'match' expression that is not written straight to a target has a width of its own. Today that width is what the arms have in common: with a, b : u8, the arms 'b' and 'a + b' share 8 bits, and the carry of 'a + b' is lost, although 'let x = a + b' keeps it. From v0.2.0 the expression keeps the natural width of its widest arm, here 9 bits (issue #802). Until then Volt warns wherever the change can be seen: in a 'let' without a type; where every bit is read, as by '/', '%', '>>', a comparison, an index or the scrutinee of a 'match'; and where the width itself matters, as in an unsigned '-' or '~', or in 'as bits<N>', which v0.2.0 may reject with E2009 (and a comparison with E2031). Put the expression in a 'let' with an explicit width: the wide one gives the v0.2.0 value now, the narrow one keeps today's value, and the warning goes away either way. An expression that is written to a typed target, or whose cut bits nobody reads, gets no warning.",
+            "in  a : u8
+in  b : u8
+in  c : bool
+out y : u16
+let v = if c { b } else { a + b }   // ⚠ W2018: 8 bits today, 9 from v0.2.0
+y = v as u16",
+            "let v : u9 = if c { b } else { a + b }   // ✓ the v0.2.0 value
+let w : u8 = if c { b } else { a + b }   // ✓ today's value",
+        ),
         W2020 => Explanation::new(
             "Constant condition",
             "This condition always evaluates to the same value, so the branch never changes.",

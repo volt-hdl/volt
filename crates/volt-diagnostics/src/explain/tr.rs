@@ -1271,6 +1271,19 @@ y = if sel { t * w } else { 0 }   // ⚠ W2017: bugün -128, v0.2.0'dan başlaya
             "y = if sel { (t * w) as i12 } else { 0 }   // ✓ bugünkü değer, -128
 y = if sel { t * (w as i12) } else { 0 }   // ✓ v0.2.0'ın değeri, 128",
         ),
+        W2018 => Explanation::new(
+            "if ya da match ifadesinin kolu ortak genişliğe kesiliyor",
+            "Bir 'if' ya da 'match' ifadesinin kolu, kolların ortak genişliğinden geniş ve üst bitleri kesiliyor. v0.2.0'dan başlayarak ifade en geniş kolu kadar geniş olacak ve hiçbir şey kesilmeyecek; değer ya da çevresindeki kodun gördüğü genişlik değişebilir.",
+            "Doğrudan bir hedefe yazılmayan 'if' ya da 'match' ifadesinin kendi genişliği vardır. Bugün bu, kolların ortak genişliğidir: a, b : u8 iken 'b' ve 'a + b' kolları 8 bitte buluşur ve 'a + b'nin taşma biti kaybolur; oysa 'let x = a + b' onu tutar. v0.2.0'dan başlayarak ifade en geniş kolunun doğal genişliğini, burada 9 biti koruyacak (issue #802). O zamana kadar Volt değişikliğin görülebileceği her yerde uyarır: tipsiz 'let'te; '/', '%', '>>', karşılaştırma, indeks ya da 'match'in sınananı gibi her bitin okunduğu yerde; işaretsiz '-' ya da '~' gibi genişliğin kendisinin önemli olduğu yerde; v0.2.0'ın E2009 ile reddedebileceği 'as bits<N>'te (karşılaştırmada E2031). İfadeyi genişliği açık bir 'let'e alın: geniş olanı v0.2.0'ın değerini bugünden verir, dar olanı bugünkü değeri korur; ikisinde de uyarı gider. Tipli bir hedefe yazılan ya da kesilen bitlerini kimsenin okumadığı ifade uyarı almaz.",
+            "in  a : u8
+in  b : u8
+in  c : bool
+out y : u16
+let v = if c { b } else { a + b }   // ⚠ W2018: bugün 8 bit, v0.2.0'dan başlayarak 9
+y = v as u16",
+            "let v : u9 = if c { b } else { a + b }   // ✓ v0.2.0'ın değeri
+let w : u8 = if c { b } else { a + b }   // ✓ bugünkü değer",
+        ),
         W2020 => Explanation::new(
             "Sabit koşul",
             "Bu koşul her zaman aynı değeri veriyor; dal hiç değişmiyor.",

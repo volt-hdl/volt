@@ -113,14 +113,21 @@ impl TypeChecker<'_, '_> {
     /// `expr` doğal genişliğinde yeni bir bölgedir.
     pub(super) fn check_natural_region(&mut self, expr: Idx<Expr>) {
         self.divide_natural_region(expr);
-        self.read_whole(expr, expr);
+        self.read_whole(expr, expr, true);
+    }
+
+    /// Kaydırma miktarı: doğal genişliğinde hesaplanır, yalnız değeri okunur.
+    fn check_amount_region(&mut self, expr: Idx<Expr>) {
+        self.divide_natural_region(expr);
+        self.read_whole(expr, expr, false);
     }
 
     /// Seçimin tabanı ve `trunc`'ın argümanı: doğal genişliğinde
-    /// hesaplanır, üstündeki bitler okunmaz.
-    fn check_select_base(&mut self, expr: Idx<Expr>) {
+    /// hesaplanır, üstündeki bitler okunmaz. `bound`: hangi bitin okunduğu
+    /// tabanın genişliğine bağlı (değişken konum).
+    fn check_select_base(&mut self, expr: Idx<Expr>, bound: bool) {
         self.divide_natural_region(expr);
-        self.read_within(expr);
+        self.read_within(expr, bound);
     }
 
     fn divide_natural_region(&mut self, expr: Idx<Expr>) {
@@ -139,7 +146,7 @@ impl TypeChecker<'_, '_> {
                 // Sol işlenenin okunan bitleri kaydırmanın kendi bölgesinden
                 // gelir (`read_shift`).
                 self.divide_natural_region(*lhs);
-                self.check_natural_region(*rhs);
+                self.check_amount_region(*rhs);
             } else if is_comparison(*op) {
                 self.check_comparison_regions(*lhs, *rhs);
                 self.read_comparison(expr, *lhs, *rhs);
@@ -148,12 +155,12 @@ impl TypeChecker<'_, '_> {
             self.divide_natural_region(*inner);
             self.read_cast(expr, *inner);
         } else if let ExprKind::Index { base, index } = kind {
-            self.check_select_base(*base);
+            self.check_select_base(*base, !self.is_constant_tree(*index));
             self.check_natural_region(*index);
         } else if let ExprKind::Range { base, .. } = kind {
-            self.check_select_base(*base);
+            self.check_select_base(*base, false);
         } else if let ExprKind::PartSelect { base, start, .. } = kind {
-            self.check_select_base(*base);
+            self.check_select_base(*base, !self.is_constant_tree(*start));
             self.check_natural_region(*start);
         } else if let ExprKind::Call { callee, args } = kind {
             // Kullanıcı fonksiyonunun argümanı `check` ile, parametresinin
@@ -168,7 +175,7 @@ impl TypeChecker<'_, '_> {
             });
             if truncates {
                 for &arg in args {
-                    self.check_select_base(arg);
+                    self.check_select_base(arg, false);
                 }
             } else if !user {
                 for &arg in args {
