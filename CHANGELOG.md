@@ -5,7 +5,7 @@ sürümleme [SemVer](https://semver.org/lang/tr/) izler; 1.0 öncesinde orta
 hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 (ADR-0100). Her sürüm bölümü `### Behavior changes` ile başlar.
 
-## [Yayımlanmadı]
+## [0.1.27] - 2026-12-28
 
 ### Behavior changes
 
@@ -21,15 +21,22 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   SystemVerilog'ları aynıdır. Kimi etkiler: bu biçimi yazan tasarımlar.
   Yapılacak: ifadeyi sığacağı genişlikte hesaplayın
   (`a as u16 == (300 | 1)`) ya da literali sığan bir değerle yazın.
-- **Davranış değişikliği.** Aynı kural, 0.1.26'daki sonucu sayıların denk
-  gelmesiyle doğru çıkan birkaç biçimi de reddeder. `b >> (a | (300 | 1))`
-  (`u8`) kesilen miktarla da 8'den çok kaydırdığı için 0 veriyordu;
-  `a * b == (1 | 2) - 5` kesilen -2 bir çarpıma hiç eşit olmadığı için
-  yanlış veriyordu. Derleyici bir kesmenin sonucu değiştirmediğini ifade
+- **Davranış değişikliği.** Aynı kural, 0.1.26'nın doğru hesapladığı
+  biçimleri de reddeder. Karşılaştırmada (`a * b == (1 | 2) - 5`,
+  `s & ~200 == s`), `match`'in sınananında (`match a | (300 | 1) { .. }`)
+  ve kaydırma miktarında (`b >> (a | (300 | 1))`) sonuç sayıların denk
+  gelmesiyle doğruydu. Bölmede (`((a - (300 | 1)) / 3) as u8`) ve tipsiz
+  `let`'te (`let v = a - (300 | 1)`) 0.1.26 işlemi 301'in sığdığı 9 bitte
+  yapıyordu; literal ise öteki işlenenin tipine, `u8`'e sığmalıdır. Aynı
+  ifadeler düz literalle (`a - 301`) 0.1.26'da da E2010 alıyordu.
+  `b >> (a | (300 | 1))` (`u8`) kesilen miktarla da 8'den çok kaydırdığı
+  için 0 veriyordu; `a * b == (1 | 2) - 5` kesilen -2 bir çarpıma hiç eşit
+  olmadığı için yanlış veriyordu. Derleyici bir kesmenin sonucu değiştirmediğini ifade
   ifade kanıtlamaz; `b >> (a | 301)` 0.1.26'da da E2010 alıyordu. Kimi
   etkiler: sığmayan literalle kaydıran, karşılaştıran, bölen ya da `match`
   eden tasarımlar. Yapılacak: yukarıdaki gibi geniş hesaplayın
-  (`b >> (a as u16 | (300 | 1))`).
+  (`b >> (a as u16 | (300 | 1))`); `let`'te ve bölmede farkı tipli bir
+  `let`'e yazın (`let v : u9 = a - (300 | 1)`), 0.1.26'nın sonucunu verir.
 - **Davranış değişikliği.** `~` içeren literal ifadesi de kesin değeriyle
   okunur: `~x`, N bitlik işaretsiz yerde `2^N - 1 - x`, işaretlide
   `-1 - x`'tir. `u8` hedefe `~0 + 1` 256'dır ve `255 + 1` gibi E2010 alır;
@@ -45,11 +52,15 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `-1 - x`'tir: `i16` hedefe `s | ~200` (`s : i8`) kabul edilir ve 0.1.26'daki
   gibi `s = 0` için -201'dir. Üst bitleri okunmayan ifade kabul edilir:
   `a & ~300`, `a | (~300 & 255)`, `u8` hedefe `a | ~300`. 0.1.26'nın doğru
-  hesapladığı birkaç biçim de aynı kurala takılır: `u16` hedefe
-  `a | ~(~300)`, `u8` hedefe `(a | ~600) >> 1` ve `(a + ~300)[7]`. Kimi
-  etkiler: dar bir sinyali geniş hedefte `~`'li bir maskeyle birleştiren
-  tasarımlar. Yapılacak: sinyali genişletin (`a as u16 | ~300`);
-  0.1.26'nın sonucunu verir.
+  hesapladığı biçimler de aynı kurala takılır: geniş hedef (`u16` hedefe
+  `a | ~(~300)`), kaydırma (`u8` hedefe `(a | ~600) >> 1`), karşılaştırma
+  (`(a | ~600) > b`), `as` (`(a | ~600) as u9`) ve seçim
+  (`(a + ~300)[7]`). Kimi etkiler: dar bir sinyali geniş hedefte `~`'li bir
+  maskeyle birleştiren tasarımlar. Yapılacak: geniş hedefte ve seçimde
+  sinyali genişletin (`a as u16 | ~300`); 0.1.26'nın sonucunu verir.
+  Kaydırmada, karşılaştırmada ve `as`'ta genişletmek sonucu değiştirir;
+  0.1.26'nın sonucu için literali sinyalin genişliğinde maskeleyin
+  (`(a | (~600 & 255)) >> 1`).
 - **Davranış değişikliği.** `Trit` beklenen yerde değeri -1, 0 ya da 1
   olmayan literal ifadesi E2011 alır: `y : Trit = 1 | 2`, `t * (1 | 2)`.
   0.1.26 `1 | 2`'yi tanısız kabul edip 3 yerine -1 yazıyordu. Kimi etkiler:
@@ -66,9 +77,11 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   veriyordu, `a - 3` ise 65533; şimdi ikisi de 65533. Kimi etkiler:
   sıfırın altına inen böyle bir farkı geniş hedefe yazan tasarımlar.
   Yapılacak: 9 bitlik eski değeri istiyorsanız `(a - (1 | 2)) as u16` yazın.
-- **Davranış değişikliği.** `as` ile daraltılan bir bölmenin işleneni artık
-  bölmeden önce kesilmez (#792): `((a + b) / 3) as u7`, `a = 200`,
-  `b = 100` için 100'dür; 0.1.26 toplamın taşma bitini atıp 14 veriyordu.
+- **Davranış değişikliği.** `as` ile daraltılan, böleni ya da bölüneni
+  literal olan bir bölmenin işleneni artık bölmeden önce kesilmez (#792):
+  `((a + b) / 3) as u7`, `a = 200`, `b = 100` için 100'dür; 0.1.26 toplamın
+  taşma bitini atıp 14 veriyordu. İki yanı da sinyal olan bölmede
+  (`((a + b) / b) as u7`) kesilme, W2015 uyarısıyla, sürer (#150).
   Literalden kurulan işlenen de kesilmez: `(((255 ^ 69999) % w) * w) as u4`
   (`w : u12`), `w = 7` için 12'dir, 0.1.26'da 7 idi.
   Kimi etkiler: bölümü, toplamın genişliğinden dar bir tipe çeviren
