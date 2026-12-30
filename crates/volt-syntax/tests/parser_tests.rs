@@ -2500,12 +2500,13 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #724: 7241 struct sabitiyle aynı adlı, struct olmayan yereller.
     // #229: 2291 struct tipli port kısıt uçları.
     // #746: 746 W2017'nin iki yolu ve değeri değişmeyen Trit çarpımı kolları.
+    // #802: 802 W2018'in iki yolu ve bir şey yitirmeyen biçimler.
     // #220, #244: 7320-7321 iki `@mmio` modülü, birimin AXI bundle'ı.
     // #778: 778 tip, modül, fonksiyon ve alan adlarının yasal yerleri.
     // #787: 787 literalle bölmenin hiçbir şey kesmeyen biçimleri.
     // #786: 786 bölmenin genişliğine sığan literal işlenen.
     // #793: 793 kesilen biti sonuca ulaşmayan literal ağaçları.
-    assert_eq!(total, 208, "ui/pass 208 dosya içermeli");
+    assert_eq!(total, 209, "ui/pass 209 dosya içermeli");
     // F1b öncesi 02 ve 19 'out out : u8' yazıyordu (port adı olarak
     // 'out' anahtar kelimesi); fixture'lar 'result' olarak düzeltildi,
     // artık tamamı temiz ayrışmalı. F4b 23_provable_invariant'ı ekledi;
@@ -2605,11 +2606,11 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // (takma adla bildirilen ve modül düzeyi `for` gövdesindeki generic Trit
     // parametresi), #724 7241'i (struct sabitiyle aynı adlı, struct
     // olmayan yereller), #229 2291'i (struct tipli port kısıt uçları),
-    // #746 746'yı (W2017'nin iki yolu),
+    // #746 746'yı (W2017'nin iki yolu), #802 802'yi (W2018'in iki yolu),
     // #220 ve #244 7320-7321'i (iki `@mmio` modülü, birimin AXI bundle'ı).
     assert_eq!(
-        clean, 208,
-        "208/208 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
+        clean, 209,
+        "209/209 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
     );
 }
 

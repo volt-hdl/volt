@@ -129,11 +129,11 @@ exclude_re = [
     # divisor is 0. Tests of the assumption: literal_width_sim_tests::
     # a_cast_reads_the_exact_value_of_an_operand_and_of_a_constant_leaf and
     # a_division_anywhere_in_a_literal_tree_reads_its_whole_dividend.
-    # expect: crates/volt-ast/src/op_width.rs:338:21: replace > with >= in division_loses_a_bit
+    # expect: crates/volt-ast/src/op_width.rs:346:21: replace > with >= in division_loses_a_bit
     "volt-ast/src/op_width\\.rs:\\d+:\\d+: replace > with >= in division_loses_a_bit$",
-    # expect: crates/volt-ast/src/op_width.rs:355:5: replace is_literal_tree -> bool with true
+    # expect: crates/volt-ast/src/op_width.rs:363:5: replace is_literal_tree -> bool with true
     "volt-ast/src/op_width\\.rs:\\d+:\\d+: replace is_literal_tree -> bool with true$",
-    # expect: crates/volt-ast/src/op_width.rs:377:5: replace has_division -> bool with true
+    # expect: crates/volt-ast/src/op_width.rs:385:5: replace has_division -> bool with true
     "volt-ast/src/op_width\\.rs:\\d+:\\d+: replace has_division -> bool with true$",
     # A2 (#798), five entries. Assumption: the type checker refuses (E2010) a
     # literal tree whose cut bits are read, the operands of `/` and `%`
@@ -638,6 +638,17 @@ exclude_re = [
     # (#724, gate run 50144452244).
     # expect: crates/volt-ast/src/struct_signals.rs:321:34: replace match guard p.segments.len() == 1 with true in StructTypes::struct_of_expr
     "volt-ast/src/struct_signals\\.rs:\\d+:\\d+: replace match guard p\\.segments\\.len\\(\\) == 1 with true in StructTypes::struct_of_expr$",
+    # A1. nothing_waits is a shortcut: it skips the walk when no literal tree
+    # waits and no cut arm is noted. The walk acts through those two sets
+    # alone: settle_tree and settle_cut_arms return when their set does not
+    # hold the expression, and report_unread_arms has nothing to drain. With
+    # `false` the walk runs over two empty sets and changes no diagnostic;
+    # the work alone grows. Measured with the mutant applied: 0 differences
+    # in the diagnostics of 22,484 scan forms and 1,750,000 random forms, and
+    # in the `check` output of the 1,270 .volt files of the corpus (ADR-0198,
+    # #809, gate run 52610212130).
+    # expect: crates/volt-hir/src/typeck/literal_tree.rs:376:9: replace TypeChecker<'_, '_>::nothing_waits -> bool with false
+    "typeck/literal_tree\\.rs:\\d+:\\d+: replace TypeChecker<'_, '_>::nothing_waits -> bool with false$",
 ]
 
 # Every test of the workspace runs for every mutant: emitter faults are

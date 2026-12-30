@@ -277,14 +277,14 @@ pub module RiscvCore {
     let prod_hi = prod[63:32] as u32
     let corr_a = if (f3 == 1 || f3 == 2) && rs1_v[31] { rs2_v } else { 0 }
     let corr_b = if f3 == 1 && rs2_v[31] { rs1_v } else { 0 }
-    let mul_out = if f3 == 0 { prod[31:0] as u32 } else { prod_hi - corr_a - corr_b }
+    let mul_out : u32 = if f3 == 0 { prod[31:0] as u32 } else { prod_hi - corr_a - corr_b }
 
     // ── Divider (multi-cycle, restoring, on magnitudes) ───────────
     // f3: DIV=4 DIVU=5 REM=6 REMU=7 — bit 0 unsigned, bit 1 remainder.
     let a_neg = !f3[0] && rs1_v[31]
     let b_neg = !f3[0] && rs2_v[31]
-    let a_mag = if a_neg { 0 - rs1_v } else { rs1_v }
-    let b_mag = if b_neg { 0 - rs2_v } else { rs2_v }
+    let a_mag : u32 = if a_neg { 0 - rs1_v } else { rs1_v }
+    let b_mag : u32 = if b_neg { 0 - rs2_v } else { rs2_v }
 
     // One step: shift dividend bit 31-cnt into the remainder (33
     // bits: r < d can exceed 2^31), subtract the divisor if it fits —
@@ -293,13 +293,13 @@ pub module RiscvCore {
     let r_sh : u33 = ((div_r as u33) << 1) | (n_bit as u33)
     let r_lo = r_sh[31:0] as u32
     let r_fits = r_sh >= (div_d as u33)
-    let r_nx = if r_fits { r_lo - div_d } else { r_lo }
+    let r_nx : u32 = if r_fits { r_lo - div_d } else { r_lo }
     let q_nx = (div_q << 1) | (if r_fits { 1 } else { 0 })
 
     // Quotient is negative when the signs differ — except for a zero
     // divisor, which must stay all ones. Remainder follows the dividend.
     let q_neg = (a_neg ^ b_neg) && div_d != 0
-    let div_out =
+    let div_out : u32 =
         if f3[1] { if a_neg { 0 - div_r } else { div_r }
         } else { if q_neg { 0 - div_q } else { div_q } }
 
@@ -399,7 +399,7 @@ pub module RiscvCore {
     }
 
     // ── Write-back value ──────────────────────────────────────────
-    let wb_val =
+    let wb_val : u32 =
         if is_lui { imm_u
         } else if is_auipc { pc_r + imm_u
         } else if is_jal || is_jalr { pc_r + 4

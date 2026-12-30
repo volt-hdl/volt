@@ -162,10 +162,11 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // #724: 7241 struct sabitiyle aynı adlı, struct olmayan yereller.
     // #229 (ADR-0190): 2291 struct tipli port kısıt uçları.
     // #746 (ADR-0192): 746 W2017'nin iki yolu ve değeri değişmeyen kollar.
+    // #802 (ADR-0198): 802 W2018'in iki yolu ve bir şey yitirmeyen biçimler.
     // #220, #244 (ADR-0191): 7320 bir birimde iki `@mmio` modülü, 7321
     // birimin bildirdiği AXI bundle'ı.
     // #793: 793 kesilen biti sonuca ulaşmayan literal ağaçları.
-    assert_eq!((built, check_only), (208, 0));
+    assert_eq!((built, check_only), (209, 0));
 }
 
 #[test]

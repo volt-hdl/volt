@@ -687,7 +687,8 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #778: 778 tip, modül, fonksiyon ve alan adlarının yasal yerleri.
     // #787: 787 literalle bölmenin hiçbir şey kesmeyen biçimleri.
     // #793: 793 kesilen biti sonuca ulaşmayan literal ağaçları.
-    assert_eq!(checked, 208);
+    // #802: 802 W2018'in iki yolu ve bir şey yitirmeyen biçimler.
+    assert_eq!(checked, 209);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════

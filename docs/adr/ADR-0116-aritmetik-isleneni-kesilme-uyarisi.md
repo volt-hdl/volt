@@ -1,7 +1,7 @@
 # ADR-0116: Aritmetik İşlenen İşlemden Önce Kesiliyor — Geçici Uyarı W2016 (#266)
 
 > Statü: Uygulandı — geçici: #266'nın v0.2.0 kararıyla kalkar ya da yeni kurala göre değişir
-> İlgili: ADR-0025 (`+ - *` esnek aralıkların kesişiminde; kesişimden geniş işlenen işlem genişliğine kesilir), ADR-0041 (check kipinin itmesi: bildirilmiş genişliğe atanan sonuç), ADR-0108 (fark testinin modeli aynı okumayı paylaşır, bu yüzden görmedi; A1), ADR-0112 (W2015: bölmenin işleneni; iki uyarı aynı yerde çıkmaz), ADR-0119 (niyet ilkesi: W2016 geriye dönük olarak geçiş uyarısı), ADR-0188 (K1: #266'nın v0.2.0 kuralı, W2016 v0.2.0'da kalkar; bakımcı kararı 2026-12-20)
+> İlgili: ADR-0025 (`+ - *` esnek aralıkların kesişiminde; kesişimden geniş işlenen işlem genişliğine kesilir), ADR-0041 (check kipinin itmesi: bildirilmiş genişliğe atanan sonuç), ADR-0108 (fark testinin modeli aynı okumayı paylaşır, bu yüzden görmedi; A1), ADR-0112 (W2015: bölmenin işleneni; iki uyarı aynı yerde çıkmaz), ADR-0119 (niyet ilkesi: W2016 geriye dönük olarak geçiş uyarısı), ADR-0188 (K1: #266'nın v0.2.0 kuralı, W2016 v0.2.0'da kalkar; bakımcı kararı 2026-12-20), ADR-0198 (W2018: kesilen seçim kolunun uyarısı, W2016 ile aynı yapı)
 > Tarih: 2026-11-12
 > Etkilenen: `crates/volt-hir/src/typeck/arith_cut.rs` (YENİ:
 > `warn_cut_arith_operands`, değer aralığı, geri alma),

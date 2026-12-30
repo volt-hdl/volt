@@ -36,7 +36,7 @@ use crate::resolve::DefKind;
 use crate::ty::TypeId;
 
 /// Kapalı değer aralığı `[lo, hi]`.
-type Bounds = (i128, i128);
+pub(super) type Bounds = (i128, i128);
 
 /// Verilmiş bir W2016: tanının dizini, `arith_demand` zincirinin kökü ve
 /// işlem genişliği.
@@ -185,7 +185,7 @@ impl TypeChecker<'_, '_> {
     /// sonuç düğümün tip aralığını aşarsa düğüm sarar, aralığı tip
     /// aralığıdır. İşlenenlerinden birini kesen `+ - *` düğümünün değeri
     /// kuralın kendisine bağlıdır: `None` (kanıt yok, uyarı kalır).
-    fn value_bounds(&mut self, e: Idx<Expr>) -> Option<Bounds> {
+    pub(super) fn value_bounds(&mut self, e: Idx<Expr>) -> Option<Bounds> {
         let ast = self.ast;
         if let ExprKind::Binary { op, lhs, rhs } = &ast.exprs[e].kind {
             if is_arith(*op) && self.cuts_an_operand(*op, *lhs, *rhs) {
@@ -285,7 +285,7 @@ impl TypeChecker<'_, '_> {
 }
 
 /// `[lo, hi]` aralıklarının `+ - *`'sı; `i128` taşmasında `None`.
-fn combine(op: BinOp, (a, b): Bounds, (c, d): Bounds) -> Option<Bounds> {
+pub(super) fn combine(op: BinOp, (a, b): Bounds, (c, d): Bounds) -> Option<Bounds> {
     if op == BinOp::Add {
         return Some((a.checked_add(c)?, b.checked_add(d)?));
     }

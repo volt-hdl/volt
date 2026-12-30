@@ -9,6 +9,28 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Behavior changes
 
+- **Davranış değişikliği.** Yeni uyarı W2018 (ADR-0198, #802, #809):
+  hedefi olmayan bir `if` ya da `match` ifadesinin kolu, kolların ortak
+  genişliğinden genişse ve v0.2.0 kuralı bu yerde değeri ya da kabulü
+  değiştirebilecekse uyarı çıkar: "this arm is cut to 8 bits, the width
+  that the arms share (its natural width is 9); from v0.2.0 it keeps its
+  natural width (#802)". `a, b : u8` ile
+  `let v = if c { b } else { a + b }` bugün `a = 255`, `b = 200`,
+  `c = false` için 199 verir; v0.2.0'da ifade en geniş kolu kadar geniştir
+  ve 455 verir. 0.1.27 bu kolu tanısız derliyordu. Kabul edilen girdi ve
+  üretilen SystemVerilog değişmez, uyarı reddetmez. Yardım iki yolu verir:
+  `let v : u9 = …` v0.2.0'ın değerini bugünden alır, `let v : u8 = …`
+  bugünkü değeri korur. Uyarı almayanlar: bir porta, register'a ya da
+  tipli `let`'e yazılan ifade; bugün de doğal genişlikteki değeri veren
+  yerler (`(if c { b } else { a + b }) as u16`); kesilen bitleri sonuca
+  ulaşmayan ifade (`& 15`); değeri ortak genişliğe sığan ve genişliği
+  sonuca girmeyen kol. Değeri sığsa da genişliği sonuca giren kol uyarı
+  alır: işaretsiz `-` ve `~`, tipsiz `let`, iki sinyalin karşılaştırılması,
+  `as bits<N>`. Uyarı kimi yerde fazladan çıkar: derleyici, kolun değerinin
+  değişmediğini her ifadede kanıtlayamaz. Kimi etkiler: uyarıları hata
+  sayan derlemeler (CI betikleri) böyle bir kol içeren tasarımda düşer.
+  Yapılacak: yardımın iki yolundan birini seçin. Kitabın "Limitations"
+  sayfası ve `volt explain W2018` kuralı anlatır.
 - **Davranış değişikliği.** Sınırı aşan bir iç `for`, dış döngünün her
   kopyası için ayrı bir E2027 vermez (#806): `for i in 0..3` içindeki
   `for j in i..5000` tek tanı alır; ileti sınırı ilk aşan kopyanın
@@ -25,6 +47,11 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   uyarısıyla duruyordu. Kimi etkiler: bu biçimi `volt build` ile üretip
   SV'sini başka bir akışta kullananlar.
 
+### Changed
+
+- `examples/riscv_core.volt` ve `examples/riscv_pipeline.volt`: W2018 alan
+  yedi tipsiz `let`'e `: u32` yazıldı; üretilen SystemVerilog aynıdır.
+
 ### Fixed
 
 - Sınırı aşan iç döngünün denetimi dış döngünün kopya sayısının karesiyle
@@ -40,6 +67,12 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 
 ### Tests
 
+- W2018 (ADR-0198): `arm_cut_scan_tests` kol, bağlam ve okuyan
+  bileşimlerinde v0.2.0'ın değerini ve kabulünü derleyiciden bağımsız bir
+  modelle hesaplar; uyarı almayan her biçim kabul edilmeyi sürdürmeli ve
+  Verilator'da o değeri vermelidir. `arm_cut_warning_tests` uyarının çıktığı
+  ve çıkmadığı yerleri, iletiyi, öteki geçiş uyarılarıyla ilişkisini,
+  derlemdeki yerleri ve yardımın iki yolunun değerini sınar.
 - `trit_product_target_sim_tests` (#803, #812): çarpımın yazıldığı hedef
   biçimleri, dizi literalleri de içinde, elle hesaplanan değerlerle
   Verilator'da; `tests/real_bugs/812_trit_product_array_element.volt`.
