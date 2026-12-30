@@ -78,6 +78,11 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   Verilator'da; `tests/real_bugs/812_trit_product_array_element.volt`.
   #806: katlama işini sayan test,
   `tests/fuzz_regressions/slow_for_diag_fold_82b_6aba8392.volt`.
+- Gece fuzz'ının #815'te durduğu girdi `tests/fuzz_regressions/` altındadır.
+  Adı struct olmayan bir struct literali (`const Q` varken `Q { a: 5 }`)
+  derleyicide bugün de tanısız kabul edilir; `compile_never_panics`'in tip
+  kâhini bu literali #815 kapanana dek bulgu saymaz
+  (`compile_oracles/struct_name.rs`, issue'su `known-failures.yml`'de).
 
 ## [0.1.27] - 2026-12-28
 

@@ -682,3 +682,78 @@ fn an_input_with_folded_constants_runs_every_oracle() {
     });
     assert_single(&found, Oracle::Diagnostic, &[]);
 }
+
+/// #815'in biçimleri: struct literalinin adı struct değil. `Q` sabit, `E`
+/// enum, `T` tip takma adı, `C` modül, `f` fonksiyon, `s` port, `l` `let`.
+fn named_after(value: &str) -> String {
+    format!(
+        "struct P {{\n    a : u8\n}}\n\
+         enum E {{ X, Y }}\n\
+         type T = P\n\
+         const Q : P = P {{ a: 7 }}\n\
+         fn f(x : u8) -> u8 {{\n    x\n}}\n\
+         module C {{\n    in  i : u8\n    out o : u8\n    o = i\n}}\n\
+         module M {{\n    in  c : bool\n    in  s : u8\n    out y : u8\n    \
+         let l = s + 1\n    let k : P = {value}\n    y = k.a\n}}\n"
+    )
+}
+
+/// Derleyici bu literali tanısız kabul eder ve tipini `<hata>` bırakır
+/// (#815, yanlış değer yok). Issue kapanana dek gece her seferinde onu
+/// bulurdu; bulgu sayılmaz.
+#[test]
+fn a_struct_literal_whose_name_is_no_struct_is_not_a_finding() {
+    let mut bad = Vec::new();
+    for value in [
+        "Q { a: 5 }",
+        "Q { a: s }",
+        "E { a: s }",
+        "E::X { a: s }",
+        "T { a: s }",
+        "C { a: s }",
+        "f { a: s }",
+        "clog2 { a: s }",
+        "s { a: s }",
+        "l { a: s }",
+        "if c { P { a: 2 } } else { Q { a: s } }",
+        "if c { E { a: s } } else { P { a: 2 } }",
+        "if c { Q { a: 1 } } else { Q { a: s } }",
+        "match s { 0 => Q { a: 1 }, _ => P { a: s } }",
+        "match s { 0 => Q { a: 1 }, _ => E { a: s } }",
+    ] {
+        let c = compile(&named_after(value));
+        assert_eq!(c.reached, Reached::Emit, "{value}: {:?}", c.diagnostics);
+        bad.extend(judge(&c).iter().map(|f| format!("{value}: {f}")));
+    }
+    assert!(bad.is_empty(), "{} bulgu:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Kural yalnız o literali bağışlar: aynı tasarımda alanının değeri,
+/// gerçek struct'ın literali ve başka bir ifade `<hata>` tipindeyse
+/// bulgudur.
+#[test]
+fn an_error_type_beside_such_a_literal_is_a_finding() {
+    let text = named_after("if c { P { a: 2 } } else { Q { a: s } }");
+    for (at, place) in [
+        ("P { a: 2 }", "fuzz.volt:20:"),
+        ("k.a", "fuzz.volt:21:"),
+        ("s", "fuzz.volt:20:"),
+    ] {
+        let found = broken(&text, |c| {
+            let e = c
+                .unit
+                .parsed
+                .ast
+                .exprs
+                .iter_idx()
+                .filter(|(_, x)| &text[x.span.start as usize..x.span.end as usize] == at)
+                .last()
+                .expect("ifade")
+                .0;
+            let typeck = &mut products(c).analysis.typeck;
+            let error = typeck.types.error();
+            typeck.expr_types.insert(e, error);
+        });
+        assert_single(&found, Oracle::ErrorType, &[place, &format!("`{at}`")]);
+    }
+}
