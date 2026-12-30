@@ -7,9 +7,8 @@
 //! `Trit * x` çarpan yerine seçici üretir — +1 → x, -1 → -x, 0 → 0
 //! (type-inference.md §3.3 "ternary MAC").
 
-use volt_ast::op_width::{is_arith, is_bitwise, value_arms};
 use volt_ast::trit_code;
-use volt_ast::{BinOp, Expr, ExprKind, Idx, NumBase, TypeRef, TypeRefKind, UnOp};
+use volt_ast::{BinOp, Expr, ExprKind, Idx, NumBase, TypeRef, TypeRefKind};
 
 use crate::expr::{sv_prec, Sig, PREC_UNARY};
 use crate::Emitter;
@@ -85,39 +84,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// `idx`'in SV bölgesindeki Trit çarpımlarının en genişi: aritmetik ve bit
-    /// işleminin işlenenleri, kaydırmanın sol işleneni, `~`/`-` ve
-    /// `if`/`match` kolları boyunca. Çarpım iN'de hesaplanır (ADR-0145),
-    /// esnek iN'in doğal genişliğinde; işlem o genişliği aşağı çekmez
-    /// (#803). Çarpım yoksa `None`.
-    pub(crate) fn trit_product_width(&mut self, idx: Idx<Expr>) -> Option<u32> {
-        if self.trit_product_int_side(idx).is_some() {
-            return self.natural_sig(idx).map(|s| s.width);
-        }
-        let kind = &self.ast.exprs[idx].kind;
-        let parts = if let ExprKind::Binary { op, lhs, rhs } = kind {
-            if is_arith(*op) || is_bitwise(*op) {
-                vec![*lhs, *rhs]
-            } else if matches!(op, BinOp::Shl | BinOp::Shr) {
-                vec![*lhs]
-            } else {
-                Vec::new()
-            }
-        } else if let ExprKind::Unary {
-            op: UnOp::BitNot | UnOp::Neg,
-            operand,
-        } = kind
-        {
-            vec![*operand]
-        } else {
-            value_arms(kind).unwrap_or_default()
-        };
-        parts
-            .into_iter()
-            .filter_map(|e| self.trit_product_width(e))
-            .max()
-    }
-
     /// `Trit ± Trit` → i3 (taşma: +1 + +1 = +2); diğer durumlarda `None`.
     pub(crate) fn trit_sum_sig(&self, op: BinOp, lhs: Idx<Expr>, rhs: Idx<Expr>) -> Option<Sig> {
         (matches!(op, BinOp::Add | BinOp::Sub) && self.is_trit(lhs) && self.is_trit(rhs)).then_some(
@@ -144,7 +110,7 @@ impl Emitter<'_> {
             return None;
         };
         let span = self.ast.exprs[x].span;
-        let sel = self.emit_in_own_type_prec(t, None, sv_prec(BinOp::Eq) + 1);
+        let sel = self.in_own_region(|e| e.emit_in_own_type_prec(t, None, sv_prec(BinOp::Eq) + 1));
         let val = self.emit_operand(x, ctx, PREC_UNARY, false);
         let zero = self.fmt_int(0, NumBase::Dec, ctx, span);
         let (pos, neg) = (sv_code(trit_code::POS), sv_code(trit_code::NEG));

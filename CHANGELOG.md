@@ -20,7 +20,8 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   ve 455 verir. 0.1.27 bu kolu tanısız derliyordu. Kabul edilen girdi ve
   üretilen SystemVerilog değişmez, uyarı reddetmez. Yardım iki yolu verir:
   `let v : u9 = …` v0.2.0'ın değerini bugünden alır, `let v : u8 = …`
-  bugünkü değeri korur. Uyarı almayanlar: bir porta, register'a ya da
+  bugünkü değeri korur. Kolunda bir Trit çarpımı olan seçimde yardım yalnız
+  v0.2.0'ın yolunu verir. Uyarı almayanlar: bir porta, register'a ya da
   tipli `let`'e yazılan ifade; bugün de doğal genişlikteki değeri veren
   yerler (`(if c { b } else { a + b }) as u16`); kesilen bitleri sonuca
   ulaşmayan ifade (`& 15`); değeri ortak genişliğe sığan ve genişliği
@@ -63,7 +64,9 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   geniş bir ifade yazıyordu, Verilator WIDTHTRUNC ya da WIDTHEXPAND veriyor
   ve `volt test` duruyordu. Düzeltme çarpımın bir aritmetik ya da bit
   işleminin, kaydırmanın, `~`'nin, `as`'ın işleneni ve `if`/`match` kolu
-  olduğu yerleri de kapsar. Dizi literali dışında değerler değişmez.
+  olduğu yerleri ve karşılaştırmayı da kapsar: çarpımın yanındaki dar
+  işlenen onun genişliğine açıkça genişletilir, işlemin kesmesi olduğu
+  gibi kalır. Dizi literali dışında değerler değişmez.
 
 ### Tests
 
@@ -75,7 +78,8 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   derlemdeki yerleri ve yardımın iki yolunun değerini sınar.
 - `trit_product_target_sim_tests` (#803, #812): çarpımın yazıldığı hedef
   biçimleri, dizi literalleri de içinde, elle hesaplanan değerlerle
-  Verilator'da; `tests/real_bugs/812_trit_product_array_element.volt`.
+  Verilator'da; işlenen, kol ve karşılaştırma içinde kalan çarpım uyarısız
+  derlenir ve 0.1.27'nin değerini verir; `tests/real_bugs/812_trit_product_array_element.volt`.
   #806: katlama işini sayan test,
   `tests/fuzz_regressions/slow_for_diag_fold_82b_6aba8392.volt`.
 - Gece fuzz'ının #815'te durduğu girdi `tests/fuzz_regressions/` altındadır.

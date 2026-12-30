@@ -160,16 +160,12 @@ impl<'a> Emitter<'a> {
         if self.ternary_depth == 0 && !self.check_ternary_limits(idx) {
             return ("1'b0".to_string(), crate::expr::PREC_ATOM);
         }
-        let Some(plan) = self.plan_match_expr(scrutinee, arms) else {
+        let plan = self.in_own_region(|e| e.plan_match_expr(scrutinee, arms));
+        let Some(plan) = plan else {
             return ("1'b0".to_string(), crate::expr::PREC_ATOM);
         };
         // Hedefe yazılan iç match'in kolları itilir (ADR-0177, #667).
         let push = self.push_arms_of == Some(idx);
-        let ctx = if push {
-            ctx
-        } else {
-            self.with_product(idx, ctx)
-        };
         self.ternary_depth += 1;
         // Kollar bir Yosys bölgesidir (#604): biri daraltan boyut dönüşümü
         // taşıyorsa öbürleri onun genişliğinde hesaplanırdı.
@@ -182,12 +178,14 @@ impl<'a> Emitter<'a> {
             } else {
                 self.emit_operand(arm.body, ctx, PREC_UNARY, false)
             };
-            values.push((value, std::mem::take(&mut self.narrowed)));
+            let written = std::mem::take(&mut self.written);
+            values.push(((value, written), std::mem::take(&mut self.narrowed)));
         }
         let width = ctx.or_else(|| self.natural_sig(idx));
         let widths: Vec<u32> = values.iter().map(|&(_, n)| n).collect();
         let mut parts = Vec::with_capacity(plan.arms.len());
         let mut last = String::new();
+        let mut widest = 0;
         for (i, (arm, (value, _))) in plan.arms.iter().zip(values).enumerate() {
             // Öbür kolların en geniş dönüşümü.
             let beside = widths
@@ -197,7 +195,8 @@ impl<'a> Emitter<'a> {
                 .map(|(_, &n)| n)
                 .max()
                 .unwrap_or(0);
-            let value = self.cut_garbling_operand(arm.body, value, width, beside);
+            let (value, written) = self.cut_garbling_operand(arm.body, value, width, beside);
+            widest = widest.max(written);
             match &arm.labels {
                 Some(labels) => {
                     let cond = labels
@@ -212,6 +211,7 @@ impl<'a> Emitter<'a> {
         }
         self.ternary_depth -= 1;
         self.narrowed = widths.into_iter().max().unwrap_or(0);
+        self.written = widest;
         if parts.is_empty() {
             return (last, PREC_UNARY);
         }

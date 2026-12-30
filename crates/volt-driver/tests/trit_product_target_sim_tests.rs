@@ -247,11 +247,11 @@ test \"zero\" {
 }
 ";
 
-fn volt(tag: &str, args: &[&str]) -> (bool, String) {
+fn volt(tag: &str, design: &str, args: &[&str]) -> (bool, String) {
     let dir = std::env::temp_dir().join(format!("volt-trit-target-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("temp dizini");
-    std::fs::write(dir.join("trit_target_test.volt"), DESIGN).expect("yaz");
+    std::fs::write(dir.join("trit_target_test.volt"), design).expect("yaz");
     let output = Command::new(env!("CARGO_BIN_EXE_volt"))
         .env("VOLT_TOOL_BACKEND", "local")
         .env("VOLT_LANG", "en")
@@ -278,6 +278,7 @@ fn issue_803_a_wide_trit_product_reaches_its_target_without_a_lint_warning() {
     }
     let (ok, out) = volt(
         "sim",
+        DESIGN,
         &["test", "trit_target_test.volt", "--target-dir", "build"],
     );
     assert!(ok, "{out}");
@@ -288,7 +289,184 @@ fn issue_803_a_wide_trit_product_reaches_its_target_without_a_lint_warning() {
 /// Araç gerektirmez: tasarım tanısız derlenir.
 #[test]
 fn issue_803_the_design_builds_without_a_diagnostic() {
-    let (ok, out) = volt("build", &["build", "trit_target_test.volt"]);
+    let (ok, out) = volt("build", DESIGN, &["build", "trit_target_test.volt"]);
     assert!(ok, "{out}");
     assert!(!out.contains("error") && !out.contains("warning"), "{out}");
+}
+
+/// Bir girdi: t, s, r, c, k.
+type Input = (i64, i64, i64, bool, u8);
+
+/// `n` bitlik işaretli değer: alt n bit.
+fn cut(n: u32, x: i64) -> i64 {
+    (x << (64 - n)) >> (64 - n)
+}
+
+/// Çarpımın bir işlenenin içinde kaldığı biçim: çıkış genişliği, ifade ve
+/// 0.1.27'nin değeri. ADR-0198: v0.2.0'a kadar yazılan değer değişmez.
+struct Operand {
+    out: u32,
+    form: &'static str,
+    value: fn(Input) -> i64,
+}
+
+/// `if c { s } else { t * (s * r) }`: çarpım 16 bittir, sığar.
+fn picked((t, s, r, c, _): Input) -> i64 {
+    if c {
+        s
+    } else {
+        t * s * r
+    }
+}
+
+/// `match k { 0 => t * (s * r), 1 => s, _ => r }`.
+fn matched((t, s, r, _, k): Input) -> i64 {
+    match k {
+        0 => t * s * r,
+        1 => s,
+        _ => r,
+    }
+}
+
+const PICKED: &str = "(if c { s } else { t * (s * r) })";
+const MATCHED: &str = "(match k { 0 => t * (s * r), 1 => s, _ => r })";
+
+/// Seçimin ortak genişliği 8 bittir; `P` seçim, `M` onun `match` biçimi.
+/// `as`'ın altındaki toplam ve fark 9 bite, çarpım 16 bite kesilir (doğal
+/// genişlik, ADR-0025), `-` kesilmez; `/` işleneninin yazıldığı bütün
+/// bitleri okur, 12 bitlik hedefe yazılan bölmede 12 bittir (ADR-0041).
+const OPERANDS: &[Operand] = &[
+    Operand {
+        out: 16,
+        form: "(P + r) as i16",
+        value: |i| cut(9, picked(i) + i.2),
+    },
+    Operand {
+        out: 16,
+        form: "((P + r) >> 1) as i16",
+        value: |i| cut(9, picked(i) + i.2) >> 1,
+    },
+    Operand {
+        out: 16,
+        form: "(M + r) as i16",
+        value: |i| cut(9, matched(i) + i.2),
+    },
+    Operand {
+        out: 16,
+        form: "(P - r) as i16",
+        value: |i| cut(9, picked(i) - i.2),
+    },
+    Operand {
+        out: 16,
+        form: "(P * r) as i16",
+        value: |i| cut(16, picked(i) * i.2),
+    },
+    Operand {
+        out: 16,
+        form: "(-P) as i16",
+        value: |i| -picked(i),
+    },
+    Operand {
+        out: 16,
+        form: "((~(t * (s * r))) + r) as i16",
+        value: |i| cut(8, !(i.0 * i.1 * i.2) + i.2),
+    },
+    Operand {
+        out: 12,
+        form: "P / 3",
+        value: |i| cut(12, picked(i)) / 3,
+    },
+    Operand {
+        out: 8,
+        form: "P / 3",
+        value: |i| cut(8, picked(i) / 3),
+    },
+];
+
+/// Değeri aranmayan, lint'i temiz olması gereken biçimler: çarpımın
+/// yanındaki dar kaydırma, `~`, literal, iç seçim, aynı genişlikte `as`,
+/// karşılaştırmanın iki yanı ve kesilen işlenen (#604).
+const CLEAN: &[(&str, &str)] = &[
+    ("i16", "((r >> 2) & (t * (s * r))) as i16"),
+    ("i8", "(r << 2) - (t * (s * r))"),
+    ("i8", "(~r) | (t * (s * r))"),
+    ("i8", "(t * (s * r)) + 5"),
+    ("i8", "(t * (s * r)) & -3"),
+    ("i8", "(t * (s * r)) + KN"),
+    ("i8", "if c { s } else { if s > r { t * (s * r) } else { r } }"),
+    ("i16", "((M as i8) | (t * (s * r))) as i16"),
+    ("i8", "((s as u8) as i8) ^ (t * (s * r))"),
+    ("bool", "P == r"),
+    ("bool", "M == (r & (t * (s + r)))"),
+    ("bool", "((~r) | (t * (s + r))) == (r << 2)"),
+    ("bool", "(P == r) && (r < P)"),
+    ("i8", "((-w) as i8) ^ (match k { 0 => r, 1 => s, _ => t * (s * 3) })"),
+    ("i8", "((w + w) as i8) % (((t * (if c { s } else { r })) / s) ^ (t * (s + r)))"),
+    ("i9", "if c { -((t * (s * 3)) / s) } else { (r * r) >> 1 }"),
+    ("i8", "(((t * ((s * r) + r)) << 2) | r) & (((t * ((s * r) >> 1)) - r) << 1)"),
+    ("i8", "if c { (r << 2) / (~(t * ((s * r) >> 1))) } else { (r % r) + (t * (s * 3)) }"),
+    ("i8", "((~(t * ((s * r) >> 1))) & (t * (s + r))) % (-3 * r)"),
+    ("i12", "(if c { if c { ~-3 } else { t * (s * 3) } } else { if c { t * (w * w) } else { w } }) as i12"),
+];
+
+fn spelled(form: &str) -> String {
+    form.replace('P', PICKED).replace('M', MATCHED)
+}
+
+/// İşlenen olarak kalan geniş çarpım (#803): Verilator uyarmaz, değer
+/// 0.1.27'nin yazdığıdır. t = 1, s = r = 100, c = false için toplam
+/// 10000 + 100 = 10100, 9 bitte 10100 - 20 * 512 = -140; yarısı -70.
+#[test]
+fn issue_803_a_wide_product_inside_an_operand_keeps_the_value_of_the_operation() {
+    let known: Input = (1, 100, 100, false, 0);
+    let by_hand = [-140, -70, -140];
+    for (o, want) in OPERANDS.iter().zip(by_hand) {
+        assert_eq!((o.value)(known), want, "{}", o.form);
+    }
+    if tools::require(tools::Tool::Verilator).is_none() {
+        return;
+    }
+    let mut ports = String::new();
+    let mut body = String::new();
+    for (i, o) in OPERANDS.iter().enumerate() {
+        ports += &format!("    out y{i} : i{}\n", o.out);
+        body += &format!("    y{i} = {}\n", spelled(o.form));
+    }
+    for (i, (ty, form)) in CLEAN.iter().enumerate() {
+        ports += &format!("    out z{i} : {ty}\n");
+        body += &format!("    z{i} = {}\n", spelled(form));
+    }
+    let mut checks = String::new();
+    for t in [1, -1, 0] {
+        for (s, r) in [(100, 100), (100, -128), (-128, 77), (-7, 3)] {
+            for (c, k) in [(false, 0), (true, 1), (false, 2)] {
+                checks += &format!(
+                    "    dut.tp = {};\n    dut.tn = {};\n    dut.s = {};\n    dut.r = {};\n    \
+                     dut.w = 9;\n    dut.c = {c};\n    dut.k = {k};\n    step(1);\n",
+                    t == 1,
+                    t == -1,
+                    s & 0xff,
+                    r & 0xff
+                );
+                for (i, o) in OPERANDS.iter().enumerate() {
+                    let want = (o.value)((t, s, r, c, k)) & ((1 << o.out) - 1);
+                    checks += &format!("    assert_eq(dut.y{i}, {want});\n");
+                }
+            }
+        }
+    }
+    let design = format!(
+        "const KN : i8 = -3;\n\nmodule Operands {{\n    in  tp : bool\n    in  tn : bool\n    \
+         in  s : i8\n    in  r : i8\n    in  w : i12\n    in  c : bool\n    in  k : u2\n{ports}\n    \
+         let t : Trit = if tp {{ 1 }} else if tn {{ -1 }} else {{ 0 }}\n{body}}}\n\n\
+         test \"operands\" {{\n    let dut = Operands {{ }};\n{checks}}}\n"
+    );
+    let (ok, out) = volt(
+        "operands",
+        &design,
+        &["test", "trit_target_test.volt", "--target-dir", "build"],
+    );
+    assert!(ok, "{out}\n{design}");
+    assert!(out.contains("test result: ok. 1 passed; 0 failed"), "{out}");
+    assert!(!out.contains("WIDTH"), "{out}");
 }

@@ -35,6 +35,7 @@ mod sim_width;
 mod structs;
 mod sv_collisions;
 mod sv_names;
+mod sv_region;
 mod sva;
 mod sync_capture;
 mod template;
@@ -634,6 +635,10 @@ fn new_emitter<'a>(
         inferred_target: false,
         inverted_at: HashMap::new(),
         narrowed: 0,
+        region: None,
+        written: 0,
+        measuring: false,
+        cuts: HashMap::new(),
         module_name: String::new(),
         sv_name_reported: HashSet::new(),
         sync_bridges: Vec::new(),
@@ -993,6 +998,16 @@ pub(crate) struct Emitter<'a> {
     /// Yosys'te bağlama kattığı en büyük işlenen genişliği; 0: yok (#604;
     /// `expr.rs`, `size_cast`).
     pub(crate) narrowed: u32,
+    /// Yazılmakta olan SV bölgesinin gerçek genişliği (`sv_region.rs`, #803);
+    /// 0: Trit çarpımı yok ya da ölçülüyor, `None`: bölge başlamadı.
+    pub(crate) region: Option<u32>,
+    /// Çarpımlı bölgede son yazılan ifadenin metninin SV genişliği; 0:
+    /// bilinmiyor ya da bölgede çarpım yok.
+    pub(crate) written: u32,
+    /// Bölge genişliği ölçülmek için yazılıyor, metin kullanılmayacak.
+    pub(crate) measuring: bool,
+    /// Ölçülen bölgede yazıldıktan sonra kesilen ifadeler (#604).
+    pub(crate) cuts: HashMap<Idx<Expr>, sv_region::Cut>,
     /// Üretilmekte olan modülün adı (struct notlarının anahtarı).
     pub(crate) module_name: String,
     /// E1013 verilmiş SV adları (ADR-0078) — güvenlik ağı aynı adı

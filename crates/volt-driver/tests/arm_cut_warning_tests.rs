@@ -792,6 +792,33 @@ fn the_width_that_keeps_todays_value_is_the_one_the_sv_uses() {
     }
 }
 
+/// Kolunda Trit çarpımı olan seçimde yardım bugünkü değeri koruyan bir
+/// genişlik söylemez: SV seçimi çarpımın genişliğinde (16 bit) hesaplar,
+/// `as i9` onun 9 bitini okur, 8 bitlik `let` bir bit yitirirdi. v0.2.0'ın
+/// değerini veren yol kalır. Çarpım kolun dışındaysa iki yol da yazılır.
+#[test]
+fn a_trit_product_in_an_arm_leaves_the_v0_2_0_way_alone_in_the_help() {
+    for (out, body) in [
+        ("i9", "y = (if c { s } else { t * (s * r) }) as i9"),
+        ("i9", "y = (match k { 0 => s, _ => t * (s * r) }) as i9"),
+        ("i16", "y = ((if c { s } else { t * (s * r) }) + q) as i16"),
+        ("i9", "y = (if c { s } else { (t * (s * r)) >> 1 }) as i9"),
+    ] {
+        let d = only(&module(out, body));
+        assert!(
+            help(&d).contains("gives the v0.2.0 value now"),
+            "{body}: {}",
+            help(&d)
+        );
+        assert!(!help(&d).contains("today"), "{body}: {}", help(&d));
+    }
+    let d = only(&module(
+        "i16",
+        "y = ((if c { s } else { s * r }) + (t * q)) as i16",
+    ));
+    assert!(help(&d).contains("keeps today's value"), "{}", help(&d));
+}
+
 /// Türkçe ileti ve yardım aynı sayıları taşır.
 #[test]
 fn the_turkish_message_carries_the_same_widths() {

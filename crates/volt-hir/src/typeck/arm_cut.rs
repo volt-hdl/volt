@@ -344,6 +344,17 @@ impl TypeChecker<'_, '_> {
         self.natural_context(expr).map(|c| c.width)
     }
 
+    /// Kollarından birinin içinde `Trit × iN` çarpımı var mı?
+    fn has_product_arm(&self, select: Idx<Expr>) -> bool {
+        self.value_arms(select).into_iter().any(|arm| {
+            let mut found = false;
+            volt_ast::visit::walk_expr(self.ast, arm, |e| {
+                found |= self.trit_product(e).is_some();
+            });
+            found
+        })
+    }
+
     /// `arm`, kollarının ortak genişliği `common` olan `select`'in kolu;
     /// `top`, seçimi içeren ve `at` bitte hesaplanan ifade.
     fn warn_cut_arm(
@@ -380,17 +391,25 @@ impl TypeChecker<'_, '_> {
             } else {
                 None
             };
-            match sym {
+            let mut help = match sym {
                 Some(sym) => {
-                    lstr!(en: "put the result of the '{sym}' that reads this '{kw}' in a 'let' with an explicit width: 'let v : {p}{wide} = …' gives the v0.2.0 value now, 'let v : {p}{at} = …' keeps today's value";
-                          tr: "bu '{kw}'i okuyan '{sym}' işleminin sonucunu genişliği açık bir 'let'e alın: 'let v : {p}{wide} = …' v0.2.0'ın değerini bugünden verir, 'let v : {p}{at} = …' bugünkü değeri korur")
+                    lstr!(en: "put the result of the '{sym}' that reads this '{kw}' in a 'let' with an explicit width: 'let v : {p}{wide} = …' gives the v0.2.0 value now";
+                          tr: "bu '{kw}'i okuyan '{sym}' işleminin sonucunu genişliği açık bir 'let'e alın: 'let v : {p}{wide} = …' v0.2.0'ın değerini bugünden verir")
                 }
                 None => {
                     let kw = form(top);
-                    lstr!(en: "put the '{kw}' in a 'let' with an explicit width: 'let v : {p}{wide} = …' gives the v0.2.0 value now, 'let v : {p}{at} = …' keeps today's value";
-                          tr: "'{kw}' ifadesini genişliği açık bir 'let'e alın: 'let v : {p}{wide} = …' v0.2.0'ın değerini bugünden verir, 'let v : {p}{at} = …' bugünkü değeri korur")
+                    lstr!(en: "put the '{kw}' in a 'let' with an explicit width: 'let v : {p}{wide} = …' gives the v0.2.0 value now";
+                          tr: "'{kw}' ifadesini genişliği açık bir 'let'e alın: 'let v : {p}{wide} = …' v0.2.0'ın değerini bugünden verir")
                 }
+            };
+            // Trit çarpımı olan kolda SV seçimi çarpımın genişliğinde
+            // hesaplar, okuyan `at`'tan çok bit görebilir (#803): bugünkü
+            // değeri koruyan genişlik söylenmez.
+            if !self.has_product_arm(select) {
+                help.push_str(&lstr!(en: ", 'let v : {p}{at} = …' keeps today's value";
+                                     tr: ", 'let v : {p}{at} = …' bugünkü değeri korur"));
             }
+            help
         };
         let label = lstr!(en: "{} {natural}-bit arm of an '{kw}' whose arms share {shared} bits", a_an(u64::from(natural));
                           tr: "kollarının ortak genişliği {shared} bit olan bir '{kw}' ifadesinin {natural} bitlik kolu");
