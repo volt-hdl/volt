@@ -107,6 +107,9 @@ fn issue_802_the_message_names_both_widths_and_both_ways() {
 
 #[test]
 fn the_message_of_a_match_and_of_a_signed_arm() {
+    // Bölenin seçimi, bölümün kendisi değil.
+    let d = only(&module("u8", "y = z / SUM"));
+    assert!(help(&d).starts_with("put the 'if' in a 'let'"), "{d:#?}");
     let d = only(&module(
         "i32",
         "let v = match k { 0 => s, 1 => q, _ => s * r }\n    y = v as i32",
@@ -223,6 +226,7 @@ fn a_reader_that_sees_the_cut_or_the_width_warns() {
         ("u8", "y = match SUM { 0 => d, _ => z }"),
         ("bool", "y = SUM[n]"),
         ("bits<8>", "y = SUM as bits<8>"),
+        ("bits<2>", "y = SUM[n +: 2]"),
     ] {
         assert_eq!(arms(out, body), ["a + b"], "{body}");
     }
@@ -237,9 +241,41 @@ fn a_reader_that_sees_the_cut_or_the_width_warns() {
         ("bits<8>", "y = FITS as bits<8>"),
         ("u8", "y = match FITS { 0 => d, _ => z }"),
         ("bool", "y = FITS[n]"),
+        // Toplam 9 bittir, v0.2.0'da 10 olur (E2009).
+        ("bits<9>", "let v = FITS + z\n    y = v as bits<9>"),
     ] {
         assert_eq!(arms(out, body), ["K + 1"], "{body}");
     }
+    // İşaretsiz `&`'in üst sınırı, sarabilen bir yandan (`FITS - b`) alınmaz.
+    // a = 255, b = 200, ötekiler 0: bugün (4 - 200 + 256) & 455 = 4, y = 1;
+    // v0.2.0'da (4 - 200 + 512) & 455 = 260, y = 86.
+    let masked = "(FITS - b) & ((a + b) >> z)";
+    assert_eq!(
+        arms("u8", &format!("y = (if e {{ d }} else {{ {masked} }}) / 3")),
+        [
+            "((if c { b } else { K + 1 }) - b) & ((a + b) >> z)",
+            "K + 1"
+        ]
+    );
+    // İki yanın da maskesi bilinmez. b = 1, d = 0, c = false: bugün
+    // 255 & 255, v0.2.0'da 511 & 511.
+    let wraps = "(if c { b } else { d - b })";
+    assert_eq!(
+        arms("u9", &format!("y = {wraps} & {wraps}")),
+        ["d - b", "d - b"]
+    );
+}
+
+/// Kolu hiçbir gezinin uğramadığı bir ifadede: `Trit` çarpımının `as`
+/// altındaki toplamı. Başka bir uyarı (W2010) onu susturmaz. t = 1,
+/// s = r = 100, q = 0: bugün 10000 - 20 * 512 = -240, v0.2.0'da 10000.
+#[test]
+fn an_arm_that_no_walk_visits_warns_beside_another_warning() {
+    let body = "let low = w as u8
+    y = ((t * (if c { s + r } else { s * r })) + q) as i16";
+    let src = module("i16", body);
+    assert_eq!(cut(&src), ["s * r"]);
+    assert!(diagnostics(&src).iter().any(|d| d.code == ErrorCode::W2010));
 }
 
 /// Üreticinin kolu yalıttığı `as` ve geniş işlem: `d - b` 8 bitte sarar.
@@ -266,6 +302,29 @@ fn signed_readers_warn_where_the_type_or_the_corner_moves() {
         ("i16", format!("y = (~{v}) as i16")),
     ] {
         assert_eq!(arms(out, &body), ["s + r"], "{body}");
+    }
+    let fits = "(if c { s } else { KS + 1 })";
+    for (out, body) in [
+        // `-x` i9'dur, v0.2.0'da i10 olur: `s as i9` ile toplanamaz (E2001).
+        ("i16", format!("y = (-{fits}) + (s as i9)")),
+        // t = -1, s = -128, q = 0: bugün çarpım 8 bitte -128, v0.2.0'da 128.
+        ("i9", format!("y = (t * {fits}) + q")),
+    ] {
+        assert_eq!(arms(out, &body), ["KS + 1"], "{body}");
+    }
+    // Alt bitleri, sığan bölümü ve tam sığan tipi genişlik değiştirmez.
+    for (out, body) in [
+        ("i8", format!("y = (t * {v}) + q")),
+        ("i9", format!("y = {v} / q")),
+        ("i10", format!("y = -{v}")),
+        ("i8", format!("y = ({fits} >> 1) / 3")),
+        // ~3 + 125 = 121, ~4 + 125 = 120: 8 bite sığar.
+        (
+            "i8",
+            "y = ((~(if c { KS } else { KS + 1 })) + 125) / 3".into(),
+        ),
+    ] {
+        assert!(arms(out, &body).is_empty(), "{body}");
     }
     // İşaretli `~x` = -x - 1'dir; sığan kolda genişlik değeri değiştirmez.
     assert!(arms("i16", "y = (~(if c { s } else { KS + 1 })) as i16").is_empty());
@@ -417,8 +476,11 @@ fn a_form_that_v0_2_0_does_not_change_is_quiet() {
         ("u8", "y = ~SUM"),
         ("u8", "y = SUM << 1"),
         ("u8", "y = (SUM & 15) / 3"),
+        ("u8", "y = ((~SUM) & 15) / 3"),
+        ("u9", "y = (if c { b } else { d - b }) & z"),
         ("bool", "y = SUM[3]"),
         ("bits<6>", "y = SUM[6:1]"),
+        ("bits<2>", "y = SUM[1 +: 2]"),
         // Kolun değeri sığar ve okuyan genişliğe bağlı değildir.
         ("u8", "y = FITS / 3"),
         ("u16", "y = FITS >> 1"),
@@ -442,6 +504,7 @@ fn a_form_that_v0_2_0_does_not_change_is_quiet() {
     let constant = "const A : u8 = 200
 const B : u8 = 100
 const C : u16 = (if false { A } else { A + B }) as u16
+const D : u8 = (if false { A } else { A + B }) / 3
 ";
     assert!(cut(constant).is_empty());
 }
@@ -593,7 +656,7 @@ fn todays_values_and_the_values_of_the_two_ways_in_simulation() {
     if tools::require(tools::Tool::Verilator).is_none() {
         return;
     }
-    let forms: [(&str, &str, u32); 22] = [
+    let forms: [(&str, &str, u32); 25] = [
         ("let v = SUM", "v as u32", 199),
         ("let v = match k { 0 => b, _ => a + b }", "v as u32", 199),
         ("let v = if c { b } else { a * b }", "v as u32", 56),
@@ -617,6 +680,22 @@ fn todays_values_and_the_values_of_the_two_ways_in_simulation() {
         ("let v : u9 = FITS", "(~v) as u32", 507),
         ("let v : u8 = FITS", "(~v) as u32", 251),
         ("", "((if e { d } else { K + 1 }) - z) as u32", 511),
+        // `as` altındaki bölme: 312 / 3; 8 bitlik `let` 56 / 3 verirdi.
+        (
+            "",
+            "((if c { a + b } else { a * b }) / 3) as u8 as u32",
+            104,
+        ),
+        (
+            "let v : u9 = if c { a + b } else { a * b }",
+            "(v / 3) as u8 as u32",
+            104,
+        ),
+        (
+            "let v : u8 = if c { a + b } else { a * b }",
+            "(v / 3) as u8 as u32",
+            18,
+        ),
         (
             "let v : u10 = (if e { d } else { K + 1 }) - z",
             "v as u32",
@@ -642,6 +721,7 @@ fn todays_values_and_the_values_of_the_two_ways_in_simulation() {
             expand(text)
                 .replace("let v ", &format!("let {name} "))
                 .replace("v as", &format!("{name} as"))
+                .replace("(v /", &format!("({name} /"))
                 .replace("~v", &format!("~{name}"))
         };
         src += &format!("    {}\n    y{i} = {}\n", own(named), own(read));
@@ -674,6 +754,42 @@ fn todays_values_and_the_values_of_the_two_ways_in_simulation() {
     );
     assert_eq!(output.status.code(), Some(0), "{out}\n{src}");
     assert!(out.contains("test result: ok. 1 passed; 0 failed"), "{out}");
+}
+
+/// Bir `as`'ın kaynağında "bugünkü değeri korur" genişliği SV'nin
+/// yazdığı genişliktir, `as`'ınki değil (#792): bölünenin bir biti
+/// yitecekse kaynak doğal genişliğinde yazılır. Değerleri
+/// `todays_values_and_the_values_of_the_two_ways_in_simulation` ölçer.
+#[test]
+fn the_width_that_keeps_todays_value_is_the_one_the_sv_uses() {
+    for (out, body, today) in [
+        // 9 bit: 8 bitlik `let` a + b'nin üst bitini yitirir.
+        (
+            "u8",
+            "y = ((if c { a + b } else { a * b }) / 3) as u8",
+            "u9",
+        ),
+        ("u8", "y = ((SUM + z) / 3) as u8", "u9"),
+        // Çarpım 16 bitliktir; `as u9`'da ise 9 bitte yazılır.
+        ("u8", "y = ((SUM / 3) * z) as u8", "u16"),
+        (
+            "u9",
+            "y = (((if c { b } else { a * b }) / 3) * z) as u9",
+            "u9",
+        ),
+        // Kesen, öteki bölmedir: ağacın tamamı doğal genişliktedir.
+        (
+            "u9",
+            "y = (((if c { b } else { a * b }) / 3) * ((a * d) / 3)) as u9",
+            "u16",
+        ),
+        // `-x` esnemez, i9'dur: `let v : i8 = -(…)` derlenmez.
+        ("i8", "y = (-(if c { s } else { s + r })) as i8", "i9"),
+    ] {
+        let d = only(&module(out, body));
+        let keeps = format!("'let v : {today} = …' keeps today's value");
+        assert!(help(&d).contains(&keeps), "{body}: {}", help(&d));
+    }
 }
 
 /// Türkçe ileti ve yardım aynı sayıları taşır.

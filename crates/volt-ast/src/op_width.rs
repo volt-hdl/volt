@@ -286,15 +286,23 @@ pub fn cast_source_width<'a, F: WidthFacts<'a>>(
     target: Width,
 ) -> Option<Width> {
     match f.rough_width(operand) {
-        Some(r)
-            if r.width != target.width
-                && !tree_width_dependent(f, operand)
-                && !cuts_a_dividend(f, operand, r.width.max(target.width)) =>
-        {
-            Some(r)
-        }
+        Some(r) if keeps_rough_width(f, operand, r.width, target.width) => Some(r),
         _ => natural,
     }
+}
+
+/// [`cast_source_width`]'in seçimi: `rough` bitlik işlenen, `target` bitlik
+/// `as`'ın altında kaba genişliğinde mi yazılıyor? Öyleyse boyut dönüşümü
+/// onu ikisinin genişinde hesaplar; değilse doğal genişliğinde.
+pub fn keeps_rough_width<'a, F: WidthFacts<'a>>(
+    f: &mut F,
+    operand: Idx<Expr>,
+    rough: u32,
+    target: u32,
+) -> bool {
+    rough != target
+        && !tree_width_dependent(f, operand)
+        && !cuts_a_dividend(f, operand, rough.max(target))
 }
 
 /// `width` bitte yazılan ağaçtaki bir bölmenin (`/`, `%`) işleneni, bölmenin

@@ -19,7 +19,7 @@ use volt_ast::{BinOp, Expr, ExprKind, Idx, UnOp};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan};
 use volt_span::Span;
 
-use super::arm_cut::ArmRead;
+use super::arm_cut::{ArmRead, CastRead};
 use super::literal_fold::literal_op;
 use super::region::Context;
 use super::TypeChecker;
@@ -436,7 +436,10 @@ impl TypeChecker<'_, '_> {
                 .get(&cast)
                 .is_none_or(|&t| self.types.int_range(t).is_none());
             let mut read = Read::written(self.ast.exprs[cast].span, inner, bits, bound);
-            read.arms.cast = (at.width > bits).then_some(bits);
+            read.arms.cast = Some(CastRead {
+                bits,
+                written: self.cast_source_bits(inner, at.width, bits),
+            });
             self.read_region(inner, at, read);
         }
     }

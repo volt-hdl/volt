@@ -226,6 +226,16 @@ impl TypeChecker<'_, '_> {
         Some((self.trit_product_side(expr)?, self.natural_context(expr)?))
     }
 
+    /// `target` bitlik bir `as`'ın kaynağı `natural` bitlik `e`'yi üretici
+    /// kaç bitte yazıyor (`op_width::cast_source_width`)? Üreticinin kaba
+    /// genişliği burada aralığın alt ucudur.
+    pub(super) fn cast_source_bits(&self, e: Idx<Expr>, natural: u32, target: u32) -> u32 {
+        op_width::int_range(&mut Facts(self), e)
+            .map(|r| r.lo)
+            .filter(|&lo| op_width::keeps_rough_width(&mut Facts(self), e, lo, target))
+            .map_or(natural, |lo| lo.max(target))
+    }
+
     /// İfadenin doğal genişliği; tam sayı değilse `None`.
     pub(super) fn natural_context(&self, expr: Idx<Expr>) -> Option<Context> {
         op_width::int_range(&mut Facts(self), expr).map(|r| r.natural().into())

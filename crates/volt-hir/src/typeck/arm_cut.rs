@@ -51,10 +51,19 @@ pub(super) struct ArmRead {
     /// Bu genişlikte hesaplanan en dıştaki ifade: genişliği açık bir `let`e
     /// alınacak olan.
     pub(super) top: Idx<Expr>,
-    /// Bölge bir `as`'ın kaynağıdır ve hedeften geniştir: üretici onu bu
-    /// kadar bitte yazabilir (`op_width::cast_source_width`, kaba
-    /// genişlik). Alt bitleri okuyan işlemde fark yoktur, bölmede vardır.
-    pub(super) cast: Option<u32>,
+    /// Bölge bir `as`'ın kaynağıdır.
+    pub(super) cast: Option<CastRead>,
+}
+
+/// Bir `as`'ın, kaynağındaki kesilen kollar için okunuşu.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CastRead {
+    /// Hedefin genişliği: üretici kaynağı bu kadar bitte yazabilir
+    /// (`op_width::cast_source_width`, kaba genişlik). Alt bitleri okuyan
+    /// işlemde fark yoktur, bölmede vardır.
+    pub(super) bits: u32,
+    /// Kaynağın yazıldığı genişlik; iletide gösterilir, karar vermez.
+    pub(super) written: u32,
 }
 
 impl ArmRead {
@@ -116,7 +125,7 @@ impl TypeChecker<'_, '_> {
         for arm in cut.arms {
             let harmless = !read.bound && (read.bits <= ctx.width || self.fits_uncut(arm, ctx));
             if !harmless {
-                let at = read.cast.map_or(ctx.width, |w| w.min(ctx.width));
+                let at = read.cast.map_or(ctx.width, |c| c.written.min(ctx.width));
                 self.warn_cut_arm(select, arm, cut.common, at, read.top);
             }
         }
@@ -147,7 +156,7 @@ impl TypeChecker<'_, '_> {
         let mut bound = self.read_arms(division, at, read).bound;
         if !bound && self.carries_cut_arm(division) {
             let own = self.uncut_width(division).unwrap_or(at.width);
-            let narrow = read.cast.map_or(at, |w| at.narrowed_to(w));
+            let narrow = read.cast.map_or(at, |c| at.narrowed_to(c.bits));
             bound = (read.bits > own && !self.fits_uncut(division, Context { width: own, ..at }))
                 || operands.iter().any(|&o| !self.fits_uncut(o, narrow));
         }
