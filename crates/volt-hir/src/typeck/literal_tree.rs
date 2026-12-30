@@ -19,6 +19,7 @@ use volt_ast::{BinOp, Expr, ExprKind, Idx, UnOp};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan};
 use volt_span::Span;
 
+use super::arm_cut::{ArmRead, CastRead};
 use super::literal_fold::literal_op;
 use super::region::Context;
 use super::TypeChecker;
@@ -69,15 +70,36 @@ struct Read {
     exact: bool,
     /// Okuyan ifade.
     by: Span,
+    /// Kesilen kollar için okunuşu (W2018, `arm_cut`): ağacın sınırlarını
+    /// (`exact`, `~`, `&`) izlemez.
+    arms: ArmRead,
 }
 
 impl Read {
-    fn whole(by: Span) -> Self {
+    /// `region`'un değerinin tamamı okunuyor; `bound`: okuyan onun
+    /// genişliğine de bağlı.
+    fn whole(by: Span, region: Idx<Expr>, bound: bool) -> Self {
         Read {
             bits: u32::MAX,
             exact: true,
             by,
+            arms: ArmRead::new(region, u32::MAX, bound),
         }
+    }
+
+    /// `region`'un değeri `bits` bitlik bir hedefe yazılıyor.
+    fn written(by: Span, region: Idx<Expr>, bits: u32, bound: bool) -> Self {
+        Read {
+            exact: false,
+            arms: ArmRead::new(region, bits, bound),
+            ..Self::whole(by, region, bound).low(bits)
+        }
+    }
+
+    /// Kolların okunuşu `region`'dan başlar.
+    fn in_region(mut self, region: Idx<Expr>) -> Self {
+        self.arms.top = region;
+        self
     }
 
     fn low(self, bits: u32) -> Self {
@@ -349,16 +371,17 @@ impl TypeChecker<'_, '_> {
 
     // ═══ Bölgenin gezisi ══════════════════════════════════════════
 
+    /// Gezilecek bir ağaç ya da kesilen kol yok.
+    fn nothing_waits(&self) -> bool {
+        self.waiting_trees.is_empty() && self.cut_selects.is_empty()
+    }
+
     /// Hedefe yazılan ifade: hedefin genişliği kadar biti okunur.
     pub(super) fn read_target(&mut self, expr: Idx<Expr>, target: Context, arm: bool) {
-        if self.waiting_trees.is_empty() {
+        if self.nothing_waits() {
             return;
         }
-        let read = Read {
-            bits: target.width,
-            exact: false,
-            by: self.ast.exprs[expr].span,
-        };
+        let read = Read::written(self.ast.exprs[expr].span, expr, target.width, false);
         match self.target_region(expr, target, arm) {
             (e, at, true) => self.read_operation(e, at, read),
             (e, at, false) => self.read_region(e, at, read),
@@ -366,30 +389,32 @@ impl TypeChecker<'_, '_> {
     }
 
     /// Kendi doğal genişliğinde tam değeriyle okunan ifade.
-    pub(super) fn read_whole(&mut self, expr: Idx<Expr>, by: Idx<Expr>) {
-        if self.waiting_trees.is_empty() {
+    pub(super) fn read_whole(&mut self, expr: Idx<Expr>, by: Idx<Expr>, bound: bool) {
+        if self.nothing_waits() {
             return;
         }
         if let Some(at) = self.natural_context(expr) {
-            self.read_region(expr, at, Read::whole(self.ast.exprs[by].span));
+            let read = Read::whole(self.ast.exprs[by].span, expr, bound);
+            self.read_region(expr, at, read);
         }
     }
 
     /// Kendi doğal genişliğinin üstünde biti olmayan okuma: seçim ve
     /// `trunc`. Kesilen bit sonuca ulaşmaz (Karar 6).
-    pub(super) fn read_within(&mut self, expr: Idx<Expr>) {
-        if self.waiting_trees.is_empty() {
+    pub(super) fn read_within(&mut self, expr: Idx<Expr>, bound: bool) {
+        if self.nothing_waits() {
             return;
         }
         if let Some(at) = self.natural_context(expr) {
-            let read = Read::whole(self.ast.exprs[expr].span).low(at.width);
+            let mut read = Read::whole(self.ast.exprs[expr].span, expr, bound).low(at.width);
+            read.arms.bits = at.width;
             self.read_region(expr, at, read);
         }
     }
 
     /// `inner as T`: T'nin genişliği kadar biti okunur.
     pub(super) fn read_cast(&mut self, cast: Idx<Expr>, inner: Idx<Expr>) {
-        if self.waiting_trees.is_empty() {
+        if self.nothing_waits() {
             return;
         }
         let target = self
@@ -397,7 +422,7 @@ impl TypeChecker<'_, '_> {
             .get(&cast)
             .and_then(|&t| self.types.width_of(t));
         let Some(bits) = target.map(u32::from) else {
-            self.read_whole(inner, cast);
+            self.read_whole(inner, cast, true);
             return;
         };
         let to = Context {
@@ -405,32 +430,50 @@ impl TypeChecker<'_, '_> {
             width: bits,
         };
         if let Some(at) = self.cast_operand_context(inner, to) {
-            let read = Read {
+            // `bits<N>` ve `bool` kaynağın genişliğini ister (E2009).
+            let bound = self
+                .expr_types
+                .get(&cast)
+                .is_none_or(|&t| self.types.int_range(t).is_none());
+            let mut read = Read::written(self.ast.exprs[cast].span, inner, bits, bound);
+            read.arms.cast = Some(CastRead {
                 bits,
-                exact: false,
-                by: self.ast.exprs[cast].span,
-            };
+                written: self.cast_source_bits(inner, at.width, bits),
+            });
             self.read_region(inner, at, read);
         }
     }
 
     pub(super) fn read_comparison(&mut self, expr: Idx<Expr>, lhs: Idx<Expr>, rhs: Idx<Expr>) {
-        if self.waiting_trees.is_empty() {
+        if self.nothing_waits() {
             return;
         }
         if let Some(at) = self.comparison_context(lhs, rhs) {
-            let read = Read::whole(self.ast.exprs[expr].span);
-            self.read_region(lhs, at, read);
-            self.read_region(rhs, at, read);
+            let by = self.ast.exprs[expr].span;
+            // Sabit yan karşısının genişliğine uyar; başkasıyla genişlikler
+            // eşit olmalı (E2031).
+            let known = |me: &Self, e| me.is_constant_tree(e) || me.is_literal_tree(e);
+            let (l, r) = (!known(self, rhs), !known(self, lhs));
+            self.read_region(lhs, at, Read::whole(by, lhs, l));
+            self.read_region(rhs, at, Read::whole(by, rhs, r));
         }
     }
 
     fn read_region(&mut self, expr: Idx<Expr>, outer: Context, read: Read) {
         if let Some((side, own)) = self.trit_product(expr) {
+            // Çarpım kendi genişliğinde sarar.
+            let mut read = read.in_region(side);
+            read.arms.bound |= read.arms.bits > own.width;
             self.read_region(side, own, read);
             return;
         }
-        self.read_operation(expr, self.isolated(expr, outer), read);
+        let at = self.isolated(expr, outer);
+        let read = if at == outer {
+            read
+        } else {
+            read.in_region(expr)
+        };
+        self.read_operation(expr, at, read);
     }
 
     /// `expr`'in işlemi `ctx` bağlamında yapılıyor (yalıtım uygulandı).
@@ -445,11 +488,13 @@ impl TypeChecker<'_, '_> {
                 self.read_shift(expr, *op, *lhs, *rhs, read);
             } else if matches!(op, BinOp::Div | BinOp::Rem) {
                 let at = self.operation_context(expr, ctx);
-                let whole = Read::whole(ast.exprs[expr].span);
-                self.read_region(*lhs, at, whole);
-                self.read_region(*rhs, at, whole);
+                let [l, r] = self.read_division(expr, [*lhs, *rhs], at, read.arms);
+                let whole = Read::whole(ast.exprs[expr].span, expr, false);
+                self.read_region(*lhs, at, Read { arms: l, ..whole });
+                self.read_region(*rhs, at, Read { arms: r, ..whole });
             } else if is_arith(*op) || is_bitwise(*op) {
                 let at = self.operation_context(expr, ctx);
+                let arms = self.read_arms(expr, at, read.arms);
                 // İşaretsiz çıkarma kendi genişliğinde ödünçle sarar (#117):
                 // değeri mod 2^N'dir, genişleten okuma da onu görür.
                 let read = if *op == BinOp::Sub && !at.signed && !read.exact {
@@ -466,7 +511,12 @@ impl TypeChecker<'_, '_> {
                         inner
                     }
                 };
-                let (l, r) = (masked(self, *rhs), masked(self, *lhs));
+                let (mut l, mut r) = (masked(self, *rhs), masked(self, *lhs));
+                (l.arms, r.arms) = (arms, arms);
+                if *op == BinOp::BitAnd && !at.signed {
+                    l.arms = arms.low(self.uncut_mask(*rhs));
+                    r.arms = arms.low(self.uncut_mask(*lhs));
+                }
                 self.read_region(*lhs, at, l);
                 self.read_region(*rhs, at, r);
             }
@@ -479,9 +529,21 @@ impl TypeChecker<'_, '_> {
             // `~x` x'in genişliğinde kalır: daha geniş okuma x'in kesilmemiş
             // olmasını ister.
             let exact = read.exact || (*op == UnOp::BitNot && read.bits > at.width);
-            let inner = self.read_modular(expr, at, Read { exact, ..read });
+            let mut inner = self.read_modular(expr, at, Read { exact, ..read });
+            inner.arms = if *op == UnOp::BitNot {
+                // İşaretsiz `~x`'in değeri x'in genişliğine bağlıdır.
+                let mut arms = self.read_arms(*operand, at, read.arms);
+                arms.bound |= !at.signed && read.arms.bits > at.width;
+                arms.top = *operand;
+                arms
+            } else {
+                let mut arms = self.read_arms(expr, at, read.arms);
+                arms.bound |= *op == UnOp::Neg && self.negation_must_fit(expr, read.arms);
+                arms
+            };
             self.read_region(*operand, at, inner);
         } else {
+            self.settle_cut_arms(expr, ctx, read.arms);
             for arm in self.value_arms(expr) {
                 self.read_region(arm, ctx, read);
             }
@@ -521,18 +583,25 @@ impl TypeChecker<'_, '_> {
         let Some(at) = self.natural_context(lhs) else {
             return;
         };
+        let shift = self
+            .constant_value(rhs)
+            .and_then(|v| v.first().copied())
+            .and_then(|k| u32::try_from(k).ok())
+            .unwrap_or(u32::MAX);
         let bits = if op == BinOp::Shl {
             read.bits
         } else {
-            self.constant_value(rhs)
-                .and_then(|v| v.first().copied())
-                .and_then(|k| u32::try_from(k).ok())
-                .map_or(u32::MAX, |k| read.bits.saturating_add(k))
+            read.bits.saturating_add(shift)
         };
-        let lhs_read = Read {
-            bits,
-            ..Read::whole(self.ast.exprs[expr].span)
-        };
+        let mut lhs_read = Read::whole(self.ast.exprs[expr].span, lhs, read.arms.bound);
+        lhs_read.bits = bits;
+        if op == BinOp::Shl {
+            // `<<` sol işlenenin genişliğinden taşan biti düşürür.
+            lhs_read.arms.bound |= read.arms.bits > at.width;
+            lhs_read.arms.bits = read.arms.bits;
+        } else {
+            lhs_read.arms.bits = read.arms.bits.saturating_add(shift);
+        }
         self.read_region(lhs, at, lhs_read);
     }
 
@@ -787,7 +856,7 @@ fn listed(values: BTreeSet<TreeValue>) -> Result<BTreeSet<TreeValue>, TreeFault>
 }
 
 /// `+ - * & | ^`'nin aralığı; `i128` taşması `None`.
-fn combined_range(op: BinOp, l: Range, r: Range) -> Option<Range> {
+pub(super) fn combined_range(op: BinOp, l: Range, r: Range) -> Option<Range> {
     if op == BinOp::Add {
         return Some((l.0.checked_add(r.0)?, l.1.checked_add(r.1)?));
     }
@@ -815,7 +884,7 @@ fn combined_range(op: BinOp, l: Range, r: Range) -> Option<Range> {
 }
 
 /// `/` ve `%`'nin aralığı; 0 bölen sonuç vermez.
-fn division_range(op: BinOp, l: Range, r: Range) -> Option<Range> {
+pub(super) fn division_range(op: BinOp, l: Range, r: Range) -> Option<Range> {
     let far = l.1.max(l.0.checked_neg()?);
     let far = if op == BinOp::Rem {
         // Kalan bölenden küçüktür ve bölünenin işaretindedir.
@@ -831,7 +900,7 @@ fn division_range(op: BinOp, l: Range, r: Range) -> Option<Range> {
 }
 
 /// `value`'yu tutan en dar işaretli genişlik.
-fn signed_width(value: i128) -> u32 {
+pub(super) fn signed_width(value: i128) -> u32 {
     let magnitude = if value < 0 { !value } else { value };
     i128::BITS - magnitude.leading_zeros() + 1
 }

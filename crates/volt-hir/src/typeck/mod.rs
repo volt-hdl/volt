@@ -30,6 +30,7 @@
 //! kaydeder, `run`/`check_module` denetimleri tetikler.
 
 mod arith_cut;
+mod arm_cut;
 mod assign_target;
 mod binop;
 mod block_for;
@@ -177,6 +178,7 @@ pub fn typecheck<'a>(
         natural_types: HashMap::new(),
         literal_contexts: HashMap::new(),
         waiting_trees: HashMap::new(),
+        cut_selects: HashMap::new(),
         constant_operations: HashSet::new(),
         enum_codes: HashMap::new(),
         enum_decl_widths: HashMap::new(),
@@ -315,6 +317,9 @@ struct TypeChecker<'a, 'ev> {
     literal_contexts: HashMap<Idx<Expr>, volt_ast::op_width::WidthRange>,
     /// Bölgesinin gezisini bekleyen literal ağaçları (`literal_tree`).
     waiting_trees: HashMap<Idx<Expr>, literal_tree::WaitingTree>,
+    /// W2018: kolları kesilen, bölgesinin gezisini bekleyen seçimler
+    /// (`arm_cut`).
+    cut_selects: HashMap<Idx<Expr>, arm_cut::CutSelect>,
     /// Bütün yaprakları sabit olan işlemler ([`Self::note_constant_operation`]).
     constant_operations: HashSet<Idx<Expr>>,
     /// Geçerli enum kodlamaları ([`TypeckResult::enum_codes`]).
@@ -396,6 +401,7 @@ impl TypeChecker<'_, '_> {
             }
         }
         self.report_unread_trees();
+        self.report_unread_arms();
         let mut diags = Vec::new();
         self.drivers
             .check_multiple_drivers(self.res, &self.ast.generate, &mut diags);

@@ -144,8 +144,8 @@ impl TypeChecker<'_, '_> {
                 cond,
                 then_expr,
                 else_expr,
-            } => self.synth_if(*cond, *then_expr, *else_expr, span),
-            ExprKind::Match { scrutinee, arms } => self.synth_match(*scrutinee, arms, span),
+            } => self.synth_if(expr, *cond, *then_expr, *else_expr, span),
+            ExprKind::Match { scrutinee, arms } => self.synth_match(expr, *scrutinee, arms, span),
             ExprKind::StructLit { fields, .. } => self.synth_struct_lit(expr, fields, span),
             ExprKind::ArrayLit(kind) => self.synth_array_lit(kind, span),
             ExprKind::TupleLit(items) => {
@@ -607,6 +607,7 @@ impl TypeChecker<'_, '_> {
     /// dallar aynı tipte olmalı (E2003, iki tip de mesajda gösterilir).
     fn synth_if(
         &mut self,
+        select: Idx<Expr>,
         cond: Idx<Expr>,
         then_expr: Idx<Expr>,
         else_expr: Idx<Expr>,
@@ -639,7 +640,9 @@ impl TypeChecker<'_, '_> {
         }
         // Esnek aralıklar kesişiyorsa ortak aralık dalların birleşimidir.
         if let IntMeet::Common { signed, lo, hi } = self.meet_int_ranges(then_ty, else_ty) {
-            return self.flex(signed, lo, hi);
+            let ty = self.flex(signed, lo, hi);
+            self.note_cut_arms(select, &[then_expr, else_expr], ty);
+            return ty;
         }
         let t = self.show(then_ty);
         let e = self.show(else_ty);
@@ -654,7 +657,13 @@ impl TypeChecker<'_, '_> {
     /// ADR-0083 Karar 2 — sentez kipinde `match` ifadesi `if`'in kuralını
     /// izler: literal kollar somut kola uyarlanır, somut kollar aynı tipte
     /// olmalı (esnek aralıklar kesişiyorsa ortak aralık), yoksa E2003.
-    fn synth_match(&mut self, scrutinee: Idx<Expr>, arms: &[MatchArm], span: Span) -> TypeId {
+    fn synth_match(
+        &mut self,
+        select: Idx<Expr>,
+        scrutinee: Idx<Expr>,
+        arms: &[MatchArm],
+        span: Span,
+    ) -> TypeId {
         let bodies = self.match_expr_head(scrutinee, arms, span);
         let tys: Vec<TypeId> = bodies.iter().map(|&b| self.synth(b)).collect();
         if tys.is_empty() || tys.iter().any(|&t| self.types.is_error(t)) {
@@ -690,6 +699,7 @@ impl TypeChecker<'_, '_> {
                 self.check_operand(b, result);
             }
         }
+        self.note_cut_arms(select, &bodies, result);
         result
     }
 

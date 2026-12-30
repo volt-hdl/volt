@@ -137,6 +137,8 @@ error_codes! {
     W2016,
     // Trit çarpımı kolu v0.2.0'da hedefe itilecek; geçici (ADR-0192, #746)
     W2017,
+    // Hedefi olmayan if/match'in kolu kesiliyor; geçici (ADR-0198, #802)
+    W2018,
 }
 
 impl ErrorCode {
