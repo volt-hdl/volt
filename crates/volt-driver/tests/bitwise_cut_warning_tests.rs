@@ -327,9 +327,26 @@ fn a_cast_that_cuts_the_region_of_a_trit_product_does_not_warn() {
         "y = (r ^ (if e { s } else { t * (s * r) })) as i8",
         "y = (~(r ^ (if e { s } else { t * (s * r) }))) as i8",
         "y = ((r ^ (if e { s } else { t * (s * r) })) + r) as i8",
+        "y = (-(r ^ (t * (s * r)))) as i8",
+        "y = (-(r ^ (s * r))) as i8",
+        "y = ((r ^ (t * (s * r))) << 1) as i8",
     ] {
         assert_eq!(operands("i16", body), [""; 0], "{body}");
     }
+    // Dönüşüm 8 bitten çoğunu okuyor ya da işlem her biti okuyor.
+    for body in [
+        "y = (r ^ (t * (s * r))) as i9",
+        "y = (-(r ^ (t * (s * r)))) as i16",
+        "y = ((r ^ (t * (s * r))) << 1) as i9",
+        "y = ((r ^ (t * (s * r))) >> 1) as i8",
+        "y = ((r ^ (t * (s * r))) / 3) as i8",
+    ] {
+        assert_eq!(operands("i16", body), ["t * (s * r)"], "{body}");
+    }
+    // Tipi i16'dır, ama çarpma bugün 9 bitte yapılır: 16 bit okunurken
+    // işlemin kendi tipine güvenilmez.
+    let body = "y = ((((t * r) << 1) & (t * (s + r))) * 5) as i16";
+    assert_eq!(operands("i16", body), ["t * (s + r)"], "{body}");
 }
 
 /// İç içe işlemde kesen her işlem kendi işlenenini gösterir.

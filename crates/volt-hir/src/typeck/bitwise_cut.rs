@@ -118,6 +118,19 @@ impl TypeChecker<'_, '_> {
         }
     }
 
+    /// Doğal genişliği sorulamayan `region`'un her işleminin en az bu
+    /// genişlikte yapıldığı kesindir: içindeki kesen işlemlerin ortak
+    /// genişliklerinin en darı. Kesen işlem yoksa `None`.
+    pub(super) fn least_cut_context(&self, region: Idx<Expr>) -> Option<Context> {
+        let mut least: Option<Context> = None;
+        volt_ast::visit::walk_expr(self.ast, region, |e| {
+            if let Some(cut) = self.cut_operands.get(&e) {
+                least = Some(least.map_or(cut.common, |l| l.narrowed_to(cut.common.width)));
+            }
+        });
+        least
+    }
+
     /// `op`'un içinde, v0.2.0'daki değeri bugünkü tipine sığmayan bir
     /// `+ - *` var mı.
     fn outgrows_its_type(&mut self, op: Idx<Expr>) -> bool {

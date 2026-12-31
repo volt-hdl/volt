@@ -427,18 +427,27 @@ impl TypeChecker<'_, '_> {
             signed: false,
             width: bits,
         };
+        // `bits<N>` ve `bool` kaynağın genişliğini ister (E2009).
+        let bound = self
+            .expr_types
+            .get(&cast)
+            .is_none_or(|&t| self.types.int_range(t).is_none());
         if let Some(at) = self.cast_operand_context(inner, to) {
-            // `bits<N>` ve `bool` kaynağın genişliğini ister (E2009).
-            let bound = self
-                .expr_types
-                .get(&cast)
-                .is_none_or(|&t| self.types.int_range(t).is_none());
             let mut read = Read::written(self.ast.exprs[cast].span, inner, bits, bound);
             read.arms.cast = Some(CastRead {
                 bits,
                 written: self.cast_source_bits(inner, at.width, bits),
             });
             self.walk_region(inner, at, read, false);
+        } else if let Some(own) = self.least_cut_context(inner) {
+            // Geniş bir Trit çarpımıyla dar bir işlenenin `& | ^`'si: doğal
+            // genişlik sorulamaz, `as` bölgeyi yine keser (#825).
+            let mut read = Read::written(self.ast.exprs[cast].span, inner, bits, bound);
+            read.arms.cast = Some(CastRead {
+                bits,
+                written: own.width,
+            });
+            self.walk_operands(inner, own, read, false);
         }
     }
 
@@ -461,19 +470,25 @@ impl TypeChecker<'_, '_> {
     /// sonra ağaçlar ve kesilen kollar. İkinci gezi işlenenleri görmez:
     /// W2018 ile E2010, W2019'dan bağımsızdır.
     fn walk_region(&mut self, expr: Idx<Expr>, at: Context, read: Read, isolated: bool) {
-        let walk = |me: &mut Self| {
-            if isolated {
-                me.read_operation(expr, at, read);
-            } else {
-                me.read_region(expr, at, read);
-            }
-        };
+        self.walk_operands(expr, at, read, isolated);
+        self.walk(expr, at, read, isolated);
+    }
+
+    /// Bit işlemlerinin kesilen işlenenleri için gezi.
+    fn walk_operands(&mut self, expr: Idx<Expr>, at: Context, read: Read, isolated: bool) {
         if !self.cut_operands.is_empty() {
             self.operand_walk = Some(expr);
-            walk(self);
+            self.walk(expr, at, read, isolated);
             self.operand_walk = None;
         }
-        walk(self);
+    }
+
+    fn walk(&mut self, expr: Idx<Expr>, at: Context, read: Read, isolated: bool) {
+        if isolated {
+            self.read_operation(expr, at, read);
+        } else {
+            self.read_region(expr, at, read);
+        }
     }
 
     fn read_region(&mut self, expr: Idx<Expr>, outer: Context, read: Read) {
@@ -599,7 +614,8 @@ impl TypeChecker<'_, '_> {
         rhs: Idx<Expr>,
         read: Read,
     ) {
-        let Some(at) = self.natural_context(lhs) else {
+        let least = || self.operand_walk.and_then(|_| self.least_cut_context(lhs));
+        let Some(at) = self.natural_context(lhs).or_else(least) else {
             return;
         };
         let shift = self
