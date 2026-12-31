@@ -98,7 +98,7 @@ exclude_re = [
     "parser/auto_contract/scan\\.rs:\\d+:\\d+: delete match arm StmtKind::Assign\\(a\\) in scan_module$",
     # A1. `a == b || (a < b && ...)`: with `<=`, a == b is already true from
     # the leading disjunct.
-    # expect: crates/volt-hir/src/typeck/check.rs:422:33: replace < with <= in TypeChecker<'_, '_>::expect_assignable
+    # expect: crates/volt-hir/src/typeck/check.rs:423:33: replace < with <= in TypeChecker<'_, '_>::expect_assignable
     "typeck/check\\.rs:\\d+:\\d+: replace < with <= in TypeChecker<'_, '_>::expect_assignable$",
     # A1. `lhi > rhi`: lhi == rhi returns on the line before, so `>=` and `>`
     # agree wherever this line runs.
@@ -511,7 +511,7 @@ exclude_re = [
     # is None there as the guard's `false` arm is. Reachable (every port
     # operand of a W2016 check); arith_cut_precision_tests and
     # arith_cut_property_tests pass with the mutant (#266 targeted run).
-    # expect: crates/volt-hir/src/typeck/arith_cut.rs:251:9: replace TypeChecker<'_, '_>::is_const_path -> bool with true
+    # expect: crates/volt-hir/src/typeck/arith_cut.rs:255:9: replace TypeChecker<'_, '_>::is_const_path -> bool with true
     "typeck/arith_cut\\.rs:\\d+:\\d+: replace TypeChecker<'_, '_>::is_const_path -> bool with true$",
     # A1. `if x > y` runs in no arm but the one after `if x == y` (the same
     # Exact/Exact pattern), so x != y there and `>=` picks the same side
@@ -649,7 +649,7 @@ exclude_re = [
     # of the 1,270 .volt files of the corpus (ADR-0198, #809, gate run
     # 52610212130); with the third set, 0 differences in 26,631 scan forms
     # and 1,512 .volt files (ADR-0199, #818).
-    # expect: crates/volt-hir/src/typeck/literal_tree.rs:376:9: replace TypeChecker<'_, '_>::nothing_waits -> bool with false
+    # expect: crates/volt-hir/src/typeck/literal_tree.rs:397:9: replace TypeChecker<'_, '_>::nothing_waits -> bool with false
     "typeck/literal_tree\\.rs:\\d+:\\d+: replace TypeChecker<'_, '_>::nothing_waits -> bool with false$",
 ]
 

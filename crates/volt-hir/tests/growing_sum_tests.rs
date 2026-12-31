@@ -66,6 +66,10 @@ fn a_sum_of_four_warns_at_the_sum_that_loses_the_carry() {
 #[test]
 fn a_reader_of_every_bit_makes_a_growing_sum_warn() {
     warns("u8", "y = (a + b + c + d) >> 2", &["a + b + c"]);
+    // Bölme 9 bitte: işlenen kesilmez (W2015 yok), sonucu dardır.
+    warns("u9", "y = (a + b + c) / 3", &["a + b + c"]);
+    // Bölme 8 bitte: işleneni W2015 gösterir, içindeki toplam susar.
+    silent("u8", "y = (a + b + c + d) / 3");
     warns("u16", "let v = a + b + c\n    y = v as u16", &["a + b + c"]);
     warns("u16", "y = (a + b + c) as u16", &["a + b + c"]);
     warns("bool", "y = a + b + c > 500", &["a + b + c"]);
@@ -207,4 +211,59 @@ fn two_sums_beside_each_other_warn_twice() {
         "y = (a + b + c) + (b + c + d)",
         &["a + b + c", "b + c + d"],
     );
+}
+
+/// İçteki fark v0.2.0'da 10 bitte sarar: -1, 1023'tür, 200 ile toplamı 11
+/// bit ister. Sarmayan aralık (-3..6, sonra 197..208) 9 bite sığardı ve
+/// yardım 10 bit derdi.
+#[test]
+fn an_unsigned_difference_counts_with_its_wrap() {
+    let body = "y = ((((a & 3) + (b & 3)) - (c & 3)) + (200 + (d / 128))) >> 2";
+    let src = module("u16", body);
+    assert_eq!(sums(&src), ["((a & 3) + (b & 3)) - (c & 3)"]);
+    let found = diagnostics(&src);
+    let help = found
+        .iter()
+        .find(|d| d.code.as_str() == "W2016")
+        .and_then(|d| d.help.clone())
+        .expect("yardım");
+    assert!(help.contains("let v : u11 ="), "{help}");
+}
+
+/// Geniş Trit çarpımının yanındaki değer de aralığıyla okunur: `& 5` sonucu
+/// 0..5'tir.
+#[test]
+fn a_mask_beside_a_wide_trit_product_is_silent() {
+    silent("i9", "y = (((e * (t * (e * f))) ^ g) & 5) as i9");
+}
+
+/// Üst düzey `const`'ın değerini const-eval kesin hesaplar.
+#[test]
+fn a_constant_does_not_warn() {
+    let src = "const A : u8 = 200\nconst W : bool = A + A + A > 500\n";
+    assert_eq!(sums(src), Vec::<String>::new());
+}
+
+/// Bölgesi gezilmeyen toplam (geniş Trit çarpımı, dar işlenen, `as`):
+/// içinde başka bir geçiş uyarısı varsa susar, iki tane de olsa.
+#[test]
+fn a_sum_that_no_walk_visits_is_silent_around_another_warning() {
+    for (body, others) in [
+        ("y = ((e | ((f + g) * (t * (f + g)))) * 5) as i16", 1),
+        (
+            "y = (((if k { e * (t * (e + f)) } else { t * (e + f) }) ^ (t * (g + f))) - g) as i16",
+            2,
+        ),
+    ] {
+        let src = module("i16", body);
+        let found = diagnostics(&src);
+        let count = |codes: &[&str]| {
+            found
+                .iter()
+                .filter(|d| codes.contains(&d.code.as_str()))
+                .count()
+        };
+        assert_eq!(count(&["W2018", "W2019"]), others, "{body}");
+        assert_eq!(count(&["W2016"]), 0, "{body}");
+    }
 }

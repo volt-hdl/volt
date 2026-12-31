@@ -317,7 +317,8 @@ impl TypeChecker<'_, '_> {
     /// `value`, `expr`'in v0.2.0'daki genişliğine sığmıyorsa orada sarar
     /// (işaretsiz çıkarma).
     fn wrapped_uncut(&self, expr: Idx<Expr>, value: Option<Bounds>) -> Option<Bounds> {
-        let signed = self.natural_context(expr)?.signed;
+        let ty = self.expr_types.get(&expr)?;
+        let (signed, ..) = self.types.int_range(*ty)?;
         let width = self.uncut_width(expr)?;
         let next = Context { signed, width };
         value
