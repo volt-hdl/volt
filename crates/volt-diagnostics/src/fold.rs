@@ -6,7 +6,9 @@
 //! fuzz bulgusu 2'de iç içe iki `for` 283² = 65 303 özdeş E2005 üretti.
 //! Aynı hatanın kopyaları bilgi taşımaz; katlanır. FARKLI tanılar
 //! (yineleme değerini taşıyan mesaj, farklı etiket, farklı not) ayrı
-//! kalır.
+//! kalır. Tanı, iletisinin kopyadan kopyaya değiştiğini kendisi söylerse
+//! ([`Diagnostic::message_varies`], E2027) ileti kimliğe girmez: aynı yer,
+//! kod ve neden bir tanıdır, ilk kopyanın iletisi kalır (#806).
 //!
 //! Kimlik ([`Identity`]): kod + önem + mesaj + tüm etiketli span'ler
 //! (`Span.ctx` HARİÇ) + notlar. `ctx` klonu ayırt eden tek alandır
@@ -40,7 +42,11 @@ fn identity(d: &Diagnostic) -> Identity {
     Identity {
         code: d.code,
         severity: d.severity,
-        message: d.message.clone(),
+        message: if d.message_varies {
+            String::new()
+        } else {
+            d.message.clone()
+        },
         spans: d
             .spans
             .iter()
@@ -102,33 +108,48 @@ impl<T> TaggedFolder<T> {
     }
 }
 
-/// `diags[from..]` içindeki özdeş tanıları ilk görülene katlar; sıra
-/// korunur. Katlanan her kopyanın birincil `ctx`'i (ve kendi
-/// `folded_ctxs`'i) kalan tanıya eklenir. `from` öncesi dokunulmaz:
-/// açılım döngüsü her yinelemeden sonra yalnız kendi kuyruğunu katlar
-/// (bellek O(farklı tanı) kalır), son toplayıcı `from = 0` ile tümünü.
+/// Açılmış kopyaların tanılarını tek tek alıp katlar; katlanan her
+/// kopyanın birincil `ctx`'i (ve kendi `folded_ctxs`'i) kalan tanıya
+/// eklenir. Bir tanının özeti eklenirken bir kez çıkar: açılım döngüsü
+/// her yinelemeden sonra kendi yeni tanılarını ekler, birikmişleri
+/// yeniden özetlemez (#806: iş kopya sayısının karesiyle büyüyordu).
+#[derive(Default)]
+pub struct CopyFolder {
+    seen: HashMap<Identity, usize>,
+    kept: Vec<Diagnostic>,
+}
+
+impl CopyFolder {
+    pub fn push(&mut self, d: Diagnostic) {
+        let id = identity(&d);
+        let Some(&i) = self.seen.get(&id) else {
+            self.seen.insert(id, self.kept.len());
+            self.kept.push(d);
+            return;
+        };
+        let k = &mut self.kept[i];
+        k.folded_messages_differ |= d.folded_messages_differ || d.message != k.message;
+        if let Some(p) = d.primary_span() {
+            k.folded_ctxs.push(p.span.ctx);
+        }
+        k.folded_ctxs.extend(d.folded_ctxs);
+    }
+
+    /// Katlanmış tanılar, ilk görülme sırasıyla.
+    pub fn finish(self) -> Vec<Diagnostic> {
+        self.kept
+    }
+}
+
+/// `diags[from..]` içindeki özdeş tanıları ilk görülene katlar
+/// ([`CopyFolder`]); sıra korunur, `from` öncesine dokunulmaz.
 pub fn fold_duplicates(diags: &mut Vec<Diagnostic>, from: usize) {
     if diags.len().saturating_sub(from) < 2 {
         return;
     }
-    let tail = diags.split_off(from);
-    let mut kept: Vec<Diagnostic> = Vec::with_capacity(tail.len().min(64));
-    // Kimlik → `kept` içindeki indeks.
-    let mut seen: HashMap<Identity, usize> = HashMap::new();
-    for d in tail {
-        match seen.get(&identity(&d)) {
-            Some(&i) => {
-                let k = &mut kept[i];
-                if let Some(p) = d.primary_span() {
-                    k.folded_ctxs.push(p.span.ctx);
-                }
-                k.folded_ctxs.extend(d.folded_ctxs);
-            }
-            None => {
-                seen.insert(identity(&d), kept.len());
-                kept.push(d);
-            }
-        }
+    let mut folder = CopyFolder::default();
+    for d in diags.drain(from..) {
+        folder.push(d);
     }
-    diags.extend(kept);
+    diags.extend(folder.finish());
 }

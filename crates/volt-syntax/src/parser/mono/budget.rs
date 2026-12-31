@@ -15,6 +15,7 @@
 use std::ops::Deref;
 
 use volt_ast::SourceFile;
+use volt_diagnostics::{CopyFolder, Diagnostic};
 
 /// Derleme birimi başına açılım bütçesi: `Cloner`'ın her yazımı (arena
 /// düğümü ya da yan tablo girişi) ve açıcının kendi deyim/yineleme
@@ -94,5 +95,15 @@ impl Deref for AstWriter<'_> {
 
     fn deref(&self) -> &SourceFile {
         self.ast
+    }
+}
+
+/// `mark`'tan sonra verilen tanıları `folder`'a taşır; her tanının özeti
+/// bir kez çıkar (#806).
+pub(super) fn fold_from(diagnostics: &mut Vec<Diagnostic>, mark: usize, folder: &mut CopyFolder) {
+    for d in diagnostics.drain(mark..) {
+        #[cfg(test)]
+        crate::parser::work::tick(crate::parser::work::Kind::DiagnosticFold);
+        folder.push(d);
     }
 }

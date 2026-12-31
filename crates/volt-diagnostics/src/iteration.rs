@@ -31,6 +31,22 @@ pub fn many_iterations_note(n: usize, ranges_txt: &str) -> String {
     )
 }
 
+/// Katlanmış notun eki: kopyaların iletileri başkadır, gösterilen `chain`
+/// yinelemesininkidir (#806). Zincirsiz kopyada (generic örnekleme) ilkinin.
+pub fn shown_copy_note(chain: &[(String, i128)]) -> String {
+    if chain.is_empty() {
+        return lstr!(
+            en: "; the values differ, the message shows those of the earliest copy";
+            tr: "; değerler farklı, ileti en baştaki kopyanınkini gösteriyor"
+        );
+    }
+    let ranges = iteration_ranges(&[chain.to_vec()]);
+    lstr!(
+        en: "; the values differ, the message shows those of {ranges}";
+        tr: "; değerler farklı, ileti {ranges} yinelemesininkini gösteriyor"
+    )
+}
+
 /// Zincirlerin değişken başına (konuma göre) en küçük..en büyük değeri:
 /// "i = 0..3, j = 1".
 pub fn iteration_ranges(chains: &[IterationChain]) -> String {

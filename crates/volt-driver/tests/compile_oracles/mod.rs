@@ -20,6 +20,7 @@
 
 #![allow(dead_code)]
 
+pub mod struct_name;
 pub mod unrolled;
 
 use std::collections::HashSet;
@@ -336,7 +337,8 @@ fn well_formed(diagnostics: &[Diagnostic]) -> Vec<Finding> {
 
 /// Hiç örneklenmemiş generic modülün gövdesi dışarıdadır: parametresinin
 /// değeri yoktur, SV'si yazılmaz (ADR-0111, W1006). Sabitlerdeki yerleşik
-/// çağrılar için: [`evaluated_calls`].
+/// çağrılar için: [`evaluated_calls`]. Adı struct olmayan literal de dışarıdadır
+/// (#815, [`struct_name`]).
 fn no_error_type(
     ast: &SourceFile,
     map: &SourceMap,
@@ -366,6 +368,7 @@ fn no_error_type(
                 .is_some_and(|&t| typeck.types.is_error(t))
                 && !in_template(expr.span)
                 && !evaluated.contains(e)
+                && !struct_name::names_no_struct(ast, &analysis.resolve, *e)
         })
         .map(|(_, expr)| finding(Oracle::ErrorType, place(map, expr.span)))
         .collect()

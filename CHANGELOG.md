@@ -20,7 +20,8 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   ve 455 verir. 0.1.27 bu kolu tanısız derliyordu. Kabul edilen girdi ve
   üretilen SystemVerilog değişmez, uyarı reddetmez. Yardım iki yolu verir:
   `let v : u9 = …` v0.2.0'ın değerini bugünden alır, `let v : u8 = …`
-  bugünkü değeri korur. Uyarı almayanlar: bir porta, register'a ya da
+  bugünkü değeri korur. Kolunda bir Trit çarpımı olan seçimde yardım yalnız
+  v0.2.0'ın yolunu verir. Uyarı almayanlar: bir porta, register'a ya da
   tipli `let`'e yazılan ifade; bugün de doğal genişlikteki değeri veren
   yerler (`(if c { b } else { a + b }) as u16`); kesilen bitleri sonuca
   ulaşmayan ifade (`& 15`); değeri ortak genişliğe sığan ve genişliği
@@ -31,11 +32,55 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   sayan derlemeler (CI betikleri) böyle bir kol içeren tasarımda düşer.
   Yapılacak: yardımın iki yolundan birini seçin. Kitabın "Limitations"
   sayfası ve `volt explain W2018` kuralı anlatır.
+- **Davranış değişikliği.** Sınırı aşan bir iç `for`, dış döngünün her
+  kopyası için ayrı bir E2027 vermez (#806): `for i in 0..3` içindeki
+  `for j in i..5000` tek tanı alır; ileti sınırı ilk aşan kopyanın
+  sayısını söyler, not kaç kopyada aştığını ("reported once; occurs in 3
+  unrolled 'for' iterations (i = 0..2); the values differ, the message
+  shows those of i = 0"). 0.1.27 burada üç tanı veriyordu. Reddedilen girdi
+  aynıdır. Kimi etkiler: tanı sayısını okuyan betikler.
+- **Davranış değişikliği.** Hedefinden geniş bir Trit çarpımı bir porta
+  yazılan dizi literalinin elemanıyken sonraki elemanları bir bit
+  kaydırıyordu (#812): `g = [t * (s + s), s]` (`g : [i8; 2]`) `t = 1`,
+  `s = 100` için `g[1]`'i 200 veriyordu, şimdi 100 verir. Tekrar biçimi
+  (`[t * (s + s); 2]`) ve `if` kolundaki dizi literali de düzeldi. 0.1.27
+  bunları tanısız derliyordu; `volt test` ise Verilator'ın WIDTHTRUNC
+  uyarısıyla duruyordu. Kimi etkiler: bu biçimi `volt build` ile üretip
+  SV'sini başka bir akışta kullananlar.
+- **Davranış değişikliği.** Geniş bir Trit çarpımının yanındaki `<<` kendi
+  tipinde hesaplanır (#816). `(t * (s * r)) & (r << 2)` (`t : Trit`,
+  `s, r : i8`, hedef `i16`) `t = 1`, `s = r = 100` için 272 veriyordu;
+  `r << 2` bir `i8`'dir (-112), doğru değer 10000'dir. Hedefe yazılan `&`,
+  `|`, `^` ile `as` içindeki `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, bir
+  toplamın ya da `if`/`match` kolunun içindeki `<<` de düzeldi. Değer,
+  kaydırma `let q : i8 = r << 2` ile ayrıldığında çıkan değerdir. İşlemin
+  ortak genişliğine kesilen daha geniş kaydırma (`(s + r) << 1`) bölmede
+  ve iç içe işlemde 0.1.27'deki gibi kesilir. 0.1.27
+  bunları kaydırmayla ilgili bir ileti vermeden derliyordu; `volt test`
+  çoğu yerde Verilator'ın WIDTHEXPAND uyarısıyla duruyordu. Kimi etkiler:
+  bu biçimleri yazan herkes.
 
 ### Changed
 
 - `examples/riscv_core.volt` ve `examples/riscv_pipeline.volt`: W2018 alan
   yedi tipsiz `let`'e `: u32` yazıldı; üretilen SystemVerilog aynıdır.
+
+### Fixed
+
+- Sınırı aşan iç döngünün denetimi dış döngünün kopya sayısının karesiyle
+  uzuyordu (#806): her kopyadan sonra o ana dek biriken bütün tanılar
+  yeniden özetleniyordu. Tanı artık bir kez özetlenir; 2000 kopyada süre
+  1,5 saniyeden 0,05 saniyeye indi.
+- Trit çarpımının içinde büyüyen bir toplam varken sonuç hedefe açık
+  dönüşümle iner (#803): `y = t * (s + s)` (`s, y : i8`). 0.1.27 hedeften
+  geniş bir ifade yazıyordu, Verilator WIDTHTRUNC ya da WIDTHEXPAND veriyor
+  ve `volt test` duruyordu. Düzeltme çarpımın bir aritmetik ya da bit
+  işleminin, kaydırmanın, `~`'nin, `as`'ın işleneni ve `if`/`match` kolu
+  olduğu yerleri ve karşılaştırmayı da kapsar: çarpımın yanındaki dar
+  işlenen onun genişliğine açıkça genişletilir, işlemin kesmesi olduğu
+  gibi kalır. Dizi literali (#812) ve çarpımın yanındaki `<<` (#816)
+  dışında değerler değişmez; sol işleneninde çarpım olan `<<`
+  (`(r * (t * (s * 3))) << 1`) 0.1.27'nin değerini verir.
 
 ### Tests
 
@@ -45,6 +90,19 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   Verilator'da o değeri vermelidir. `arm_cut_warning_tests` uyarının çıktığı
   ve çıkmadığı yerleri, iletiyi, öteki geçiş uyarılarıyla ilişkisini,
   derlemdeki yerleri ve yardımın iki yolunun değerini sınar.
+- `trit_product_target_sim_tests` (#803, #812, #816): çarpımın yazıldığı hedef
+  biçimleri, dizi literalleri de içinde, elle hesaplanan değerlerle
+  Verilator'da; işlenen, kol ve karşılaştırma içinde kalan çarpım uyarısız
+  derlenir ve 0.1.27'nin değerini verir, yanındaki `<<` ise kendi tipininkini
+  (#816); `tests/real_bugs/812_trit_product_array_element.volt` ve
+  `tests/real_bugs/816_shift_beside_a_trit_product.volt`.
+  #806: katlama işini sayan test,
+  `tests/fuzz_regressions/slow_for_diag_fold_82b_6aba8392.volt`.
+- Gece fuzz'ının #815'te durduğu girdi `tests/fuzz_regressions/` altındadır.
+  Adı struct olmayan bir struct literali (`const Q` varken `Q { a: 5 }`)
+  derleyicide bugün de tanısız kabul edilir; `compile_never_panics`'in tip
+  kâhini bu literali #815 kapanana dek bulgu saymaz
+  (`compile_oracles/struct_name.rs`, issue'su `known-failures.yml`'de).
 
 ## [0.1.27] - 2026-12-28
 

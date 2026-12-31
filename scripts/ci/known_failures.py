@@ -18,7 +18,8 @@ same GitHub client (`mutants_exclusions.GitHub`):
 A rule of the fuzz target compile_never_panics (ADR-0194 K2) waits for its
 issue in the same way: `SKIP_ISSUE` in
 `crates/volt-driver/tests/compile_oracles/unrolled.rs` (inputs left after the
-parse). A file without its line fails; the change that removes a rule removes
+parse) and `struct_name.rs` (an expression the error-type oracle leaves out).
+A file without its line fails; the change that removes a rule removes
 its line from `FUZZ_RULES` here.
 
 The issue states are read with the workflow's token. Without a token or a
@@ -48,6 +49,7 @@ FUZZ_RULES_DIR = Path("crates/volt-driver/tests/compile_oracles")
 # File, what it is called in a message, the line that names its issue.
 FUZZ_RULES = [
     ("unrolled.rs", "fuzz skip rule", re.compile(r"^pub const SKIP_ISSUE: u32 = (\d+);$", re.M)),
+    ("struct_name.rs", "fuzz oracle rule", re.compile(r"^pub const SKIP_ISSUE: u32 = (\d+);$", re.M)),
 ]
 RELATIONS = {"expect", "test", "codes", "safety", "location", "hardware"}
 
@@ -226,10 +228,11 @@ def self_test() -> int:
         assert "twice" in str(err), err
     # End to end.
     with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
-        p, rule = Path(d, "k.json"), Path(d, "unrolled.rs")
+        p, rule, second = Path(d, "k.json"), Path(d, "unrolled.rs"), Path(d, "struct_name.rs")
         p.write_text(text, encoding="utf-8")
         rule.write_text("/// #782.\npub const SKIP_ISSUE: u32 = 782;\n", encoding="utf-8")
-        fuzz = {782: {"state": "open", "pull": False}}
+        second.write_text("pub const SKIP_ISSUE: u32 = 815;\n", encoding="utf-8")
+        fuzz = {n: {"state": "open", "pull": False} for n in (782, 815)}
         both = opened | fuzz
 
         def run(github, pr=None):
@@ -248,6 +251,7 @@ def self_test() -> int:
             assert run(Fake(both, closing={n}), 400) == 1
         assert issue_errors(fuzz_rules(Path(d)), Fake({}), None) == [
             "fuzz skip rule `unrolled.rs`: issue #782 does not exist",
+            "fuzz oracle rule `struct_name.rs`: issue #815 does not exist",
         ]
         # A rule whose issue cannot be read is an error, not no rule.
         rule.write_text("pub const LIMIT: u32 = 782;\n", encoding="utf-8")

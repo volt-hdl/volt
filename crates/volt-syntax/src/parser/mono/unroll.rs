@@ -41,11 +41,11 @@ use volt_ast::{
     LetDecl, PortBinding, SourceFile, Stmt, StmtKind,
 };
 use volt_diagnostics::{
-    fold_duplicates, lstr, Applicability, Diagnostic, ErrorCode, LabeledSpan, Suggestion,
+    lstr, Applicability, CopyFolder, Diagnostic, ErrorCode, LabeledSpan, Suggestion,
 };
 use volt_span::{FileId, Span};
 
-use super::budget::{ExpansionBudget, MAX_EXPANSION_NODES};
+use super::budget::{fold_from, ExpansionBudget, MAX_EXPANSION_NODES};
 use super::clone::{BlockRole, Cloner};
 use super::scope::{
     invisible_name, invisible_name_error, shadowing_warning, Binding, Entry, Roots, Scopes,
@@ -247,10 +247,11 @@ impl Unroller<'_> {
         };
         // Katlama işareti: bu döngünün ürettiği tanılar buradan başlar.
         let mark = self.diagnostics.len();
+        let mut folder = CopyFolder::default();
         let mut out = Vec::new();
         for v in start..end {
             let Some(ctx) = self.alloc_ctx(span) else {
-                return out;
+                break;
             };
             self.budget.charge(1);
             self.budget.charge_text(f.var.text.len());
@@ -292,20 +293,22 @@ impl Unroller<'_> {
             // Her yinelemeden sonra: bu döngünün özdeş tanıları katlanır
             // (ADR-0068). Sonradan katlamak yetmez — 283² kopya önce
             // belleğe yığılırdı; bellek O(farklı tanı) kalır.
-            fold_duplicates(self.diagnostics, mark);
+            fold_from(self.diagnostics, mark, &mut folder);
             // Düğüm bütçesi (ADR-0068 §4, §6): gövde × yineleme çarpımı da
             // AÇILIM SIRASINDA denetlenir (E4010 ilkesi, ADR-0067 §2).
             if self.over_budget(&f.var.text, span) {
-                return out;
+                break;
             }
             // Hata kurtarma düğümü taşıyan gövde bir kez açılır (ADR-0068
             // §6): tanısı zaten verildi, kopyaları katlanırdı; parse hatası
             // anlamsal aşamaları durdurduğundan ek kopyanın bilgi değeri
             // yok. Tek kopya modülde kalır (LSP çözümlemesi için).
             if recovered {
-                return out;
+                break;
             }
         }
+        fold_from(self.diagnostics, mark, &mut folder);
+        self.diagnostics.extend(folder.finish());
         out
     }
 
@@ -541,18 +544,23 @@ impl Unroller<'_> {
             return None;
         }
         if e - s > MAX_UNROLL {
-            self.diagnostics.push(Diagnostic::error(
-                ErrorCode::E2027,
-                lstr!(
-                    en: "'for {var}' unrolls {} iterations, the limit is {MAX_UNROLL}", e - s;
-                    tr: "'for {var}' {} yinelemeye açılıyor, sınır {MAX_UNROLL}", e - s
-                ),
-                LabeledSpan::primary(
-                    span,
-                    lstr!(en: "too many iterations"; tr: "çok fazla yineleme"),
-                ),
-                lstr!(en: "narrow the range"; tr: "aralığı daraltın"),
-            ));
+            // Sayı dış döngünün değerine bağlı olabilir (`for j in i..N`):
+            // döngü bir tanı alır, sayı ilk aşan kopyanındır (#806).
+            self.diagnostics.push(
+                Diagnostic::error(
+                    ErrorCode::E2027,
+                    lstr!(
+                        en: "'for {var}' unrolls {} iterations, the limit is {MAX_UNROLL}", e - s;
+                        tr: "'for {var}' {} yinelemeye açılıyor, sınır {MAX_UNROLL}", e - s
+                    ),
+                    LabeledSpan::primary(
+                        span,
+                        lstr!(en: "too many iterations"; tr: "çok fazla yineleme"),
+                    ),
+                    lstr!(en: "narrow the range"; tr: "aralığı daraltın"),
+                )
+                .with_varying_message(),
+            );
             return None;
         }
         Some((s, e))

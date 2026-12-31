@@ -235,7 +235,13 @@ fn annotate_one(ast: &SourceFile, d: volt_diagnostics::Diagnostic) -> volt_diagn
         }
         one_iteration_note(&chain)
     } else {
-        fold_note(ast, ctx, &d.folded_ctxs)
+        let mut note = fold_note(ast, ctx, &d.folded_ctxs);
+        if d.folded_messages_differ {
+            note.push_str(&volt_diagnostics::iteration::shown_copy_note(
+                &ast.generate.chain(ctx),
+            ));
+        }
+        note
     };
     let d = d.with_note(NoteKind::Note, note);
     match ast.generate.outermost_span(ctx) {
