@@ -179,17 +179,7 @@ impl TypeChecker<'_, '_> {
     /// `op`'un içinde, bir çarpanı Trit çarpımı taşıyan çarpma var mı: çarpma
     /// kendi genişliğinde değil çarpanlarınınkinde yapılır.
     fn multiplies_a_product(&self, op: Idx<Expr>) -> bool {
-        self.product_factors_width(op).is_some()
-    }
-
-    /// Öyle çarpmaların yapıldığı genişliklerin en darı.
-    pub(super) fn product_factors_width(&self, op: Idx<Expr>) -> Option<u32> {
-        let mut least: Option<u32> = None;
-        // Literalin kendi genişliği yok: öteki çarpanınki geçerlidir.
-        let typed = |e| {
-            let range = self.types.int_range(*self.expr_types.get(&e)?)?;
-            Some(u32::from(range.2))
-        };
+        let mut found = false;
         volt_ast::visit::walk_expr(self.ast, op, |e| {
             if let ExprKind::Binary {
                 op: BinOp::Mul,
@@ -197,15 +187,11 @@ impl TypeChecker<'_, '_> {
                 rhs,
             } = self.ast.exprs[e].kind
             {
-                let multiplied = self.trit_product_side(e).is_none()
+                found |= self.trit_product_side(e).is_none()
                     && (self.holds_trit_product(lhs) || self.holds_trit_product(rhs));
-                if multiplied {
-                    let width = typed(lhs).max(typed(rhs));
-                    least = least.into_iter().chain(width).min();
-                }
             }
         });
-        least
+        found
     }
 
     /// Hiçbir gezinin uğramadığı kesilen işlenenler, yazıldıkları sırayla.

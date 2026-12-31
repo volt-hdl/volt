@@ -21,6 +21,7 @@ use volt_ast::op_width::is_bitwise;
 use volt_ast::{BinOp, Expr, ExprKind, Idx, UnOp};
 use volt_diagnostics::{lstr, Diagnostic, ErrorCode, LabeledSpan};
 
+use super::arith_cut::is_arith;
 use super::arm_cut::ArmRead;
 use super::literal_tree::Walk;
 use super::region::Context;
@@ -86,8 +87,8 @@ impl TypeChecker<'_, '_> {
         // Yanında Trit çarpımı olan toplamın genişliğini ortak kural
         // vermez; üretici onu tipinin genişliğinde yalıtır (ADR-0145).
         let at = if self.natural_context(sum).is_none() {
-            let factors = self.product_factors_width(sum);
-            at.narrowed_to(factors.map_or(today.width, |w| w.min(today.width)))
+            let written = self.width_beside_a_product(sum);
+            at.narrowed_to(written.map_or(today.width, |w| w.min(today.width)))
         } else {
             at
         };
@@ -95,6 +96,51 @@ impl TypeChecker<'_, '_> {
         if let Some(growing) = self.growing_sums.get_mut(&sum) {
             growing.seen = Some(shows);
         }
+    }
+
+    /// Trit çarpımı taşıyan `+ - *`'ların bugün yapıldığı genişliklerin en
+    /// darı, tiplerininkinden darsa: bir yanı kaydırma, `~` ya da `as` olan
+    /// işlem iki yanın ortak genişliğinde, öteki çarpmalar geniş çarpanın
+    /// genişliğinde yapılır.
+    fn width_beside_a_product(&self, sum: Idx<Expr>) -> Option<u32> {
+        // Literalin kendi genişliği yok: öteki yanınki geçerlidir.
+        let typed = |e| {
+            let range = self.types.int_range(*self.expr_types.get(&e)?)?;
+            Some(u32::from(range.2))
+        };
+        let isolated = |e: Idx<Expr>| {
+            matches!(
+                self.ast.exprs[e].kind,
+                ExprKind::Cast { .. }
+                    | ExprKind::Unary {
+                        op: UnOp::BitNot,
+                        ..
+                    }
+                    | ExprKind::Binary {
+                        op: BinOp::Shl | BinOp::Shr,
+                        ..
+                    }
+            )
+        };
+        let mut least: Option<u32> = None;
+        volt_ast::visit::walk_expr(self.ast, sum, |e| {
+            let ExprKind::Binary { op, lhs, rhs } = self.ast.exprs[e].kind else {
+                return;
+            };
+            if !is_arith(op) || self.is_trit_arith(e) || !self.holds_trit_product(e) {
+                return;
+            }
+            let sides = typed(lhs).into_iter().chain(typed(rhs));
+            let width = if isolated(lhs) || isolated(rhs) {
+                sides.min()
+            } else if op == BinOp::Mul {
+                sides.max()
+            } else {
+                None
+            };
+            least = least.into_iter().chain(width).min();
+        });
+        least
     }
 
     /// Doğal genişliği sorulamayan `region`'daki büyüyen toplamların bugünkü

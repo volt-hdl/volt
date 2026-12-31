@@ -211,6 +211,25 @@ fn a_multiplication_by_a_trit_product_keeps_the_width_of_its_factors() {
     silent("i16", "y = ((t * (f + g)) * e) as i8");
 }
 
+/// Bir yanı kaydırma, `~` ya da `as` olan işlem Trit çarpımının yanında
+/// bugün iki yanın ortak genişliğinde (8 bit) yapılır: `as i16` e = f = g =
+/// 127, t = 1 için -2 verir, v0.2.0'da 254.
+#[test]
+fn an_isolated_operand_cuts_the_sum_to_the_common_width() {
+    let sum = "e + ((t * (f + g)) >> 1)";
+    warns("i16", "y = (e + ((t * (f + g)) >> 1)) as i16", &[sum]);
+    warns("i16", "y = (e + ((t * (f + g)) >> 1)) as i9", &[sum]);
+    silent("i16", "y = (e + ((t * (f + g)) >> 1)) as i8");
+    let inverted = "e - (~(t * (f + g)))";
+    warns("i16", "y = (e - (~(t * (f + g)))) as i9", &[inverted]);
+    let product = "((f + g) as i8) * (t * (f + g))";
+    warns(
+        "i16",
+        "y = (((f + g) as i8) * (t * (f + g))) as i9",
+        &[product],
+    );
+}
+
 /// Dizinin de değeri okunur: `y * (W + 1) + W` (W = 2) en çok 5'tir.
 /// a + b + c (u8) 765'e çıkar, 9 bite sığmaz.
 #[test]

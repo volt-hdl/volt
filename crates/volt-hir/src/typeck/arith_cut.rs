@@ -306,7 +306,7 @@ pub(super) fn combine(op: BinOp, (a, b): Bounds, (c, d): Bounds) -> Option<Bound
 }
 
 /// `+ - *`: W2016'nın baktığı işleçler.
-fn is_arith(op: BinOp) -> bool {
+pub(super) fn is_arith(op: BinOp) -> bool {
     matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul)
 }
 
