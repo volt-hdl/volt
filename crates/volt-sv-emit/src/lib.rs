@@ -636,6 +636,8 @@ fn new_emitter<'a>(
         inverted_at: HashMap::new(),
         narrowed: 0,
         region: None,
+        whole_shl: None,
+        enclosed: false,
         written: 0,
         measuring: false,
         cuts: HashMap::new(),
@@ -1001,6 +1003,10 @@ pub(crate) struct Emitter<'a> {
     /// Yazılmakta olan SV bölgesinin gerçek genişliği (`sv_region.rs`, #803);
     /// 0: Trit çarpımı yok ya da ölçülüyor, `None`: bölge başlamadı.
     pub(crate) region: Option<u32>,
+    /// En dıştaki işlemin, bağlamına kesilmeyen `<<` işleneni (#816).
+    pub(crate) whole_shl: Option<Idx<Expr>>,
+    /// Yazılan ifade `as` dışında bir ifadenin içinde mi?
+    pub(crate) enclosed: bool,
     /// Çarpımlı bölgede son yazılan ifadenin metninin SV genişliği; 0:
     /// bilinmiyor ya da bölgede çarpım yok.
     pub(crate) written: u32,

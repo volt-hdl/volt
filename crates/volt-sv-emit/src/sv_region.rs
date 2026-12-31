@@ -17,17 +17,19 @@
 //! değiştirirdi: `((c ? s : t * (s * r)) + r) as i16` toplamı 9 bite keser,
 //! 16 bite değil.
 //!
-//! Tek istisna `<<`'dir (#816): sonucu sol işleneninin tipindedir
-//! (type-inference.md), geniş bölgede hesaplansa tipin attığı bitler kalır.
-//! Çarpımlı bölgede `<<` kendi bölgesidir, tam tipinin genişliğindedir ve
-//! dışarıya ondan sonra genişler ([`Emitter::cut_shl`]).
+//! Tek istisna çarpımın yanındaki `<<`'dir (#816): sonucu sol işleneninin
+//! tipindedir (type-inference.md), geniş bölgede hesaplansa tipin attığı
+//! bitler kalır. Sol işleneninde çarpım yoksa kendi bölgesidir, tam tipinin
+//! genişliğindedir ve dışarıya ondan sonra genişler ([`Emitter::cut_shl`]).
+//! Sol işleneninde çarpım olan `<<` bölgenin içinde, çarpımın genişliğinde
+//! kalır: `(r * (t * (s * 3))) << 1` 16 bittir.
 
 use std::cmp::Ordering;
 
 use volt_ast::op_width::{is_arith, is_bitwise, value_arms};
 use volt_ast::{BinOp, Expr, ExprKind, Idx, UnOp};
 
-use crate::expr::{is_comparison, Sig, PREC_UNARY};
+use crate::expr::{is_comparison, Sig};
 
 use crate::Emitter;
 
@@ -71,6 +73,27 @@ impl Emitter<'_> {
         measure: bool,
         mut write: impl FnMut(&mut Self) -> String,
     ) -> String {
+        let whole = if self.enclosed {
+            None
+        } else {
+            self.whole_shl_operand(idx)
+        };
+        let outer = std::mem::replace(&mut self.whole_shl, whole);
+        let cast = matches!(self.ast.exprs[idx].kind, ExprKind::Cast { .. });
+        let enclosed = std::mem::replace(&mut self.enclosed, !cast);
+        let text = self.emit_measured(idx, measure, &mut write);
+        self.enclosed = enclosed;
+        self.whole_shl = outer;
+        text
+    }
+
+    /// `emit_region`'ın gövdesi, `whole_shl` kurulmuşken.
+    fn emit_measured(
+        &mut self,
+        idx: Idx<Expr>,
+        measure: bool,
+        write: &mut impl FnMut(&mut Self) -> String,
+    ) -> String {
         let wide = measure || self.holds_trit_product(idx);
         self.region = Some(if wide { UNMEASURED } else { 0 });
         if self.measuring {
@@ -110,46 +133,26 @@ impl Emitter<'_> {
         self.at_region(target, format!("{target}'({text})"))
     }
 
-    pub(crate) fn in_product_region(&self) -> bool {
-        self.region.unwrap_or(0) > 0
+    /// Çarpımlı bölgede, sol işleneninde çarpım olmayan `<<` mi?
+    pub(crate) fn is_sized_shl(&self, idx: Idx<Expr>) -> bool {
+        matches!(self.region, Some(1..)) && self.is_free_shl(idx)
     }
 
-    pub(crate) fn is_shl(&self, idx: Idx<Expr>) -> bool {
-        matches!(
-            self.ast.exprs[idx].kind,
-            ExprKind::Binary { op: BinOp::Shl, .. }
-        )
+    /// Sol işleneninde Trit çarpımı olmayan `<<` mi?
+    fn is_free_shl(&self, idx: Idx<Expr>) -> bool {
+        let ExprKind::Binary {
+            op: BinOp::Shl,
+            lhs,
+            ..
+        } = self.ast.exprs[idx].kind
+        else {
+            return false;
+        };
+        !self.has_trit_product(lhs)
     }
 
-    /// Çarpımlı bölgedeki `<<`'nin tipi; ötekilerde `None`.
-    pub(crate) fn sized_shl(&mut self, idx: Idx<Expr>) -> Option<Sig> {
-        let wide = self.is_shl(idx)
-            && match self.region {
-                Some(_) => self.in_product_region(),
-                None => self.has_trit_product(idx),
-            };
-        if wide {
-            self.natural_sig(idx)
-        } else {
-            None
-        }
-    }
-
-    /// Kendi bölgesinde yazılmış `<<`, dış bölgede. İçindeki çarpım onu
-    /// tipinden geniş yaptıysa (`src`) tipine kesilir ve `src`'ye geri
-    /// genişler: yanındaki işlemlerin genişliği değişmez.
-    pub(crate) fn cut_shl(&mut self, own: Sig, text: String) -> String {
-        let src = self.written;
-        match src.cmp(&own.width) {
-            Ordering::Greater => {
-                return self.at_region(src, format!("{src}'({}'({text}))", own.width));
-            }
-            Ordering::Less | Ordering::Equal => {}
-        }
-        if self.measuring {
-            self.written = own.width;
-            return text;
-        }
+    /// Kendi bölgesinde yazılmış `own` tipindeki `<<`, dış bölgede.
+    pub(crate) fn cut_shl(&self, own: Sig, text: String) -> String {
         match self.region.unwrap_or(0).cmp(&own.width) {
             Ordering::Less | Ordering::Equal => text,
             Ordering::Greater => {
@@ -159,25 +162,37 @@ impl Emitter<'_> {
         }
     }
 
-    /// Trit çarpımının tamsayı yanı. Çarpım bu yanın tipindedir ve orada
-    /// sarar (ADR-0145 Karar 8): içinde çarpım olan `<<` `cut_shl`'nin geri
-    /// genişlettiği genişlikte değil, tipinde (bağlam genişse orada) kalır.
-    pub(crate) fn emit_product_side(&mut self, x: Idx<Expr>, ctx: Option<Sig>) -> String {
-        let own = match (self.is_shl(x), self.has_trit_product(x)) {
-            (true, true) => self.natural_sig(x),
-            _ => None,
+    /// En dıştaki `idx` işleminin kesilmeden yazılan `<<` işleneni:
+    /// yanındaki Trit çarpımı en az onun kadar geniştir. İşlemi 8 bite
+    /// indiren çarpımın i8 tipidir, çarpım 16 bittir; `<<` kesilse işlem
+    /// de, çarpımıyla birlikte, kesilirdi (`cut_if_narrowed`, #816). Dar
+    /// hedef alt bitleri okur: kesilmemesi onu değiştirmez. Bölmenin
+    /// işlenenleri dilin kesmesindedir (ADR-0112); başka bir ifadenin
+    /// içindeki işlem 0.1.27'deki gibi kesilir.
+    fn whole_shl_operand(&mut self, idx: Idx<Expr>) -> Option<Idx<Expr>> {
+        let ExprKind::Binary { op, lhs, rhs } = self.ast.exprs[idx].kind else {
+            return None;
         };
-        let Some(own) = own else {
-            return self.emit_operand(x, ctx, PREC_UNARY, false);
+        if !(is_arith(op) || is_bitwise(op)) || matches!(op, BinOp::Div | BinOp::Rem) {
+            return None;
+        }
+        let (shl, side) = match (
+            self.trit_product_int_side(lhs),
+            self.trit_product_int_side(rhs),
+        ) {
+            (Some(side), None) => (rhs, side),
+            (None, Some(side)) => (lhs, side),
+            (Some(_), Some(_)) | (None, None) => return None,
         };
-        let (text, written) = self.measured(|e| e.emit_operand(x, ctx, PREC_UNARY, false));
-        let width = ctx.map_or(own.width, |c| c.width.max(own.width));
-        self.written = width;
-        let text = match written.cmp(&width) {
-            Ordering::Greater => format!("{width}'({text})"),
-            Ordering::Less | Ordering::Equal => text,
-        };
-        self.cut_shl(Sig { width, ..own }, text)
+        if !self.is_free_shl(shl) {
+            return None;
+        }
+        let own = self.natural_sig(shl)?.width;
+        let product = self.natural_sig(side)?.width;
+        match product.cmp(&own) {
+            Ordering::Less => None,
+            Ordering::Equal | Ordering::Greater => Some(shl),
+        }
     }
 
     /// `idx`'in başlattığı bölgede bir Trit çarpımı var mı? Karşılaştırmanın

@@ -934,6 +934,8 @@ impl<'a> Emitter<'a> {
                 self.written = target;
                 self.at_region(target, cut)
             }
+            // Taşıyan işlem keser ve genişletir (`cut_garbling_operand`).
+            Fit::Bare if matches!(self.cuts.get(&idx), Some(Cut::ByParent)) => text,
             // Bölgenin genişliğine genişler (#803).
             Fit::Bare => self.at_region(self.written, text),
         }
@@ -963,14 +965,13 @@ impl<'a> Emitter<'a> {
         self.fit_to(idx, own, ctx)
     }
 
-    /// `own` genişliğindeki `idx` bağlamına nasıl uyar? Çarpımlı bölgede
-    /// `<<` kesilmez: tipinin genişliğindedir ve oradan genişler
-    /// (`cut_shl`). Bağlama kesilse taşıyan işlem de, 16 bitlik çarpımıyla
-    /// birlikte, kesilirdi (`cut_if_narrowed`, #816).
+    /// `own` genişliğindeki `idx` bağlamına nasıl uyar? Geniş bir Trit
+    /// çarpımının yanındaki `<<` kesilmez (`whole_shl_operand`): tipinin
+    /// genişliğindedir ve oradan genişler (`cut_shl`).
     fn fit_to(&self, idx: Idx<Expr>, own: Option<Sig>, ctx: Option<Sig>) -> Fit {
         match (own, ctx) {
             (Some(own), Some(ctx)) => match fit_width(own, ctx) {
-                Fit::Cut { .. } if self.in_product_region() && self.is_shl(idx) => Fit::Bare,
+                Fit::Cut { .. } if self.whole_shl == Some(idx) => Fit::Bare,
                 fit @ (Fit::Bare | Fit::Widen { .. } | Fit::Cut { .. }) => fit,
             },
             _ => Fit::Bare,
@@ -1331,9 +1332,10 @@ impl<'a> Emitter<'a> {
         let region = self.region;
         let place = region_place(&self.ast.exprs[idx].kind);
         let cut = self.cuts.get(&idx).copied();
-        let shl = match cut {
-            None => self.sized_shl(idx),
-            Some(_) => None,
+        let shl = if cut.is_none() && self.is_sized_shl(idx) {
+            self.natural_sig(idx)
+        } else {
+            None
         };
         if place != Place::Inside || cut.is_some() || shl.is_some() {
             self.region = None;

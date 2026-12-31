@@ -53,14 +53,12 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `r << 2` bir `i8`'dir (-112), doğru değer 10000'dir. Hedefe yazılan `&`,
   `|`, `^` ile `as` içindeki `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, bir
   toplamın ya da `if`/`match` kolunun içindeki `<<` de düzeldi. Değer,
-  kaydırma `let q : i8 = r << 2` ile ayrıldığında çıkan değerdir. Sol
-  işleneni böyle bir çarpımı bir işlemin ya da kolun içinde taşıyan `<<`
-  de kapsamdadır: `(r * (t * (s * 3))) << 1` 8 bittir, 16 değil.
-  0.1.27 bunları kaydırmayla ilgili bir ileti vermeden derliyordu.
-  Çarpımın yanında dar bir işlenen varsa `volt test` çoğu yerde
-  Verilator'ın WIDTHEXPAND uyarısıyla duruyordu; `(r * (t * (s * 3))) << 1`
-  gibi biçimlerde durmuyordu, değer sessizce farklıydı. Kimi etkiler: bu
-  biçimleri yazan herkes.
+  kaydırma `let q : i8 = r << 2` ile ayrıldığında çıkan değerdir. İşlemin
+  ortak genişliğine kesilen daha geniş kaydırma (`(s + r) << 1`) bölmede
+  ve iç içe işlemde 0.1.27'deki gibi kesilir. 0.1.27
+  bunları kaydırmayla ilgili bir ileti vermeden derliyordu; `volt test`
+  çoğu yerde Verilator'ın WIDTHEXPAND uyarısıyla duruyordu. Kimi etkiler:
+  bu biçimleri yazan herkes.
 
 ### Changed
 
@@ -80,8 +78,9 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   işleminin, kaydırmanın, `~`'nin, `as`'ın işleneni ve `if`/`match` kolu
   olduğu yerleri ve karşılaştırmayı da kapsar: çarpımın yanındaki dar
   işlenen onun genişliğine açıkça genişletilir, işlemin kesmesi olduğu
-  gibi kalır. Dizi literali (#812) ve `<<` (#816) dışında değerler
-  değişmez.
+  gibi kalır. Dizi literali (#812) ve çarpımın yanındaki `<<` (#816)
+  dışında değerler değişmez; sol işleneninde çarpım olan `<<`
+  (`(r * (t * (s * 3))) << 1`) 0.1.27'nin değerini verir.
 
 ### Tests
 
@@ -94,7 +93,7 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
 - `trit_product_target_sim_tests` (#803, #812, #816): çarpımın yazıldığı hedef
   biçimleri, dizi literalleri de içinde, elle hesaplanan değerlerle
   Verilator'da; işlenen, kol ve karşılaştırma içinde kalan çarpım uyarısız
-  derlenir ve 0.1.27'nin değerini verir, `<<` ise kendi tipinin değerini
+  derlenir ve 0.1.27'nin değerini verir, yanındaki `<<` ise kendi tipininkini
   (#816); `tests/real_bugs/812_trit_product_array_element.volt` ve
   `tests/real_bugs/816_shift_beside_a_trit_product.volt`.
   #806: katlama işini sayan test,

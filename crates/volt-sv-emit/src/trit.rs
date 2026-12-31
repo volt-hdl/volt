@@ -10,7 +10,7 @@
 use volt_ast::trit_code;
 use volt_ast::{BinOp, Expr, ExprKind, Idx, NumBase, TypeRef, TypeRefKind};
 
-use crate::expr::{sv_prec, Sig};
+use crate::expr::{sv_prec, Sig, PREC_UNARY};
 use crate::Emitter;
 
 /// Bir Trit kodunun SV literali (`2'sb01`); genişlik, işaret ve kod
@@ -111,7 +111,7 @@ impl Emitter<'_> {
         };
         let span = self.ast.exprs[x].span;
         let sel = self.in_own_region(|e| e.emit_in_own_type_prec(t, None, sv_prec(BinOp::Eq) + 1));
-        let val = self.emit_product_side(x, ctx);
+        let val = self.emit_operand(x, ctx, PREC_UNARY, false);
         let zero = self.fmt_int(0, NumBase::Dec, ctx, span);
         let (pos, neg) = (sv_code(trit_code::POS), sv_code(trit_code::NEG));
         Some(format!(

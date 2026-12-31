@@ -406,6 +406,13 @@ const OPERANDS: &[Operand] = &[
                 .map_or(NO_VALUE, |q| q | p(i))
         },
     },
+    // İşareti değiştiren `as` sınırdır: işleneni u8'de yazılır, sonuç i8'den
+    // işaretiyle genişler.
+    Operand {
+        out: 16,
+        form: "(t * (s * r)) | (((s as u8) | (r as u8)) as i8)",
+        value: |i| p(i) | i.1 | i.2,
+    },
     // -200'ün 8 bitlik örüntüsü 56'dır.
     Operand {
         out: 16,
@@ -443,6 +450,10 @@ const CLEAN: &[(&str, &str)] = &[
     // Çarpımın içindeki ve çarpımsız koldaki `<<`.
     ("i8", "(t * ((s * r) << 1)) | -3"),
     ("i8", "match k { 0 => t * (s * r), 1 => s, _ => (s + r) << k }"),
+    // Toplamı 8 bite kesen `t * s`'tir, `<<` değil.
+    ("i8", "((t * (s * r)) - ((s + r) << k)) + (t * s)"),
+    // Kesilen `<<` önce 8 bite iner, sonra 9 bite genişler.
+    ("i8", "((~r) << 3) ^ (((s * r) << 2) | (t * (s + r)))"),
     // Aynı tipe `as`: işleneni dış bölgenin içindedir.
     ("i8", "(t * (s + r)) | ((r & s) as i8)"),
     // `2 + 3` kolu 8 bittir: `<<` bölgesi ve tablo okuması da öyle.
@@ -485,7 +496,15 @@ fn simulate(tag: &str, forms: &[Operand], clean: &[(&str, &str)], by_hand: &[i64
     }
     let mut checks = String::new();
     for t in [1, -1, 0] {
-        for (s, r) in [(100, 100), (100, -128), (-128, 77), (-7, 3), (-64, 5)] {
+        for (s, r) in [
+            (100, 100),
+            (10, 3),
+            (100, 20),
+            (100, -128),
+            (-128, 77),
+            (-7, 3),
+            (-64, 5),
+        ] {
             for (c, k) in [(false, 0), (true, 1), (false, 2)] {
                 checks += &format!(
                     "    dut.tp = {};\n    dut.tn = {};\n    dut.s = {};\n    dut.r = {};\n    \
@@ -574,13 +593,6 @@ const SHIFTED: &[Operand] = &[
         form: "(t * (s * r)) ^ (r << 2)",
         value: |i| p(i) ^ sh(i, 2),
     },
-    // Tabanın kendi genişliği 8 bittir (`let q = r * (t * (s * r))`), `<<`'nin
-    // de. 0.1.27 uyarı vermeden 16 bitte hesaplıyordu.
-    Operand {
-        out: 24,
-        form: "(r * (t * (s * r))) << 1",
-        value: |i| cut(8, (i.2 * p(i)) << 1),
-    },
     Operand {
         out: 16,
         form: "((t * (s * r)) % (r << 2)) as i16",
@@ -622,23 +634,6 @@ const SHIFTED: &[Operand] = &[
         form: "((if c { r << 2 } else { t * (s * r) }) & -1) as i16",
         value: |i| if i.3 { sh(i, 2) } else { p(i) },
     },
-    // Seçimin tipi i8'dir: kaydırma ondan sonra genişler.
-    Operand {
-        out: 16,
-        form: "(P << 1) as i16",
-        value: |i| cut(8, picked(i) << 1),
-    },
-    // Yanındaki işlem kesilen kaydırmayla daralmaz: -(-128) = 128.
-    Operand {
-        out: 16,
-        form: "(-(P << 1)) as i16",
-        value: |i| -cut(8, picked(i) << 1),
-    },
-    Operand {
-        out: 16,
-        form: "((t * (s + r)) + (P << 2)) as i16",
-        value: |i| i.0 * (i.1 + i.2) + cut(8, picked(i) << 2),
-    },
     // (s + r) << 2 i9'dur: 800 - 1024 = -224; çarpım kesilmez.
     Operand {
         out: 16,
@@ -650,11 +645,129 @@ const SHIFTED: &[Operand] = &[
         form: "(t * (s * r)) & ((s + r) << 2)",
         value: |i| p(i) & cut(9, (i.1 + i.2) << 2),
     },
-    // t * (P << 1) i8'dir ve i8'de sarar: -(-128) = -128.
+    // Çarpım kaydırma kadar geniş, 9 bit; sıra değerden bağımsızdır.
+    Operand {
+        out: 16,
+        form: "(t * (s + r)) | ((s + r) << 1)",
+        value: |i| (i.0 * (i.1 + i.2)) | cut(9, (i.1 + i.2) << 1),
+    },
+    Operand {
+        out: 16,
+        form: "((s + r) << 2) & (t * (s * r))",
+        value: |i| p(i) & cut(9, (i.1 + i.2) << 2),
+    },
+];
+
+/// Sol işleneninde çarpım olan `<<`: 0.1.27'nin değeri kalır (ADR-0198).
+/// Taban çarpımın 16 bitindedir (`t * (s + r)` 9), `<<` de.
+const CARRIED: &[Operand] = &[
+    Operand {
+        out: 16,
+        form: "(r * (t * (s * 3))) << 1",
+        value: |i| cut(16, (i.2 * i.0 * i.1 * 3) << 1),
+    },
+    Operand {
+        out: 16,
+        form: "((r * (t * (s * 3))) << 1) as i16",
+        value: |i| cut(16, (i.2 * i.0 * i.1 * 3) << 1),
+    },
+    Operand {
+        out: 16,
+        form: "(t * (s + r) + r) << 1",
+        value: |i| cut(9, (i.0 * (i.1 + i.2) + i.2) << 1),
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s + r) + r) << 1) as i16",
+        value: |i| cut(9, (i.0 * (i.1 + i.2) + i.2) << 1),
+    },
+    Operand {
+        out: 16,
+        form: "(r * (t * (s * r))) << 1",
+        value: |i| cut(16, (i.2 * p(i)) << 1),
+    },
+    Operand {
+        out: 24,
+        form: "(r * (t * (s * r))) << 1",
+        value: |i| cut(16, (i.2 * p(i)) << 1),
+    },
+    Operand {
+        out: 16,
+        form: "((r * (t * (s * r))) << 1) as i16",
+        value: |i| cut(16, (i.2 * p(i)) << 1),
+    },
+    Operand {
+        out: 16,
+        form: "(P << 1) as i16",
+        value: |i| cut(16, picked(i) << 1),
+    },
+    Operand {
+        out: 16,
+        form: "(-(P << 1)) as i16",
+        value: |i| cut(16, -(picked(i) << 1)),
+    },
+    // Toplam 10 bite kesilir (W2016).
+    Operand {
+        out: 16,
+        form: "((t * (s + r)) + (P << 2)) as i16",
+        value: |i| cut(10, i.0 * (i.1 + i.2) + (picked(i) << 2)),
+    },
+    // `t * s` 8 bittir: `|` da 8 bitte kalır, 280 & 0xff = 24.
+    Operand {
+        out: 16,
+        form: "((t * s) << 1) | ((s + r) << 1)",
+        value: |i| cut(8, ((i.0 * i.1) << 1) | ((i.1 + i.2) << 1)),
+    },
+    Operand {
+        out: 16,
+        form: "(t * s) | ((s + r) << 1)",
+        value: |i| cut(8, (i.0 * i.1) | ((i.1 + i.2) << 1)),
+    },
     Operand {
         out: 16,
         form: "(t * (P << 1)) as i16",
-        value: |i| cut(8, i.0 * cut(8, picked(i) << 1)),
+        value: |i| cut(16, i.0 * (picked(i) << 1)),
+    },
+    // Kaydırmayı kesen çarpımın tipi değildir: bölme (W2015), 9 bitlik
+    // çarpımdan geniş kaydırma, yanında bir i8 daha olan kaydırma.
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) / ((s + r) << 1)) as i16",
+        value: |i| {
+            cut(8, p(i))
+                .checked_div(cut(8, (i.1 + i.2) << 1))
+                .unwrap_or(NO_VALUE)
+        },
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) % ((s + r) << 1)) as i16",
+        value: |i| {
+            cut(8, p(i))
+                .checked_rem(cut(8, (i.1 + i.2) << 1))
+                .unwrap_or(NO_VALUE)
+        },
+    },
+    Operand {
+        out: 16,
+        form: "(t * (s + r)) | ((s * r) << 1)",
+        value: |i| cut(9, (i.0 * (i.1 + i.2)) | ((i.1 * i.2) << 1)),
+    },
+    Operand {
+        out: 16,
+        form: "s & (((s + r) << 3) - (t * (s * r)))",
+        value: |i| i.1 & cut(8, ((i.1 + i.2) << 3) - p(i)),
+    },
+    Operand {
+        out: 16,
+        form: "(t * (s * r)) & (s | ((s + r) << 1))",
+        value: |i| cut(8, p(i) & (i.1 | ((i.1 + i.2) << 1))),
+    },
+    // Tabanında çarpım olan `<<` geniş bir çarpımın yanında da kesilir.
+    Operand {
+        out: 16,
+        form: "((t * (s + r)) << 1) ^ (t * (s * r))",
+        value: |i| cut(8, ((i.0 * (i.1 + i.2)) << 1) ^ p(i)),
     },
 ];
 
@@ -663,8 +776,26 @@ const SHIFTED: &[Operand] = &[
 #[test]
 fn issue_816_a_left_shift_beside_a_trit_product_keeps_its_own_width() {
     let by_hand = [
-        9888, 10112, -5888, -89, 10000, -10112, 10000, -10112, -128, 32, -10112, 10000, 88, 9988,
-        9984, 0, 10000, 32, -32, 264, 9776, 9984, 32,
+        9888, 10112, -5888, -89, 10000, -10112, 10000, -10112, 32, -10112, 10000, 88, 9988, 9984,
+        0, 10000, 9776, 9984, -40, 9984,
     ];
     simulate("shifted", SHIFTED, &[], &by_hand);
+}
+
+/// #816 sol işleneninde çarpım olmayan `<<`'yi düzeltir. Ötekiler t = 1
+/// iken Trit'siz eşlerinin değerindedir: (3 * 30) << 1 = 180, i16'ya sığar;
+/// (120 + 20) << 1 = 280, i9'da 280 - 512 = -232.
+#[test]
+fn a_left_shift_of_a_trit_product_keeps_the_value_it_had() {
+    for (o, want) in CARRIED.iter().zip([180, 180, 32, 32]) {
+        assert_eq!((o.value)((1, 10, 3, false, 0)), want, "{}", o.form);
+    }
+    for (o, want) in CARRIED.iter().zip([12000, 12000, -232, -232]) {
+        assert_eq!((o.value)((1, 100, 20, false, 0)), want, "{}", o.form);
+    }
+    let by_hand = [
+        -5536, -5536, 88, 88, -31616, -31616, -31616, 20000, -20000, 264, -40, -12, 20000, 0, 16,
+        232, 32, 16, -128,
+    ];
+    simulate("carried", CARRIED, &[], &by_hand);
 }
