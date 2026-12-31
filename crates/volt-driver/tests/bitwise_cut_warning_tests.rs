@@ -349,6 +349,27 @@ fn a_cast_that_cuts_the_region_of_a_trit_product_does_not_warn() {
     assert_eq!(operands("i16", body), ["t * (s + r)"], "{body}");
 }
 
+/// Trit çarpımı işlenenin kendisiyse bugün doğal genişliğinde hesaplanır;
+/// bir çarpmanın çarpanıysa çarpma çarpanların genişliğinde yapılır ve
+/// işlenen kesilir: s = r = 127, t = 1 için `s * (t * (s + r))` bugün 2,
+/// v0.2.0'da 32258'dir.
+#[test]
+fn a_multiplication_by_a_trit_product_is_cut_and_warns() {
+    for (body, operand) in [
+        ("y = (s * (t * (s + r))) ^ r", "s * (t * (s + r))"),
+        ("y = r | ((t * (s + r)) * s)", "(t * (s + r)) * s"),
+        (
+            "y = (s * (r + t * (s + r))) & (s + r)",
+            "s * (r + t * (s + r))",
+        ),
+        ("y = (~(s * (t * (s + r)))) ^ r", "~(s * (t * (s + r)))"),
+    ] {
+        assert_eq!(operands("i20", body), [operand], "{body}");
+        assert_eq!(operands("i8", body), [""; 0], "{body}");
+    }
+    assert_eq!(operands("i20", "y = (t * (s * r)) ^ r"), [""; 0]);
+}
+
 /// İç içe işlemde kesen her işlem kendi işlenenini gösterir.
 #[test]
 fn every_cut_operand_warns_once_at_its_own_place() {
