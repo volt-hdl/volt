@@ -97,10 +97,6 @@ impl TypeChecker<'_, '_> {
             return;
         };
         let selects = self.selects_a_product(cut.operand);
-        // İşlemin tipiyle aynı genişlikteki `as` çarpımın geniş bölgesini
-        // bugün kesmez: hedef o bitleri de alır.
-        let uncut_by_cast =
-            selects && read.top == op && read.cast.is_some_and(|c| c.bits == cut.common.width);
         let at = if cut.outgrows || selects {
             at.narrowed_to(cut.common.width)
         } else if self.product_is_cut(op, cut.least) {
@@ -108,8 +104,7 @@ impl TypeChecker<'_, '_> {
         } else {
             at
         };
-        let harmless =
-            !read.bound && !uncut_by_cast && (read.bits <= at.width || self.fits_uncut(op, at));
+        let harmless = !read.bound && (read.bits <= at.width || self.fits_uncut(op, at));
         self.cut_operands.remove(&op);
         if !harmless {
             // Trit çarpımı bölgesini kendi genişliğinde hesaplatabilir (#803),

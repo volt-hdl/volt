@@ -318,25 +318,18 @@ fn an_unknown_width_today_leaves_the_v0_2_0_way_alone_in_the_help() {
     }
 }
 
-/// İşlemin tipiyle aynı genişlikteki `as`, bugün Trit çarpımının geniş
-/// bölgesini kesmez: hedef 8'den çok bit alır, v0.2.0'da almaz. Çarpımın
-/// işlenenin kendisinde ya da bir kolunda durması fark etmez.
+/// `as i8` Trit çarpımının geniş bölgesini de keser (#825): hedef yalnız
+/// iki kuralda aynı olan alt 8 biti alır.
 #[test]
-fn a_cast_that_does_not_cut_the_region_of_a_trit_product_warns() {
-    let select = "if e { s } else { t * (s * r) }";
-    for (body, operand) in [
-        ("y = (r ^ (t * (s * r))) as i8", "t * (s * r)"),
-        ("y = (r ^ (if e { s } else { t * (s * r) })) as i8", select),
-        (
-            "y = (~(r ^ (if e { s } else { t * (s * r) }))) as i8",
-            select,
-        ),
+fn a_cast_that_cuts_the_region_of_a_trit_product_does_not_warn() {
+    for body in [
+        "y = (r ^ (t * (s * r))) as i8",
+        "y = (r ^ (if e { s } else { t * (s * r) })) as i8",
+        "y = (~(r ^ (if e { s } else { t * (s * r) }))) as i8",
+        "y = ((r ^ (if e { s } else { t * (s * r) })) + r) as i8",
     ] {
-        assert_eq!(operands("i16", body), [operand], "{body}");
+        assert_eq!(operands("i16", body), [""; 0], "{body}");
     }
-    // Toplam i9'dur, `as i8` onu keser: alt 8 bit iki kuralda aynıdır.
-    let body = "y = ((r ^ (if e { s } else { t * (s * r) })) + r) as i8";
-    assert_eq!(operands("i16", body), [""; 0], "{body}");
 }
 
 /// İç içe işlemde kesen her işlem kendi işlenenini gösterir.

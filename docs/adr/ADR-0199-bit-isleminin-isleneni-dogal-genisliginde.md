@@ -1,6 +1,6 @@
 # ADR-0199: `& | ^` İşleminin İşleneni Doğal Genişliğinde Girer — v0.2.0 Kuralı ve Geçiş Uyarısı W2019 (#818)
 
-> Statü: Önerildi — seçenek (a) bakımcının kararı (2026-12-31), metin onay bekliyor; uyarı v0.1.28'de, kural v0.2.0'da
+> Statü: Kabul edildi — 2026-12-31 (bakımcı kararı)
 > İlgili: ADR-0188 (K1: esnek işlenen işlemden önce kesilmez; bu ADR aynı kuralı `& | ^`'ye uygular), ADR-0198 (seçimin aynı kuralı ve W2018), ADR-0116 (W2016: aritmetiğin kesilen işleneni, aynı yapı), ADR-0145 (Trit çarpımının genişliği), ADR-0119 (İ3: geçiş uyarısı), ADR-0100 (son hane), ADR-0025 (esnek aralık)
 > Issue: #818
 > Tarih: 2026-12-31
@@ -87,9 +87,6 @@ işlenenin üst bitleri sıfırdır.
      İşaretsiz `&` bu son kuralla, genişliği okunmadıkça uyarı almaz.
    - Sınıflandırılmamış bir bağlamda uyarı çıkar: yersiz uyarı bir ileti,
      eksik uyarı habersiz değişen donanımdır.
-   - Trit çarpımının geniş bölgesini, işlemin tipiyle aynı genişlikteki bir
-     `as` bugün kesmez (`(r ^ (t * (s * r))) as i8`, 8 bitten geniş
-     hedefte). v0.2.0'da keser; uyarı çıkar.
    - Generic `S : Trit` ile kurulan ağaç (`S + 1`, i3) literal değildir
      (#626): işlem Trit sinyalli eşiyle aynı uyarıyı alır.
 6. **Öteki uyarılarla ilişki.** İşlem başına bir işlenen gösterilir: doğal
