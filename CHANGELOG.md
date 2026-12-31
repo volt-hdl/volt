@@ -47,6 +47,20 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   bunları tanısız derliyordu; `volt test` ise Verilator'ın WIDTHTRUNC
   uyarısıyla duruyordu. Kimi etkiler: bu biçimi `volt build` ile üretip
   SV'sini başka bir akışta kullananlar.
+- **Davranış değişikliği.** Geniş bir Trit çarpımının yanındaki `<<` kendi
+  tipinde hesaplanır (#816). `(t * (s * r)) & (r << 2)` (`t : Trit`,
+  `s, r : i8`, hedef `i16`) `t = 1`, `s = r = 100` için 272 veriyordu;
+  `r << 2` bir `i8`'dir (-112), doğru değer 10000'dir. Hedefe yazılan `&`,
+  `|`, `^` ile `as` içindeki `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, bir
+  toplamın ya da `if`/`match` kolunun içindeki `<<` de düzeldi. Değer,
+  kaydırma `let q : i8 = r << 2` ile ayrıldığında çıkan değerdir. Sol
+  işleneni böyle bir çarpımı bir işlemin ya da kolun içinde taşıyan `<<`
+  de kapsamdadır: `(r * (t * (s * 3))) << 1` 8 bittir, 16 değil.
+  0.1.27 bunları kaydırmayla ilgili bir ileti vermeden derliyordu.
+  Çarpımın yanında dar bir işlenen varsa `volt test` çoğu yerde
+  Verilator'ın WIDTHEXPAND uyarısıyla duruyordu; `(r * (t * (s * 3))) << 1`
+  gibi biçimlerde durmuyordu, değer sessizce farklıydı. Kimi etkiler: bu
+  biçimleri yazan herkes.
 
 ### Changed
 
@@ -66,7 +80,8 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   işleminin, kaydırmanın, `~`'nin, `as`'ın işleneni ve `if`/`match` kolu
   olduğu yerleri ve karşılaştırmayı da kapsar: çarpımın yanındaki dar
   işlenen onun genişliğine açıkça genişletilir, işlemin kesmesi olduğu
-  gibi kalır. Dizi literali dışında değerler değişmez.
+  gibi kalır. Dizi literali (#812) ve `<<` (#816) dışında değerler
+  değişmez.
 
 ### Tests
 
@@ -76,10 +91,12 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   Verilator'da o değeri vermelidir. `arm_cut_warning_tests` uyarının çıktığı
   ve çıkmadığı yerleri, iletiyi, öteki geçiş uyarılarıyla ilişkisini,
   derlemdeki yerleri ve yardımın iki yolunun değerini sınar.
-- `trit_product_target_sim_tests` (#803, #812): çarpımın yazıldığı hedef
+- `trit_product_target_sim_tests` (#803, #812, #816): çarpımın yazıldığı hedef
   biçimleri, dizi literalleri de içinde, elle hesaplanan değerlerle
   Verilator'da; işlenen, kol ve karşılaştırma içinde kalan çarpım uyarısız
-  derlenir ve 0.1.27'nin değerini verir; `tests/real_bugs/812_trit_product_array_element.volt`.
+  derlenir ve 0.1.27'nin değerini verir, `<<` ise kendi tipinin değerini
+  (#816); `tests/real_bugs/812_trit_product_array_element.volt` ve
+  `tests/real_bugs/816_shift_beside_a_trit_product.volt`.
   #806: katlama işini sayan test,
   `tests/fuzz_regressions/slow_for_diag_fold_82b_6aba8392.volt`.
 - Gece fuzz'ının #815'te durduğu girdi `tests/fuzz_regressions/` altındadır.

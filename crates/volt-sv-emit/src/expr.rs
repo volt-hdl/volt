@@ -10,6 +10,8 @@
 //! Verilator `-Wall` WIDTHEXPAND uyarısı üretmez ve genişleme SV
 //! bağlam kurallarına değil metne yazılır.
 
+use std::cmp::Ordering;
+
 use volt_ast::bit_width::Scalar;
 use volt_ast::op_width::{self, is_bitwise, Width};
 pub(crate) use volt_ast::op_width::{is_arith, value_arms};
@@ -136,20 +138,19 @@ fn lit_prec(text: &str) -> u8 {
 /// İfadenin içinde bulunduğu SV bölgesiyle ilişkisi (`sv_region.rs`).
 #[derive(PartialEq, Eq)]
 enum Place {
-    /// İşlem, kol, dönüşüm, ad ve literal: bağlam içeri akar.
+    /// İşlem, kol, dönüşüm, ad ve literal: bağlam içeri akar. Mantık
+    /// işleminin yanları `bool`'dur ya da karşılaştırmadır.
     Inside,
     /// Karşılaştırma: iki yanı ayrı bir bölgedir, sonucu 1 bittir.
     Root,
-    /// Seçim, çağrı, birleştirme, mantık işlemi: içindekiler yazıldıkları
-    /// yerde kendi bölgelerini başlatır.
+    /// Seçim, çağrı, birleştirme: içindekiler yazıldıkları yerde kendi
+    /// bölgelerini başlatır.
     Boundary,
 }
 
 fn region_place(kind: &ExprKind) -> Place {
     match kind {
         ExprKind::Binary { op, .. } if is_comparison(*op) => Place::Root,
-        ExprKind::Binary { op, .. } if is_comparison_or_logical(*op) => Place::Boundary,
-        ExprKind::Unary { op: UnOp::Not, .. } => Place::Boundary,
         ExprKind::Binary { .. }
         | ExprKind::Unary { .. }
         | ExprKind::IntLit { .. }
@@ -201,29 +202,19 @@ enum Fit {
 
 /// İşaret farkında metne dokunulmaz.
 fn fit_width(own: Sig, target: Sig) -> Fit {
-    if own.signed != target.signed || own.width == target.width {
-        Fit::Bare
-    } else if own.width < target.width {
-        Fit::Widen {
+    if own.signed != target.signed {
+        return Fit::Bare;
+    }
+    match own.width.cmp(&target.width) {
+        Ordering::Equal => Fit::Bare,
+        Ordering::Less => Fit::Widen {
             signed: own.signed,
             target: target.width,
-        }
-    } else {
-        Fit::Cut {
+        },
+        Ordering::Greater => Fit::Cut {
             src: own.width,
             target: target.width,
-        }
-    }
-}
-
-/// `value`, `sig`'in değer aralığında mı?
-fn fits(sig: Sig, value: LitValue) -> bool {
-    let bits = sig.width - u32::from(sig.signed);
-    let limit = 1u128.checked_shl(bits).unwrap_or(u128::MAX);
-    if value.neg {
-        sig.signed && value.mag <= limit
-    } else {
-        value.mag < limit
+        },
     }
 }
 
@@ -927,16 +918,13 @@ impl<'a> Emitter<'a> {
         } else {
             self.width_of(idx)
         };
-        let fit = match (own, ctx) {
-            (Some(own), Some(target)) => fit_width(own, target),
-            _ => Fit::Bare,
-        };
+        let fit = self.fit_to(idx, own, ctx);
         match fit {
             Fit::Widen { signed, target } if isolate => {
                 let sign = if signed { "$signed" } else { "$unsigned" };
-                self.cast_at_region(self.written, target, &format!("{sign}({text})"))
+                self.cast_at_region(target, &format!("{sign}({text})"))
             }
-            Fit::Widen { target, .. } => self.cast_at_region(self.written, target, &text),
+            Fit::Widen { target, .. } => self.cast_at_region(target, &text),
             // Doğal genişlikteki tipsiz `let` dar hedefe: taşma biti
             // bilerek atılır (ADR-0025), kesme açık yazılır. Kendi
             // genişliğini taşıyan ifade (kaydırma, seçim, dönüşüm) de: SV'de
@@ -946,9 +934,7 @@ impl<'a> Emitter<'a> {
                 self.written = target;
                 self.at_region(target, cut)
             }
-            // Yaprak bölgenin genişliğine genişler; kaydırma ve `~` bölgenin
-            // içindedir, işlenenleri genişledi (#803).
-            Fit::Bare if isolate => text,
+            // Bölgenin genişliğine genişler (#803).
             Fit::Bare => self.at_region(self.written, text),
         }
     }
@@ -974,8 +960,19 @@ impl<'a> Emitter<'a> {
         } else {
             None
         };
+        self.fit_to(idx, own, ctx)
+    }
+
+    /// `own` genişliğindeki `idx` bağlamına nasıl uyar? Çarpımlı bölgede
+    /// `<<` kesilmez: tipinin genişliğindedir ve oradan genişler
+    /// (`cut_shl`). Bağlama kesilse taşıyan işlem de, 16 bitlik çarpımıyla
+    /// birlikte, kesilirdi (`cut_if_narrowed`, #816).
+    fn fit_to(&self, idx: Idx<Expr>, own: Option<Sig>, ctx: Option<Sig>) -> Fit {
         match (own, ctx) {
-            (Some(own), Some(ctx)) => fit_width(own, ctx),
+            (Some(own), Some(ctx)) => match fit_width(own, ctx) {
+                Fit::Cut { .. } if self.in_product_region() && self.is_shl(idx) => Fit::Bare,
+                fit @ (Fit::Bare | Fit::Widen { .. } | Fit::Cut { .. }) => fit,
+            },
             _ => Fit::Bare,
         }
     }
@@ -1023,9 +1020,7 @@ impl<'a> Emitter<'a> {
         // Kaydırmanın sol işleneni kendi genişliğindedir; geniş bir Trit
         // çarpımının yanında (`(r >> 2) & (t * (s * r))`) SV onu bölgenin
         // genişliğinde okur (#803).
-        let in_wider_region = matches!(op, BinOp::Shl | BinOp::Shr)
-            && self.region.unwrap_or(0) > ctx.map_or(0, |c| c.width);
-        if is_bitwise(op) || in_wider_region {
+        if is_bitwise(op) || is_shift(op) {
             self.widen_if_narrow(operand, text, ctx)
         } else {
             text
@@ -1336,11 +1331,15 @@ impl<'a> Emitter<'a> {
         let region = self.region;
         let place = region_place(&self.ast.exprs[idx].kind);
         let cut = self.cuts.get(&idx).copied();
-        if place != Place::Inside || cut.is_some() {
+        let shl = match cut {
+            None => self.sized_shl(idx),
+            Some(_) => None,
+        };
+        if place != Place::Inside || cut.is_some() || shl.is_some() {
             self.region = None;
         }
         let text = if place != Place::Boundary && self.region.is_none() {
-            self.emit_region(idx, |e| {
+            self.emit_region(idx, shl.is_some(), |e| {
                 e.emit_prec_text(idx, ctx, parent_prec, is_right_operand)
             })
         } else {
@@ -1350,10 +1349,10 @@ impl<'a> Emitter<'a> {
         if place == Place::Root {
             self.written = 1;
         }
-        match cut {
-            Some(Cut::Itself(_)) => self.at_region(self.written, text),
-            _ => text,
+        if let Some(own) = shl {
+            return self.cut_shl(own, text);
         }
+        text
     }
 
     /// `emit_prec`, bölgesi bilinirken. `written` metnin SV genişliğidir,
@@ -2787,9 +2786,9 @@ impl<'a> Emitter<'a> {
         if nat.width >= ctx.width || nat.signed != ctx.signed || !self.width_dependent(idx) {
             return None;
         }
-        let (inner, written) = self.measured(|e| e.emit_prec(idx, Some(nat), PREC_TERNARY, false));
+        let inner = self.in_own_region(|e| e.emit_prec(idx, Some(nat), PREC_TERNARY, false));
         let sign = if nat.signed { "$signed" } else { "$unsigned" };
-        Some(self.cast_at_region(written, ctx.width, &format!("{sign}({inner})")))
+        Some(self.cast_at_region(ctx.width, &format!("{sign}({inner})")))
     }
 
     /// Sayısal literal boyutlandırma (§10). Negatif değer `-16'sd2`.
@@ -2819,17 +2818,12 @@ impl<'a> Emitter<'a> {
             return value.to_string();
         };
         let LitValue { neg, mag } = value;
-        // Bölge bağlamdan genişse literal orada yazılır; bağlamına sığmayan
-        // kesilmiş örüntüsüyle kalır ve genişler (#803).
-        let region = self.region.filter(|&region| region > sig.width);
-        let sig = match region {
-            Some(width) if fits(sig, value) => Sig { width, ..sig },
-            Some(_) => {
-                let text = self.in_own_region(|e| e.fmt_int(value, base, Some(sig), span));
-                return self.at_region(sig.width, text);
-            }
-            None => sig,
-        };
+        // Literal bağlamının genişliğinde yazılır, bölge genişse oradan
+        // genişler (#803): sığmayanın kesilmiş örüntüsü de öyle.
+        if self.region.is_some() {
+            let text = self.in_own_region(|e| e.fmt_int(value, base, Some(sig), span));
+            return self.at_region(sig.width, text);
+        }
         let w = sig.width;
         let minus = if neg { "-" } else { "" };
         // İşaretli bağlamda her taban işaretli yazılır: işaretsiz bir

@@ -16,11 +16,19 @@
 //! genişletmeyle hesapladığı değerdir. Kararları buna bağlamak değeri
 //! değiştirirdi: `((c ? s : t * (s * r)) + r) as i16` toplamı 9 bite keser,
 //! 16 bite değil.
+//!
+//! Tek istisna `<<`'dir (#816): sonucu sol işleneninin tipindedir
+//! (type-inference.md), geniş bölgede hesaplansa tipin attığı bitler kalır.
+//! Çarpımlı bölgede `<<` kendi bölgesidir, tam tipinin genişliğindedir ve
+//! dışarıya ondan sonra genişler ([`Emitter::cut_shl`]).
+
+use std::cmp::Ordering;
 
 use volt_ast::op_width::{is_arith, is_bitwise, value_arms};
 use volt_ast::{BinOp, Expr, ExprKind, Idx, UnOp};
 
-use crate::expr::is_comparison;
+use crate::expr::{is_comparison, Sig, PREC_UNARY};
+
 use crate::Emitter;
 
 /// Metni yazıldıktan sonra boyut dönüşümüyle kesilen ifade: kendi
@@ -32,6 +40,9 @@ pub(crate) enum Cut {
     /// İfade kendini keser (`cut_if_narrowed`); kesilmeden önceki genişlik.
     Itself(u32),
 }
+
+/// Genişliği henüz ölçülmeyen çarpımlı bölge: hiçbir metni genişletmez.
+const UNMEASURED: u32 = 1;
 
 impl Emitter<'_> {
     /// `write`'ı kendi bölgesinde koşar: dış bölgenin genişliği içeri
@@ -49,18 +60,24 @@ impl Emitter<'_> {
     }
 
     /// Bölgenin kökü `idx` yazılıyor. Ölçerken iç bölgeler de bir kez
-    /// yazılır: genişlikleri ölçülen metinde de aynıdır.
+    /// yazılır: genişlikleri ölçülen metinde de aynıdır. `measure`, içinde
+    /// çarpım olmayan bölgeyi de ölçtürür.
+    ///
+    /// `region`, çarpımsız bölgede 0'dır, ölçülen çarpımlı bölgede
+    /// [`UNMEASURED`].
     pub(crate) fn emit_region(
         &mut self,
         idx: Idx<Expr>,
+        measure: bool,
         mut write: impl FnMut(&mut Self) -> String,
     ) -> String {
-        self.region = Some(0);
+        let wide = measure || self.holds_trit_product(idx);
+        self.region = Some(if wide { UNMEASURED } else { 0 });
         if self.measuring {
             return write(self);
         }
         let cuts = std::mem::take(&mut self.cuts);
-        if self.holds_trit_product(idx) {
+        if wide {
             let state = (self.pushed, self.push_arms_of, self.narrowed);
             let loop_width = self.loop_width.len();
             self.measuring = true;
@@ -86,15 +103,81 @@ impl Emitter<'_> {
         }
     }
 
-    /// Kendi bölgesindeki `text` (`src` bit) `target` bite dönüştürülür ve
-    /// bölge genişse oraya genişler. Dönüşüm bir bit yitirmiyorsa tek
-    /// dönüşüm yeter.
-    pub(crate) fn cast_at_region(&mut self, src: u32, target: u32, text: &str) -> String {
+    /// Kendi bölgesindeki `text` `target` bite dönüştürülür ve bölge
+    /// genişse oradan genişler.
+    pub(crate) fn cast_at_region(&mut self, target: u32, text: &str) -> String {
         self.written = target;
-        match self.region {
-            Some(region) if region > target && src <= target => format!("{region}'({text})"),
-            _ => self.at_region(target, format!("{target}'({text})")),
+        self.at_region(target, format!("{target}'({text})"))
+    }
+
+    pub(crate) fn in_product_region(&self) -> bool {
+        self.region.unwrap_or(0) > 0
+    }
+
+    pub(crate) fn is_shl(&self, idx: Idx<Expr>) -> bool {
+        matches!(
+            self.ast.exprs[idx].kind,
+            ExprKind::Binary { op: BinOp::Shl, .. }
+        )
+    }
+
+    /// Çarpımlı bölgedeki `<<`'nin tipi; ötekilerde `None`.
+    pub(crate) fn sized_shl(&mut self, idx: Idx<Expr>) -> Option<Sig> {
+        let wide = self.is_shl(idx)
+            && match self.region {
+                Some(_) => self.in_product_region(),
+                None => self.has_trit_product(idx),
+            };
+        if wide {
+            self.natural_sig(idx)
+        } else {
+            None
         }
+    }
+
+    /// Kendi bölgesinde yazılmış `<<`, dış bölgede. İçindeki çarpım onu
+    /// tipinden geniş yaptıysa (`src`) tipine kesilir ve `src`'ye geri
+    /// genişler: yanındaki işlemlerin genişliği değişmez.
+    pub(crate) fn cut_shl(&mut self, own: Sig, text: String) -> String {
+        let src = self.written;
+        match src.cmp(&own.width) {
+            Ordering::Greater => {
+                return self.at_region(src, format!("{src}'({}'({text}))", own.width));
+            }
+            Ordering::Less | Ordering::Equal => {}
+        }
+        if self.measuring {
+            self.written = own.width;
+            return text;
+        }
+        match self.region.unwrap_or(0).cmp(&own.width) {
+            Ordering::Less | Ordering::Equal => text,
+            Ordering::Greater => {
+                let sign = if own.signed { "$signed" } else { "$unsigned" };
+                self.at_region(own.width, format!("{sign}({text})"))
+            }
+        }
+    }
+
+    /// Trit çarpımının tamsayı yanı. Çarpım bu yanın tipindedir ve orada
+    /// sarar (ADR-0145 Karar 8): içinde çarpım olan `<<` `cut_shl`'nin geri
+    /// genişlettiği genişlikte değil, tipinde (bağlam genişse orada) kalır.
+    pub(crate) fn emit_product_side(&mut self, x: Idx<Expr>, ctx: Option<Sig>) -> String {
+        let own = match (self.is_shl(x), self.has_trit_product(x)) {
+            (true, true) => self.natural_sig(x),
+            _ => None,
+        };
+        let Some(own) = own else {
+            return self.emit_operand(x, ctx, PREC_UNARY, false);
+        };
+        let (text, written) = self.measured(|e| e.emit_operand(x, ctx, PREC_UNARY, false));
+        let width = ctx.map_or(own.width, |c| c.width.max(own.width));
+        self.written = width;
+        let text = match written.cmp(&width) {
+            Ordering::Greater => format!("{width}'({text})"),
+            Ordering::Less | Ordering::Equal => text,
+        };
+        self.cut_shl(Sig { width, ..own }, text)
     }
 
     /// `idx`'in başlattığı bölgede bir Trit çarpımı var mı? Karşılaştırmanın

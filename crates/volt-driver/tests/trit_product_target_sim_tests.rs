@@ -294,6 +294,9 @@ fn issue_803_the_design_builds_without_a_diagnostic() {
     assert!(!out.contains("error") && !out.contains("warning"), "{out}");
 }
 
+/// Sıfıra bölme: değer aranmaz.
+const NO_VALUE: i64 = i64::MIN;
+
 /// Bir girdi: t, s, r, c, k.
 type Input = (i64, i64, i64, bool, u8);
 
@@ -381,6 +384,34 @@ const OPERANDS: &[Operand] = &[
         form: "P / 3",
         value: |i| cut(8, picked(i) / 3),
     },
+    // 200 i8'e sığmaz, örüntüsü -56'dır; çarpımın genişliğinde de öyle.
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) + ((s + r) & 200)) as i16",
+        value: |i| p(i) + ((i.1 + i.2) & -56),
+    },
+    // Genişleten `as`'ın işleneni i8'de bölünür: t = -1, s = -128 için
+    // çarpım -128'e sarar (ADR-0145 Karar 8), -128 / -128 = 1.
+    Operand {
+        out: 24,
+        form: "((s / (t * s)) as i8) as i24",
+        value: |i| i.1.checked_div(cut(8, i.0 * i.1)).unwrap_or(NO_VALUE),
+    },
+    // Aynı genişlikteki `as`'ın işleneni de i8'de bölünür.
+    Operand {
+        out: 16,
+        form: "(((s / (t * s)) as i8) | (t * (s * r))) as i16",
+        value: |i| {
+            i.1.checked_div(cut(8, i.0 * i.1))
+                .map_or(NO_VALUE, |q| q | p(i))
+        },
+    },
+    // -200'ün 8 bitlik örüntüsü 56'dır.
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) + ((s + r) & -200)) as i16",
+        value: |i| p(i) + ((i.1 + i.2) & 56),
+    },
 ];
 
 /// Değeri aranmayan, lint'i temiz olması gereken biçimler: çarpımın
@@ -407,6 +438,15 @@ const CLEAN: &[(&str, &str)] = &[
     ("i8", "if c { (r << 2) / (~(t * ((s * r) >> 1))) } else { (r % r) + (t * (s * 3)) }"),
     ("i8", "((~(t * ((s * r) >> 1))) & (t * (s + r))) % (-3 * r)"),
     ("i12", "(if c { if c { ~-3 } else { t * (s * 3) } } else { if c { t * (w * w) } else { w } }) as i12"),
+    // Toplam 8 bite kesilir, kesilmeden önce 9 bittir.
+    ("i16", "(((~(s * r)) * (t * ((s * r) + r))) + (~s)) as i16"),
+    // Çarpımın içindeki ve çarpımsız koldaki `<<`.
+    ("i8", "(t * ((s * r) << 1)) | -3"),
+    ("i8", "match k { 0 => t * (s * r), 1 => s, _ => (s + r) << k }"),
+    // Aynı tipe `as`: işleneni dış bölgenin içindedir.
+    ("i8", "(t * (s + r)) | ((r & s) as i8)"),
+    // `2 + 3` kolu 8 bittir: `<<` bölgesi ve tablo okuması da öyle.
+    ("i8", "((if c { 2 + 3 } else { TB[k] }) << 1) & (t * (s * r))"),
 ];
 
 fn spelled(form: &str) -> String {
@@ -418,27 +458,34 @@ fn spelled(form: &str) -> String {
 /// 10000 + 100 = 10100, 9 bitte 10100 - 20 * 512 = -140; yarısı -70.
 #[test]
 fn issue_803_a_wide_product_inside_an_operand_keeps_the_value_of_the_operation() {
-    let known: Input = (1, 100, 100, false, 0);
-    let by_hand = [-140, -70, -140];
-    for (o, want) in OPERANDS.iter().zip(by_hand) {
-        assert_eq!((o.value)(known), want, "{}", o.form);
+    simulate("operands", OPERANDS, CLEAN, &[-140, -70, -140]);
+}
+
+/// Verilator `forms`'u uyarısız derler ve `value`'ların değerini verir;
+/// `clean` biçimlerinde yalnız uyarı aranır. `by_hand`, baştaki biçimlerin
+/// t = 1, s = r = 100, c = false, k = 2 için elle hesaplanan değeridir.
+fn simulate(tag: &str, forms: &[Operand], clean: &[(&str, &str)], by_hand: &[i64]) {
+    for (o, &want) in forms.iter().zip(by_hand) {
+        // `match k`'nin çarpım kolu k = 0'dadır.
+        let k = if o.form.contains('M') { 0 } else { 2 };
+        assert_eq!((o.value)((1, 100, 100, false, k)), want, "{}", o.form);
     }
     if tools::require(tools::Tool::Verilator).is_none() {
         return;
     }
     let mut ports = String::new();
     let mut body = String::new();
-    for (i, o) in OPERANDS.iter().enumerate() {
+    for (i, o) in forms.iter().enumerate() {
         ports += &format!("    out y{i} : i{}\n", o.out);
         body += &format!("    y{i} = {}\n", spelled(o.form));
     }
-    for (i, (ty, form)) in CLEAN.iter().enumerate() {
+    for (i, (ty, form)) in clean.iter().enumerate() {
         ports += &format!("    out z{i} : {ty}\n");
         body += &format!("    z{i} = {}\n", spelled(form));
     }
     let mut checks = String::new();
     for t in [1, -1, 0] {
-        for (s, r) in [(100, 100), (100, -128), (-128, 77), (-7, 3)] {
+        for (s, r) in [(100, 100), (100, -128), (-128, 77), (-7, 3), (-64, 5)] {
             for (c, k) in [(false, 0), (true, 1), (false, 2)] {
                 checks += &format!(
                     "    dut.tp = {};\n    dut.tn = {};\n    dut.s = {};\n    dut.r = {};\n    \
@@ -448,25 +495,176 @@ fn issue_803_a_wide_product_inside_an_operand_keeps_the_value_of_the_operation()
                     s & 0xff,
                     r & 0xff
                 );
-                for (i, o) in OPERANDS.iter().enumerate() {
-                    let want = (o.value)((t, s, r, c, k)) & ((1 << o.out) - 1);
+                for (i, o) in forms.iter().enumerate() {
+                    let want = (o.value)((t, s, r, c, k));
+                    if want == NO_VALUE {
+                        continue;
+                    }
+                    let want = want & ((1 << o.out) - 1);
                     checks += &format!("    assert_eq(dut.y{i}, {want});\n");
                 }
             }
         }
     }
     let design = format!(
-        "const KN : i8 = -3;\n\nmodule Operands {{\n    in  tp : bool\n    in  tn : bool\n    \
+        "const KN : i8 = -3;\nconst TB : [i8; 4] = [100, -3, 7, 0];\n\nmodule Operands {{\n    in  tp : bool\n    in  tn : bool\n    \
          in  s : i8\n    in  r : i8\n    in  w : i12\n    in  c : bool\n    in  k : u2\n{ports}\n    \
          let t : Trit = if tp {{ 1 }} else if tn {{ -1 }} else {{ 0 }}\n{body}}}\n\n\
          test \"operands\" {{\n    let dut = Operands {{ }};\n{checks}}}\n"
     );
     let (ok, out) = volt(
-        "operands",
+        tag,
         &design,
         &["test", "trit_target_test.volt", "--target-dir", "build"],
     );
     assert!(ok, "{out}\n{design}");
     assert!(out.contains("test result: ok. 1 passed; 0 failed"), "{out}");
     assert!(!out.contains("WIDTH"), "{out}");
+}
+
+/// Kaydırma sol işleneninin tipindedir (type-inference.md): `r << n`, r : i8,
+/// 8 bite kesilir, ondan sonra genişler (#816).
+fn sh((_, _, r, _, _): Input, n: u8) -> i64 {
+    cut(8, r << n)
+}
+
+/// `t * (s * r)`, 16 bit.
+fn p((t, s, r, _, _): Input) -> i64 {
+    t * s * r
+}
+
+const SHIFTED: &[Operand] = &[
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) + (r << 2)) as i16",
+        value: |i| p(i) + sh(i, 2),
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) - (r << 2)) as i16",
+        value: |i| p(i) - sh(i, 2),
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) * (r << 2)) as i16",
+        value: |i| cut(16, p(i) * sh(i, 2)),
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) / (r << 2)) as i16",
+        value: |i| p(i).checked_div(sh(i, 2)).unwrap_or(NO_VALUE),
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) & (r << 2)) as i16",
+        value: |i| p(i) & sh(i, 2),
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) ^ (r << 2)) as i16",
+        value: |i| p(i) ^ sh(i, 2),
+    },
+    Operand {
+        out: 16,
+        form: "(t * (s * r)) & (r << 2)",
+        value: |i| p(i) & sh(i, 2),
+    },
+    Operand {
+        out: 16,
+        form: "(t * (s * r)) ^ (r << 2)",
+        value: |i| p(i) ^ sh(i, 2),
+    },
+    // Tabanın kendi genişliği 8 bittir (`let q = r * (t * (s * r))`), `<<`'nin
+    // de. 0.1.27 uyarı vermeden 16 bitte hesaplıyordu.
+    Operand {
+        out: 24,
+        form: "(r * (t * (s * r))) << 1",
+        value: |i| cut(8, (i.2 * p(i)) << 1),
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) % (r << 2)) as i16",
+        value: |i| p(i).checked_rem(sh(i, 2)).unwrap_or(NO_VALUE),
+    },
+    Operand {
+        out: 16,
+        form: "((r << 2) - (t * (s * r))) as i16",
+        value: |i| sh(i, 2) - p(i),
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) & (r << k)) as i16",
+        value: |i| p(i) & sh(i, i.4),
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s + r)) + (r << 2)) as i16",
+        // Toplam bugün 9 bittedir, `<<` olmadan da.
+        value: |i| cut(9, i.0 * (i.1 + i.2) + sh(i, 2)),
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) + ((r << 2) + s)) as i16",
+        value: |i| p(i) + sh(i, 2) + i.1,
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) & ((r << 2) >> 1)) as i16",
+        value: |i| p(i) & (sh(i, 2) >> 1),
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) & (~(r << 2))) as i16",
+        value: |i| p(i) & !sh(i, 2),
+    },
+    Operand {
+        out: 16,
+        form: "((if c { r << 2 } else { t * (s * r) }) & -1) as i16",
+        value: |i| if i.3 { sh(i, 2) } else { p(i) },
+    },
+    // Seçimin tipi i8'dir: kaydırma ondan sonra genişler.
+    Operand {
+        out: 16,
+        form: "(P << 1) as i16",
+        value: |i| cut(8, picked(i) << 1),
+    },
+    // Yanındaki işlem kesilen kaydırmayla daralmaz: -(-128) = 128.
+    Operand {
+        out: 16,
+        form: "(-(P << 1)) as i16",
+        value: |i| -cut(8, picked(i) << 1),
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s + r)) + (P << 2)) as i16",
+        value: |i| i.0 * (i.1 + i.2) + cut(8, picked(i) << 2),
+    },
+    // (s + r) << 2 i9'dur: 800 - 1024 = -224; çarpım kesilmez.
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) + ((s + r) << 2)) as i16",
+        value: |i| p(i) + cut(9, (i.1 + i.2) << 2),
+    },
+    Operand {
+        out: 16,
+        form: "(t * (s * r)) & ((s + r) << 2)",
+        value: |i| p(i) & cut(9, (i.1 + i.2) << 2),
+    },
+    // t * (P << 1) i8'dir ve i8'de sarar: -(-128) = -128.
+    Operand {
+        out: 16,
+        form: "(t * (P << 1)) as i16",
+        value: |i| cut(8, i.0 * cut(8, picked(i) << 1)),
+    },
+];
+
+/// #816: çarpımın yanındaki `<<` 16 bitte hesaplanıyordu, i8'in attığı
+/// bitler kalıyordu: r << 2 = 400, oysa i8'de 400 - 512 = -112.
+#[test]
+fn issue_816_a_left_shift_beside_a_trit_product_keeps_its_own_width() {
+    let by_hand = [
+        9888, 10112, -5888, -89, 10000, -10112, 10000, -10112, -128, 32, -10112, 10000, 88, 9988,
+        9984, 0, 10000, 32, -32, 264, 9776, 9984, 32,
+    ];
+    simulate("shifted", SHIFTED, &[], &by_hand);
 }
