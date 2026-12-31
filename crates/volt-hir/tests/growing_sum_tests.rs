@@ -182,6 +182,21 @@ fn a_sum_beside_a_wide_trit_product_is_computed_at_its_own_type() {
     silent("i16", "y = e + (t * (f + g))");
 }
 
+/// `as` ve `<<` böyle bir toplamın da yalnız alt bitlerini okuyabilir:
+/// toplam 9 bittir, `as i8` 8'ini okur, `as i16` hepsini (#825).
+#[test]
+fn a_reader_of_the_low_bits_of_a_sum_beside_a_trit_product() {
+    silent("i16", "y = (e + (t * (f * g))) as i8");
+    silent("i16", "y = ((e + (t * (f + g))) as i8) + e");
+    silent("i8", "y = (e + (t * (f + g))) << 1");
+    silent("i16", "y = ((e + (t * (f + g))) >> 1) as i8");
+    let sum = "e + (t * (f + g))";
+    warns("i16", "y = (e + (t * (f + g))) as i16", &[sum]);
+    warns("i16", "y = (e + (t * (f + g))) << 1", &[sum]);
+    warns("i16", "y = ((e + (t * (f + g))) >> 2) as i8", &[sum]);
+    warns("i16", "y = ((e + (t * (f + g))) / 3) as i8", &[sum]);
+}
+
 /// Dizinin de değeri okunur: `y * (W + 1) + W` (W = 2) en çok 5'tir.
 /// a + b + c (u8) 765'e çıkar, 9 bite sığmaz.
 #[test]

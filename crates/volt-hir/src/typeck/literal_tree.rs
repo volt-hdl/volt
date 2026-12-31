@@ -463,15 +463,22 @@ impl TypeChecker<'_, '_> {
                 written: self.cast_source_bits(inner, at.width, bits),
             });
             self.walk_region(inner, at, read, false);
-        } else if let Some(own) = self.least_cut_context(inner) {
-            // Geniş bir Trit çarpımıyla dar bir işlenenin `& | ^`'si: doğal
+        } else {
+            // Geniş bir Trit çarpımının yanında dar bir işlenen: doğal
             // genişlik sorulamaz, `as` bölgeyi yine keser (#825).
             let mut read = Read::written(self.ast.exprs[cast].span, inner, bits, bound);
-            read.arms.cast = Some(CastRead {
-                bits,
-                written: own.width,
-            });
-            self.walk_as(Walk::Operands(inner), inner, own, read, false);
+            for (walk, own) in [
+                (Walk::Sums, self.least_sum_context(inner)),
+                (Walk::Operands(inner), self.least_cut_context(inner)),
+            ] {
+                let Some(own) = own else { continue };
+                read.arms.cast = Some(CastRead {
+                    bits,
+                    written: own.width,
+                });
+                self.walk_as(walk, inner, own, read, false);
+            }
+            self.drop_unseen_sums();
         }
     }
 
@@ -645,8 +652,11 @@ impl TypeChecker<'_, '_> {
         rhs: Idx<Expr>,
         read: Read,
     ) {
-        let least = matches!(self.walk, Walk::Operands(_));
-        let least = || least.then(|| self.least_cut_context(lhs)).flatten();
+        let least = || match self.walk {
+            Walk::Sums => self.least_sum_context(lhs),
+            Walk::Operands(_) => self.least_cut_context(lhs),
+            Walk::Arms | Walk::Trees => None,
+        };
         let Some(at) = self.natural_context(lhs).or_else(least) else {
             return;
         };

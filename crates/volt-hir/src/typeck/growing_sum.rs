@@ -96,6 +96,26 @@ impl TypeChecker<'_, '_> {
         }
     }
 
+    /// Doğal genişliği sorulamayan `region`'daki büyüyen toplamların bugünkü
+    /// genişliklerinin en darı: hiçbiri daha dar yapılmaz.
+    pub(super) fn least_sum_context(&self, region: Idx<Expr>) -> Option<Context> {
+        let mut least: Option<Context> = None;
+        volt_ast::visit::walk_expr(self.ast, region, |e| {
+            if let Some(sum) = self.growing_sums.get(&e) {
+                least = Some(least.map_or(sum.today, |l| l.narrowed_to(sum.today.width)));
+            }
+        });
+        least
+    }
+
+    /// Fazla biti okunmayan toplamlar susar. Kalanlar sona bekler
+    /// ([`Self::report_unread_sums`]): bölgenin kolları henüz gezilmedi,
+    /// W2018 onların yerini sonra gösterebilir.
+    pub(super) fn drop_unseen_sums(&mut self) {
+        self.growing_sums
+            .retain(|_, sum| sum.seen.take() != Some(false));
+    }
+
     /// Bölgenin gezileri bitti: uğranan işlemlerden uyarı alacaklar.
     pub(super) fn report_growing_sums(&mut self, region: Idx<Expr>) {
         if self.growing_sums.is_empty() {
