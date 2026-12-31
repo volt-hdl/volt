@@ -17,16 +17,18 @@
 //! değiştirirdi: `((c ? s : t * (s * r)) + r) as i16` toplamı 9 bite keser,
 //! 16 bite değil.
 //!
-//! Tek istisna çarpımın yanındaki `<<`'dir (#816): sonucu sol işleneninin
-//! tipindedir (type-inference.md), geniş bölgede hesaplansa tipin attığı
-//! bitler kalır. Sol işleneninde çarpım yoksa kendi bölgesidir, tam tipinin
-//! genişliğindedir ve dışarıya ondan sonra genişler ([`Emitter::cut_shl`]).
-//! Sol işleneninde çarpım olan `<<` bölgenin içinde, çarpımın genişliğinde
-//! kalır: `(r * (t * (s * 3))) << 1` 16 bittir.
+//! Tek istisna çarpımın yanındaki `<<`'dir (#816, #817): sonucu sol
+//! işleneninin tipindedir (type-inference.md), geniş bölgede hesaplansa
+//! tipin attığı bitler kalır. Sol işleneninde esnek bir çarpım yoksa kendi
+//! bölgesidir, tam tipinin genişliğindedir ve dışarıya ondan sonra genişler
+//! ([`Emitter::cut_shl`]): `(t * s) << 1` 8 bittir. Çarpım, iN yanının tipi
+//! tek genişlik değil bir aralıksa esnektir (`t * (s * r)`, i8..i16); sol
+//! işleneninde böyle bir çarpım olan `<<` bölgenin içinde, çarpımın
+//! genişliğinde kalır: `(r * (t * (s * 3))) << 1` 16 bittir (#818).
 
 use std::cmp::Ordering;
 
-use volt_ast::op_width::{is_arith, is_bitwise, value_arms};
+use volt_ast::op_width::{int_range, is_arith, is_bitwise, value_arms};
 use volt_ast::{BinOp, Expr, ExprKind, Idx, UnOp};
 
 use crate::expr::{is_comparison, Sig};
@@ -133,13 +135,13 @@ impl Emitter<'_> {
         self.at_region(target, format!("{target}'({text})"))
     }
 
-    /// Çarpımlı bölgede, sol işleneninde çarpım olmayan `<<` mi?
-    pub(crate) fn is_sized_shl(&self, idx: Idx<Expr>) -> bool {
+    /// Çarpımlı bölgede, kendi tipinde hesaplanan `<<` mi?
+    pub(crate) fn is_sized_shl(&mut self, idx: Idx<Expr>) -> bool {
         matches!(self.region, Some(1..)) && self.is_free_shl(idx)
     }
 
-    /// Sol işleneninde Trit çarpımı olmayan `<<` mi?
-    fn is_free_shl(&self, idx: Idx<Expr>) -> bool {
+    /// Sol işleneninde esnek bir Trit çarpımı olmayan `<<` mi?
+    fn is_free_shl(&mut self, idx: Idx<Expr>) -> bool {
         let ExprKind::Binary {
             op: BinOp::Shl,
             lhs,
@@ -148,7 +150,19 @@ impl Emitter<'_> {
         else {
             return false;
         };
-        !self.has_trit_product(lhs)
+        !self.has_flexible_product(lhs)
+    }
+
+    /// Bağlamın içine aktığı parçalarda iN yanı esnek (ADR-0025) bir Trit
+    /// çarpımı var mı? Aralığı bilinmeyen yan esnek sayılır.
+    fn has_flexible_product(&mut self, idx: Idx<Expr>) -> bool {
+        let flexible = self
+            .trit_product_int_side(idx)
+            .is_some_and(|side| int_range(self, side).is_none_or(|r| r.lo < r.hi));
+        flexible
+            || region_parts(&self.ast.exprs[idx].kind)
+                .into_iter()
+                .any(|e| self.has_flexible_product(e))
     }
 
     /// Kendi bölgesinde yazılmış `own` tipindeki `<<`, dış bölgede.

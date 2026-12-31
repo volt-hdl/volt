@@ -658,7 +658,8 @@ const SHIFTED: &[Operand] = &[
     },
 ];
 
-/// Sol işleneninde çarpım olan `<<`: 0.1.27'nin değeri kalır (ADR-0198).
+/// Sol işleneninde esnek bir çarpım olan `<<`: 0.1.27'nin değeri kalır
+/// (ADR-0198).
 /// Taban çarpımın 16 bitindedir (`t * (s + r)` 9), `<<` de.
 const CARRIED: &[Operand] = &[
     Operand {
@@ -769,6 +770,18 @@ const CARRIED: &[Operand] = &[
         form: "((t * (s + r)) << 1) ^ (t * (s * r))",
         value: |i| cut(8, ((i.0 * (i.1 + i.2)) << 1) ^ p(i)),
     },
+    // Esnek çarpım, dar görünen bir çarpımın içinde de esnektir (#817).
+    Operand {
+        out: 16,
+        form: "(t * (s * r)) | ((t * (t * (s + r))) << 1)",
+        value: |i| cut(8, p(i) | ((i.0 * i.0 * (i.1 + i.2)) << 1)),
+    },
+    // Kaydırma i8'dir; burada `|` işlenenlerini de 8 bite keser (#818).
+    Operand {
+        out: 16,
+        form: "(t * (s * r)) | ((t * ((s + r) as i8)) << 1)",
+        value: |i| cut(8, p(i) | (cut(8, i.0 * cut(8, i.1 + i.2)) << 1)),
+    },
 ];
 
 /// #816: çarpımın yanındaki `<<` 16 bitte hesaplanıyordu, i8'in attığı
@@ -782,9 +795,9 @@ fn issue_816_a_left_shift_beside_a_trit_product_keeps_its_own_width() {
     simulate("shifted", SHIFTED, &[], &by_hand);
 }
 
-/// #816 sol işleneninde çarpım olmayan `<<`'yi düzeltir. Ötekiler t = 1
-/// iken Trit'siz eşlerinin değerindedir: (3 * 30) << 1 = 180, i16'ya sığar;
-/// (120 + 20) << 1 = 280, i9'da 280 - 512 = -232.
+/// #816 ve #817 sol işleneninde esnek çarpım olmayan `<<`'yi düzeltir.
+/// Ötekiler t = 1 iken Trit'siz eşlerinin değerindedir: (3 * 30) << 1 = 180,
+/// i16'ya sığar; (120 + 20) << 1 = 280, i9'da 280 - 512 = -232.
 #[test]
 fn a_left_shift_of_a_trit_product_keeps_the_value_it_had() {
     for (o, want) in CARRIED.iter().zip([180, 180, 32, 32]) {
@@ -795,7 +808,117 @@ fn a_left_shift_of_a_trit_product_keeps_the_value_it_had() {
     }
     let by_hand = [
         -5536, -5536, 88, 88, -31616, -31616, -31616, 20000, -20000, 264, -40, -12, 20000, 0, 16,
-        232, 32, 16, -128,
+        232, 32, 16, -128, -112, -112,
     ];
     simulate("carried", CARRIED, &[], &by_hand);
+}
+
+/// `(t * s) << n`: `t * s` i8'dir, kaydırma da (#817).
+fn ts((t, s, _, _, _): Input, n: u8) -> i64 {
+    cut(8, cut(8, t * s) << n)
+}
+
+/// `t * (s + r)`, 9 bit.
+fn q((t, s, r, _, _): Input) -> i64 {
+    t * (s + r)
+}
+
+/// Sol işlenenindeki çarpımların hepsi somut tipte olan `<<` (#817).
+const NARROW: &[Operand] = &[
+    Operand {
+        out: 16,
+        form: "(t * (s + r)) | ((t * s) << 1)",
+        value: |i| q(i) | ts(i, 1),
+    },
+    Operand {
+        out: 16,
+        form: "(t * (s + r)) ^ ((t * s) << 1)",
+        value: |i| q(i) ^ ts(i, 1),
+    },
+    // Toplam 9 bittedir (W2016).
+    Operand {
+        out: 16,
+        form: "((t * (s + r)) + ((t * s) << 1)) as i16",
+        value: |i| cut(9, q(i) + ts(i, 1)),
+    },
+    Operand {
+        out: 16,
+        form: "(t * (s * r)) & ((t * s) << 2)",
+        value: |i| p(i) & ts(i, 2),
+    },
+    Operand {
+        out: 16,
+        form: "((s * t) << 2) | (t * (s * r))",
+        value: |i| p(i) | ts(i, 2),
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) - ((t * (s & r)) << 1)) as i16",
+        value: |i| p(i) - cut(8, (i.0 * (i.1 & i.2)) << 1),
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) * (((t * s) & r) << 1)) as i16",
+        value: |i| cut(16, p(i) * cut(8, (cut(8, i.0 * i.1) & i.2) << 1)),
+    },
+    Operand {
+        out: 16,
+        form: "(t * (s * r)) ^ ((~(t * s)) << 2)",
+        value: |i| p(i) ^ cut(8, !cut(8, i.0 * i.1) << 2),
+    },
+    Operand {
+        out: 16,
+        form: "(t * (s * r)) | ((if c { t * s } else { r }) << 2)",
+        value: |i| p(i) | if i.3 { ts(i, 2) } else { sh(i, 2) },
+    },
+    // Çarpımın içindeki çarpım da dardır.
+    Operand {
+        out: 16,
+        form: "(t * (s * r)) | ((t * (t * s)) << 1)",
+        value: |i| p(i) | cut(8, cut(8, i.0 * cut(8, i.0 * i.1)) << 1),
+    },
+    // `<<`'nin içinde `<<`: her kaydırma i8'dir.
+    Operand {
+        out: 16,
+        form: "(t * (s * r)) | (((t * s) << 1) << 1)",
+        value: |i| p(i) | ts(i, 2),
+    },
+    // İki yanda da dar çarpımlı `<<`.
+    Operand {
+        out: 16,
+        form: "(((t * s) << 1) + ((t * r) << 1)) as i16",
+        value: |i| ts(i, 1) + cut(8, cut(8, i.0 * i.2) << 1),
+    },
+    Operand {
+        out: 16,
+        form: "((t * (s * r)) + (((t * s) << 1) ^ ((t * r) << 2))) as i16",
+        value: |i| p(i) + (ts(i, 1) ^ cut(8, cut(8, i.0 * i.2) << 2)),
+    },
+    // `s % r` i8'dir, `-s` i9 (type-inference.md §3.3).
+    Operand {
+        out: 16,
+        form: "(t * (s * r)) | ((t * (s % r)) << 2)",
+        value: |i| p(i) | cut(8, (i.0 * (i.1 % i.2)) << 2),
+    },
+    Operand {
+        out: 16,
+        form: "(t * (s * r)) | ((-t * s) << 1)",
+        value: |i| p(i) | cut(8, cut(8, -i.0 * i.1) << 1),
+    },
+    Operand {
+        out: 16,
+        form: "(t * (s * r)) | ((t * (-s)) << 2)",
+        value: |i| p(i) | cut(9, (i.0 * -i.1) << 2),
+    },
+];
+
+/// #817: `t * s` i8'dir, kaydırması yanındaki geniş çarpımın bitlerinde
+/// hesaplanıyordu: (t * s) << 1 = 200, oysa i8'de 200 - 256 = -56.
+#[test]
+fn issue_817_a_left_shift_of_a_narrow_trit_product_keeps_its_own_width() {
+    // s = 100, r = 20: 120 | -56 = -8, 120 ^ -56 = -80, 120 - 56 = 64.
+    for (o, want) in NARROW.iter().zip([-8, -80, 64]) {
+        assert_eq!((o.value)((1, 100, 20, false, 0)), want, "{}", o.form);
+    }
+    simulate("narrow", NARROW, &[], &[]);
 }
