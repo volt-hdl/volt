@@ -209,6 +209,13 @@ fn a_multiplication_by_a_trit_product_keeps_the_width_of_its_factors() {
     warns("i9", "y = ((e * (t * (f + g))) >> 1) ^ (f + g)", warned);
     silent("i16", "y = (e * (t * (f + g))) as i9");
     silent("i16", "y = ((t * (f + g)) * e) as i8");
+    // İşlem 9 bittedir: yanındaki dar çarpım ya da `&` onu daraltmaz.
+    silent("i16", "y = ((t * f) + (t * (f + g))) as i9");
+    let mask = "(~g) & (t * (f + g))";
+    silent(
+        "i16",
+        &format!("y = ((({mask}) + (e + (t * (f + g)))) + e) as i9"),
+    );
 }
 
 /// Bir yanı kaydırma, `~` ya da `as` olan işlem Trit çarpımının yanında

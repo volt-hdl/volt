@@ -71,6 +71,11 @@ Kalın satırların hiçbirinde tanı yoktu.
      aralığı bugünkü genişliğe sığıyorsa ve okuyan genişliğe bağlı değilse
      (`y * (N + 1) + N` dizini); literal öteki yana uyarlandığı için büyüme
      iki kuralda aynıysa (`a + b + 1`).
+   - Geniş bir Trit çarpımının yanındaki işlem bugün tipinden dar
+     yapılabilir (çarpanlarının genişliğinde; bir yanı kaydırma, `~` ya da
+     `as` ise iki yanın ortak genişliğinde). Okunan bit o genişlikle
+     karşılaştırılır: `(e * (t * (e + e))) as i16` uyarı alır, `as i8`'i
+     almaz.
    - Sınıflandırılmamış bir bağlamda uyarı çıkar: yersiz uyarı bir ileti,
      eksik uyarı habersiz değişen donanımdır.
 3. **Zincirde bir uyarı.** Uyarı, bir şey yitiren en içteki işlemde
@@ -132,7 +137,8 @@ Kalın satırların hiçbirinde tanı yoktu.
   2-4, iki işaret, altı hedef genişliği. v0.2.0'ın değeri ve kabulü
   derleyiciden bağımsız, sınırsız tam sayıyla hesaplanır, bugünkü değer
   Verilator'dan okunur. K1, ADR-0198 ya da ADR-0199 yüzünden değişip
-  uyarı almayan biçim 0 olmalı. Depoda kalan kısa hâli
+  uyarı almayan biçim 0 olmalı. Bugünkü değeri bugünkü kuraldan da ayrılan
+  biçimler (başka bir hata) ayrı sayılır. Depoda kalan kısa hâli
   `growing_sum_scan_tests`.
 - `arith_cut_property_tests`'in B okuması K1'in kuralıdır.
 - Derlemde (examples, templates, kitap, tests) çıktığı yerler listelenir;
