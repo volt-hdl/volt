@@ -364,8 +364,8 @@ fn a_multiplication_by_a_trit_product_is_cut_and_warns() {
         ),
         ("y = (~(s * (t * (s + r)))) ^ r", "~(s * (t * (s + r)))"),
         (
-            "y = (s * (r * (t * (s + r)))) ^ r",
-            "s * (r * (t * (s + r)))",
+            "y = ((s * (t * (s + r))) + (r * (t * (s + r)))) ^ r",
+            "(s * (t * (s + r))) + (r * (t * (s + r)))",
         ),
     ] {
         assert_eq!(operands("i20", body), [operand], "{body}");
