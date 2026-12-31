@@ -182,6 +182,7 @@ pub fn description(code: ErrorCode) -> &'static str {
         W2016 => "Aritmetik işlenen işlemden önce kesiliyor",
         W2017 => "Trit çarpımı kolu hedef genişliğinde hesaplanacak",
         W2018 => "if ya da match ifadesinin kolu ortak genişliğe kesiliyor",
+        W2019 => "Bit düzeyi işlemin işleneni dar işlenenin genişliğine kesiliyor",
         W2014 => "Erişilemez match kolu (önceki bir kol zaten kapsıyor)",
         W2020 => "Sabit koşul — dal her zaman aynı sonuç veriyor",
         W2021 => "Kullanılmayan const bildirimi",

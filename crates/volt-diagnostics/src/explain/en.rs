@@ -1284,6 +1284,20 @@ y = v as u16",
             "let v : u9 = if c { b } else { a + b }   // ✓ the v0.2.0 value
 let w : u8 = if c { b } else { a + b }   // ✓ today's value",
         ),
+        W2019 => Explanation::new(
+            "Operand of a bitwise operator is cut to the width of the narrower operand",
+            "An operand of '&', '|' or '^' is wider than the other one, and its upper bits are cut before the operation. From v0.2.0 it keeps its natural width and nothing is cut, so the value, or the width that the code around it sees, can change.",
+            "Today '&', '|' and '^' work at the width that both operands have in common: with a, b, c : u8, 'a * b' is 16 bits wide and 'c' 8, so '(a * b) | c' has 8 bits, even when it is written to a u16. From v0.2.0 the operand keeps its natural width, here 16 bits, and the result is as wide as the wider operand (issue #818). Until then Volt warns wherever the change can be seen: in a wider target or 'as'; in a 'let' without a type; where every bit is read, as by '/', '%', '>>' or a comparison; and where the width itself matters, as in 'as bits<N>', which v0.2.0 may reject with E2009 (and a comparison with E2031). To put the result in a wide 'let' is not enough, as the cut comes before the operation: put the operand in a 'let' with an explicit width. With the wide one, and the other operand converted with 'as', you get the v0.2.0 value now; the narrow one keeps today's value. A literal takes the width of the other side, so 'a * b & 0xFF' gets no warning; neither does an operation whose cut bits nobody reads.",
+            "in  a : u8
+in  b : u8
+in  c : u8
+out y : u16
+y = (a * b) | c   // ⚠ W2019: a = b = 16, c = 3 gives 3 today, 259 from v0.2.0",
+            "let v : u16 = a * b
+y = v | (c as u16)   // ✓ the v0.2.0 value, 259
+let w : u8 = a * b
+y = w | c            // ✓ today's value, 3",
+        ),
         W2020 => Explanation::new(
             "Constant condition",
             "This condition always evaluates to the same value, so the branch never changes.",

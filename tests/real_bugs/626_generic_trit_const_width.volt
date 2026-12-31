@@ -1,4 +1,4 @@
-//~ PASS
+//~ W2019
 // #626: a generic `const S : Trit` in integer arithmetic was computed at
 // another width than a Trit signal. The SystemVerilog emitter folded
 // `S + (-1)` to an unsized literal (`4'sd0`), so the `|` beside it took the

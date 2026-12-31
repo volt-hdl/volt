@@ -129,7 +129,7 @@ impl TypeChecker<'_, '_> {
                 // Çözülemeyen isim E1001'i zaten aldı.
                 None => self.types.error(),
             },
-            ExprKind::Binary { op, lhs, rhs } => self.synth_binary(*op, *lhs, *rhs, span),
+            ExprKind::Binary { op, lhs, rhs } => self.synth_binary(expr, *op, *lhs, *rhs, span),
             ExprKind::Unary { op, operand } => self.synth_unary(*op, *operand, span),
             ExprKind::Index { .. } | ExprKind::Range { .. } | ExprKind::PartSelect { .. } => {
                 self.synth_select(expr)

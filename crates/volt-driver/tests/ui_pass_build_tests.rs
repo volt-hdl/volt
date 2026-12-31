@@ -166,7 +166,8 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // #220, #244 (ADR-0191): 7320 bir birimde iki `@mmio` modülü, 7321
     // birimin bildirdiği AXI bundle'ı.
     // #793: 793 kesilen biti sonuca ulaşmayan literal ağaçları.
-    assert_eq!((built, check_only), (209, 0));
+    // #818 (ADR-0199): 818 W2019'un iki yolu ve bir şey yitirmeyen biçimler.
+    assert_eq!((built, check_only), (210, 0));
 }
 
 #[test]

@@ -33,6 +33,7 @@ mod arith_cut;
 mod arm_cut;
 mod assign_target;
 mod binop;
+mod bitwise_cut;
 mod block_for;
 mod cast;
 mod check;
@@ -179,6 +180,9 @@ pub fn typecheck<'a>(
         literal_contexts: HashMap::new(),
         waiting_trees: HashMap::new(),
         cut_selects: HashMap::new(),
+        cut_operands: HashMap::new(),
+        uncut_widths: HashMap::new(),
+        operand_walk: None,
         constant_operations: HashSet::new(),
         enum_codes: HashMap::new(),
         enum_decl_widths: HashMap::new(),
@@ -320,6 +324,13 @@ struct TypeChecker<'a, 'ev> {
     /// W2018: kolları kesilen, bölgesinin gezisini bekleyen seçimler
     /// (`arm_cut`).
     cut_selects: HashMap<Idx<Expr>, arm_cut::CutSelect>,
+    /// W2019: bit işlemi → kesilen, bölgesinin gezisini bekleyen işleneni
+    /// (`bitwise_cut`).
+    cut_operands: HashMap<Idx<Expr>, bitwise_cut::CutOperand>,
+    /// `& | ^` işlemlerinin v0.2.0'daki genişliği: zincir bir kez gezilir.
+    uncut_widths: HashMap<Idx<Expr>, u32>,
+    /// W2019 için gezilen bölgenin ifadesi (`literal_tree::walk_region`).
+    operand_walk: Option<Idx<Expr>>,
     /// Bütün yaprakları sabit olan işlemler ([`Self::note_constant_operation`]).
     constant_operations: HashSet<Idx<Expr>>,
     /// Geçerli enum kodlamaları ([`TypeckResult::enum_codes`]).

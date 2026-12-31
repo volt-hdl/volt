@@ -1,6 +1,6 @@
 //! `volt explain` açıklama tabanı testleri (cli-contract.md §9).
 //!
-//! Kapsam: 166 kodun iki dilde de tam açıklaması, §9 bölüm yapısı,
+//! Kapsam: 167 kodun iki dilde de tam açıklaması, §9 bölüm yapısı,
 //! genişliğe göre sarma, renk, --list gruplaması ve kod önerisi.
 
 use volt_diagnostics::explain::{
@@ -19,12 +19,13 @@ use volt_diagnostics::{ErrorCode, Lang};
 /// ADR-0085 ile; E5005/E5006, ADR-0097 ile; E0019/W0024, ADR-0098 ile;
 /// E0020/E3016, ADR-0098 ekiyle; W0025, ADR-0099 ile; E1016, ADR-0102 ile;
 /// W3011, ADR-0103 ile; W1006, ADR-0111 ile; W2015, ADR-0112 ile; W2016,
-/// ADR-0116 ile; W2017, ADR-0192 ile; W2018, ADR-0198 ile
+/// ADR-0116 ile; W2017, ADR-0192 ile; W2018, ADR-0198 ile;
+/// W2019, ADR-0199 ile
 /// eklendi.)
-const CODE_COUNT: usize = 166;
+const CODE_COUNT: usize = 167;
 
 #[test]
-fn all_codes_present_166_of_166() {
+fn all_codes_present_167_of_167() {
     assert_eq!(
         ErrorCode::ALL.len(),
         CODE_COUNT,

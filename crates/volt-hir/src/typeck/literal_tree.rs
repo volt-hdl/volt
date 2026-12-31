@@ -371,9 +371,9 @@ impl TypeChecker<'_, '_> {
 
     // ═══ Bölgenin gezisi ══════════════════════════════════════════
 
-    /// Gezilecek bir ağaç ya da kesilen kol yok.
+    /// Gezilecek bir ağaç, kesilen kol ya da kesilen işlenen yok.
     fn nothing_waits(&self) -> bool {
-        self.waiting_trees.is_empty() && self.cut_selects.is_empty()
+        self.waiting_trees.is_empty() && self.cut_selects.is_empty() && self.cut_operands.is_empty()
     }
 
     /// Hedefe yazılan ifade: hedefin genişliği kadar biti okunur.
@@ -382,10 +382,8 @@ impl TypeChecker<'_, '_> {
             return;
         }
         let read = Read::written(self.ast.exprs[expr].span, expr, target.width, false);
-        match self.target_region(expr, target, arm) {
-            (e, at, true) => self.read_operation(e, at, read),
-            (e, at, false) => self.read_region(e, at, read),
-        }
+        let (e, at, isolated) = self.target_region(expr, target, arm);
+        self.walk_region(e, at, read, isolated);
     }
 
     /// Kendi doğal genişliğinde tam değeriyle okunan ifade.
@@ -395,7 +393,7 @@ impl TypeChecker<'_, '_> {
         }
         if let Some(at) = self.natural_context(expr) {
             let read = Read::whole(self.ast.exprs[by].span, expr, bound);
-            self.read_region(expr, at, read);
+            self.walk_region(expr, at, read, false);
         }
     }
 
@@ -408,7 +406,7 @@ impl TypeChecker<'_, '_> {
         if let Some(at) = self.natural_context(expr) {
             let mut read = Read::whole(self.ast.exprs[expr].span, expr, bound).low(at.width);
             read.arms.bits = at.width;
-            self.read_region(expr, at, read);
+            self.walk_region(expr, at, read, false);
         }
     }
 
@@ -440,7 +438,7 @@ impl TypeChecker<'_, '_> {
                 bits,
                 written: self.cast_source_bits(inner, at.width, bits),
             });
-            self.read_region(inner, at, read);
+            self.walk_region(inner, at, read, false);
         }
     }
 
@@ -454,9 +452,28 @@ impl TypeChecker<'_, '_> {
             // eşit olmalı (E2031).
             let known = |me: &Self, e| me.is_constant_tree(e) || me.is_literal_tree(e);
             let (l, r) = (!known(self, rhs), !known(self, lhs));
-            self.read_region(lhs, at, Read::whole(by, lhs, l));
-            self.read_region(rhs, at, Read::whole(by, rhs, r));
+            self.walk_region(lhs, at, Read::whole(by, lhs, l), false);
+            self.walk_region(rhs, at, Read::whole(by, rhs, r), false);
         }
+    }
+
+    /// Bölge iki kez gezilir: önce kesilen bit işlemi işlenenleri (W2019),
+    /// sonra ağaçlar ve kesilen kollar. İkinci gezi işlenenleri görmez:
+    /// W2018 ile E2010, W2019'dan bağımsızdır.
+    fn walk_region(&mut self, expr: Idx<Expr>, at: Context, read: Read, isolated: bool) {
+        let walk = |me: &mut Self| {
+            if isolated {
+                me.read_operation(expr, at, read);
+            } else {
+                me.read_region(expr, at, read);
+            }
+        };
+        if !self.cut_operands.is_empty() {
+            self.operand_walk = Some(expr);
+            walk(self);
+            self.operand_walk = None;
+        }
+        walk(self);
     }
 
     fn read_region(&mut self, expr: Idx<Expr>, outer: Context, read: Read) {
@@ -494,7 +511,9 @@ impl TypeChecker<'_, '_> {
                 self.read_region(*rhs, at, Read { arms: r, ..whole });
             } else if is_arith(*op) || is_bitwise(*op) {
                 let at = self.operation_context(expr, ctx);
-                let arms = self.read_arms(expr, at, read.arms);
+                let mut arms = self.read_arms(expr, at, read.arms);
+                arms.bound = arms.bound || self.leans_on_the_target(*lhs, *rhs, at);
+                self.settle_cut_operand(expr, at, read.arms);
                 // İşaretsiz çıkarma kendi genişliğinde ödünçle sarar (#117):
                 // değeri mod 2^N'dir, genişleten okuma da onu görür.
                 let read = if *op == BinOp::Sub && !at.signed && !read.exact {
@@ -558,7 +577,7 @@ impl TypeChecker<'_, '_> {
         if read.bits <= at.width {
             return read;
         }
-        if !self.holds_every_value(expr, at) {
+        if self.operand_walk.is_none() && !self.holds_every_value(expr, at) {
             let mut trees = Vec::new();
             self.carried_trees(expr, at, &mut trees);
             for tree in trees {
@@ -608,6 +627,9 @@ impl TypeChecker<'_, '_> {
     /// Bekleyen ağaç `at`'ta yazılıyor: kesilen biti okunuyorsa E2010.
     /// Bekleyen bir ağaç mıydı.
     fn settle_tree(&mut self, tree: Idx<Expr>, at: Context, read: Read) -> bool {
+        if self.operand_walk.is_some() {
+            return self.waiting_trees.contains_key(&tree);
+        }
         let Some(WaitingTree { expected, unfit }) = self.waiting_trees.remove(&tree) else {
             return false;
         };

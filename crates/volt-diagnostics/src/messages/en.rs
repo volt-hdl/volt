@@ -182,6 +182,7 @@ pub fn description(code: ErrorCode) -> &'static str {
         W2016 => "Arithmetic operand is cut before the operation",
         W2017 => "Trit product arm will be computed at the target width",
         W2018 => "Arm of an if or match expression is cut to the width the arms share",
+        W2019 => "Operand of a bitwise operator is cut to the width of the narrower operand",
         W2014 => "Unreachable match arm (an earlier arm already covers it)",
         W2020 => "Constant condition — the branch always takes the same path",
         W2021 => "Unused const declaration",
