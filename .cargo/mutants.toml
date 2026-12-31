@@ -639,16 +639,17 @@ exclude_re = [
     # expect: crates/volt-ast/src/struct_signals.rs:321:34: replace match guard p.segments.len() == 1 with true in StructTypes::struct_of_expr
     "volt-ast/src/struct_signals\\.rs:\\d+:\\d+: replace match guard p\\.segments\\.len\\(\\) == 1 with true in StructTypes::struct_of_expr$",
     # A1. nothing_waits is a shortcut: it skips the walk when no literal tree
-    # waits and no cut arm or cut operand is noted. The walk acts through
-    # those three sets alone: settle_tree, settle_cut_arms and
-    # settle_cut_operand return when their set does not hold the expression,
-    # and report_unread_arms has nothing to drain. With `false` the walk runs
+    # waits and no cut arm, cut operand or growing sum is noted. The walk acts
+    # through those four sets alone: settle_tree, settle_cut_arms,
+    # settle_cut_operand and settle_growing_sum return when their set does not
+    # hold the expression, and report_unread_arms has nothing to drain. With `false` the walk runs
     # over empty sets and changes no diagnostic; the work alone grows.
     # Measured with the mutant applied: 0 differences in the diagnostics of
     # 22,484 scan forms and 1,750,000 random forms, and in the `check` output
     # of the 1,270 .volt files of the corpus (ADR-0198, #809, gate run
     # 52610212130); with the third set, 0 differences in 26,631 scan forms
-    # and 1,512 .volt files (ADR-0199, #818).
+    # and 1,512 .volt files (ADR-0199, #818); with the fourth, 0 differences
+    # in 27,112 scan forms and 1,281 .volt files (ADR-0200, #824).
     # expect: crates/volt-hir/src/typeck/literal_tree.rs:397:9: replace TypeChecker<'_, '_>::nothing_waits -> bool with false
     "typeck/literal_tree\\.rs:\\d+:\\d+: replace TypeChecker<'_, '_>::nothing_waits -> bool with false$",
 ]
