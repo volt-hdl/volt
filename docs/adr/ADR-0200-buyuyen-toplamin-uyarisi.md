@@ -1,6 +1,6 @@
 # ADR-0200: Sonucu Geniş İşlenenden Büyüyecek `+ - *` de W2016 Alır — Geçiş Uyarısının Kapsamı (#824)
 
-> Statü: Önerildi — W2016'nın büyüyen toplamları göstermesi bakımcının kararı (2026-12-31), metin onay bekliyor; uyarı v0.1.28'de, kural v0.2.0'da
+> Statü: Kabul edildi — 2027-01-01 (bakımcı kararı); uyarı v0.1.28'de, kural v0.2.0'da
 > İlgili: ADR-0188 (K1: v0.2.0'ın kuralı; "yeni bir uyarı gerekmez" cümlesini bu ADR düzeltir), ADR-0116 (W2016'nın bugünkü kapsamı; bu ADR ona ikinci bir kapsam ekler), ADR-0112 ve ADR-0196 (W2015; Karar 6), ADR-0198 (W2018), ADR-0199 (W2019), ADR-0145 (Trit çarpımının genişliği), ADR-0119 (İ3: geçiş uyarısı), ADR-0025 (esnek aralık)
 > Issue: #824; bağlı: #266, #150
 > Tarih: 2026-12-31
