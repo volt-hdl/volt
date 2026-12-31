@@ -115,6 +115,19 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   çıkan değerdir. 0.1.27 bunu tanısız derliyordu; `volt test` Verilator'ın
   WIDTHEXPAND uyarısıyla duruyordu. Kimi etkiler: dar bir Trit çarpımını
   daha geniş bir Trit çarpımının yanında sola kaydıran tasarımlar.
+- **Davranış değişikliği.** İşleneninde geniş bir Trit çarpımı olan `as`
+  sonucunu hedefinin genişliğine keser (#825). `(q ^ (t * (s * r))) as i8`
+  (`t : Trit`, `s, r, q : i8`) `i16` hedefe yazılınca `t = 1`,
+  `s = r = 100`, `q = 1` için 10001 veriyordu; `as i8` sekiz bitlik bir
+  değerdir, doğrusu 17'dir. `+`, `-`, `*`, `~`, `>>`, `if` ve `match` ile
+  kurulan işlenen, `as u8`, iç içe `as` ve sonucun karşılaştırılması da
+  düzeldi. Değer, işlenen `let g : i8 = …` ile ayrıldığında çıkan değerdir.
+  İşlenenin tipi hedefle aynı genişlikteyken dönüşüm bir şey kesmeden
+  yazılıyordu; daha geniş bir tipten daraltan `as` zaten kesiyordu ve
+  aynı kalır. 0.1.27 bunu kesmeyle ilgili bir ileti vermeden derliyordu;
+  `volt test` çoğu yerde Verilator'ın WIDTHEXPAND uyarısıyla duruyordu.
+  Kimi etkiler: Trit çarpımı içeren bir ifadeyi `as` ile daraltıp daha
+  geniş bir yerde kullanan tasarımlar.
 
 ### Changed
 
@@ -134,8 +147,8 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   işleminin, kaydırmanın, `~`'nin, `as`'ın işleneni ve `if`/`match` kolu
   olduğu yerleri ve karşılaştırmayı da kapsar: çarpımın yanındaki dar
   işlenen onun genişliğine açıkça genişletilir, işlemin kesmesi olduğu
-  gibi kalır. Dizi literali (#812) ve çarpımın yanındaki `<<` (#816, #817)
-  dışında değerler değişmez; sol işleneninde geniş çarpım olan `<<`
+  gibi kalır. Dizi literali (#812), çarpımın yanındaki `<<` (#816, #817) ve
+  çarpımı kesen `as` (#825) dışında değerler değişmez; sol işleneninde geniş çarpım olan `<<`
   (`(r * (t * (s * 3))) << 1`) 0.1.27'nin değerini verir.
 
 ### Tests
@@ -151,13 +164,17 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   `bitwise_cut_warning_tests` uyarının çıktığı ve çıkmadığı yerleri, iki
   iletiyi, yardımın söylemediği yolu, derlemdeki yerleri ve değerleri
   sınar.
-- `trit_product_target_sim_tests` (#803, #812, #816, #817): çarpımın yazıldığı hedef
+- `trit_product_target_sim_tests` (#803, #812, #816, #817, #825): çarpımın yazıldığı hedef
   biçimleri, dizi literalleri de içinde, elle hesaplanan değerlerle
   Verilator'da; işlenen, kol ve karşılaştırma içinde kalan çarpım uyarısız
   derlenir ve 0.1.27'nin değerini verir, yanındaki `<<` ise kendi tipininkini
-  (#816, #817); `tests/real_bugs/812_trit_product_array_element.volt`,
-  `tests/real_bugs/816_shift_beside_a_trit_product.volt` ve
-  `tests/real_bugs/817_shift_of_a_narrow_trit_product.volt`.
+  (#816, #817), çarpımı kesen `as` da (#825);
+  `tests/real_bugs/812_trit_product_array_element.volt`,
+  `tests/real_bugs/816_shift_beside_a_trit_product.volt`,
+  `tests/real_bugs/817_shift_of_a_narrow_trit_product.volt` ve
+  `tests/real_bugs/825_cast_of_a_wide_trit_product.volt`.
+- `narrowing_cast_yosys_tests` (#825): çarpımı kesen `as`'ın yanındaki
+  işlem Yosys'te de kendi genişliğinde hesaplanır.
   #806: katlama işini sayan test,
   `tests/fuzz_regressions/slow_for_diag_fold_82b_6aba8392.volt`.
 - Gece fuzz'ının #815'te durduğu girdi `tests/fuzz_regressions/` altındadır.

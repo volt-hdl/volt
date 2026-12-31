@@ -220,7 +220,7 @@ impl Emitter<'_> {
         self.has_trit_product(idx)
     }
 
-    fn has_trit_product(&self, idx: Idx<Expr>) -> bool {
+    pub(crate) fn has_trit_product(&self, idx: Idx<Expr>) -> bool {
         self.trit_product_int_side(idx).is_some()
             || region_parts(&self.ast.exprs[idx].kind)
                 .into_iter()

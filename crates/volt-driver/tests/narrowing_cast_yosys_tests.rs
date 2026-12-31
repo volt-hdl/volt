@@ -301,3 +301,63 @@ fn every_form_holds_in_verilator() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #825: an `as` whose operand SystemVerilog computes wider than its type
+/// (a Trit product, ADR-0145) is a size cast that narrows, too. `n`, `d`,
+/// `m` and `g` hold each side in a `let` of the declared type, where nothing
+/// is beside a cast; `x ^ (t * (s * r))` is an i4 (type-inference 3.3) and is
+/// computed at 8 bits. Without the cut of the operation beside the cast,
+/// Yosys 0.66 breaks invariants 0 to 4.
+const PRODUCT: &str = "module Product {
+    in  _clk : clock
+    in  t : Trit
+    in  s : i4
+    in  r : i4
+    in  q : i4
+    in  a : u4
+    in  c : bool
+    out o : bool
+    out ok0 : bool
+    out ok1 : bool
+    out ok2 : bool
+    out ok3 : bool
+    out ok4 : bool
+    out ok5 : bool
+    out ok6 : bool
+
+    let g : i4 = q ^ (t * (s * r))
+    let u : u4 = g as u4
+    let n : u4 = ~a
+    let d : u5 = u - a
+    let m : i5 = t * (s + r)
+    o = c
+    ok0 = (((q ^ (t * (s * r))) as u4) ^ (~a)) >> 1 == (u ^ n) >> 1
+    ok1 = (((q ^ (t * (s * r))) as u4) - a) >> 1 == d >> 1
+    ok2 = ((if c { ~a } else { (q ^ (t * (s * r))) as u4 }) == (15 as u4)) == (if c { a == (0 as u4) } else { g == -1 })
+    ok3 = ((match c { true => ~a, _ => (q ^ (t * (s * r))) as u4 }) == (15 as u4)) == (if c { a == (0 as u4) } else { g == -1 })
+    ok4 = ((~a) == ((q ^ (t * (s * r))) as u4)) == (n == u)
+    ok5 = ((((q ^ (t * (s * r))) as i4) | (t * (s + r))) as i8) == (((g as i5) | m) as i8)
+    ok6 = ((q ^ (t * (s * r))) as i4) == g
+
+    invariant: ok0
+    invariant: ok1
+    invariant: ok2
+    invariant: ok3
+    invariant: ok4
+    invariant: ok5
+    invariant: ok6
+}
+";
+
+#[test]
+fn issue_825_a_cast_that_cuts_a_trit_product_holds_in_yosys() {
+    let Some(sby) = tools::require(Tool::Sby) else {
+        return;
+    };
+    let dir = temp_dir("product");
+    std::fs::write(dir.join("top.volt"), PRODUCT).expect("kaynak yazılmalı");
+    let (code, err) = verify(&sby, &dir);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(err.contains("7 properties verified"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

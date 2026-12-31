@@ -2416,8 +2416,12 @@ impl<'a> Emitter<'a> {
         // Aynı genişlikte, aynı işaretli dönüşüm işlenenini olduğu gibi
         // bırakır: işlenen dış bölgenin içindedir. Öteki dönüşüm sınırdır.
         let same_width = src.is_some_and(|s| s.width == target.width);
-        let transparent = same_width && !tree_dep && src.is_some_and(|s| s.signed == target.signed);
-        let (inner, written) = if transparent {
+        let bare = same_width && !tree_dep && src.is_some_and(|s| s.signed == target.signed);
+        // Trit çarpımı işleneni tipinden geniş hesaplatabilir (#825): böyle
+        // işlenen kendi bölgesinde ölçülür, genişse hedefe kesilir.
+        let product = self.has_trit_product(operand);
+        let transparent = bare && !product;
+        let (mut inner, written) = if transparent {
             let text = self.emit_prec(operand, src, PREC_ATOM, false);
             (text, self.written)
         } else {
@@ -2426,6 +2430,20 @@ impl<'a> Emitter<'a> {
         // İşaret değiştiren dönüşüm (`$signed(...)`) işleneninin genişliğini
         // taşır.
         self.written = if same_width { written } else { target.width };
+        if self.written > target.width {
+            // Bölgenin ölçüsüne girmez: yanındaki çarpım tipine kesilmez
+            // (`yosys_width`).
+            if !self.measuring {
+                self.narrowed = self.narrowed.max(written);
+            }
+            inner = format!("{}'({inner})", target.width);
+            self.written = target.width;
+        }
+        // Kesilmeyen çıplak metni daha geniş dış bölge kendi genişliğinde
+        // hesaplardı.
+        if bare && product {
+            return self.cut_shl(target, inner);
+        }
 
         let Some(src) = src else {
             // Değeri katlanamayan enum (#498): E0003 enum'un bildiriminde;
@@ -2724,17 +2742,12 @@ impl<'a> Emitter<'a> {
         width: Option<Sig>,
         beside: u32,
     ) -> (String, u32) {
-        match width {
-            Some(w)
-                if beside > w.width
-                    && !is_whole_size_cast(&text)
-                    && self.region_garbles(operand) =>
-            {
+        match width.map(|w| self.yosys_width(operand, w.width)) {
+            Some(w) if beside > w && !is_whole_size_cast(&text) && self.region_garbles(operand) => {
                 if self.measuring {
                     self.cuts.insert(operand, Cut::ByParent);
                 }
-                let cut = self.at_region(w.width, format!("{}'({text})", w.width));
-                (cut, w.width)
+                (self.at_region(w, format!("{w}'({text})")), w)
             }
             _ => (text, written),
         }
@@ -2753,15 +2766,27 @@ impl<'a> Emitter<'a> {
         text: &str,
         width: Option<Sig>,
     ) -> Option<String> {
-        match width {
-            Some(w) if self.narrowed > w.width && self.garbles_wider(idx) => {
+        match width.map(|w| self.yosys_width(idx, w.width)) {
+            Some(w) if self.narrowed > w && self.garbles_wider(idx) => {
                 if self.measuring {
                     self.cuts.insert(idx, Cut::Itself(self.written));
                 }
-                self.written = w.width;
-                Some(format!("{}'({text})", w.width))
+                self.written = w;
+                Some(format!("{w}'({text})"))
             }
             _ => None,
+        }
+    }
+
+    /// Yosys'e karşı kesilen `idx`'in genişliği. Ölçülürken de kesilen kendi
+    /// tipine (`own`) kesilir. Ölçüden sonra kesileni, bir Trit çarpımını
+    /// kesen `as` (#825) kestirir: SV onu bölgenin genişliğinde hesaplar,
+    /// orada kesmek değerini değiştirmez.
+    fn yosys_width(&self, idx: Idx<Expr>, own: u32) -> u32 {
+        if self.measuring || self.cuts.contains_key(&idx) {
+            own
+        } else {
+            own.max(self.region.unwrap_or(0))
         }
     }
 

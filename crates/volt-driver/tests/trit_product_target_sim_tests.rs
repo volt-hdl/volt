@@ -922,3 +922,116 @@ fn issue_817_a_left_shift_of_a_narrow_trit_product_keeps_its_own_width() {
     }
     simulate("narrow", NARROW, &[], &[]);
 }
+
+/// `as`'ın işleneninde, ondan geniş yazılan bir Trit çarpımı (#825). İlk altı
+/// satır issue'nunkiler, `q` yerine `r` ile.
+const CAST: &[Operand] = &[
+    Operand {
+        out: 16,
+        form: "(r ^ (t * (s * r))) as i8",
+        value: |i| cut(8, i.2 ^ p(i)),
+    },
+    Operand {
+        out: 16,
+        form: "(r + (t * (s * r))) as i8",
+        value: |i| cut(8, i.2 + p(i)),
+    },
+    Operand {
+        out: 16,
+        form: "(r + (t * (s + r))) as i8",
+        value: |i| cut(8, i.2 + q(i)),
+    },
+    Operand {
+        out: 16,
+        form: "(if c { r } else { t * (s * r) }) as i8",
+        value: |i| cut(8, if i.3 { i.2 } else { p(i) }),
+    },
+    Operand {
+        out: 16,
+        form: "((r ^ (t * (s * r))) as i8) + s",
+        value: |i| cut(8, i.2 ^ p(i)) + i.1,
+    },
+    Operand {
+        out: 8,
+        form: "if ((r ^ (t * (s * r))) as i8) == 17 { 1 } else { 0 }",
+        value: |i| i64::from(cut(8, i.2 ^ p(i)) == 17),
+    },
+    // İşaret değişen, iç içe ve genişleyen dönüşüm.
+    Operand {
+        out: 16,
+        form: "((r ^ (t * (s * r))) as u8) as i16",
+        value: |i| (i.2 ^ p(i)) & 0xff,
+    },
+    Operand {
+        out: 16,
+        form: "((r ^ (t * (s * r))) as i8) as i8",
+        value: |i| cut(8, i.2 ^ p(i)),
+    },
+    Operand {
+        out: 16,
+        form: "((r ^ (t * (s * r))) as u8) as i8",
+        value: |i| cut(8, i.2 ^ p(i)),
+    },
+    Operand {
+        out: 20,
+        form: "((r ^ (t * (s * r))) as i8) as i16",
+        value: |i| cut(8, i.2 ^ p(i)),
+    },
+    // Geniş bölgede, `~`'nin üstünde ve kaydırmanın altında.
+    Operand {
+        out: 16,
+        form: "((r ^ (t * (s * r))) as i8) | (t * (s * r))",
+        value: |i| cut(8, i.2 ^ p(i)) | p(i),
+    },
+    Operand {
+        out: 16,
+        form: "(~(r ^ (t * (s * r)))) as i8",
+        value: |i| cut(8, !(i.2 ^ p(i))),
+    },
+    Operand {
+        out: 16,
+        form: "(((r ^ (t * (s * r))) as i8) >> 1)",
+        value: |i| cut(8, i.2 ^ p(i)) >> 1,
+    },
+    // Yanındaki çarpım 9 bittir, dönüşümün işleneninden (16) dar.
+    Operand {
+        out: 16,
+        form: "((r ^ (t * (s * r))) as i8) | (t * (s + r))",
+        value: |i| cut(8, i.2 ^ p(i)) | q(i),
+    },
+    // Hedeften geniş yazılmayan işlenen kendi genişliğinde kalır.
+    Operand {
+        out: 16,
+        form: "((t * s) as i8) | (t * (s * r))",
+        value: |i| cut(8, i.0 * i.1) | p(i),
+    },
+    Operand {
+        out: 16,
+        form: "((r | (t * s)) as i8) ^ (t * (s * r))",
+        value: |i| (i.2 | cut(8, i.0 * i.1)) ^ p(i),
+    },
+    Operand {
+        out: 16,
+        form: "(((r & (t * s)) as i8) as i8) | (t * (s * r))",
+        value: |i| (i.2 & cut(8, i.0 * i.1)) | p(i),
+    },
+    // İşlenen bir `if`; geniş çarpım onun kolundaki dönüşümün içinde.
+    Operand {
+        out: 16,
+        form: "((if c { s * (((t * (s * r)) + r) as i8) } else { ((t * (s * r)) + r) as i8 }) as i8) | (t * (s * r))",
+        value: |i| {
+            let x = cut(8, p(i) + i.2);
+            cut(8, if i.3 { i.1 * x } else { x }) | p(i)
+        },
+    },
+];
+
+/// #825: `as` hedefinin tipinde bir değer verir (type-inference.md §3.6).
+/// `r ^ (t * (s * r))` i8'dir, SV onu çarpımın 16 bitinde hesaplar; dönüşüm
+/// genişlikler eşit diye kesmiyordu.
+#[test]
+fn issue_825_a_cast_cuts_a_wide_trit_product_to_its_target() {
+    // s = r = 100: 10000 = 0x2710, 100 = 0x64. 0x2774 -> 0x74 = 116;
+    // 10100 = 0x2774 -> 116; 300 = 0x12c -> 44; 0x10 = 16; 116 + 100.
+    simulate("cast", CAST, &[], &[116, 116, 44, 16, 216, 0]);
+}
