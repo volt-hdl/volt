@@ -195,13 +195,20 @@ fn a_reader_of_the_low_bits_of_a_sum_beside_a_trit_product() {
     warns("i16", "y = (e + (t * (f + g))) << 1", &[sum]);
     warns("i16", "y = ((e + (t * (f + g))) >> 2) as i8", &[sum]);
     warns("i16", "y = ((e + (t * (f + g))) / 3) as i8", &[sum]);
-    // Çarpanı Trit çarpımı olan çarpma tipinin bitlerini bugün tutmaz: 2
-    // verir, v0.2.0'da 32258 (e = f = g = 127, t = 1).
-    warns(
-        "i16",
-        "y = (e * (t * (f + g))) as i16",
-        &["e * (t * (f + g))"],
-    );
+}
+
+/// Çarpanı geniş bir Trit çarpımı olan çarpma bugün kendi genişliğinde
+/// değil çarpanlarınınkinde (9 bit) yapılır: `as i16` 2 verir, v0.2.0'da
+/// 32258 (e = f = g = 127, t = 1). 9 bitten çoğunu okuyan uyarı alır.
+#[test]
+fn a_multiplication_by_a_trit_product_keeps_the_width_of_its_factors() {
+    let product = "e * (t * (f + g))";
+    let warned = &[product];
+    warns("i16", "y = (e * (t * (f + g))) as i16", warned);
+    warns("i10", "y = (e * (t * (f + g))) as i10", warned);
+    warns("i9", "y = ((e * (t * (f + g))) >> 1) ^ (f + g)", warned);
+    silent("i16", "y = (e * (t * (f + g))) as i9");
+    silent("i16", "y = ((t * (f + g)) * e) as i8");
 }
 
 /// Dizinin de değeri okunur: `y * (W + 1) + W` (W = 2) en çok 5'tir.

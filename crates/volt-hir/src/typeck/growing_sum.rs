@@ -86,7 +86,8 @@ impl TypeChecker<'_, '_> {
         // Yanında Trit çarpımı olan toplamın genişliğini ortak kural
         // vermez; üretici onu tipinin genişliğinde yalıtır (ADR-0145).
         let at = if self.natural_context(sum).is_none() {
-            at.narrowed_to(today.width)
+            let factors = self.product_factors_width(sum);
+            at.narrowed_to(factors.map_or(today.width, |w| w.min(today.width)))
         } else {
             at
         };
@@ -110,20 +111,10 @@ impl TypeChecker<'_, '_> {
 
     /// Fazla biti okunmayan toplamlar susar. Kalanlar sona bekler
     /// ([`Self::report_unread_sums`]): bölgenin kolları henüz gezilmedi,
-    /// W2018 onların yerini sonra gösterebilir. Çarpanı Trit çarpımı olan
-    /// çarpma da kalır: bugün tipinin bütün bitlerini tutmaz.
+    /// W2018 onların yerini sonra gösterebilir.
     pub(super) fn drop_unseen_sums(&mut self) {
-        let mut unseen = Vec::new();
-        for (&e, sum) in &mut self.growing_sums {
-            if sum.seen.take() == Some(false) {
-                unseen.push(e);
-            }
-        }
-        for e in unseen {
-            if !self.multiplies_a_product(e) {
-                self.growing_sums.remove(&e);
-            }
-        }
+        self.growing_sums
+            .retain(|_, sum| sum.seen.take() != Some(false));
     }
 
     /// Bölgenin gezileri bitti: uğranan işlemlerden uyarı alacaklar.

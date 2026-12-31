@@ -286,28 +286,12 @@ fn issue_803_a_wide_trit_product_reaches_its_target_without_a_lint_warning() {
     assert!(!out.contains("WIDTH"), "{out}");
 }
 
-/// Araç gerektirmez: tasarım derlenir; tek tanı, yanında Trit çarpımı olan
-/// toplamın W2016'sıdır (ADR-0200, #824): `(t * (s + r)) + r` bugün 9 bit,
-/// v0.2.0'da 10.
+/// Araç gerektirmez: tasarım tanısız derlenir.
 #[test]
-fn issue_803_the_design_builds_with_the_growing_sums_named() {
+fn issue_803_the_design_builds_without_a_diagnostic() {
     let (ok, out) = volt("build", DESIGN, &["build", "trit_target_test.volt"]);
     assert!(ok, "{out}");
-    let warned: Vec<usize> = DESIGN
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| line.contains("= ((t * (s + r)) + r) "))
-        .map(|(n, _)| n + 1)
-        .collect();
-    assert!(!warned.is_empty());
-    assert_eq!(out.matches("warning[W2016]").count(), warned.len(), "{out}");
-    assert_eq!(out.matches("warning[").count(), warned.len(), "{out}");
-    for line in warned {
-        assert!(
-            out.contains(&format!("trit_target_test.volt:{line}:")),
-            "{out}"
-        );
-    }
+    assert!(!out.contains("error") && !out.contains("warning"), "{out}");
 }
 
 /// Sıfıra bölme: değer aranmaz.
