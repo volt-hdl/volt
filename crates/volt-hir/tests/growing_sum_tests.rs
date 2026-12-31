@@ -195,6 +195,13 @@ fn a_reader_of_the_low_bits_of_a_sum_beside_a_trit_product() {
     warns("i16", "y = (e + (t * (f + g))) << 1", &[sum]);
     warns("i16", "y = ((e + (t * (f + g))) >> 2) as i8", &[sum]);
     warns("i16", "y = ((e + (t * (f + g))) / 3) as i8", &[sum]);
+    // Çarpanı Trit çarpımı olan çarpma tipinin bitlerini bugün tutmaz: 2
+    // verir, v0.2.0'da 32258 (e = f = g = 127, t = 1).
+    warns(
+        "i16",
+        "y = (e * (t * (f + g))) as i16",
+        &["e * (t * (f + g))"],
+    );
 }
 
 /// Dizinin de değeri okunur: `y * (W + 1) + W` (W = 2) en çok 5'tir.

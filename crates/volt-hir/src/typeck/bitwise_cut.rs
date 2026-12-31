@@ -178,7 +178,7 @@ impl TypeChecker<'_, '_> {
 
     /// `op`'un içinde, bir çarpanı Trit çarpımı taşıyan çarpma var mı: çarpma
     /// kendi genişliğinde değil çarpanlarınınkinde yapılır.
-    fn multiplies_a_product(&self, op: Idx<Expr>) -> bool {
+    pub(super) fn multiplies_a_product(&self, op: Idx<Expr>) -> bool {
         let mut found = false;
         volt_ast::visit::walk_expr(self.ast, op, |e| {
             if let ExprKind::Binary {

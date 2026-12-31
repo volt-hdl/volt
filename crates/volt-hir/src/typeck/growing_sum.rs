@@ -110,10 +110,20 @@ impl TypeChecker<'_, '_> {
 
     /// Fazla biti okunmayan toplamlar susar. Kalanlar sona bekler
     /// ([`Self::report_unread_sums`]): bölgenin kolları henüz gezilmedi,
-    /// W2018 onların yerini sonra gösterebilir.
+    /// W2018 onların yerini sonra gösterebilir. Çarpanı Trit çarpımı olan
+    /// çarpma da kalır: bugün tipinin bütün bitlerini tutmaz.
     pub(super) fn drop_unseen_sums(&mut self) {
-        self.growing_sums
-            .retain(|_, sum| sum.seen.take() != Some(false));
+        let mut unseen = Vec::new();
+        for (&e, sum) in &mut self.growing_sums {
+            if sum.seen.take() == Some(false) {
+                unseen.push(e);
+            }
+        }
+        for e in unseen {
+            if !self.multiplies_a_product(e) {
+                self.growing_sums.remove(&e);
+            }
+        }
     }
 
     /// Bölgenin gezileri bitti: uğranan işlemlerden uyarı alacaklar.
