@@ -453,7 +453,8 @@ fn no_volt_file_in_the_repository_gets_w2016() {
         files.len() - expected,
         hits.len()
     );
-    assert_eq!(expected, 1, "W2016 bekleyen fikstür sayısı");
+    // 274 (kesilen işlenen), 824 (büyüyen toplam, #824) ve #817'nin örneği.
+    assert_eq!(expected, 3, "W2016 bekleyen fikstür sayısı");
     assert!(hits.is_empty(), "{}", hits.join("\n"));
 }
 

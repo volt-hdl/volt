@@ -12,6 +12,8 @@
 use volt_ast::{BinOp, Expr, ExprKind, Idx};
 use volt_diagnostics::{lstr, ErrorCode};
 
+use super::arm_cut::ArmRead;
+use super::region::Context;
 use super::TypeChecker;
 use crate::ty::TypeId;
 
@@ -87,6 +89,18 @@ impl TypeChecker<'_, '_> {
         signed: bool,
         width: u16,
     ) {
+        let fits = |&(_, ty): &(_, TypeId)| {
+            let range = self.types.int_range(ty);
+            range.is_some_and(|(_, _, natural)| natural <= width)
+        };
+        // İki yan da ortak genişlikte: kesen, bölmenin sonucunu okuyan dar
+        // bağlamdır (ADR-0200).
+        if operands.iter().all(fits) {
+            for (operand, ty) in operands {
+                self.note_literal_division(op, operand, ty);
+            }
+            return;
+        }
         for (operand, ty) in operands {
             if let Some((_, _, natural)) = self.types.int_range(ty) {
                 self.warn_cut_division_operand(&DivisionOperand {
@@ -100,12 +114,33 @@ impl TypeChecker<'_, '_> {
         }
     }
 
+    /// `at`'ta yapılan bölmenin işleneni daha genişse W2015 alır; bölme
+    /// yalnız alt bitlerini okur, içindeki toplamın eldesini görmez.
+    pub(super) fn read_cut_division_operand(
+        &self,
+        operand: Idx<Expr>,
+        at: Context,
+        read: ArmRead,
+    ) -> ArmRead {
+        if self
+            .natural_context(operand)
+            .is_some_and(|own| own.width > at.width)
+        {
+            return ArmRead::new(operand, at.width, false);
+        }
+        read
+    }
+
     /// Kural v0.2.0'da değişecek (#150); o zamana kadar uyarı.
     fn warn_cut_division_operand(&mut self, d: &DivisionOperand) {
-        let (natural, width) = (d.natural, d.width);
-        if natural <= width {
+        let width = d.width;
+        if d.natural <= width {
             return;
         }
+        // İletideki genişlik v0.2.0'ınkidir: işlenenin içindeki kesmeler de
+        // kalkar.
+        let natural = self.uncut_width(d.operand).unwrap_or(d.natural.into());
+        self.cut_places.insert(d.operand);
         // Bölme işlenenin yalnız alt `width` bitini okur: içindeki en az
         // `width` bitte yapılan kesme (W2016) görünmez, W2015 yerini
         // gösterir.

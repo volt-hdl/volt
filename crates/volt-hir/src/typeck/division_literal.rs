@@ -116,7 +116,7 @@ impl TypeChecker<'_, '_> {
         self.read_whole(expr, expr, true);
     }
 
-    /// Kaydırma miktarı: doğal genişliğinde hesaplanır, yalnız değeri okunur.
+    /// Kaydırma miktarı ve dizin: doğal genişliğinde hesaplanır, yalnız değeri okunur.
     fn check_amount_region(&mut self, expr: Idx<Expr>) {
         self.divide_natural_region(expr);
         self.read_whole(expr, expr, false);
@@ -156,12 +156,12 @@ impl TypeChecker<'_, '_> {
             self.read_cast(expr, *inner);
         } else if let ExprKind::Index { base, index } = kind {
             self.check_select_base(*base, !self.is_constant_tree(*index));
-            self.check_natural_region(*index);
+            self.check_amount_region(*index);
         } else if let ExprKind::Range { base, .. } = kind {
             self.check_select_base(*base, false);
         } else if let ExprKind::PartSelect { base, start, .. } = kind {
             self.check_select_base(*base, !self.is_constant_tree(*start));
-            self.check_natural_region(*start);
+            self.check_amount_region(*start);
         } else if let ExprKind::Call { callee, args } = kind {
             // Kullanıcı fonksiyonunun argümanı `check` ile, parametresinin
             // genişliğinde denetlendi.

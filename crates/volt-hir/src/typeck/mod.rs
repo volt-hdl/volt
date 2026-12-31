@@ -49,6 +49,7 @@ mod enums;
 mod func;
 mod gated;
 mod generic_arg;
+mod growing_sum;
 mod instance;
 mod literal_fold;
 mod literal_tree;
@@ -182,7 +183,9 @@ pub fn typecheck<'a>(
         cut_selects: HashMap::new(),
         cut_operands: HashMap::new(),
         uncut_widths: HashMap::new(),
-        operand_walk: None,
+        growing_sums: HashMap::new(),
+        cut_places: HashSet::new(),
+        walk: literal_tree::Walk::Trees,
         constant_operations: HashSet::new(),
         enum_codes: HashMap::new(),
         enum_decl_widths: HashMap::new(),
@@ -327,10 +330,16 @@ struct TypeChecker<'a, 'ev> {
     /// W2019: bit işlemi → kesilen, bölgesinin gezisini bekleyen işleneni
     /// (`bitwise_cut`).
     cut_operands: HashMap<Idx<Expr>, bitwise_cut::CutOperand>,
-    /// `& | ^` işlemlerinin v0.2.0'daki genişliği: zincir bir kez gezilir.
+    /// `+ - *` ve `& | ^` işlemlerinin v0.2.0'daki genişliği: zincir bir kez
+    /// gezilir.
     uncut_widths: HashMap<Idx<Expr>, u32>,
-    /// W2019 için gezilen bölgenin ifadesi (`literal_tree::walk_region`).
-    operand_walk: Option<Idx<Expr>>,
+    /// W2016: sonucu v0.2.0'da büyüyecek, bölgesinin gezisini bekleyen
+    /// `+ - *` işlemleri (`growing_sum`).
+    growing_sums: HashMap<Idx<Expr>, growing_sum::GrowingSum>,
+    /// Geçiş uyarısı alan işlenenler, kollar ve toplamlar.
+    cut_places: HashSet<Idx<Expr>>,
+    /// Yapılan gezi (`literal_tree::walk_region`).
+    walk: literal_tree::Walk,
     /// Bütün yaprakları sabit olan işlemler ([`Self::note_constant_operation`]).
     constant_operations: HashSet<Idx<Expr>>,
     /// Geçerli enum kodlamaları ([`TypeckResult::enum_codes`]).

@@ -49,6 +49,27 @@ pub(super) enum TreeFault {
 /// `~`'nin bağlama sığmayan bitleri ağacın sonucundadır.
 type TreeValue = (i128, Option<i128>);
 
+/// Bir bölgenin gezisi ve neyi sonuçlandırdığı. Geziler birbirinin
+/// sonucunu değiştirmez; her biri işi varsa yapılır.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Walk {
+    /// Büyüyecek toplamlar (W2016, `growing_sum`).
+    Sums,
+    /// Bu bölgenin kesilen bit işlemi işlenenleri (W2019, `bitwise_cut`).
+    Operands(Idx<Expr>),
+    /// Kesilen kollar (W2018, `arm_cut`).
+    Arms,
+    /// Bekleyen literal ağaçları (E2010); gezi yokken de geçerlidir.
+    Trees,
+}
+
+impl Walk {
+    /// Bit işlemlerinin kesmesi de kalkmış sayılıyor mu.
+    pub(super) fn sees_operands(self) -> bool {
+        matches!(self, Walk::Sums | Walk::Operands(_))
+    }
+}
+
 /// Kesilen bitlerinin okunup okunmadığı henüz bilinmeyen ağaç.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct WaitingTree {
@@ -373,7 +394,10 @@ impl TypeChecker<'_, '_> {
 
     /// Gezilecek bir ağaç, kesilen kol ya da kesilen işlenen yok.
     fn nothing_waits(&self) -> bool {
-        self.waiting_trees.is_empty() && self.cut_selects.is_empty() && self.cut_operands.is_empty()
+        self.waiting_trees.is_empty()
+            && self.cut_selects.is_empty()
+            && self.cut_operands.is_empty()
+            && self.growing_sums.is_empty()
     }
 
     /// Hedefe yazılan ifade: hedefin genişliği kadar biti okunur.
@@ -457,9 +481,9 @@ impl TypeChecker<'_, '_> {
         }
     }
 
-    /// Bölge iki kez gezilir: önce kesilen bit işlemi işlenenleri (W2019),
-    /// sonra ağaçlar ve kesilen kollar. İkinci gezi işlenenleri görmez:
-    /// W2018 ile E2010, W2019'dan bağımsızdır.
+    /// Bölge her iş için ayrı gezilir ([`Walk`]). Sıra önemlidir: bir gezi,
+    /// sonuçlandırdığı kayıtları siler, öncekiler onları görür. Büyüyen
+    /// toplamların uyarısı ötekilerden sonra gelir, onların yerlerine bakar.
     fn walk_region(&mut self, expr: Idx<Expr>, at: Context, read: Read, isolated: bool) {
         let walk = |me: &mut Self| {
             if isolated {
@@ -468,12 +492,19 @@ impl TypeChecker<'_, '_> {
                 me.read_region(expr, at, read);
             }
         };
-        if !self.cut_operands.is_empty() {
-            self.operand_walk = Some(expr);
-            walk(self);
-            self.operand_walk = None;
+        for (wanted, kind) in [
+            (!self.growing_sums.is_empty(), Walk::Sums),
+            (!self.cut_operands.is_empty(), Walk::Operands(expr)),
+            (!self.cut_selects.is_empty(), Walk::Arms),
+            (!self.waiting_trees.is_empty(), Walk::Trees),
+        ] {
+            if wanted {
+                self.walk = kind;
+                walk(self);
+            }
         }
-        walk(self);
+        self.walk = Walk::Trees;
+        self.report_growing_sums(expr);
     }
 
     fn read_region(&mut self, expr: Idx<Expr>, outer: Context, read: Read) {
@@ -505,7 +536,11 @@ impl TypeChecker<'_, '_> {
                 self.read_shift(expr, *op, *lhs, *rhs, read);
             } else if matches!(op, BinOp::Div | BinOp::Rem) {
                 let at = self.operation_context(expr, ctx);
-                let [l, r] = self.read_division(expr, [*lhs, *rhs], at, read.arms);
+                let [mut l, mut r] = self.read_division(expr, [*lhs, *rhs], at, read.arms);
+                if self.walk == Walk::Sums {
+                    l = self.read_cut_division_operand(*lhs, at, l);
+                    r = self.read_cut_division_operand(*rhs, at, r);
+                }
                 let whole = Read::whole(ast.exprs[expr].span, expr, false);
                 self.read_region(*lhs, at, Read { arms: l, ..whole });
                 self.read_region(*rhs, at, Read { arms: r, ..whole });
@@ -514,6 +549,7 @@ impl TypeChecker<'_, '_> {
                 let mut arms = self.read_arms(expr, at, read.arms);
                 arms.bound = arms.bound || self.leans_on_the_target(*lhs, *rhs, at);
                 self.settle_cut_operand(expr, at, read.arms);
+                self.settle_growing_sum(expr, at, read.arms);
                 // İşaretsiz çıkarma kendi genişliğinde ödünçle sarar (#117):
                 // değeri mod 2^N'dir, genişleten okuma da onu görür.
                 let read = if *op == BinOp::Sub && !at.signed && !read.exact {
@@ -577,7 +613,7 @@ impl TypeChecker<'_, '_> {
         if read.bits <= at.width {
             return read;
         }
-        if self.operand_walk.is_none() && !self.holds_every_value(expr, at) {
+        if self.walk == Walk::Trees && !self.holds_every_value(expr, at) {
             let mut trees = Vec::new();
             self.carried_trees(expr, at, &mut trees);
             for tree in trees {
@@ -627,7 +663,7 @@ impl TypeChecker<'_, '_> {
     /// Bekleyen ağaç `at`'ta yazılıyor: kesilen biti okunuyorsa E2010.
     /// Bekleyen bir ağaç mıydı.
     fn settle_tree(&mut self, tree: Idx<Expr>, at: Context, read: Read) -> bool {
-        if self.operand_walk.is_some() {
+        if self.walk != Walk::Trees {
             return self.waiting_trees.contains_key(&tree);
         }
         let Some(WaitingTree { expected, unfit }) = self.waiting_trees.remove(&tree) else {

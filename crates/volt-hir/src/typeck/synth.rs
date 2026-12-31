@@ -44,6 +44,7 @@ impl TypeChecker<'_, '_> {
         (self.arith_demand, self.arith_chain) = outer;
         self.width_target = outer_target;
         self.expr_types.insert(expr, ty);
+        self.note_growing_sum(expr);
         self.check_inner_regions(expr);
         self.note_constant_operation(expr);
         ty

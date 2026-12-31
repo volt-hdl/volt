@@ -42,6 +42,7 @@ pub(super) type Bounds = (i128, i128);
 /// işlem genişliği.
 pub(super) struct ArithCut {
     diag: usize,
+    operand: Idx<Expr>,
     root: Idx<Expr>,
     width: u16,
     dropped: bool,
@@ -84,14 +85,15 @@ impl TypeChecker<'_, '_> {
         let p = if signed { "i" } else { "u" };
         // Önerilen `let`in genişliği: itme (ADR-0041, check kipi) bu
         // genişlikte her işleneni kesmeden genişletir.
-        let fit = [lt, rt]
-            .iter()
-            .filter_map(|&t| self.types.int_range(t).map(|(_, _, n)| n))
-            .max()
-            .unwrap_or(width);
+        // İletideki genişlikler v0.2.0'ınkidir (`uncut_width`): işlenenin
+        // içindeki kesmeler de kalkar.
+        let next = |me: &Self, e, today: u16| me.uncut_width(e).unwrap_or_else(|| today.into());
+        let fit = next(self, lhs, width).max(next(self, rhs, width));
         for (e, natural) in cut {
+            let natural = next(self, e, natural);
+            self.cut_places.insert(e);
             let span = self.ast.exprs[e].span;
-            let help = if u32::from(fit) <= MAX_INT_WIDTH {
+            let help = if fit <= MAX_INT_WIDTH {
                 lstr!(en: "put the result of this '{sym}' in a 'let' with an explicit width, e.g. 'let v : {p}{fit} = …': it is computed at {fit} bits and nothing is cut";
                       tr: "bu '{sym}' işleminin sonucunu genişliği açık bir 'let'e alın, ör. 'let v : {p}{fit} = …': {fit} bitte hesaplanır, hiçbir şey kesilmez")
             } else {
@@ -101,6 +103,7 @@ impl TypeChecker<'_, '_> {
             if let Some(root) = self.arith_chain {
                 self.arith_cuts.push(ArithCut {
                     diag: self.diagnostics.len(),
+                    operand: e,
                     root,
                     width,
                     dropped: false,
@@ -111,7 +114,7 @@ impl TypeChecker<'_, '_> {
                 span,
                 lstr!(en: "this operand of '{sym}' is cut to {width} bits before the operation (its natural width is {natural}); the rule changes in v0.2.0 (#266)";
                       tr: "'{sym}' işleminin bu işleneni işlemden önce {width} bite kesiliyor (doğal genişliği {natural}); kural v0.2.0'da değişecek (#266)"),
-                lstr!(en: "{} {natural}-bit value, computed at {width} bits", a_an(u64::from(natural));
+                lstr!(en: "{} {natural}-bit value, computed at {width} bits", a_an(natural.into());
                       tr: "{natural} bitlik değer, {width} bitte hesaplanıyor"),
                 help,
             );
@@ -125,6 +128,7 @@ impl TypeChecker<'_, '_> {
         for cut in &mut self.arith_cuts {
             if cut.root == root && cut.width >= k {
                 cut.dropped = true;
+                self.cut_places.remove(&cut.operand);
             }
         }
     }

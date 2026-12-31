@@ -62,18 +62,6 @@ fn narrow(signed: bool) -> Vec<E> {
     out
 }
 
-/// `+ - *` sayısı.
-fn sums(e: &E) -> usize {
-    match e {
-        E::Not(x) | E::Neg(x) | E::Trit(x) | E::As(x, ..) | E::Bits(x, _) | E::Range(x, ..) => {
-            sums(x)
-        }
-        E::If(_, l, r) => sums(l) + sums(r),
-        E::Bin(op, l, r) => usize::from(["+", "-", "*"].contains(op)) + sums(l) + sums(r),
-        E::In(..) | E::Const(..) | E::Lit(_) => 0,
-    }
-}
-
 #[test]
 fn a_form_without_a_warning_keeps_its_value_and_its_acceptance() {
     let mut forms = Vec::new();
@@ -91,13 +79,6 @@ fn a_form_without_a_warning_keeps_its_value_and_its_acceptance() {
                     bin(op, n, w.clone())
                 };
                 let context = contexts(&cut, signed).swap_remove(j);
-                // İki yanı da büyüyen işlem bugün 9 bittir. Üstündeki
-                // `+ z` onu 9 bitte toplar, v0.2.0'da 10; bunu W2016'nın
-                // görmediği `(a + b) + z` de yapar, W2019'un konusu değil.
-                let grows = matches!(narrow[(i + j / 3) % narrow.len()], E::Bin("+", ..));
-                if grows && sums(&context) > sums(&cut) {
-                    continue;
-                }
                 forms.extend(readers(&context, signed));
             }
         }

@@ -23,6 +23,7 @@ use volt_diagnostics::{a_an, lstr, Diagnostic, ErrorCode, LabeledSpan};
 
 use super::arith_cut::combine;
 use super::arm_cut::ArmRead;
+use super::literal_tree::Walk;
 use super::region::Context;
 use super::width::{sign_prefix, IntMeet, MAX_INT_WIDTH};
 use super::TypeChecker;
@@ -64,7 +65,7 @@ impl TypeChecker<'_, '_> {
         // Eşitse bugün de kesilen gösterilir.
         let [l, r] = operands.map(|(e, ty)| {
             let natural = self.types.int_range(ty).map_or(0, |(_, _, hi)| hi);
-            ((self.operand_width(e).unwrap_or(0), natural), e)
+            ((self.uncut_width(e).unwrap_or(0), natural), e)
         });
         let ((width, _), operand) = if r.0 > l.0 { r } else { l };
         self.uncut_widths.insert(op, width);
@@ -83,14 +84,10 @@ impl TypeChecker<'_, '_> {
         }
     }
 
-    fn operand_width(&self, e: Idx<Expr>) -> Option<u32> {
-        self.width_without_cuts(e, true)
-    }
-
     /// İşlem `at`'ta hesaplanıyor: sonucu değiştirebilecek kesilen işleneni
     /// W2019 alır.
     pub(super) fn settle_cut_operand(&mut self, op: Idx<Expr>, at: Context, read: ArmRead) {
-        let Some(region) = self.operand_walk else {
+        let Walk::Operands(region) = self.walk else {
             return;
         };
         let Some(cut) = self.cut_operands.get(&op).copied() else {
@@ -139,7 +136,7 @@ impl TypeChecker<'_, '_> {
             let Some(today) = self.natural_context(e) else {
                 return false;
             };
-            if self.operand_width(e).is_none_or(|w| w <= today.width) {
+            if self.uncut_width(e).is_none_or(|w| w <= today.width) {
                 return false;
             }
             let value = self
@@ -154,7 +151,7 @@ impl TypeChecker<'_, '_> {
     /// ettiriyor (ADR-0041): v0.2.0'da `at`'tan geniş kalan işlenen ortak
     /// genişlik ister, E2001 olur. `-x` ile `x`'in farkı böyledir.
     pub(super) fn leans_on_the_target(&self, lhs: Idx<Expr>, rhs: Idx<Expr>, at: Context) -> bool {
-        if self.operand_walk.is_none() {
+        if !self.walk.sees_operands() {
             return false;
         }
         // Hedefe itilen işlenenin kayıtlı tipi hedeftir; kendi tipi ayrıdır.
@@ -163,7 +160,7 @@ impl TypeChecker<'_, '_> {
             return false;
         };
         matches!(self.meet_int_ranges(l, r), IntMeet::Disjoint { .. })
-            && self.operand_width(lhs).max(self.operand_width(rhs)) > Some(at.width)
+            && self.uncut_width(lhs).max(self.uncut_width(rhs)) > Some(at.width)
     }
 
     /// Trit çarpımlı kolu olan seçim: üretici onu işlemin tipine keser.
@@ -229,7 +226,7 @@ impl TypeChecker<'_, '_> {
             return;
         };
         let (sym, p, shared) = (symbol.symbol(), sign_prefix(common.signed), common.width);
-        let natural = self.operand_width(operand).unwrap_or(shared);
+        let natural = self.uncut_width(operand).unwrap_or(shared);
         let message = if at > shared {
             // İşlenen burada kesilmiyor; değişen, işlemin genişliği.
             lstr!(en: "this '{sym}' is {shared} bits wide, the width that its operands share, and this operand is {natural} bits wide; from v0.2.0 the '{sym}' is as wide as its widest operand (#818)";
@@ -255,6 +252,7 @@ impl TypeChecker<'_, '_> {
         if at <= shared {
             label.push_str(&lstr!(en: ", cut to {at} bits"; tr: ", {at} bite kesiliyor"));
         }
+        self.cut_places.insert(operand);
         self.push_once(Diagnostic::warning(
             ErrorCode::W2019,
             message,

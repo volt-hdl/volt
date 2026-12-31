@@ -1,0 +1,210 @@
+//! W2016'nın büyüyen toplam kapsamı (ADR-0200, #824): `+ - *`'nın sonucu
+//! v0.2.0'da bugünkünden geniş olacaksa ve fark görülebiliyorsa uyarı,
+//! zincirin en içteki kaybında bir kez.
+//!
+//! Beklenenler ADR-0200 Karar 2 ve 3'ten elle yazıldı. `a, b, c, d : u8`,
+//! `e, f, g : i8`, `t : Trit`: `a + b` u8..u9; `c` ile ortak üst uç 8,
+//! `a + b + c` yine u8..u9 (9 bit). v0.2.0'da u8..u10.
+
+use volt_diagnostics::Diagnostic;
+use volt_hir::analyze;
+use volt_syntax::{parse, FileId};
+
+const PORTS: &str = "    in  a : u8\n    in  b : u8\n    in  c : u8\n    in  d : u8\n    in  e : i8\n    in  f : i8\n    in  g : i8\n    in  t : Trit\n    in  w : u9\n    in  k : bool\n";
+
+fn module(out: &str, body: &str) -> String {
+    format!("const K : u8 = 3\n\nmodule M {{\n{PORTS}    out y : {out}\n    {body}\n}}\n")
+}
+
+/// `src`'nin tanıları; hatasız olmalı.
+fn diagnostics(src: &str) -> Vec<Diagnostic> {
+    let parsed = parse(FileId(0), src);
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "{src}\n{:?}",
+        parsed.error_codes()
+    );
+    let result = analyze(&parsed.ast);
+    assert!(!result.has_errors(), "{src}\n{:?}", result.error_codes());
+    result.diagnostics
+}
+
+/// W2016 alan ifadelerin metni, yazıldıkları sırayla.
+fn sums(src: &str) -> Vec<String> {
+    let mut found: Vec<_> = diagnostics(src)
+        .iter()
+        .filter(|d| d.code.as_str() == "W2016")
+        .map(|d| d.primary_span().expect("konum").span)
+        .collect();
+    found.sort_by_key(|s| s.start);
+    found
+        .iter()
+        .map(|s| src[s.start as usize..s.end as usize].to_string())
+        .collect()
+}
+
+#[track_caller]
+fn warns(out: &str, body: &str, at: &[&str]) {
+    let src = module(out, body);
+    assert_eq!(sums(&src), at, "{src}");
+}
+
+#[track_caller]
+fn silent(out: &str, body: &str) {
+    warns(out, body, &[]);
+}
+
+// ═══ Uyarı çıkar (Karar 2) ═══════════════════════════════════════════════
+
+/// 255 * 4 = 1020 9 bite sığmaz: içteki toplam 765'i 253 yapar.
+#[test]
+fn a_sum_of_four_warns_at_the_sum_that_loses_the_carry() {
+    warns("u16", "y = a + b + c + d", &["a + b + c"]);
+    warns("u16", "y = a + (b + (c + d))", &["b + (c + d)"]);
+}
+
+#[test]
+fn a_reader_of_every_bit_makes_a_growing_sum_warn() {
+    warns("u8", "y = (a + b + c + d) >> 2", &["a + b + c"]);
+    warns("u16", "let v = a + b + c\n    y = v as u16", &["a + b + c"]);
+    warns("u16", "y = (a + b + c) as u16", &["a + b + c"]);
+    warns("bool", "y = a + b + c > 500", &["a + b + c"]);
+    warns("u8", "y = a >> (b + c + d)", &["b + c + d"]);
+}
+
+/// `a * b` u8..u16, `* c` 8'de buluşur: 16 bit; v0.2.0'da 32.
+#[test]
+fn a_growing_product_warns() {
+    warns("u24", "y = (a * b * c) as u24", &["a * b * c"]);
+    warns("u32", "y = a * b * c * d", &["a * b * c"]);
+}
+
+#[test]
+fn a_signed_sum_warns() {
+    warns("i16", "y = e + e + e + e", &["e + e + e"]);
+    warns("i16", "y = (e - f - g) as i16", &["e - f - g"]);
+}
+
+/// `(a * b) + c` işleneni 9 bite keser (eski kapsam); üstündeki `+ d` o
+/// kaybın sonucudur, ikinci uyarı almaz.
+#[test]
+fn a_mixed_chain_warns_once_at_the_cut_operand() {
+    warns("u32", "y = (a * b) + c + d", &["a * b"]);
+}
+
+#[test]
+fn a_sum_around_a_trit_product_warns() {
+    warns("i16", "y = (t * e) + f + g + e", &["(t * e) + f + g"]);
+    warns("i16", "y = (t * (e + f + g)) as i16", &["e + f + g"]);
+}
+
+#[test]
+fn a_sum_in_an_arm_warns() {
+    warns(
+        "u16",
+        "y = if k { a + b + c + d } else { a }",
+        &["a + b + c"],
+    );
+    warns(
+        "u16",
+        "y = match a { 0 => a + b + c + d, _ => a }",
+        &["a + b + c"],
+    );
+    warns(
+        "u16",
+        "let v = if k { a + b + c } else { w }\n    y = v as u16",
+        &["a + b + c"],
+    );
+}
+
+/// v0.2.0'da E2031, E2009 ve E2001 olacak biçimler: değer 9 bite sığsa da
+/// uyarı çıkar (`3 + 3 + 3`).
+#[test]
+fn a_form_that_v0_2_0_rejects_warns() {
+    warns("bool", "y = a + b + c == w", &["a + b + c"]);
+    warns("bool", "y = (a & 1) + K + K == w", &["(a & 1) + K + K"]);
+    warns("bits<9>", "y = (a + b + c) as bits<9>", &["a + b + c"]);
+    warns("i10", "y = -(e + f + g)", &["e + f + g"]);
+}
+
+// ═══ Uyarı çıkmaz (Karar 2) ══════════════════════════════════════════════
+
+#[test]
+fn a_sum_computed_at_its_target_is_silent() {
+    silent("u16", "y = a + b + c");
+    silent("u16", "y = (a + b) + (c + d)");
+    silent("u32", "y = (a * b) * (c * d)");
+}
+
+#[test]
+fn a_reader_of_the_low_bits_is_silent() {
+    silent("u8", "y = a + b + c + d");
+    silent("u8", "y = (a + b + c + d) as u8");
+    silent("u9", "y = a + b + c");
+    silent("u8", "y = (a + b + c + d) & 15");
+}
+
+#[test]
+fn an_accumulator_is_silent() {
+    let src = "module M {\n    in  clk : clock\n    in  a   : u8\n    in  b   : u8\n    out y   : u16\n    reg acc : u16 = 0\n    on clk {\n        acc <= acc + a * b\n    }\n    y = acc\n}\n";
+    assert_eq!(sums(src), [""; 0], "{src}");
+}
+
+/// Değeri bugünkü genişliğe sığan toplam: `K` 3'tür.
+#[test]
+fn a_sum_whose_value_fits_is_silent() {
+    silent("u16", "y = (K + K + K) as u16");
+    silent("bool", "y = K + K + K > 5");
+}
+
+/// Literal öteki yanın tipine uyar: `a + b` 9 bittir, `+ 1` onu 10 yapar;
+/// v0.2.0'da da öyle.
+#[test]
+fn a_literal_operand_does_not_grow() {
+    silent("u16", "let v = a + b + 1\n    y = v as u16");
+    silent("bool", "y = a + b + 1 > 500");
+}
+
+/// `~` taşıyan sabit katlanmaz, 9 bitinde kalır: a + 505 + 3 = 763.
+#[test]
+fn an_inverted_constant_keeps_its_width() {
+    warns("u16", "y = (a + (~(K + K))) + K", &["a + (~(K + K))"]);
+}
+
+/// Trit çarpımının tamsayı yanı 9 bittir, toplam da: 127 + 254 = 381.
+#[test]
+fn a_sum_beside_a_wide_trit_product_is_computed_at_its_own_type() {
+    warns("i16", "y = (e + (t * (f + g))) + e", &["e + (t * (f + g))"]);
+    silent("i16", "y = e + (t * (f + g))");
+}
+
+/// Dizinin de değeri okunur: `y * (W + 1) + W` (W = 2) en çok 5'tir.
+/// a + b + c (u8) 765'e çıkar, 9 bite sığmaz.
+#[test]
+fn an_index_warns_where_its_value_does_not_fit() {
+    let grid = |index: &str| {
+        format!(
+            "const W : u32 = 2\nmodule M {{\n    in  m : [u4; 6]\n    in  a : u8\n    in  b : u8\n    in  c : u8\n    out y : [u4; 2]\n    for i in 0..2 {{\n        y[i] = m[{index}]\n    }}\n}}\n"
+        )
+    };
+    assert_eq!(sums(&grid("i * (W + 1) + W")), Vec::<String>::new());
+    assert_eq!(sums(&grid("a + b + c")), ["a + b + c"]);
+}
+
+// ═══ Zincirde tek uyarı (Karar 3) ════════════════════════════════════════
+
+#[test]
+fn a_chain_warns_once() {
+    warns("u16", "y = a + b + c + d + a + b", &["a + b + c"]);
+    warns("u16", "y = (a + b + c + d + a + b) >> 1", &["a + b + c"]);
+}
+
+/// Yan yana iki kayıp iki yerdir.
+#[test]
+fn two_sums_beside_each_other_warn_twice() {
+    warns(
+        "u16",
+        "y = (a + b + c) + (b + c + d)",
+        &["a + b + c", "b + c + d"],
+    );
+}

@@ -234,18 +234,23 @@ module Top {{
     )
 }
 
-/// Tek tanı W2019'dur (ADR-0199, #818): `p + 0b1` (i4) i3 bir ağacın yanında
-/// kesilir. Üç biçimdedir; S'li ve t'li hali aynı uyarıyı alır.
+/// Tek tanı W2019'dur (ADR-0199, #818): `p + 0b1` (i4) i3 bir ağacın yanında,
+/// `S + 1 + 1 + 1` (v0.2.0'da i5) ve `S - 1 - 1 - 1 - 1` (i6) `p`'nin (i3)
+/// yanında kesilir. Altı biçimdedir; S'li ve t'li hali aynı uyarıyı alır.
 fn assert_only_the_cut_sums_warn(design: &str, out: &str) {
     let cut: Vec<usize> = design
         .lines()
         .enumerate()
-        .filter(|(_, line)| line.contains("| p + 0b1"))
+        .filter(|(_, line)| {
+            ["| p + 0b1", " + 1 + 1 + 1) | p", " - 1 - 1 - 1 - 1) | p"]
+                .iter()
+                .any(|cut| line.contains(cut))
+        })
         .map(|(n, _)| n + 1)
         .collect();
-    assert_eq!(cut.len(), 6);
-    assert!(out.contains("Result 0 error(s), 6 warning(s)"), "{out}");
-    assert_eq!(out.matches("warning[W2019]").count(), 6, "{out}");
+    assert_eq!(cut.len(), 12);
+    assert!(out.contains("Result 0 error(s), 12 warning(s)"), "{out}");
+    assert_eq!(out.matches("warning[W2019]").count(), 12, "{out}");
     for line in cut {
         assert!(out.contains(&format!("generic_trit.volt:{line}:")), "{out}");
     }
