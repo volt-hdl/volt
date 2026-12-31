@@ -93,8 +93,8 @@ impl TypeChecker<'_, '_> {
         let Some(cut) = self.cut_operands.get(&op).copied() else {
             return;
         };
-        let selects = self.selects_a_product(cut.operand);
-        let at = if cut.outgrows || selects {
+        let narrow = self.selects_a_product(cut.operand) || self.multiplies_a_product(op);
+        let at = if cut.outgrows || narrow {
             at.narrowed_to(cut.common.width)
         } else if self.product_is_cut(op, cut.least) {
             at.narrowed_to(cut.least)
@@ -174,6 +174,24 @@ impl TypeChecker<'_, '_> {
     /// Trit çarpımlı kolu olan seçim: üretici onu işlemin tipine keser.
     fn selects_a_product(&self, operand: Idx<Expr>) -> bool {
         !self.value_arms(operand).is_empty() && self.holds_trit_product(operand)
+    }
+
+    /// `op`'un içinde, bir çarpanı Trit çarpımı taşıyan çarpma var mı: çarpma
+    /// kendi genişliğinde değil çarpanlarınınkinde yapılır.
+    fn multiplies_a_product(&self, op: Idx<Expr>) -> bool {
+        let mut found = false;
+        volt_ast::visit::walk_expr(self.ast, op, |e| {
+            if let ExprKind::Binary {
+                op: BinOp::Mul,
+                lhs,
+                rhs,
+            } = self.ast.exprs[e].kind
+            {
+                found |= self.trit_product_side(e).is_none()
+                    && (self.holds_trit_product(lhs) || self.holds_trit_product(rhs));
+            }
+        });
+        found
     }
 
     /// Hiçbir gezinin uğramadığı kesilen işlenenler, yazıldıkları sırayla.
