@@ -167,7 +167,8 @@ fn ui_pass_fixtures_build_unless_marked_check_only() {
     // birimin bildirdiği AXI bundle'ı.
     // #793: 793 kesilen biti sonuca ulaşmayan literal ağaçları.
     // #818 (ADR-0199): 818 W2019'un iki yolu ve bir şey yitirmeyen biçimler.
-    assert_eq!((built, check_only), (210, 0));
+    // #824 (ADR-0200): 824 büyüyen toplamın yolları ve bir şey yitirmeyenler.
+    assert_eq!((built, check_only), (211, 0));
 }
 
 #[test]

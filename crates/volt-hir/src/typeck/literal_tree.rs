@@ -451,18 +451,27 @@ impl TypeChecker<'_, '_> {
             signed: false,
             width: bits,
         };
+        // `bits<N>` ve `bool` kaynağın genişliğini ister (E2009).
+        let bound = self
+            .expr_types
+            .get(&cast)
+            .is_none_or(|&t| self.types.int_range(t).is_none());
         if let Some(at) = self.cast_operand_context(inner, to) {
-            // `bits<N>` ve `bool` kaynağın genişliğini ister (E2009).
-            let bound = self
-                .expr_types
-                .get(&cast)
-                .is_none_or(|&t| self.types.int_range(t).is_none());
             let mut read = Read::written(self.ast.exprs[cast].span, inner, bits, bound);
             read.arms.cast = Some(CastRead {
                 bits,
                 written: self.cast_source_bits(inner, at.width, bits),
             });
             self.walk_region(inner, at, read, false);
+        } else if let Some(own) = self.least_cut_context(inner) {
+            // Geniş bir Trit çarpımıyla dar bir işlenenin `& | ^`'si: doğal
+            // genişlik sorulamaz, `as` bölgeyi yine keser (#825).
+            let mut read = Read::written(self.ast.exprs[cast].span, inner, bits, bound);
+            read.arms.cast = Some(CastRead {
+                bits,
+                written: own.width,
+            });
+            self.walk_as(Walk::Operands(inner), inner, own, read, false);
         }
     }
 
@@ -485,13 +494,6 @@ impl TypeChecker<'_, '_> {
     /// sonuçlandırdığı kayıtları siler, öncekiler onları görür. Büyüyen
     /// toplamların uyarısı ötekilerden sonra gelir, onların yerlerine bakar.
     fn walk_region(&mut self, expr: Idx<Expr>, at: Context, read: Read, isolated: bool) {
-        let walk = |me: &mut Self| {
-            if isolated {
-                me.read_operation(expr, at, read);
-            } else {
-                me.read_region(expr, at, read);
-            }
-        };
         for (wanted, kind) in [
             (!self.growing_sums.is_empty(), Walk::Sums),
             (!self.cut_operands.is_empty(), Walk::Operands(expr)),
@@ -499,12 +501,20 @@ impl TypeChecker<'_, '_> {
             (!self.waiting_trees.is_empty(), Walk::Trees),
         ] {
             if wanted {
-                self.walk = kind;
-                walk(self);
+                self.walk_as(kind, expr, at, read, isolated);
             }
         }
-        self.walk = Walk::Trees;
         self.report_growing_sums(expr);
+    }
+
+    fn walk_as(&mut self, kind: Walk, expr: Idx<Expr>, at: Context, read: Read, isolated: bool) {
+        self.walk = kind;
+        if isolated {
+            self.read_operation(expr, at, read);
+        } else {
+            self.read_region(expr, at, read);
+        }
+        self.walk = Walk::Trees;
     }
 
     fn read_region(&mut self, expr: Idx<Expr>, outer: Context, read: Read) {
@@ -635,7 +645,9 @@ impl TypeChecker<'_, '_> {
         rhs: Idx<Expr>,
         read: Read,
     ) {
-        let Some(at) = self.natural_context(lhs) else {
+        let least = matches!(self.walk, Walk::Operands(_));
+        let least = || least.then(|| self.least_cut_context(lhs)).flatten();
+        let Some(at) = self.natural_context(lhs).or_else(least) else {
             return;
         };
         let shift = self

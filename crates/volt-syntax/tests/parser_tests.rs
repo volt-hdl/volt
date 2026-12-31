@@ -2507,7 +2507,8 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #786: 786 bölmenin genişliğine sığan literal işlenen.
     // #793: 793 kesilen biti sonuca ulaşmayan literal ağaçları.
     // #818: 818 W2019'un iki yolu ve bir şey yitirmeyen biçimler.
-    assert_eq!(total, 210, "ui/pass 210 dosya içermeli");
+    // #824: 824 büyüyen toplamın yolları ve bir şey yitirmeyen toplamlar.
+    assert_eq!(total, 211, "ui/pass 211 dosya içermeli");
     // F1b öncesi 02 ve 19 'out out : u8' yazıyordu (port adı olarak
     // 'out' anahtar kelimesi); fixture'lar 'result' olarak düzeltildi,
     // artık tamamı temiz ayrışmalı. F4b 23_provable_invariant'ı ekledi;
@@ -2610,8 +2611,8 @@ fn ui_pass_all_51_of_51_parse_clean() {
     // #746 746'yı (W2017'nin iki yolu), #802 802'yi (W2018'in iki yolu), #818 818'i (W2019'un iki yolu),
     // #220 ve #244 7320-7321'i (iki `@mmio` modülü, birimin AXI bundle'ı).
     assert_eq!(
-        clean, 210,
-        "210/210 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
+        clean, 211,
+        "211/211 ayrışmalı; temiz: {clean}, sorunlu: {dirty:#?}"
     );
 }
 

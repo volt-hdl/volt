@@ -174,8 +174,12 @@ impl TypeChecker<'_, '_> {
 
     /// `-x`'in tipi esnemez, x'inkinden bir bit geniştir: v0.2.0'daki
     /// genişliği okunduğu yere sığmazsa E2001 olur. Sığdığı, doğrudan
-    /// yazıldığı hedefte bilinir.
+    /// yazıldığı hedefte bilinir. `as` her genişliği kabul eder; W2016
+    /// ile W2019 bunu ayırır, W2018 ayırmaz.
     pub(super) fn negation_must_fit(&self, negation: Idx<Expr>, read: ArmRead) -> bool {
+        if self.walk.sees_operands() && read.top == negation && read.cast.is_some() {
+            return false;
+        }
         let written = read.top == negation && read.bits != u32::MAX;
         !written || self.uncut_width(negation).is_none_or(|w| w > read.bits)
     }

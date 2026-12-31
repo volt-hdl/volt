@@ -94,10 +94,6 @@ impl TypeChecker<'_, '_> {
             return;
         };
         let selects = self.selects_a_product(cut.operand);
-        // İşlemin tipiyle aynı genişlikteki `as` çarpımın geniş bölgesini
-        // bugün kesmez: hedef o bitleri de alır.
-        let uncut_by_cast =
-            selects && read.top == op && read.cast.is_some_and(|c| c.bits == cut.common.width);
         let at = if cut.outgrows || selects {
             at.narrowed_to(cut.common.width)
         } else if self.product_is_cut(op, cut.least) {
@@ -105,8 +101,7 @@ impl TypeChecker<'_, '_> {
         } else {
             at
         };
-        let harmless =
-            !read.bound && !uncut_by_cast && (read.bits <= at.width || self.fits_uncut(op, at));
+        let harmless = !read.bound && (read.bits <= at.width || self.fits_uncut(op, at));
         self.cut_operands.remove(&op);
         if !harmless {
             // Trit çarpımı bölgesini kendi genişliğinde hesaplatabilir (#803),
@@ -118,6 +113,19 @@ impl TypeChecker<'_, '_> {
                 at.width <= cut.common.width && !cut.outgrows && !self.holds_trit_product(region);
             self.warn_cut_operand(op, cut, at.width, keeps);
         }
+    }
+
+    /// Doğal genişliği sorulamayan `region`'un her işleminin en az bu
+    /// genişlikte yapıldığı kesindir: içindeki kesen işlemlerin ortak
+    /// genişliklerinin en darı. Kesen işlem yoksa `None`.
+    pub(super) fn least_cut_context(&self, region: Idx<Expr>) -> Option<Context> {
+        let mut least: Option<Context> = None;
+        volt_ast::visit::walk_expr(self.ast, region, |e| {
+            if let Some(cut) = self.cut_operands.get(&e) {
+                least = Some(least.map_or(cut.common, |l| l.narrowed_to(cut.common.width)));
+            }
+        });
+        least
     }
 
     /// `op`'un içinde, v0.2.0'daki değeri bugünkü tipine sığmayan bir
