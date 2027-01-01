@@ -374,6 +374,22 @@ fn a_multiplication_by_a_trit_product_is_cut_and_warns() {
     assert_eq!(operands("i20", "y = (t * (s * r)) ^ r"), [""; 0]);
 }
 
+/// Kolunda Trit çarpımı olan seçim işlemin tipine kesilir, okuyan daha geniş
+/// olsa da: e = false, t = 1, s = r = -128 için üç biçim bugün 0, 0 ve 128
+/// verir (Verilator), v0.2.0'da 16384 * 5 = 81920, 81920 ve 16512.
+#[test]
+fn a_select_with_a_trit_product_arm_is_cut_and_warns() {
+    let select = "if e { s } else { t * (s * r) }";
+    for body in [
+        format!("y = ((s + r) & ({select})) * 5"),
+        format!("y = ((t * (s + r)) & ({select})) * 5"),
+        format!("y = (((s + r) >> 1) & ({select})) - r"),
+    ] {
+        assert_eq!(operands("i20", &body), [select], "{body}");
+        assert_eq!(operands("i8", &body), [""; 0], "{body}");
+    }
+}
+
 /// İç içe işlemde kesen her işlem kendi işlenenini gösterir.
 #[test]
 fn every_cut_operand_warns_once_at_its_own_place() {
