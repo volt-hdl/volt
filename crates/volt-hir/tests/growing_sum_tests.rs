@@ -147,6 +147,13 @@ fn a_shifted_negation_must_fit_its_target() {
     silent("i11", &format!("y = {sum} >> 2"));
     silent("i11", &format!("y = {sum} >> (a & 3)"));
     silent("i10", &format!("y = ({sum} >> 2) as i10"));
+    silent("i10", &format!("y = {sum} as i10"));
+    // Hedefe değil `i10` bir işlenene yazılıyor: v0.2.0'da `i11` ile buluşmaz.
+    warns(
+        "i12",
+        &format!("y = {sum} & (-(e as i9))"),
+        &["(KS + KS) + KS"],
+    );
     let codes = |out, body: &str| -> Vec<String> {
         diagnostics(&module(out, body))
             .iter()
