@@ -47,6 +47,9 @@ pub(super) struct CutSelect {
 pub(super) struct ArmRead {
     /// Alttan kaç bit; `u32::MAX`: değerin tamamı.
     pub(super) bits: u32,
+    /// Yazıldığı hedefin genişliği. `>> k` okunan biti artırır, bunu
+    /// artırmaz (`negation_must_fit`).
+    pub(super) target: u32,
     /// Okuyanın değeri ya da kabulü ifadenin doğal genişliğine bağlı.
     pub(super) bound: bool,
     /// Bu genişlikte hesaplanan en dıştaki ifade: genişliği açık bir `let`e
@@ -71,6 +74,7 @@ impl ArmRead {
     pub(super) fn new(top: Idx<Expr>, bits: u32, bound: bool) -> Self {
         ArmRead {
             bits,
+            target: bits,
             bound,
             top,
             cast: None,
@@ -80,6 +84,7 @@ impl ArmRead {
     pub(super) fn low(self, bits: u32) -> Self {
         ArmRead {
             bits: self.bits.min(bits),
+            target: self.target.min(bits),
             ..self
         }
     }
@@ -180,8 +185,8 @@ impl TypeChecker<'_, '_> {
         if self.walk.sees_operands() && read.top == negation && read.cast.is_some() {
             return false;
         }
-        let written = read.top == negation && read.bits != u32::MAX;
-        !written || self.uncut_width(negation).is_none_or(|w| w > read.bits)
+        let written = read.top == negation && read.target != u32::MAX;
+        !written || self.uncut_width(negation).is_none_or(|w| w > read.target)
     }
 
     /// Hiçbir gezinin uğramadığı kesilen kollar. Başka bir hata varsa

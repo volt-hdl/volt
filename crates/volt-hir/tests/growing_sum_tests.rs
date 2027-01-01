@@ -13,7 +13,7 @@ use volt_syntax::{parse, FileId};
 const PORTS: &str = "    in  a : u8\n    in  b : u8\n    in  c : u8\n    in  d : u8\n    in  e : i8\n    in  f : i8\n    in  g : i8\n    in  t : Trit\n    in  w : u9\n    in  k : bool\n";
 
 fn module(out: &str, body: &str) -> String {
-    format!("const K : u8 = 3\n\nmodule M {{\n{PORTS}    out y : {out}\n    {body}\n}}\n")
+    format!("const K : u8 = 3\nconst KS : i8 = 3\n\nmodule M {{\n{PORTS}    out y : {out}\n    {body}\n}}\n")
 }
 
 /// `src`'nin tanıları; hatasız olmalı.
@@ -129,6 +129,38 @@ fn a_form_that_v0_2_0_rejects_warns() {
     warns("bool", "y = (a & 1) + K + K == w", &["(a & 1) + K + K"]);
     warns("bits<9>", "y = (a + b + c) as bits<9>", &["a + b + c"]);
     warns("i10", "y = -(e + f + g)", &["e + f + g"]);
+}
+
+/// `-x`'in tipi esnemez: v0.2.0'daki genişliği hedefe sığmazsa E2001 olur.
+/// `>> k` değerin `k` bit yukarısını okutur, hedefi genişletmez. Değer
+/// sabittir ve sığar; değişen kabuldür (W2016, W2019, W2018).
+#[test]
+fn a_shifted_negation_must_fit_its_target() {
+    let sum = "(-((KS + KS) + KS))";
+    warns("i10", &format!("y = {sum} >> 2"), &["(KS + KS) + KS"]);
+    warns(
+        "i10",
+        &format!("y = ({sum} >> 1) >> 1"),
+        &["(KS + KS) + KS"],
+    );
+    warns("i10", &format!("y = {sum} >> (a & 3)"), &["(KS + KS) + KS"]);
+    silent("i11", &format!("y = {sum} >> 2"));
+    silent("i11", &format!("y = {sum} >> (a & 3)"));
+    silent("i10", &format!("y = ({sum} >> 2) as i10"));
+    let codes = |out, body: &str| -> Vec<String> {
+        diagnostics(&module(out, body))
+            .iter()
+            .map(|d| d.code.as_str().to_string())
+            .filter(|code| code != "W1001")
+            .collect()
+    };
+    for (body, code) in [
+        ("y = (-((KS * KS) | KS)) >> 2", "W2019"),
+        ("y = (-(if k { KS * KS } else { KS })) >> 2", "W2018"),
+    ] {
+        assert_eq!(codes("i16", body), [code], "{body}");
+        assert!(codes("i17", body).is_empty(), "{body}");
+    }
 }
 
 // ═══ Uyarı çıkmaz (Karar 2) ══════════════════════════════════════════════

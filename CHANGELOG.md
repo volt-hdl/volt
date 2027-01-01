@@ -76,6 +76,10 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   bölmeden önce düşer. 0.1.27 bunu yalnız literal bölende söylüyordu.
 - W2015 ve W2016'nın "natural width" sayısı v0.2.0'daki genişliktir: işlenenin
   içindeki kesme de sayılır (`((a + b) - c) / d`'de 10, 9 değil; ADR-0200).
+- W2016, W2018 ve W2019 kaydırılan bir eksiyi de görür (#824): `-x`'in
+  tipi esnemez, v0.2.0'da hedefe sığmayan genişliği reddedilir.
+  `const KS : i8 = 3` ile `i10`'a yazılan `(-((KS + KS) + KS)) >> 2` uyarı
+  almıyordu, kaydırmasız hâli alıyordu.
 - **Davranış değişikliği.** Sınırı aşan bir iç `for`, dış döngünün her
   kopyası için ayrı bir E2027 vermez (#806): `for i in 0..3` içindeki
   `for j in i..5000` tek tanı alır; ileti sınırı ilk aşan kopyanın

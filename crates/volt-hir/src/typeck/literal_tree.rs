@@ -429,7 +429,7 @@ impl TypeChecker<'_, '_> {
         }
         if let Some(at) = self.natural_context(expr) {
             let mut read = Read::whole(self.ast.exprs[expr].span, expr, bound).low(at.width);
-            read.arms.bits = at.width;
+            read.arms = read.arms.low(at.width);
             self.walk_region(expr, at, read, false);
         }
     }
@@ -679,6 +679,12 @@ impl TypeChecker<'_, '_> {
         } else {
             lhs_read.arms.bits = read.arms.bits.saturating_add(shift);
         }
+        // `as` her genişliği kabul eder: kaynağındaki kaydırmaya hedef yoktur.
+        lhs_read.arms.target = if read.arms.cast.is_some() {
+            lhs_read.arms.bits
+        } else {
+            read.arms.target
+        };
         self.read_region(lhs, at, lhs_read);
     }
 
