@@ -18,6 +18,7 @@ module GrowingSumExplicitWidth {
     out y4 : u8
     out y5 : u16
     out y6 : [u8; 2]
+    out y7 : [u8; 6]
 
     let v : u11 = a + b + c
     y1 = v + (d as u11)
@@ -32,4 +33,6 @@ module GrowingSumExplicitWidth {
     for i in 0..2 {
         y6[i] = m[i * (N + 1) + N]
     }
+    // Every bit of `m` is read, so Verilator has no unused bits to report.
+    y7 = m
 }
