@@ -139,6 +139,8 @@ error_codes! {
     W2017,
     // Hedefi olmayan if/match'in kolu kesiliyor; geçici (ADR-0198, #802)
     W2018,
+    // Bit işleminin geniş işleneni kesiliyor; geçici (ADR-0199, #818)
+    W2019,
 }
 
 impl ErrorCode {

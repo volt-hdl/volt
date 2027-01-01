@@ -1284,6 +1284,20 @@ y = v as u16",
             "let v : u9 = if c { b } else { a + b }   // ✓ v0.2.0'ın değeri
 let w : u8 = if c { b } else { a + b }   // ✓ bugünkü değer",
         ),
+        W2019 => Explanation::new(
+            "Bit düzeyi işlemin işleneni dar işlenenin genişliğine kesiliyor",
+            "Bir '&', '|' ya da '^' işleminin işleneni ötekinden geniş ve üst bitleri işlemden önce kesiliyor. v0.2.0'dan başlayarak doğal genişliğini koruyacak ve hiçbir şey kesilmeyecek; değer ya da çevresindeki kodun gördüğü genişlik değişebilir.",
+            "Bugün '&', '|' ve '^' iki işlenenin ortak genişliğinde yapılır: a, b, c : u8 iken 'a * b' 16, 'c' 8 bittir; '(a * b) | c' bir u16'ya yazılsa da 8 bittir. v0.2.0'dan başlayarak işlenen doğal genişliğini, burada 16 biti koruyacak ve sonuç geniş işlenen kadar geniş olacak (issue #818). O zamana kadar Volt değişikliğin görülebileceği her yerde uyarır: daha geniş bir hedefte ya da 'as'ta; tipsiz 'let'te; '/', '%', '>>' ya da karşılaştırma gibi her bitin okunduğu yerde; v0.2.0'ın E2009 ile reddedebileceği 'as bits<N>' gibi genişliğin kendisinin önemli olduğu yerde (karşılaştırmada E2031). Sonucu geniş bir 'let'e almak yetmez, çünkü kesme işlemden öncedir: işleneni genişliği açık bir 'let'e alın. Geniş olanı, öteki işlenen 'as' ile dönüştürülünce, v0.2.0'ın değerini bugünden verir; dar olanı bugünkü değeri korur. Literal öteki yanın genişliğini alır, 'a * b & 0xFF' uyarı almaz; kesilen bitlerini kimsenin okumadığı işlem de almaz.",
+            "in  a : u8
+in  b : u8
+in  c : u8
+out y : u16
+y = (a * b) | c   // ⚠ W2019: a = b = 16, c = 3 bugün 3, v0.2.0'dan başlayarak 259",
+            "let v : u16 = a * b
+y = v | (c as u16)   // ✓ v0.2.0'ın değeri, 259
+let w : u8 = a * b
+y = w | c            // ✓ bugünkü değer, 3",
+        ),
         W2020 => Explanation::new(
             "Sabit koşul",
             "Bu koşul her zaman aynı değeri veriyor; dal hiç değişmiyor.",

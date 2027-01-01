@@ -19,6 +19,7 @@ use crate::ty::{Ty, TypeId};
 impl TypeChecker<'_, '_> {
     pub(super) fn synth_binary(
         &mut self,
+        expr: Idx<Expr>,
         op: BinOp,
         lhs: Idx<Expr>,
         rhs: Idx<Expr>,
@@ -30,7 +31,7 @@ impl TypeChecker<'_, '_> {
         };
         match op {
             Add | Sub | Mul | Div | Rem => self.synth_arith(op, lhs, rhs, span),
-            BitAnd | BitOr | BitXor => self.synth_bitwise(lhs, rhs, span),
+            BitAnd | BitOr | BitXor => self.synth_bitwise(expr, lhs, rhs, span),
             Shl | Shr => self.synth_shift(op, lhs, rhs, span),
             Eq | Ne => self.synth_comparison(op, lhs, rhs, span),
             Lt | Gt | Le | Ge => self.synth_ordering(op, lhs, rhs, span),
@@ -201,7 +202,13 @@ impl TypeChecker<'_, '_> {
     }
 
     /// Bit düzeyi (§3.3): genişlemez; aynı genişlik zorunlu.
-    fn synth_bitwise(&mut self, lhs: Idx<Expr>, rhs: Idx<Expr>, span: Span) -> TypeId {
+    fn synth_bitwise(
+        &mut self,
+        expr: Idx<Expr>,
+        lhs: Idx<Expr>,
+        rhs: Idx<Expr>,
+        span: Span,
+    ) -> TypeId {
         let lt = self.synth(lhs);
         let rt = self.synth(rhs);
         if self.types.is_error(lt) || self.types.is_error(rt) {
@@ -230,7 +237,11 @@ impl TypeChecker<'_, '_> {
             }
             _ => match self.operand_range(lt, rt, span) {
                 // GENİŞLEMEZ: ortak aralık aynen korunur.
-                Ok(Some((signed, lo, hi))) => self.flex(signed, lo, hi),
+                Ok(Some((signed, lo, hi))) => {
+                    let result = self.flex(signed, lo, hi);
+                    self.note_cut_operand(expr, [(lhs, lt), (rhs, rt)], result);
+                    result
+                }
                 Ok(None) => self.err_bitwise_incompatible(lt, rt, span),
                 Err(error) => error,
             },

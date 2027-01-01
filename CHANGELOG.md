@@ -32,6 +32,28 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   sayan derlemeler (CI betikleri) böyle bir kol içeren tasarımda düşer.
   Yapılacak: yardımın iki yolundan birini seçin. Kitabın "Limitations"
   sayfası ve `volt explain W2018` kuralı anlatır.
+- **Davranış değişikliği.** Yeni uyarı W2019 (ADR-0199, #818): `&`, `|` ya
+  da `^` işleminin bir işleneni iki yanın ortak genişliğinden genişse ve
+  v0.2.0 kuralı bu yerde değeri ya da kabulü değiştirebilecekse uyarı
+  çıkar: "this operand of '|' is cut to 8 bits before the operation (its
+  natural width is 16); from v0.2.0 it keeps its natural width (#818)".
+  `a, b, c : u8` ile `u16`'ya yazılan `(a * b) | c` bugün `a = b = 16`,
+  `c = 3` için 3 verir; v0.2.0'da işlenen doğal genişliğinde girer ve sonuç
+  259 olur. 0.1.27 bunu tanısız derliyordu. Kabul edilen girdi ve üretilen
+  SystemVerilog değişmez, uyarı reddetmez. Sonucu geniş bir `let`'e almak
+  yetmez, işlenen `let`'e alınır: `let v : u16 = a * b`, sonra
+  `v | (c as u16)` v0.2.0'ın değerini bugünden verir; `let v : u8 = a * b`,
+  sonra `v | c` bugünkü değeri korur. Uyarı almayanlar: kesilen bitleri
+  okunmayan işlem (`u8` hedef, `as u8`, `& 15`); literalle işlem
+  (`(a * b) & 0xFF`); aynı doğal genişlikteki iki işlenen
+  (`(a * b) ^ (b * c)`); bugün de doğal genişlikteki değeri veren yerler.
+  İşaretsiz `&` değeri değiştirmez, genişliği okunuyorsa uyarı alır (tipsiz
+  `let`, iki sinyalin karşılaştırılması, `as bits<N>`). Uyarı kimi yerde
+  fazladan çıkar: derleyici, sonucun değişmediğini her ifadede
+  kanıtlayamaz. Kimi etkiler: uyarıları hata sayan derlemeler (CI
+  betikleri) böyle bir işlem içeren tasarımda düşer. Yapılacak: yardımın
+  yollarından birini seçin. Kitabın "Limitations" sayfası ve
+  `volt explain W2019` kuralı anlatır.
 - **Davranış değişikliği.** Sınırı aşan bir iç `for`, dış döngünün her
   kopyası için ayrı bir E2027 vermez (#806): `for i in 0..3` içindeki
   `for j in i..5000` tek tanı alır; ileti sınırı ilk aşan kopyanın
@@ -115,6 +137,11 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   Verilator'da o değeri vermelidir. `arm_cut_warning_tests` uyarının çıktığı
   ve çıkmadığı yerleri, iletiyi, öteki geçiş uyarılarıyla ilişkisini,
   derlemdeki yerleri ve yardımın iki yolunun değerini sınar.
+- W2019 (ADR-0199): `bitwise_cut_scan_tests` aynı ölçümü `& | ^`'nin geniş
+  işleneni için yapar; iki taramanın modeli `cut_scan` modülündedir.
+  `bitwise_cut_warning_tests` uyarının çıktığı ve çıkmadığı yerleri, iki
+  iletiyi, yardımın söylemediği yolu, derlemdeki yerleri ve değerleri
+  sınar.
 - `trit_product_target_sim_tests` (#803, #812, #816, #817, #825): çarpımın yazıldığı hedef
   biçimleri, dizi literalleri de içinde, elle hesaplanan değerlerle
   Verilator'da; işlenen, kol ve karşılaştırma içinde kalan çarpım uyarısız

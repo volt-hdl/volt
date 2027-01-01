@@ -234,13 +234,32 @@ module Top {{
     )
 }
 
-/// Araç gerektirmez: tasarım `volt check`'ten tanısız geçer. Main'de `S ==
-/// 1` ve `match S` E2005, `F<-1>` E0010 alıyordu.
+/// Tek tanı W2019'dur (ADR-0199, #818): `p + 0b1` (i4) i3 bir ağacın yanında
+/// kesilir. Üç biçimdedir; S'li ve t'li hali aynı uyarıyı alır.
+fn assert_only_the_cut_sums_warn(design: &str, out: &str) {
+    let cut: Vec<usize> = design
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains("| p + 0b1"))
+        .map(|(n, _)| n + 1)
+        .collect();
+    assert_eq!(cut.len(), 6);
+    assert!(out.contains("Result 0 error(s), 6 warning(s)"), "{out}");
+    assert_eq!(out.matches("warning[W2019]").count(), 6, "{out}");
+    for line in cut {
+        assert!(out.contains(&format!("generic_trit.volt:{line}:")), "{out}");
+    }
+}
+
+/// Araç gerektirmez: tasarım `volt check`'ten hatasız geçer, uyarısı kesilen
+/// toplamlarınkidir. Main'de `S == 1` ve `match S` E2005, `F<-1>` E0010
+/// alıyordu.
 #[test]
 fn the_design_checks_without_a_diagnostic() {
-    let (ok, out) = volt("check", &design(), &["check", "generic_trit.volt"]);
+    let design = design();
+    let (ok, out) = volt("check", &design, &["check", "generic_trit.volt"]);
     assert!(ok, "{out}");
-    assert!(out.contains("Result 0 error(s), 0 warning(s)"), "{out}");
+    assert_only_the_cut_sums_warn(&design, &out);
 }
 
 #[test]
@@ -258,22 +277,16 @@ fn every_form_with_s_equals_the_form_with_a_trit_signal_in_verilator() {
 
 /// #484 (ADR-0176): parametrenin tipi Trit'in takma adıyla da verilebilir
 /// (`const S : W`, `type W = Trit`; zincir `type V = W`). Takma ad hedef
-/// tipini adlandırır: S yine Trit'tir, tasarım tanısız denetlenir. Main'de
+/// tipini adlandırır: S yine Trit'tir, tasarım hatasız denetlenir. Main'de
 /// (560199fb) takma adlı S literal tipleniyordu: aynı tasarım E2001, E2003
 /// ve E2005 alıyordu.
 #[test]
 fn the_design_with_an_alias_typed_parameter_checks_without_a_diagnostic() {
     for ty in ["W", "V"] {
-        let (ok, out) = volt(
-            "alias-check",
-            &design_with(ty),
-            &["check", "generic_trit.volt"],
-        );
+        let design = design_with(ty);
+        let (ok, out) = volt("alias-check", &design, &["check", "generic_trit.volt"]);
         assert!(ok, "const S : {ty}\n{out}");
-        assert!(
-            out.contains("Result 0 error(s), 0 warning(s)"),
-            "const S : {ty}\n{out}"
-        );
+        assert_only_the_cut_sums_warn(&design, &out);
     }
 }
 

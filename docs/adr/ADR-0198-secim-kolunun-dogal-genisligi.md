@@ -1,7 +1,7 @@
 # ADR-0198: `if` ve `match` İfadesinin Değeri Kollarının Doğal Genişliğindedir — v0.2.0 Kuralı ve Geçiş Uyarısı W2018 (#802)
 
 > Statü: Kabul edildi — 2026-12-29 (bakımcı kararı); uyarı v0.1.28'de, kural v0.2.0'da
-> İlgili: ADR-0188 (K1: bir değer hedefine yazılana dek kesilmez; bu ADR aynı ilkeyi seçime uygular), ADR-0187 (hedefe yazılan kolun kuralı; değişmez), ADR-0119 (İ3: geçiş uyarısı), ADR-0100 (son hane), ADR-0116 (W2016: kesilen işlenenin uyarısı, aynı yapı), ADR-0083 (match ifadesi çok kollu `if`'tir), ADR-0025 (esnek aralık)
+> İlgili: ADR-0188 (K1: bir değer hedefine yazılana dek kesilmez; bu ADR aynı ilkeyi seçime uygular), ADR-0187 (hedefe yazılan kolun kuralı; değişmez), ADR-0119 (İ3: geçiş uyarısı), ADR-0100 (son hane), ADR-0116 (W2016: kesilen işlenenin uyarısı, aynı yapı), ADR-0083 (match ifadesi çok kollu `if`'tir), ADR-0025 (esnek aralık), ADR-0199 (aynı kural `& | ^`'nin işleneninde ve W2019)
 > Issue: #802
 > Tarih: 2026-12-29
 > Etkilenen: uyarı için `crates/volt-hir/src/typeck/`, `crates/volt-diagnostics` (W2018); kural için ayrıca `crates/volt-sv-emit`, `crates/volt-difftest`, type-inference.md §3.7 ve §3.9 (spec yaması bakımcının)

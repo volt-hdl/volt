@@ -183,7 +183,10 @@ impl<'a> WidthFacts<'a> for Facts<'_, 'a, '_> {
     }
 
     fn adapts(&self, e: Idx<Expr>) -> bool {
-        self.0.is_constant_tree(e)
+        // `S + 1` (S : Trit generic) literal değildir, i3'tür (#626); W2019
+        // böyle okur, öteki tanılar bugünkü gibi kalır.
+        let is_literal = self.0.operand_walk.is_none() || !self.0.holds_generic_trit(e);
+        is_literal && self.0.is_constant_tree(e)
     }
 }
 
@@ -192,6 +195,12 @@ impl TypeChecker<'_, '_> {
         self.expr_types
             .get(&expr)
             .is_some_and(|&t| matches!(self.types.ty(t), Ty::Trit))
+    }
+
+    fn holds_generic_trit(&self, expr: Idx<Expr>) -> bool {
+        let mut found = false;
+        volt_ast::visit::walk_expr(self.ast, expr, |e| found |= self.is_generic_trit(e));
+        found
     }
 
     /// Bir işleneni Trit olan aritmetik.
@@ -205,7 +214,7 @@ impl TypeChecker<'_, '_> {
     }
 
     /// `Trit * iN`'in iN yanı.
-    fn trit_product_side(&self, expr: Idx<Expr>) -> Option<Idx<Expr>> {
+    pub(super) fn trit_product_side(&self, expr: Idx<Expr>) -> Option<Idx<Expr>> {
         let ExprKind::Binary {
             op: BinOp::Mul,
             lhs,

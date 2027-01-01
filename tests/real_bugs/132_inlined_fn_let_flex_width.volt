@@ -1,4 +1,4 @@
-//~ PASS
+//~ W2019
 // #132: an untyped `let` in a fn body lost its flexible width when the fn
 // was inlined in a comb block: the substituted value kept its natural width
 // (`9'(9'(a) + 9'(b)) | c`), so `x` differed from the same call at module
