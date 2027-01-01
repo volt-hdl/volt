@@ -170,6 +170,30 @@ fn a_shifted_negation_must_fit_its_target() {
     }
 }
 
+/// `~` işlenenini onun genişliğinde okur: `-v` hedefe değil, oraya sığmalı.
+/// -255..255 9 bite sığar, `-v` bugün `i10`'dur ve `i10` ile buluşur;
+/// v0.2.0'da toplam 10 bit, `-v` `i11`: kesişmeyen iki tip, E2001 (ADR-0199).
+/// Geniş hedef bunu değiştirmez.
+#[test]
+fn a_negation_under_an_inversion_must_fit_its_own_width() {
+    for op in ["^", "&", "|"] {
+        warns(
+            "i32",
+            &format!("y = (g as i10) {op} (~(-(e + 1 + f)))"),
+            &["e + 1 + f"],
+        );
+    }
+    let errors = |width: &str| {
+        let body = format!("let v : {width} = e + 1 + f\n    y = (g as i10) ^ (~(-v))");
+        let parsed = parse(FileId(0), &module("i32", &body));
+        let mut codes = analyze(&parsed.ast).error_codes();
+        codes.retain(|c| c.starts_with('E'));
+        codes
+    };
+    assert!(errors("i9").is_empty(), "{:?}", errors("i9"));
+    assert_eq!(errors("i10"), ["E2001"]);
+}
+
 // ═══ Uyarı çıkmaz (Karar 2) ══════════════════════════════════════════════
 
 #[test]
