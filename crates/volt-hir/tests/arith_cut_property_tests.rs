@@ -8,10 +8,11 @@
 //!   kesişiminde yapılır, işlem genişliği `C` kesişimin üst ucu + 1 (`*`
 //!   için iki katı); işlenen `C` bite dönüştürülür (doğal genişliği
 //!   `C`'den genişse kesilir), sonuç `C` bitte sarar.
-//! - **B, kesilmeyen işlenen:** aynı ifade, her `+ - *` `max(C, N_l, N_r)`
-//!   bitte (`N` işlenenin doğal genişliği): hiçbir işlenen doğal
-//!   genişliğinden aşağı kesilmez. A ile B yalnız bir işlenenin kesildiği
-//!   düğümlerde ayrışabilir.
+//! - **B, v0.2.0'ın kuralı (ADR-0188 K1):** aynı ifade, her `+ - *`
+//!   işlenenlerinin doğal genişliklerinin **büyüğünden** büyür (`W + 1`,
+//!   `*` için `2W`); işlenenlerin doğal genişliği de bu kuralladır. A ile B
+//!   yalnız bir işlenenin kesildiği ya da sonucun bugün dar kaldığı (#824,
+//!   ADR-0200) düğümlerde ayrışabilir.
 //!
 //! Bağlamlar: bildirilmiş genişliğe atama (`out o : uT = e`; ADR-0041'in
 //! itmesi dahil) ve bir literalle karşılaştırma (`e < K`).
@@ -97,6 +98,8 @@ enum Ty {
 /// Tipli ifade ağacı: düğümün tipi ve (ikili düğümde) işlem genişliği.
 struct Node {
     ty: Ty,
+    /// v0.2.0'daki doğal genişlik (K1); literalde 0.
+    next: u32,
     kind: NodeKind,
 }
 
@@ -143,10 +146,12 @@ impl Prog {
                     lo: self.widths[*k],
                     hi: self.widths[*k],
                 },
+                next: self.widths[*k],
                 kind: NodeKind::Port(*k),
             },
             E::Lit(v) => Node {
                 ty: Ty::Lit,
+                next: 0,
                 kind: NodeKind::Lit(*v),
             },
             E::Bin(op, l, r) => {
@@ -176,6 +181,7 @@ impl Prog {
                 let width = op.width(meet_hi);
                 Node {
                     ty: Ty::Int { lo, hi: width },
+                    next: op.width(l.next.max(r.next)),
                     kind: NodeKind::Bin {
                         op: *op,
                         width,
@@ -188,23 +194,13 @@ impl Prog {
     }
 
     /// Değer: `natural` false ise A (işlenen `C` bite), true ise B
-    /// (işlenen doğal genişliğinden aşağı kesilmez).
+    /// (v0.2.0'ın genişliğinde).
     fn eval(&self, n: &Node, inp: &[i128], natural: bool) -> i128 {
         match &n.kind {
             NodeKind::Port(k) => inp[*k],
             NodeKind::Lit(v) => *v,
             NodeKind::Bin { op, width, l, r } => {
-                let w = if natural {
-                    [l.ty, r.ty]
-                        .iter()
-                        .filter_map(|t| match t {
-                            Ty::Int { hi, .. } => Some(*hi),
-                            Ty::Lit => None,
-                        })
-                        .fold(*width, u32::max)
-                } else {
-                    *width
-                };
+                let w = if natural { n.next } else { *width };
                 self.at(*op, w, l, r, inp, natural)
             }
         }
@@ -217,15 +213,12 @@ impl Prog {
         self.wrap(op.apply(a, b), w)
     }
 
-    /// Model bir işlenenin kesildiği düğüm görüyor mu.
+    /// Model v0.2.0'da genişleyecek bir düğüm görüyor mu: bir işleneni
+    /// kesiliyor ya da sonucu dar kalıyor.
     fn has_cut(n: &Node) -> bool {
         match &n.kind {
             NodeKind::Bin { width, l, r, .. } => {
-                [l, r]
-                    .iter()
-                    .any(|c| matches!(c.ty, Ty::Int { hi, .. } if hi > *width))
-                    || Self::has_cut(l)
-                    || Self::has_cut(r)
+                n.next > *width || Self::has_cut(l) || Self::has_cut(r)
             }
             _ => false,
         }
@@ -491,7 +484,7 @@ fn run(seed: u64, ctx: Ctx) -> Tally {
             if a != b {
                 assert!(
                     warned,
-                    "W2016 susturuldu ama kesme değeri değiştiriyor:\n{src}girdi {inp:?}: bugünkü kural {a}, kesilmeyen işlenen {b}"
+                    "W2016 susturuldu ama kesme değeri değiştiriyor:\n{src}girdi {inp:?}: bugünkü kural {a}, v0.2.0 {b}"
                 );
                 differs = true;
             }

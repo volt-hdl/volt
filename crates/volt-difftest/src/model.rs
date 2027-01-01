@@ -1171,11 +1171,12 @@ impl Model<'_> {
         Ok(if cut { tags | tag::DIV_CUT } else { tags })
     }
 
-    /// `e`'nin sonucunun yalnız `room` biti okunuyor: içinde literalle
-    /// yapılan, işleneni bölmenin genişliğinden geniş bir `/` ya da `%` var
-    /// mı? §4: literal karşı yanın tipini alır, bölmenin aralığı o yanın
-    /// aralığıdır; §3.3 ve ADR-0025: aralıktan genişliği, sonucun girdiği
-    /// yer seçer. Aritmetik ve bit işlemi, `-x` ve `~x` işlenenlerini kendi
+    /// `e`'nin sonucunun yalnız `room` biti okunuyor: içinde işleneni
+    /// bölmenin genişliğinden geniş bir `/` ya da `%` var mı? §4: literal
+    /// karşı yanın tipini alır, bölmenin aralığı o yanın aralığıdır; §3.3
+    /// ve ADR-0025: aralıktan genişliği, sonucun girdiği yer seçer. İki yanı
+    /// da literal olmayan bölmede yalnız bağlamın kesmesi sorulur,
+    /// kesişiminki `int_arith`'te işaretlenir (ADR-0200). Aritmetik ve bit işlemi, `-x` ve `~x` işlenenlerini kendi
     /// genişliğinde okur; başka her biçim işleneninin tam değerini.
     fn literal_div_cut(&self, e: &Expr, room: u32) -> bool {
         let hi = |x: &Expr| match self.synth(x) {
@@ -1188,7 +1189,8 @@ impl Model<'_> {
         let is_lit = |x: &Expr| {
             inverts_literal(x) || matches!(self.synth(x), Ok(Typed { ty: Ty::Lit(_), .. }))
         };
-        let own = room.min(hi(e).unwrap_or(u32::MAX));
+        let natural = hi(e).unwrap_or(u32::MAX);
+        let own = room.min(natural);
         match e {
             Expr::Port(_) | Expr::Lit(..) | Expr::WideLit(..) => false,
             Expr::Name(_, b) => self.literal_div_cut(b, u32::MAX),
@@ -1198,9 +1200,9 @@ impl Model<'_> {
             }
             Expr::Bin(op, x, y) => {
                 let here = op.is_div()
-                    && [(x, y), (y, x)]
-                        .into_iter()
-                        .any(|(a, l)| is_lit(l) && hi(a).is_some_and(|n| n > own));
+                    && [(x, y), (y, x)].into_iter().any(|(a, l)| {
+                        (is_lit(l) || own < natural) && hi(a).is_some_and(|n| n > own)
+                    });
                 let passes = op.is_arith() || op.is_bitwise();
                 let inner = if passes { own } else { u32::MAX };
                 here || self.literal_div_cut(x, inner) || self.literal_div_cut(y, inner)
@@ -1584,6 +1586,11 @@ mod tests {
         let masked = E::bin(BinOp::And, third.clone(), p(0));
         assert!(cut(&masked, PortTy::UInt(16)));
         assert!(cut(&E::bin(BinOp::Shr, masked, lit(1)), PortTy::UInt(8)));
+        // ADR-0200: iki yan da bölmenin ortak genişliğinden dar bir yerde
+        // bölünüyorsa ikisi de kesilir, literal olmasa da.
+        let both = E::bin(BinOp::Div, sum.clone(), sum.clone());
+        assert!(cut(&both, PortTy::UInt(8)));
+        assert!(!cut(&both, PortTy::UInt(9)));
         // Kaydırma ve dönüşüm sol yanı doğal genişliğinde okur.
         assert!(!cut(
             &E::bin(BinOp::Shr, third.clone(), lit(1)),

@@ -234,6 +234,7 @@ impl TypeChecker<'_, '_> {
         (self.arith_demand, self.arith_chain) = outer;
         self.expr_types.insert(expr, actual);
         if actual != expected {
+            self.note_growing_sum(expr);
             self.expect_assignable(actual, expected, span);
         }
     }

@@ -5,6 +5,7 @@
 use volt_ast::op_width::{self, Width, WidthFacts, WidthRange};
 use volt_ast::{BinOp, Expr, ExprKind, Idx, SourceFile, UnOp};
 
+use super::literal_tree::Walk;
 use super::TypeChecker;
 use crate::ty::Ty;
 
@@ -183,9 +184,10 @@ impl<'a> WidthFacts<'a> for Facts<'_, 'a, '_> {
     }
 
     fn adapts(&self, e: Idx<Expr>) -> bool {
-        // `S + 1` (S : Trit generic) literal değildir, i3'tür (#626); W2019
-        // böyle okur, öteki tanılar bugünkü gibi kalır.
-        let is_literal = self.0.operand_walk.is_none() || !self.0.holds_generic_trit(e);
+        // `S + 1` (S : Trit generic) literal değildir, i3'tür (#626); `~`
+        // taşıyan sabit katlanmaz, kendi genişliğinde yazılır. Geçiş
+        // uyarıları böyle okur, öteki tanılar bugünkü gibi kalır.
+        let is_literal = self.0.walk == Walk::Trees || !self.0.keeps_its_width(e);
         is_literal && self.0.is_constant_tree(e)
     }
 }
@@ -197,14 +199,24 @@ impl TypeChecker<'_, '_> {
             .is_some_and(|&t| matches!(self.types.ty(t), Ty::Trit))
     }
 
-    fn holds_generic_trit(&self, expr: Idx<Expr>) -> bool {
+    /// Sabitlerden kurulduğu hâlde bağlamın genişliğini almayan ağaç.
+    fn keeps_its_width(&self, expr: Idx<Expr>) -> bool {
         let mut found = false;
-        volt_ast::visit::walk_expr(self.ast, expr, |e| found |= self.is_generic_trit(e));
+        volt_ast::visit::walk_expr(self.ast, expr, |e| {
+            let inverts = matches!(
+                self.ast.exprs[e].kind,
+                ExprKind::Unary {
+                    op: UnOp::BitNot,
+                    ..
+                }
+            );
+            found |= inverts || self.is_generic_trit(e);
+        });
         found
     }
 
     /// Bir işleneni Trit olan aritmetik.
-    fn is_trit_arith(&self, expr: Idx<Expr>) -> bool {
+    pub(super) fn is_trit_arith(&self, expr: Idx<Expr>) -> bool {
         let kind = &self.ast.exprs[expr].kind;
         if let ExprKind::Binary { op, lhs, rhs } = kind {
             return matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul)

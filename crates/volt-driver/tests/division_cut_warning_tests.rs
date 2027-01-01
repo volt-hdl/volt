@@ -172,10 +172,16 @@ fn divisor_operand_warns() {
 /// alır.
 #[test]
 fn only_the_operand_wider_than_the_division_warns() {
-    let w = warnings("both", U8S, "u8", "(a + b) / (c + d)");
+    let w = warnings("both", U8S, "u9", "(a + b) / (c + d)");
     // (a + b) ve (c + d) aynı aralıkta (u8..u9): kesişim 8..9, bölme 9
     // bitte, hiçbiri kesilmez.
     assert!(w.is_empty(), "{w:?}");
+    // u8 hedef bölmeyi 8 bitte yapar, ikisi de kesilir (ADR-0200 Karar 6).
+    let w = warnings("both8", U8S, "u8", "(a + b) / (c + d)");
+    assert_eq!(w.len(), 2, "{w:?}");
+    for (_, _, message) in &w {
+        assert_message(message, "/", 8, 9);
+    }
     let w = warnings("both2", U8S, "u8", "(a * b) / (c + d)");
     // u8..u16 ile u8..u9: kesişim 8..9, bölme 9 bitte; `a * b` 16 bitten
     // kesilir, `c + d` kesilmez.

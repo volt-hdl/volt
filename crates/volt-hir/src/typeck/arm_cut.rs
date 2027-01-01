@@ -27,7 +27,7 @@ use volt_ast::{BinOp, Expr, ExprKind, Idx, UnOp};
 use volt_diagnostics::{a_an, lstr, Diagnostic, ErrorCode, LabeledSpan};
 
 use super::arith_cut::{combine, Bounds};
-use super::literal_tree::{combined_range, division_range, signed_width};
+use super::literal_tree::{combined_range, division_range, signed_width, Walk};
 use super::region::Context;
 use super::width::{sign_prefix, MAX_INT_WIDTH};
 use super::TypeChecker;
@@ -47,6 +47,9 @@ pub(super) struct CutSelect {
 pub(super) struct ArmRead {
     /// Alttan kaç bit; `u32::MAX`: değerin tamamı.
     pub(super) bits: u32,
+    /// Yazıldığı hedefin genişliği. `>> k` okunan biti artırır, bunu
+    /// artırmaz (`negation_must_fit`).
+    pub(super) target: u32,
     /// Okuyanın değeri ya da kabulü ifadenin doğal genişliğine bağlı.
     pub(super) bound: bool,
     /// Bu genişlikte hesaplanan en dıştaki ifade: genişliği açık bir `let`e
@@ -71,6 +74,7 @@ impl ArmRead {
     pub(super) fn new(top: Idx<Expr>, bits: u32, bound: bool) -> Self {
         ArmRead {
             bits,
+            target: bits,
             bound,
             top,
             cast: None,
@@ -80,6 +84,7 @@ impl ArmRead {
     pub(super) fn low(self, bits: u32) -> Self {
         ArmRead {
             bits: self.bits.min(bits),
+            target: self.target.min(bits),
             ..self
         }
     }
@@ -120,7 +125,7 @@ impl TypeChecker<'_, '_> {
     /// Seçim `ctx`'te hesaplanıyor: sonucu değiştirebilecek kesilen kolları
     /// W2018 alır.
     pub(super) fn settle_cut_arms(&mut self, select: Idx<Expr>, ctx: Context, read: ArmRead) {
-        if self.operand_walk.is_some() {
+        if self.walk != Walk::Arms {
             return;
         }
         let Some(cut) = self.cut_selects.remove(&select) else {
@@ -174,25 +179,29 @@ impl TypeChecker<'_, '_> {
 
     /// `-x`'in tipi esnemez, x'inkinden bir bit geniştir: v0.2.0'daki
     /// genişliği okunduğu yere sığmazsa E2001 olur. Sığdığı, doğrudan
-    /// yazıldığı hedefte bilinir. `as` her genişliği kabul eder; W2019 bunu
-    /// ayırır, W2018 ayırmaz.
+    /// yazıldığı hedefte bilinir. `as` her genişliği kabul eder; W2016
+    /// ile W2019 bunu ayırır, W2018 ayırmaz.
     pub(super) fn negation_must_fit(&self, negation: Idx<Expr>, read: ArmRead) -> bool {
-        if self.operand_walk.is_some() && read.top == negation && read.cast.is_some() {
+        if self.walk.sees_operands() && read.top == negation && read.cast.is_some() {
             return false;
         }
-        let written = read.top == negation && read.bits != u32::MAX;
-        !written || self.uncut_width(negation).is_none_or(|w| w > read.bits)
+        let written = read.top == negation && read.target != u32::MAX;
+        !written || self.uncut_width(negation).is_none_or(|w| w > read.target)
     }
 
     /// Hiçbir gezinin uğramadığı kesilen kollar. Başka bir hata varsa
     /// söylenmez: hatalı ifadenin bölgesi gezilmemiştir.
     pub(super) fn report_unread_arms(&mut self) {
-        if self.cut_selects.is_empty() && self.cut_operands.is_empty() {
+        if self.cut_selects.is_empty()
+            && self.cut_operands.is_empty()
+            && self.growing_sums.is_empty()
+        {
             return;
         }
         let mut left: Vec<(Idx<Expr>, CutSelect)> = self.cut_selects.drain().collect();
         if self.diagnostics.iter().any(|d| !d.code.is_warning()) {
             self.cut_operands.clear();
+            self.growing_sums.clear();
             return;
         }
         self.report_unread_operands();
@@ -202,17 +211,20 @@ impl TypeChecker<'_, '_> {
                 self.warn_cut_arm(select, arm, cut.common, cut.common.width, select);
             }
         }
+        self.report_unread_sums();
     }
 
     fn carries_cut_arm(&self, expr: Idx<Expr>) -> bool {
-        let operands = self.operand_walk.is_some();
+        let operands = self.walk.sees_operands();
+        let sums = self.walk == Walk::Sums;
         if self.cut_selects.is_empty() && !operands {
             return false;
         }
         let mut carries = false;
         volt_ast::visit::walk_expr(self.ast, expr, |e| {
             carries |= self.cut_selects.contains_key(&e)
-                || (operands && self.cut_operands.contains_key(&e));
+                || (operands && self.cut_operands.contains_key(&e))
+                || (sums && self.growing_sums.contains_key(&e));
         });
         carries
     }
@@ -234,7 +246,9 @@ impl TypeChecker<'_, '_> {
     /// Kesilen kol taşımayan ifadede W2016'nın aralığı (ADR-0116); maske ve
     /// sabit miktarlı `>>` ayrıca daraltır (`(a + b) >> 1` 8 bite sığar).
     pub(super) fn uncut_bounds(&mut self, expr: Idx<Expr>) -> Option<Bounds> {
-        if self.operand_walk.is_some() && self.cut_operands.get(&expr).is_some_and(|c| c.outgrows) {
+        if matches!(self.walk, Walk::Operands(_))
+            && self.cut_operands.get(&expr).is_some_and(|c| c.outgrows)
+        {
             return None;
         }
         let ast = self.ast;
@@ -254,7 +268,14 @@ impl TypeChecker<'_, '_> {
             let l = self.uncut_bounds(*lhs)?;
             let r = self.uncut_bounds(*rhs)?;
             return match op {
-                BinOp::Add | BinOp::Sub | BinOp::Mul => combine(*op, l, r),
+                BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                    let value = combine(*op, l, r);
+                    if self.walk == Walk::Sums {
+                        self.wrapped_uncut(expr, value)
+                    } else {
+                        value
+                    }
+                }
                 BinOp::BitOr | BinOp::BitXor => combined_range(*op, l, r),
                 BinOp::Div | BinOp::Rem => division_range(*op, l, r),
                 BinOp::BitAnd
@@ -298,6 +319,18 @@ impl TypeChecker<'_, '_> {
         all
     }
 
+    /// `value`, `expr`'in v0.2.0'daki genişliğine sığmıyorsa orada sarar
+    /// (işaretsiz çıkarma).
+    fn wrapped_uncut(&self, expr: Idx<Expr>, value: Option<Bounds>) -> Option<Bounds> {
+        let ty = self.expr_types.get(&expr)?;
+        let (signed, ..) = self.types.int_range(*ty)?;
+        let width = self.uncut_width(expr)?;
+        let next = Context { signed, width };
+        value
+            .filter(|&(lo, hi)| next.holds(lo) && next.holds(hi))
+            .or_else(|| next.range())
+    }
+
     /// `lhs & rhs`: işaretsizde bir yanın üst sınırı yeter.
     fn masked_bounds(&mut self, expr: Idx<Expr>, lhs: Idx<Expr>, rhs: Idx<Expr>) -> Option<Bounds> {
         let signed = self.natural_context(expr).is_none_or(|c| c.signed);
@@ -332,26 +365,20 @@ impl TypeChecker<'_, '_> {
     }
 
     /// v0.2.0'daki doğal genişlik (ADR-0188 K1, ADR-0198 Karar 1); iletide
-    /// gösterilir, karar vermez. Literalin genişliği yoktur.
-    fn uncut_width(&self, expr: Idx<Expr>) -> Option<u32> {
-        self.width_without_cuts(expr, self.operand_walk.is_some())
-    }
-
-    /// `through`: Trit çarpımının tamsayı yanındaki kesme de kalkar (ADR-0199
-    /// Karar 2). W2018 çarpımı bugünkü genişliğiyle gösterir.
-    pub(super) fn width_without_cuts(&self, expr: Idx<Expr>, through: bool) -> Option<u32> {
-        if through {
-            if let Some(&width) = self.uncut_widths.get(&expr) {
-                return Some(width);
-            }
-            if let Some(side) = self.trit_product_side(expr) {
-                return self.width_without_cuts(side, through);
-            }
+    /// gösterilir, karar vermez. Literalin genişliği yoktur. Trit çarpımı
+    /// tamsayı yanının genişliğindedir (ADR-0199 Karar 2).
+    pub(super) fn uncut_width(&self, expr: Idx<Expr>) -> Option<u32> {
+        if let Some(&width) = self.uncut_widths.get(&expr) {
+            return Some(width);
         }
-        let width = |e: Idx<Expr>| self.width_without_cuts(e, through);
+        if let Some(side) = self.trit_product_side(expr) {
+            return self.uncut_width(side);
+        }
+        let width = |e: Idx<Expr>| self.uncut_width(e);
         let widest = |a: Idx<Expr>, b: Idx<Expr>| width(a).max(width(b));
         let kind = &self.ast.exprs[expr].kind;
-        if self.trit_product(expr).is_none() {
+        // `t + u` ve `-t` (Trit) i3 ve i2'dir, işlenenlerinden büyümez.
+        if !self.is_trit_arith(expr) {
             if let ExprKind::Binary { op, lhs, rhs } = kind {
                 if matches!(
                     op,
@@ -449,6 +476,7 @@ impl TypeChecker<'_, '_> {
         };
         let label = lstr!(en: "{} {natural}-bit arm of an '{kw}' whose arms share {shared} bits", a_an(u64::from(natural));
                           tr: "kollarının ortak genişliği {shared} bit olan bir '{kw}' ifadesinin {natural} bitlik kolu");
+        self.cut_places.insert(arm);
         self.push_once(Diagnostic::warning(
             ErrorCode::W2018,
             message,

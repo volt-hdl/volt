@@ -54,6 +54,32 @@ hane yeni özellik ve olası bozucu değişiklik, son hane düzeltme demektir
   betikleri) böyle bir işlem içeren tasarımda düşer. Yapılacak: yardımın
   yollarından birini seçin. Kitabın "Limitations" sayfası ve
   `volt explain W2019` kuralı anlatır.
+- **Davranış değişikliği.** W2016 artık sonucu v0.2.0'da genişleyecek
+  `+`, `-` ve `*`'yı da gösterir (ADR-0200, #824): "the result of this '+'
+  is 9 bits wide: it grows from the width that its operands share; from
+  v0.2.0 it grows from the wider operand and is 10 bits wide (#824)".
+  `a, b, c, d : u8`, hepsi 255 iken `u16`'ya yazılan `a + b + c + d` bugün
+  508 verir, v0.2.0'da 1020; `(a + b + c) as u16` bugün 253, v0.2.0'da 765.
+  0.1.27 bunları tanısız derliyordu. Kabul edilen girdi ve üretilen
+  SystemVerilog değişmez, uyarı reddetmez. Bir zincir, bit yitiren en
+  içteki işlemde tek uyarı alır. Yapılacak: `let v : u10 = a + b + c`,
+  sonra `v + d`. Uyarı almayanlar: hedefinin genişliğinde yapılan işlem
+  (`u16`'ya `a + b + c`), kesilen bitleri okunmayan sonuç (`u8` hedef,
+  `as u8`, `& 15`), biriktirici (`acc <= acc + a * b`), değeri bugünkü
+  genişliğe sığan ve genişliği okunmayan sonuç. Uyarı kimi yerde fazladan
+  çıkar: derleyici, sonucun değişmediğini her ifadede kanıtlayamaz. Kimi
+  etkiler: uyarıları hata sayan derlemeler (CI betikleri) böyle bir zincir
+  içeren tasarımda düşer.
+- **Davranış değişikliği.** W2015, iki yanı da literal olmayan bölmede,
+  bölmeyi dar bir hedef kestiğinde de çıkar (ADR-0200, #150): `u8`'e
+  yazılan `(a + b) / (c + d)` 8 bitte bölünür, iki toplamın taşma biti
+  bölmeden önce düşer. 0.1.27 bunu yalnız literal bölende söylüyordu.
+- W2015 ve W2016'nın "natural width" sayısı v0.2.0'daki genişliktir: işlenenin
+  içindeki kesme de sayılır (`((a + b) - c) / d`'de 10, 9 değil; ADR-0200).
+- W2016, W2018 ve W2019 kaydırılan bir eksiyi de görür (#824): `-x`'in
+  tipi esnemez, v0.2.0'da hedefe sığmayan genişliği reddedilir.
+  `const KS : i8 = 3` ile `i10`'a yazılan `(-((KS + KS) + KS)) >> 2` uyarı
+  almıyordu, kaydırmasız hâli alıyordu.
 - **Davranış değişikliği.** Sınırı aşan bir iç `for`, dış döngünün her
   kopyası için ayrı bir E2027 vermez (#806): `for i in 0..3` içindeki
   `for j in i..5000` tek tanı alır; ileti sınırı ilk aşan kopyanın

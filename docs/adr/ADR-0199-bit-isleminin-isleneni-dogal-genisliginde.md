@@ -1,7 +1,7 @@
 # ADR-0199: `& | ^` İşleminin İşleneni Doğal Genişliğinde Girer — v0.2.0 Kuralı ve Geçiş Uyarısı W2019 (#818)
 
 > Statü: Kabul edildi — 2026-12-31 (bakımcı kararı)
-> İlgili: ADR-0188 (K1: esnek işlenen işlemden önce kesilmez; bu ADR aynı kuralı `& | ^`'ye uygular), ADR-0198 (seçimin aynı kuralı ve W2018), ADR-0116 (W2016: aritmetiğin kesilen işleneni, aynı yapı), ADR-0145 (Trit çarpımının genişliği), ADR-0119 (İ3: geçiş uyarısı), ADR-0100 (son hane), ADR-0025 (esnek aralık)
+> İlgili: ADR-0188 (K1: esnek işlenen işlemden önce kesilmez; bu ADR aynı kuralı `& | ^`'ye uygular), ADR-0198 (seçimin aynı kuralı ve W2018), ADR-0116 (W2016: aritmetiğin kesilen işleneni, aynı yapı), ADR-0145 (Trit çarpımının genişliği), ADR-0119 (İ3: geçiş uyarısı), ADR-0100 (son hane), ADR-0025 (esnek aralık), ADR-0200 (büyüyen toplamın W2016'sı; iç içe uyarıların ilişkisi)
 > Issue: #818
 > Tarih: 2026-12-31
 > Etkilenen: uyarı için `crates/volt-hir/src/typeck/` (`bitwise_cut.rs`, `arm_cut.rs`, `literal_tree.rs`), `crates/volt-diagnostics` (W2019); kural için ayrıca `crates/volt-sv-emit`, `crates/volt-difftest`, type-inference.md §3.3 (spec yaması bakımcının)

@@ -1,4 +1,4 @@
-//~ PASS
+//~ W2016
 // #817: `(t * (s + r)) | ((t * s) << 1)` read the bit that the shift moves
 // out of its i8: SystemVerilog computed `(t * s) << 1` at the 9 bits of the
 // product beside it (ADR-0145), 200 for s = 100. `t * s` is an i8
@@ -6,7 +6,8 @@
 // (3.4; ADR-0036): the shift is the i8 200 - 256 = -56 and is extended
 // after that. #816 is the same shift without a Trit product in its left
 // operand.
-// Fixed in #822.
+// Fixed in #822. The W2016 is the sum of `a` (#824): it is 9 bits wide, and
+// 10 from v0.2.0; the values below are the same under both rules.
 module M {
     in  t : Trit
     in  s : i8

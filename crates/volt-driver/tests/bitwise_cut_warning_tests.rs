@@ -644,10 +644,10 @@ fn the_corpus_warns_in_these_files_and_nowhere_else() {
         hits,
         [
             "tests/real_bugs/132_inlined_fn_let_flex_width.volt 1",
-            "tests/real_bugs/626_generic_trit_const_width.volt 1",
+            "tests/real_bugs/626_generic_trit_const_width.volt 2",
             "tests/ui/fail/818_bitwise_operand_cut_warning.volt 1",
             "tests/ui/pass/124_block_let_on_comb.volt 1",
-            "tests/ui/pass/626_generic_trit_literal_arith.volt 1",
+            "tests/ui/pass/626_generic_trit_literal_arith.volt 2",
             "tests/ui/pass/6271_bit_not_over_growing_sum.volt 1",
         ]
     );

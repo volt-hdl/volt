@@ -689,7 +689,8 @@ fn ui_pass_files_have_no_semantic_errors() {
     // #793: 793 kesilen biti sonuca ulaşmayan literal ağaçları.
     // #802: 802 W2018'in iki yolu ve bir şey yitirmeyen biçimler.
     // #818: 818 W2019'un iki yolu ve bir şey yitirmeyen biçimler.
-    assert_eq!(checked, 210);
+    // #824: 824 büyüyen toplamın yolları ve bir şey yitirmeyen toplamlar.
+    assert_eq!(checked, 211);
 }
 
 // ═══ SDC üretimi (ADR-0054) ═══════════════════════════════════════
